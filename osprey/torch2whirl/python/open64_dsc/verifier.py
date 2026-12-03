@@ -88,8 +88,9 @@ def _value_types_by_name(
 def _verify_tensor_descriptors(
     tensor_types: Sequence[WhirlTensorTypeRecord],
 ) -> None:
+    """Validate semantic tensor types independently of payload encoding."""
     for tensor_type in tensor_types:
-        if tensor_type.dtype not in _SUPPORTED_DTYPES:
+        if tensor_type.dtype != "bfloat16" and tensor_type.dtype not in _SUPPORTED_DTYPES:
             raise WhirlVerificationError(
                 f"tensor type {tensor_type.name} has unsupported dtype: "
                 f"{tensor_type.dtype}"

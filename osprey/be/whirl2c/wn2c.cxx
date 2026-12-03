@@ -3387,6 +3387,20 @@ WN2C_Callsite_Directives(TOKEN_BUFFER tokens,
 } /* WN2C_Callsite_Directives */
 
 
+/* Count the standard ASM copyout constraints on a validated CUDA statement. */
+#ifdef KEY
+static INT32
+WN2C_cuda_asm_output_count(const WN *wn)
+{
+   INT32 count = 0;
+   for (const WN *output = WN_first(WN_asm_constraints(wn)); output; output = WN_next(output))
+      ++count;
+   return count;
+}
+#endif
+
+/* Translate a linked statement sequence. CUDA extended asm can emit verified
+ * copyouts directly in its operand list and consume their immediate stores. */
 static void
 WN2C_Translate_Stmt_Sequence(TOKEN_BUFFER  tokens, 
 			     const WN     *first,
@@ -3456,6 +3470,14 @@ WN2C_Translate_Stmt_Sequence(TOKEN_BUFFER  tokens,
 	    Append_Token_String(tokens, Number_as_String(freq,"%lld"));
 	    Append_Token_String(tokens, "*/");
 	 }
+#ifdef KEY
+         if (W2C_Cuda_Mode && WN_operator(stmt) == OPR_ASM_STMT)
+         {
+            const INT32 copyouts = WN2C_cuda_asm_output_count(stmt);
+            for (INT32 index = 0; index < copyouts; ++index)
+               stmt = WN_next(stmt);
+         }
+#endif
       }
    } /*for*/
 } /* WN2C_Translate_Stmt_Sequence */
@@ -5015,9 +5037,11 @@ WN2C_call(TOKEN_BUFFER tokens, const WN *wn, CONTEXT context)
 } /* WN2C_call */
 
 #ifdef KEY
-/* Preserve the standard extended-assembly input/effect protocol for CUDA.
- * MMA4-H uses no copyout pregs; reject unsupported outputs/clobbers instead
- * of silently dropping them as the historical basic-asm path does.
+/* Translate the CUDA operand/effect protocol. An ordered F4 output with a
+ * matching numbered input and immediate scalar copyout prints as +f. The
+ * enclosing sequence consumes those stores after their effects are emitted.
+ * Plain inputs use ordered 64-bit integer/pointer or scalar F4 constraints.
+ * Reject other types, output and clobber forms. The ordinary asm path is separate.
  * Design: doc/AI-COMPILER-MMA4-H-HOPPER-LOWERING.md. */
 static STATUS 
 WN2C_asm_stmt(TOKEN_BUFFER tokens, const WN *wn, CONTEXT context)
@@ -5026,9 +5050,42 @@ WN2C_asm_stmt(TOKEN_BUFFER tokens, const WN *wn, CONTEXT context)
    {
       FmtAssert(WN_kid_count(wn) >= 2 && WN_operator(WN_asm_clobbers(wn)) == OPR_BLOCK &&
                 !WN_first(WN_asm_clobbers(wn)) && WN_operator(WN_asm_constraints(wn)) == OPR_BLOCK &&
-                !WN_first(WN_asm_constraints(wn)) &&
                 !(WN_asm_flag(wn) & ~(WN_ASM_VOLATILE | WN_ASM_CLOBBERS_MEM)),
-                ("CUDA extended asm requires supported input-only constraints/clobbers"));
+                ("CUDA extended asm requires supported constraints and clobbers"));
+      const INT32 outputs = WN2C_cuda_asm_output_count(wn);
+      const INT32 inputs = WN_kid_count(wn) - 2 - outputs;
+      FmtAssert(inputs >= 0, ("CUDA extended asm requires an input tie for each output"));
+      std::vector<const WN *> destinations;
+      const WN *copyout = WN_next(wn);
+      const WN *output = WN_first(WN_asm_constraints(wn));
+      for (INT32 index = 0; index < outputs; ++index, output = WN_next(output), copyout = WN_next(copyout))
+      {
+         const WN *tie = WN_kid(wn, 2 + inputs + index);
+         char number[16];
+         snprintf(number, sizeof(number), "%d", index);
+         FmtAssert(WN_operator(output) == OPR_PRAGMA && WN_pragma(output) == WN_PRAGMA_ASM_CONSTRAINT &&
+                   WN_pragma_asm_opnd_num(output) == index && WN_pragma_asm_copyout_preg(output) < 0 &&
+                   WN_st(output) == MTYPE_To_PREG(MTYPE_F4) && !strcmp(WN_pragma_asm_constraint(output), "f") &&
+                   WN_operator(tie) == OPR_ASM_INPUT && WN_kid_count(tie) == 1 &&
+                   WN_asm_opnd_num(tie) == outputs + inputs + index && !strcmp(WN_asm_input_constraint(tie), number),
+                   ("CUDA extended asm requires ordered tied F4 outputs"));
+         const WN *value = WN_kid0(tie);
+         FmtAssert(copyout && WN_opcode(copyout) == OPC_F4STID && WN_offset(copyout) == 0 &&
+                   WN_field_id(copyout) == 0 && WN_opcode(value) == OPC_F4F4LDID && WN_offset(value) == 0 &&
+                   WN_field_id(value) == 0 && WN_st_idx(copyout) == WN_st_idx(value) &&
+                   WN_ty(copyout) == WN_ty(value) && WN_ty(value) == MTYPE_To_TY(MTYPE_F4) &&
+                   ST_class(WN_st(value)) == CLASS_VAR && ST_sclass(WN_st(value)) == SCLASS_AUTO,
+                   ("CUDA extended asm requires copyout to the tied F4 local"));
+         const WN *result = WN_kid0(copyout);
+         FmtAssert(WN_opcode(result) == OPC_F4F4LDID && WN_st_idx(result) == WN_st_idx(output) &&
+                   WN_offset(result) == WN_pragma_asm_copyout_preg(output) &&
+                   WN_ty(result) == WN_ty(value) && WN_field_id(result) == 0,
+                   ("CUDA extended asm copyout requires the matching F4 pseudo-register"));
+         for (size_t previous = 0; previous < destinations.size(); ++previous)
+            FmtAssert(WN_st_idx(destinations[previous]) != WN_st_idx(value),
+                      ("CUDA extended asm has aliased tied F4 outputs"));
+         destinations.push_back(value);
+      }
       Append_Token_String(tokens, WN_Asm_Volatile(wn) ? "__asm__ volatile (\"" : "__asm__ (\"");
       for (const char *character = WN_asm_string(wn); *character; ++character)
       {
@@ -5040,16 +5097,28 @@ WN2C_asm_stmt(TOKEN_BUFFER tokens, const WN *wn, CONTEXT context)
             Append_Token_Special(tokens, *character);
          }
       }
-      Append_Token_String(tokens, "\" : : ");
-      for (INT32 index = 2; index < WN_kid_count(wn); ++index)
+      Append_Token_String(tokens, outputs ? "\" : " : "\" : : ");
+      for (size_t index = 0; index < destinations.size(); ++index)
       {
-         const WN *input = WN_kid(wn, index);
+         if (index) Append_Token_String(tokens, ", ");
+         Append_Token_String(tokens, "\"+f\"(");
+         WN2C_translate(tokens, destinations[index], context);
+         Append_Token_Special(tokens, ')');
+      }
+      if (outputs) Append_Token_String(tokens, ": ");
+      for (INT32 index = 0; index < inputs; ++index)
+      {
+         const WN *input = WN_kid(wn, index + 2);
          FmtAssert(WN_operator(input) == OPR_ASM_INPUT && WN_kid_count(input) == 1 &&
-                   WN_asm_opnd_num(input) == index - 2 && strcmp(WN_asm_input_constraint(input), "l") == 0 &&
-                   MTYPE_is_integral(WN_rtype(WN_kid0(input))) && MTYPE_byte_size(WN_rtype(WN_kid0(input))) == 8,
-                   ("CUDA extended asm requires ordered 64-bit pointer input constraints"));
-         if (index != 2) Append_Token_String(tokens, ", ");
-         Append_Token_String(tokens, "\"l\"(");
+                   WN_asm_opnd_num(input) == outputs + index,
+                   ("CUDA extended asm requires ordered explicit inputs"));
+         const TYPE_ID type = WN_rtype(WN_kid0(input));
+         const char *constraint = WN_asm_input_constraint(input);
+         FmtAssert((!strcmp(constraint, "l") && MTYPE_is_integral(type) && MTYPE_byte_size(type) == 8) ||
+                   (!strcmp(constraint, "f") && type == MTYPE_F4),
+                   ("CUDA extended asm requires an l constraint for an I8/U8 input or f for F4"));
+         if (index) Append_Token_String(tokens, ", ");
+         Append_Token_String(tokens, !strcmp(constraint, "f") ? "\"f\"(" : "\"l\"(");
          WN2C_translate(tokens, WN_kid0(input), context);
          Append_Token_Special(tokens, ')');
       }
@@ -5747,9 +5816,8 @@ WN2C_intrinsic_op(TOKEN_BUFFER tokens, const WN *wn, CONTEXT context)
 } /* WN2C_intrinsic_op */
 
 
-/* Preserve WHIRL TAS bit interpretation, not numeric conversion. CUDA's
- * unsigned-32-to-float builtin is the target spelling required by MMA3;
- * all other casts retain their existing emission path. No selection policy.
+/* Preserve WHIRL TAS bit interpretation for the CUDA typed GEMM's F4/U4
+ * storage views. The existing translation handles all other cases.
  * Design: doc/AI-COMPILER-MMA3-TYPED-SIMT-BASELINE.md. */
 static STATUS
 WN2C_tas(TOKEN_BUFFER tokens, const WN *wn, CONTEXT context)
@@ -5763,9 +5831,11 @@ WN2C_tas(TOKEN_BUFFER tokens, const WN *wn, CONTEXT context)
    TY_IDX from = WN_Tree_Type(WN_kid0(wn));
    TY_IDX to = WN_ty(wn);
 
-   if (W2C_Cuda_Mode && TY_mtype(from) == MTYPE_U4 && TY_mtype(to) == MTYPE_F4)
+   const BOOL to_float = TY_mtype(from) == MTYPE_U4 && TY_mtype(to) == MTYPE_F4;
+   const BOOL to_bits = TY_mtype(from) == MTYPE_F4 && TY_mtype(to) == MTYPE_U4;
+   if (W2C_Cuda_Mode && (to_float || to_bits))
    {
-      Append_Token_String(tokens, "__uint_as_float");
+      Append_Token_String(tokens, to_float ? "__uint_as_float" : "__float_as_uint");
       Append_Token_Special(tokens, '(');
       status = WN2C_translate(tokens, WN_kid0(wn), context);
       Append_Token_Special(tokens, ')');

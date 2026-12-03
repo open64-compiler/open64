@@ -24,7 +24,8 @@ typedef struct {
 
 /* Validate only the accepted numerical, storage-alias and static shape
  * contract for borrowed records. Require F16/BF16 inputs with explicit FP32
- * product/partial/outer/output formats; return FALSE with optional diagnostics
+ * product/partial/outer formats and either F32 output or a BF16 result from
+ * a BF16 source. Return FALSE with optional diagnostics
  * on rejection. No permissions are inferred and no input is mutated. */
 extern BOOL DSL_typed_simt_verify(const DSL_TYPED_SIMT_RECORD *record,
     const DSL_NUMERICAL_CONTRACT_RECORD *numerical, FILE *diagnostic);

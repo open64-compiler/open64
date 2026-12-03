@@ -31,7 +31,8 @@ static void check_refusal(const char *arch, const char *device)
                    "refusal modified caller output");
 }
 
-/* Verify exact identities, H1a baseline admission and architecture-only parity.
+/* Verify exact identities, H20 baseline and accelerated admission, and
+ * architecture-only parity.
  * No source/IR or resource tables are mutated; successful output is identity
  * only and is not a measured or device-specific performance description. */
 int main()
@@ -59,7 +60,16 @@ int main()
                        explicit_arch.device.device_id == ids[i] &&
                        explicit_arch.arch_id == implicit.arch_id,
                        "device-only/explicit mismatch");
-        check_refusal("sm_90a", names[i]);
+        if (i == 0) {
+            DSL_HARDWARE_TARGET_SELECTION accelerated;
+            check_contract(DSL_hardware_target_resolve("sm_90a", names[i], &accelerated, NULL) &&
+                           accelerated.arch_id == DSL_HARDWARE_ARCH_SM_90A &&
+                           accelerated.device.device_id == ids[i] &&
+                           accelerated.device.baseline_arch_id == DSL_HARDWARE_ARCH_SM_90,
+                           "H20 96 GB exact accelerated target");
+        } else {
+            check_refusal("sm_90a", names[i]);
+        }
         check_refusal("sm_100", names[i]);
         check_refusal("sm_100a", names[i]);
         check_refusal("m90", names[i]);

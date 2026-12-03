@@ -2811,24 +2811,28 @@ struct DSL_CUDA_PROGRAM_KERNEL {
   DSL_FETCH_PLAN_RECORD fetch;
 };
 
-/* Host PUs have completed their per-PU lifetime. Publish all selected
- * device PUs together, or leave no final image. */
+/* Publish all selected device PUs together, or leave no final image. A
+ * terminal CUDA checkpoint supplies its explicit device entry and retains
+ * the analysis PU that owns the mapped source interfaces. */
 static BOOL
-Publish_DSL_CUDA_Program_Kernels (const char *path, FILE *diagnostic)
+Publish_DSL_CUDA_Program_Kernels (const char *path, FILE *diagnostic,
+                                 PU_Info *device = NULL, PU_Info *source = NULL)
 {
   if (path == NULL || path[0] == '\0' || access(path, F_OK) == 0) {
     fprintf(diagnostic, "DSL CUDA WHIRL output requires a fresh path\n");
     return FALSE;
   }
-  const UINT32 count = VHO_DSL_CUDA_Program_Kernel_Count();
+  const UINT32 count = device ? 1 : VHO_DSL_CUDA_Program_Kernel_Count();
   if (count == 0) {
     fprintf(diagnostic, "DSL CUDA WHIRL output has no selected device PU\n");
     return FALSE;
   }
   std::vector<DSL_CUDA_PROGRAM_KERNEL> kernels;
   for (UINT32 ordinal = 0; ordinal != count; ++ordinal) {
-    DSL_CUDA_PROGRAM_KERNEL kernel;
-    if (!VHO_DSL_CUDA_Take_Program_Kernel
+    DSL_CUDA_PROGRAM_KERNEL kernel = {};
+    if (device)
+      kernel.pu = device;
+    else if (!VHO_DSL_CUDA_Take_Program_Kernel
             (ordinal, &kernel.pu, &kernel.plan_id, &kernel.tile_id,
              &kernel.owner, &kernel.fetch, diagnostic))
       return FALSE;
@@ -2843,22 +2847,47 @@ Publish_DSL_CUDA_Program_Kernels (const char *path, FILE *diagnostic)
   WN_MAP_TAB *saved_map = Current_Map_Tab;
   PU_Info *saved_info = Current_PU_Info;
 
-  const std::string temporary = std::string(path) + ".tmp";
-  Output_File *output = WN_open_output((char *)temporary.c_str());
-  FmtAssert(output != NULL, ("could not open CUDA WHIRL image %s", path));
-  for (UINT32 ordinal = 0; ordinal != count; ++ordinal) {
-    PU_Info *device_pu = kernels[ordinal].pu;
-    Restore_Local_Symtab(device_pu);
-    Current_pu = &PU_Info_pu(device_pu);
-    Current_Map_Tab = PU_Info_maptab(device_pu);
-    Current_PU_Info = device_pu;
-    WN_write_symtab(device_pu, output);
-    WN_write_tree(device_pu, WN_MAP_UNDEFINED, output);
+  std::string temporary = std::string(path) + ".tmp";
+  if (device) {
+    temporary += ".XXXXXX";
+    std::vector<char> staging(temporary.begin(), temporary.end());
+    staging.push_back('\0');
+    const int fd = mkstemp(staging.data());
+    if (fd < 0) {
+      fprintf(diagnostic, "DSL CUDA could not reserve device image staging\n");
+      return FALSE;
+    }
+    close(fd);
+    temporary = staging.data();
   }
-  WN_write_PU_Infos(kernels[0].pu, output);
+  Output_File *output = WN_open_output((char *)temporary.c_str());
+  if (output == NULL) {
+    if (device)
+      remove(temporary.c_str());
+    fprintf(diagnostic, "could not open CUDA WHIRL image %s\n", path);
+    return FALSE;
+  }
+  PU_Info *program = kernels[0].pu;
+  if (source != NULL) {
+    PU_Info_next(source) = program;
+    program = source;
+  }
+  for (PU_Info *entry = program; entry != NULL; entry = PU_Info_next(entry)) {
+    Restore_Local_Symtab(entry);
+    Current_pu = &PU_Info_pu(entry);
+    Current_Map_Tab = PU_Info_maptab(entry);
+    Current_PU_Info = entry;
+    WN_write_symtab(entry, output);
+    WN_write_tree(entry, WN_MAP_UNDEFINED, output);
+    // The mapped reader gives the retained source PU an SSA manager even
+    // when its input had no SSA subsection. Let the writer consume it.
+    if (device)
+      WN_write_SSA(entry, output);
+  }
+  WN_write_PU_Infos(program, output);
   WN_write_globals(output);
   DST_TYPE saved_dst = Current_DST;
-  WN_write_dst(New_DST(), output);
+  WN_write_dst(device ? saved_dst : New_DST(), output);
   Current_DST = saved_dst;
   WN_write_dsl_ir_image(output);
   WN_write_dsl_effect_image(output);
@@ -2876,8 +2905,9 @@ Publish_DSL_CUDA_Program_Kernels (const char *path, FILE *diagnostic)
   WN_write_strtab(Index_To_Str(0), STR_Table_Size(), output);
   WN_write_revision(output);
   WN_close_output(output);
-  const BOOL published = rename(temporary.c_str(), path) == 0;
-  if (!published)
+  const BOOL published = device ? link(temporary.c_str(), path) == 0 :
+                                   rename(temporary.c_str(), path) == 0;
+  if (device || !published)
     remove(temporary.c_str());
 
   Scope_tab[level] = saved_scope;
@@ -2889,7 +2919,7 @@ Publish_DSL_CUDA_Program_Kernels (const char *path, FILE *diagnostic)
     fprintf(diagnostic, "DSL CUDA WHIRL could not publish %s\n", path);
     return FALSE;
   }
-  if (VHO_DSL_AI_Opt_Trace && Get_Trace(TP_WOPT2, AI_OPT_TRACE_FLAG)) {
+  if (!device && VHO_DSL_AI_Opt_Trace && Get_Trace(TP_WOPT2, AI_OPT_TRACE_FLAG)) {
     for (UINT32 ordinal = 0; ordinal != count; ++ordinal) {
       const DSL_CUDA_PROGRAM_KERNEL &kernel = kernels[ordinal];
       fprintf(TFile, "AI_OPT 7 DEVICE_BIND %u %s %u %u %s %s\n",
@@ -2915,6 +2945,85 @@ Publish_DSL_CUDA_Program_Kernels (const char *path, FILE *diagnostic)
               kernels[0].plan_id, kernels[0].tile_id, path);
     fflush(TFile);
   }
+  return TRUE;
+}
+
+/* Detect the typed CUDA boundary from driver-owned mapped records without
+ * restoring local symbol tables. The active source verifier will check the
+ * real PU, operands and shapes before materialization. */
+static BOOL
+BE_has_bf16_matmul(void)
+{
+  for (DSL_IR_NODE_ID id = 1; id <= DSL_IR_Image_Node_Count(); ++id) {
+    DSL_IR_NODE_RECORD node;
+    DSL_IR_OPCODE_DESCRIPTOR_RECORD opcode;
+    if (DSL_IR_Image_Get_Node(id, &node) &&
+        !(node.flags & (DSL_IR_NODE_FLAG_RETIRED | DSL_IR_NODE_FLAG_LOWERED)) &&
+        DSL_IR_Image_Get_Opcode_Descriptor(node.opcode_descriptor_id, &opcode) &&
+        opcode.logical_operator == OPR_DSLMATMUL && opcode.version == 4)
+      return TRUE;
+  }
+  return FALSE;
+}
+
+/* Own the single-source CUDA checkpoint. Restore the source context before
+ * validating it and give VHO only immutable facts for the fresh device PU.
+ * Publication is atomic and a refused request produces no CUDA image. */
+static BOOL
+Process_DSL_BF16_Gemm(PU_Info *program)
+{
+  if (VHO_DSL_GEMM_Compute && strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma") != 0 &&
+      strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_register_accumulators") != 0 &&
+      strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_spatial_locality") != 0 &&
+      strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_prefetch") != 0 &&
+      strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_packed_store") != 0 &&
+      strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_producer_2") != 0 &&
+      strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_producer_3") != 0 &&
+      strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_producer_4") != 0 &&
+      strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_atom_64x128") != 0 &&
+      strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_tile_128x64") != 0 &&
+      strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_tile_128x128") != 0) {
+    fprintf(stderr, "BF16 CUDA GEMM gemm_compute expects hopper_wgmma, "
+                    "hopper_wgmma_register_accumulators, hopper_wgmma_spatial_locality, "
+                    "hopper_wgmma_tma_prefetch, hopper_wgmma_tma_packed_store, hopper_wgmma_tma_tile_128x64, "
+                    "hopper_wgmma_tma_tile_128x128, hopper_wgmma_tma_atom_64x128, "
+                    "or hopper_wgmma_tma_producer_{2,3,4}\n");
+    return FALSE;
+  }
+  if (!program || PU_Info_next(program) || PU_Info_child(program) || Pointer_Size != 8 ||
+      VHO_DSL_CUDA_Tile_Apply || VHO_DSL_CUDA_Tile_Output || VHO_DSL_GEMM_Hierarchy ||
+      VHO_DSL_GEMM_Plan_Search || VHO_DSL_CUDA_TMA_Prefetch || Run_ipl || Run_ipsaopt ||
+      VHO_DSL_Normalization_Request || FHE_Checkpoint_Enabled() ||
+      DSL_PU_Specialization_Checkpoint_Enabled()) {
+    fprintf(stderr, "BF16 CUDA GEMM requires one flat n64 PU and no conflicting checkpoint\n");
+    return FALSE;
+  }
+  for (UINT32 section = 0; section < WT_SUBSECTIONS; ++section) {
+    if (section != WT_SYMTAB && section != WT_TREE &&
+        PU_Info_state(program, section) != Subsect_Missing) {
+      fprintf(stderr, "BF16 CUDA GEMM has an unsupported source subsection\n");
+      return FALSE;
+    }
+  }
+  if (!DSL_PU_Transaction_Load_Mapped_Program(program, MEM_pu_nz_pool_ptr, stderr))
+    return FALSE;
+  Restore_Local_Symtab(program);
+  Current_pu = &PU_Info_pu(program);
+  Current_Map_Tab = PU_Info_maptab(program);
+  Current_PU_Info = program;
+  VHO_DSL_BF16_GEMM_SOURCE facts;
+  if (!VHO_DSL_bf16_gemm_source(program, &facts, stderr)) {
+    fprintf(stderr, "BF16 CUDA GEMM expects one verified dense BF16 matmul\n");
+    return FALSE;
+  }
+  BOOL wgmma = FALSE;
+  PU_Info *device = VHO_DSL_bf16_gemm_device(facts, &wgmma, stderr);
+  if (!device || !Publish_DSL_CUDA_Program_Kernels(VHO_DSL_CUDA_Whirl_Output,
+                                                 stderr, device, program))
+    return FALSE;
+  fprintf(stderr, "AI_BF16_GEMM execution=%s m=%u n=%u k=%u\n",
+          wgmma ? "hopper_wgmma" : Opt_Level >= 3 ? "typed_simt" : "serial",
+          facts.m, facts.n, facts.k);
   return TRUE;
 }
 
@@ -3090,10 +3199,8 @@ static BOOL BE_select_gpu_device(
   return TRUE;
 }
 
-/* Establish process options and own PU/phase lifetimes, rejecting malformed
- * explicit device requests before source/IR loading. Image-selected FHE exits
- * remain separate from PU-local AI selection. Existing checkpoint publication,
- * cleanup and fallback responsibilities are unchanged. */
+/* Establish process options and own PU/phase lifetimes. The typed BF16
+ * CUDA checkpoint owns its source and device PUs through publication. Ordinary compilation retains the per-PU cleanup protocol. */
 INT
 main (INT argc, char **argv)
 {
@@ -3167,8 +3274,7 @@ main (INT argc, char **argv)
             "expected ckks2c or poly2c\n");
     return 1;
   }
-  BOOL defer_components =
-      fhe_codegen != VHO_FHE_CODEGEN_UNSPECIFIED;
+  const BOOL defer_components = fhe_codegen != VHO_FHE_CODEGEN_UNSPECIFIED;
   if (!defer_components) {
     load_components (argc, argv);
     be_debug();
@@ -3253,6 +3359,20 @@ main (INT argc, char **argv)
     be_debug();
     O64_Driver::GetInstance()->ProcessComponentOption();
   }
+  // CUDA emission reopens the selected image, which also retains the source PU.
+  const BOOL bf16_cuda = !(Run_w2c && CLIST_cuda) && BE_has_bf16_matmul();
+  if (bf16_cuda) {
+    if (!VHO_DSL_CUDA_Whirl_Output)
+      ErrMsg(EC_Misc_User_Abort, "BF16 matmul v4 requires -DSL:cuda_whirl_output");
+    if (Run_ipl || Run_ipsaopt || FILE_INFO_ipa(File_info))
+      ErrMsg(EC_Misc_User_Abort, "BF16 CUDA GEMM requires a non-IPA source PU");
+    // Keep CPU phase initialization and finalization out of this checkpoint.
+    Run_lno = Run_autopar = Run_Distr_Array = FALSE;
+    Run_preopt = Run_wopt = Run_vsaopt = Run_ipsaopt = FALSE;
+    Run_cg = Run_w2c = Run_w2f = Run_w2fc_early = Run_ipl = FALSE;
+    VHO_DSL_Enable_WOPT = FALSE;
+    Emit_Global_Data = FALSE;
+  }
 
   // if compiling an ipa-generated file, do not instrument phases that
   // have already been done at ipl time.
@@ -3289,7 +3409,7 @@ main (INT argc, char **argv)
   }
   BOOL needs_lno = FILE_INFO_needs_lno (File_info);
 
-  if (needs_lno && !Run_ipl && !FHE_Checkpoint_Enabled() &&
+  if (needs_lno && !bf16_cuda && !Run_ipl && !FHE_Checkpoint_Enabled() &&
       !DSL_PU_Specialization_Checkpoint_Enabled() && VHO_DSL_Normalization_Request == NULL) {
     Run_Distr_Array = TRUE;
     if (!Run_lno && !Run_autopar) {
@@ -3357,7 +3477,25 @@ main (INT argc, char **argv)
   }
 #endif
 
-  if (VHO_DSL_Normalization_Request != NULL) {
+  if (bf16_cuda) {
+    const SYMTAB_IDX saved_scope = CURRENT_SYMTAB;
+    PU *saved_pu = Current_pu;
+    PU_Info *saved_info = Current_PU_Info;
+    WN_MAP_TAB *saved_map = Current_Map_Tab;
+    WN_Mem_Push();
+    MEM_POOL_Push(MEM_pu_nz_pool_ptr);
+    MEM_POOL_Push(MEM_pu_pool_ptr);
+    const BOOL valid = Process_DSL_BF16_Gemm(pu_tree);
+    Current_scope = saved_scope;
+    Current_pu = saved_pu;
+    Current_PU_Info = saved_info;
+    Current_Map_Tab = saved_map;
+    MEM_POOL_Pop(MEM_pu_pool_ptr);
+    MEM_POOL_Pop(MEM_pu_nz_pool_ptr);
+    WN_Mem_Pop();
+    if (!valid)
+      ErrMsg(EC_Misc_User_Abort, "BF16 GEMM CUDA checkpoint failed");
+  } else if (VHO_DSL_Normalization_Request != NULL) {
     FmtAssert(BE_DSL_normalization_checkpoint
                   (pu_tree, BE_DSL_NORMALIZATION_API, Perform_Preopt_Optimization, stderr),
               ("LN4 driver request checkpoint failed"));
@@ -3396,7 +3534,7 @@ main (INT argc, char **argv)
 #endif
   }
 
-  if (VHO_DSL_CUDA_Whirl_Output != NULL) {
+  if (VHO_DSL_CUDA_Whirl_Output != NULL && !bf16_cuda) {
     WN_Mem_Push();
     MEM_POOL_Push(MEM_pu_nz_pool_ptr);
     MEM_POOL_Push(MEM_pu_pool_ptr);

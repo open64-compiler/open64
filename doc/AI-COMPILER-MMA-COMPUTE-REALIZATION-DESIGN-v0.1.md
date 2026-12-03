@@ -15,6 +15,11 @@ provides an explicit O3 active-PU shared/shared F16/BF16 WGMMA recipe, carried
 by standard volatile/memory-clobber assembly WNs and compiled with CUDA 12.8.1
 for `sm_90a`. SIMT remains default, no automatic promotion is enabled, and
 native GPU numerical/resource/timing certification is not inferred from compilation.
+The Hopper capability inventory also describes the BF16
+`m64n128k16` atom for the explicit VHO experiment. That row supplies
+an instruction shape, fragment mapping, and register floor. The
+[Hopper pipeline design](AI-COMPILER-MMA5-H-HOPPER-PIPELINE.md)
+defines the selected-body lowering and launch contract.
 
 ## 1. Decision And Current Boundary
 

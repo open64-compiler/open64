@@ -29,6 +29,9 @@
 
 static BOOL Open64_DSC_Context_Initialized = FALSE;
 
+/* Resolve a source dtype to its physical WHIRL storage type. The caller
+ * supplies the semantic dtype in the tensor descriptor. BF16 uses the
+ * existing U2 carrier and unknown dtypes return zero before interning. */
 static TY_IDX
 Open64_DSC_Dtype_To_TY(const char *dtype)
 {
@@ -43,6 +46,8 @@ Open64_DSC_Dtype_To_TY(const char *dtype)
         return MTYPE_To_TY(MTYPE_I8);
     if (strcmp(dtype, "float32") == 0 || strcmp(dtype, "f32") == 0)
         return MTYPE_To_TY(MTYPE_F4);
+    if (strcmp(dtype, "bfloat16") == 0)
+        return MTYPE_To_TY(MTYPE_U2);
     if (strcmp(dtype, "float64") == 0 || strcmp(dtype, "f64") == 0)
         return MTYPE_To_TY(MTYPE_F8);
     if (strcmp(dtype, "bool") == 0 || strcmp(dtype, "uint8") == 0 ||

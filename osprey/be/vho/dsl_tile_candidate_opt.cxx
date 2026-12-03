@@ -375,8 +375,8 @@ VHO_DSL_Tile_Control_Init (VHO_DSL_TILE_CONTROL *control)
     control->enable_blackwell_wide = 1;
 }
 
-/* Validate PU-local controls; resource deferral is only a candidate-building
- * mode and cannot be combined with standalone P7 selection. */
+/* Validate PU-local controls. Deferred resources and interleaved A rows
+ * belong to joint candidate building, before movement admission. */
 static BOOL
 DSL_Tile_Control_Valid (const VHO_DSL_TILE_CONTROL &control)
 {
@@ -390,6 +390,8 @@ DSL_Tile_Control_Valid (const VHO_DSL_TILE_CONTROL &control)
            control.enable_cuda_64 <= 1 && control.enable_cuda_128 <= 1 &&
            control.enable_blackwell_wide <= 1 && control.reserved == 0 &&
            control.defer_movement_resources <= 1 &&
+           control.enable_interleaved_a_rows <= 1 &&
+           (!control.enable_interleaved_a_rows || control.defer_movement_resources) &&
            (!control.defer_movement_resources || !control.select_plans) &&
            (!control.select_plans || control.generate_candidates);
 }
@@ -732,7 +734,8 @@ DSL_Tile_Dynamic_Barriers
 
 /* Count distinct 32-byte sectors for each source-level warp memory issue.
  * The CTA tile origins are multiples of eight F32 elements for these seeds,
- * so their absolute positions do not change the sector residue. */
+ * so their absolute positions do not change the sector residue. C uses
+ * the selected row ownership. Operand tile staging uses its original map. */
 static UINT64
 DSL_Tile_Local_Sectors (const DSL_TILE_PLAN_RECORD *tile, UINT32 operand,
                         UINT32 valid_m, UINT32 valid_n, UINT32 valid_k,
@@ -756,7 +759,8 @@ DSL_Tile_Local_Sectors (const DSL_TILE_PLAN_RECORD *tile, UINT32 operand,
                 if (operand == 2) {
                     UINT32 i = issue / tile->thread_n;
                     UINT32 j = issue % tile->thread_n;
-                    UINT32 row = (tid / columns) * tile->thread_m + i;
+                    UINT32 row = (tid / columns) * DSL_tile_a_row_base_scale(*tile) +
+                        i * DSL_tile_a_row_step(*tile);
                     UINT32 col = (tid % columns) * tile->thread_n + j;
                     if (row >= valid_m || col >= valid_n)
                         continue;
@@ -866,6 +870,8 @@ DSL_Tile_Bank_Excess (const UINT32 *words, UINT32 count)
     return rounds == 0 ? 0 : rounds - 1;
 }
 
+/* Model one plan's SMEM requests, treating identical words as broadcasts.
+ * Account for each operand's selected addresses and reject arithmetic overflow. */
 static BOOL
 DSL_Tile_SMEM_Work (DSL_TILE_PLAN_RECORD *plan)
 {
@@ -905,7 +911,8 @@ DSL_Tile_SMEM_Work (DSL_TILE_PLAN_RECORD *plan)
         for (UINT32 i = 0; i < plan->thread_m; ++i) {
             UINT32 words[32];
             for (UINT32 lane = 0; lane < 32; ++lane) {
-                UINT32 row = ((warp * 32 + lane) / columns) * plan->thread_m + i;
+                UINT32 row = ((warp * 32 + lane) / columns) *
+                    DSL_tile_a_row_base_scale(*plan) + i * DSL_tile_a_row_step(*plan);
                 words[lane] = plan->a_shared_layout == DSL_TILE_A_LAYOUT_TRANSPOSED_PADDED ?
                               row : row * plan->cta_k;
             }
@@ -1139,7 +1146,8 @@ VHO_DSL_tile_classify
 
 /* Construct an immutable topology and staged comparator ledger, then apply
  * PU-local safety classification. Joint mode defers movement budgets only;
- * this adds planning overlays, never executable WHIRL or a final decision. */
+ * this adds planning overlays, never executable WHIRL or a final decision.
+ * Interleaved ownership changes only modeled compute and output addresses. */
 static BOOL
 DSL_Tile_Add_Family
         (DSL_TILE_ANALYSIS *analysis, DSL_TILE_SITE_RECORD *site,
@@ -1148,7 +1156,7 @@ DSL_Tile_Add_Family
          const DSL_TENSOR_EVOLUTION_NODE_RECORD &source,
          const DSL_TILE_FAMILY_SEED &seed, BOOL transpose_a,
          UINT64 m, UINT64 n, UINT64 k, UINT64 element_bytes,
-         FILE *diagnostic, BOOL swizzle_b = FALSE)
+         FILE *diagnostic, BOOL swizzle_b = FALSE, BOOL interleave_a = FALSE)
 {
     DSL_MEMORY_TIER_RECORD shared;
     DSL_MEMORY_TIER_RECORD registers;
@@ -1224,6 +1232,11 @@ DSL_Tile_Add_Family
         (seed.cta_n / seed.thread_n);
     tile.warps_per_cta =
         DSL_Tile_Ceil_Div(tile.threads_per_cta, 32);
+    if (interleave_a) {
+        if (!DSL_tile_supports_interleaved_a_rows(tile))
+            return DSL_Tile_Report(diagnostic, "invalid interleaved A-row tile", tile.id);
+        tile.flags |= DSL_TILE_PLAN_FLAG_INTERLEAVE_A_ROWS;
+    }
     tile.smem_a_allocation_bytes = shared_a * element_bytes;
     tile.smem_b_allocation_bytes = shared_b * element_bytes;
     if (!DSL_Tile_Sector_Bytes(&tile))
@@ -1474,6 +1487,17 @@ VHO_DSL_Tile_Build (DSL_TILE_ANALYSIS *analysis, FILE *diagnostic)
                     return FALSE;
             }
         }
+        // Preserve original candidates and their IDs. This sibling changes
+        // thread ownership only; the compact TMA producer is shared.
+        if (analysis->control.enable_interleaved_a_rows &&
+            analysis->control.enable_cuda_64 && cuda_profile &&
+            analysis->control.maximum_phase >= DSL_TILE_PHASE_P7_1_OUTPUT &&
+            site.tile_plan_count < analysis->control.max_plans_per_site &&
+            m % DSL_cuda_64.cta_m == 0 && n % DSL_cuda_64.cta_n == 0 &&
+            k % DSL_cuda_64.cta_k == 0 &&
+            !DSL_Tile_Add_Family(analysis, &site, tensor, locality, source,
+                DSL_cuda_64, FALSE, m, n, k, element_bytes, diagnostic, FALSE, TRUE))
+            return FALSE;
         if (analysis->control.select_plans) {
             DSL_OPT_SELECTION_RESULT selection;
             const char *selection_reason;

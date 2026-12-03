@@ -10,8 +10,8 @@
 
 #include "dsl_compute_test_fixture.h"
 
-/* Test all four exact recipes and malformed linkage without initializing a
- * compiler, producing an image or silently substituting scalar F32 buffers. */
+/* Exercise the four mapped-realization fixtures and malformed linkage
+ * without initializing a compiler or producing a WHIRL image. */
 int main()
 {
     unsigned negatives = 0;
@@ -34,7 +34,7 @@ int main()
         }
         assert(!DSL_compute_profile_find(profile.architecture, "mma.sync", &found));
         assert(!DSL_compute_profile_find(NULL, profile.variant, &found));
-        assert(!DSL_compute_profile_get(0, &found) && !DSL_compute_profile_get(5, &found));
+        assert(!DSL_compute_profile_get(0, &found) && !DSL_compute_profile_get(999, &found));
         assert(!DSL_compute_profile_get(1, NULL));
         assert(memcmp(&profile, &found, sizeof(profile)) == 0);
         const size_t offsets[] = {

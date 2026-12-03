@@ -2,6 +2,11 @@
  * Copyright (C) 2026 Open64 Project
  */
 
+/* VHO lowering contracts for active DSL PUs and driver-owned CUDA entries.
+ * These interfaces consume verified WHIRL without changing the mapped
+ * format. Designs: doc/WHIRL-DSL-INFRASTRUCTURE.md and
+ * doc/AI-COMPILER-NATIVE-SOFTMAX-CONTRACT-v0.1.md. */
+
 #ifndef dsl_lower_INCLUDED
 #define dsl_lower_INCLUDED
 
@@ -40,6 +45,29 @@ extern BOOL VHO_DSL_CUDA_Take_Program_Kernel
      UINT32 *tile_id, ST_IDX *owner, DSL_FETCH_PLAN_RECORD *fetch,
      FILE *diagnostic);
 
+/* Immutable dimensions and source position owned by the driver's one-PU
+ * BF16 CUDA request. No live WN, ST or type handle survives the source scope. */
+typedef struct {
+    UINT32 m;
+    UINT32 n;
+    UINT32 k;
+    SRCPOS position;
+} VHO_DSL_BF16_GEMM_SOURCE;
+
+/* Admit a verified standalone dense BF16 matmul in the active source PU.
+ * Borrow the source and copy facts only on success. */
+extern BOOL VHO_DSL_bf16_gemm_source(struct pu_info *source_pu,
+    VHO_DSL_BF16_GEMM_SOURCE *facts, FILE *diagnostic);
+
+/* Build the selected serial, typed-SIMT or cooperative WGMMA result in a
+ * fresh driver-owned device PU and restore caller scope. Copy selected path
+ * identity only on success. The driver publishes the verified result. */
+extern struct pu_info *VHO_DSL_bf16_gemm_device(
+    const VHO_DSL_BF16_GEMM_SOURCE &facts, BOOL *selected_wgmma,
+    FILE *diagnostic);
+
+/* Lower using the caller's validated tile and staged device ordinal. Publish
+ * the copied host tree only after lowering and canonical checks succeed. */
 extern BOOL VHO_DSL_Lower_Verified_Program_Unit_With_Generated_Tile_Bound
     (struct pu_info *pu_info, WN **tree,
      const DSL_TILE_PLAN_RECORD *tile, UINT32 device_entry_ordinal,

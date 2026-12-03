@@ -37,6 +37,7 @@ typedef struct {
     UINT32 enable_cuda_128;
     UINT32 enable_blackwell_wide;
     UINT32 defer_movement_resources;
+    UINT32 enable_interleaved_a_rows;
     UINT32 reserved;
 } VHO_DSL_TILE_CONTROL;
 

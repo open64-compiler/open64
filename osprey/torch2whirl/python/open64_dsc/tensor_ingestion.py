@@ -12,7 +12,7 @@ import struct
 from .module import (WhirlModule, WhirlOperatorRecord, WhirlProgramUnitRecord,
                      WhirlTensorTypeRecord, WhirlValueRecord)
 from .python_classes import collect_python_model_classes
-from .tensor_contract import VERSIONS, infer_expression
+from .tensor_contract import BF16_MATMUL_VERSION, VERSIONS, infer_expression
 
 
 def try_export_tensor_expressions(interpreter, model, inputs, captured):
@@ -53,7 +53,15 @@ def try_export_tensor_expressions(interpreter, model, inputs, captured):
     from .quantized_patterns import u4_patterns
     replacements, skipped = u4_patterns(nodes)
     pure_boundary = not any(node.op in ("call_module", "get_attr") for node in nodes)
-    if not any((node.op == "call_method" and
+    bf16_matmul = pure_boundary and any(
+        getattr(tensor, "dtype", None) == torch.bfloat16 for tensor in inputs
+    ) and any(node.op == "call_function" and node.target in
+              (torch.matmul, torch.mm, operator.matmul) for node in nodes)
+    input_dtypes = {"float32", "bool", "int8", "uint8", "int64"}
+    if bf16_matmul:
+        functions[torch.mm] = "matmul"
+        input_dtypes = {"bfloat16"}
+    if not bf16_matmul and not any((node.op == "call_method" and
                 (node.target in legacy_methods or (pure_boundary and node.target in methods))) or
                (node.op == "call_function" and functions.get(node.target) in triggers)
                for node in nodes):
@@ -71,6 +79,9 @@ def try_export_tensor_expressions(interpreter, model, inputs, captured):
     for node in nodes:
         if node in replacements or node in skipped:
             continue
+        if bf16_matmul and node.op not in ("placeholder", "output") and (
+                node.op != "call_function" or functions.get(node.target) != "matmul"):
+            reject(node, "BF16 source lane requires matmul")
         if (node.op in ("placeholder", "output") or
                 (node.op == "call_method" and node.target in methods) or
                 (node.op == "call_function" and node.target in functions)):
@@ -126,9 +137,9 @@ def try_export_tensor_expressions(interpreter, model, inputs, captured):
                 shape = tuple(tensor.shape)
                 dtype = str(tensor.dtype).replace("torch.", "")
                 if (tensor.device.type != "cpu" or not tensor.is_contiguous() or
-                        dtype not in ("float32", "bool", "int8", "uint8", "int64") or not 1 <= len(shape) <= 16 or
+                        dtype not in input_dtypes or not 1 <= len(shape) <= 16 or
                         any(type(n) is not int or n <= 0 for n in shape)):
-                    raise ValueError("positive contiguous static CPU FP32/bool inputs required")
+                    raise ValueError("positive contiguous static CPU tensors with supported dtypes required")
                 types[node.name] = dtype, shape
                 placeholders.append(node.name)
                 continue
@@ -304,6 +315,12 @@ def try_export_tensor_expressions(interpreter, model, inputs, captured):
                 if (kwargs != ({"rounding_mode": "floor"} if integer and kind == "div" else {}) or len(args) != 2):
                     raise ValueError("binary expression attributes/arity")
                 rhs = ref(args[1], source, node)
+                if bf16_matmul:
+                    emit(node.name, "common.matmul", [source, rhs], {
+                         "attr.transpose_kid0": "false", "attr.transpose_kid1": "false",
+                         "attr.batch_rule": "none", "attr.accum_dtype": "float32"},
+                         node, BF16_MATMUL_VERSION)
+                    continue
                 attrs = ({"attr.transpose_kid0": "false", "attr.transpose_kid1": "false",
                           "attr.batch_rule": "numpy", "attr.accum_dtype": "float32"}
                          if kind == "matmul" else {"attr.broadcast_rule": "numpy"})
@@ -314,6 +331,9 @@ def try_export_tensor_expressions(interpreter, model, inputs, captured):
                 emit(node.name, "common." + kind, [source, rhs], attrs, node, 2 if integer else None)
         if len(placeholders) != len(inputs) or output_names is None:
             raise ValueError("input/output boundary mismatch")
+        if bf16_matmul and (len(placeholders) != 2 or len(plans) != 1 or
+                            output_names != [plans[0][0]]):
+            raise ValueError("standalone BF16 matmul requires two inputs and one returned product")
     except (ValueError, TypeError, KeyError, OverflowError, struct.error) as error:
         raise NotImplementedError("unsupported static tensor expression: " + str(error)) from error
 
@@ -350,9 +370,11 @@ def try_export_tensor_expressions(interpreter, model, inputs, captured):
     def tensor_type(name):
         dtype, shape = types[name]
         logical = "[" + ",".join(map(str, shape)) + "]"
-        # Logical layout carries tensor values, not a physical allocation or copy.
+        # BF16 matmul declares a dense ABI. Other expression layouts describe
+        # logical tensor values and leave physical allocation to lowering.
         descriptor = dict(kind="tensor", dtype=dtype, rank=len(shape),
-                          logical_shape=logical, layout="logical")
+                          logical_shape=logical,
+                          layout="contiguous" if bf16_matmul else "logical")
         if name in cache_traits:
             descriptor["traits"] = cache_traits[name]
         if name in inferred and inferred[name]["encoding"] and dtype in ("int8", "uint8"):
