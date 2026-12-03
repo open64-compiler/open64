@@ -62,12 +62,24 @@ NumPy broadcasting, including rank padding with singleton axes.
 | common.logical_not | 1 | none | Bool input and bool result of identical shape |
 | common.fill_like | 1 | attr.value_bits | FP32 tensor of operand shape filled with canonical lowercase 8-digit IEEE binary32 bits; finite and infinity literals only |
 | common.matmul.v3 | 2 | attr.transpose_kid0=false, attr.transpose_kid1=false, attr.batch_rule=numpy, attr.accum_dtype=float32 | Rank at least 2, exact contracting dimensions and broadcast batch prefixes; vector promotion is outside scope |
+| common.matmul.v4 | 2 | attr.transpose_kid0=false, attr.transpose_kid1=false, attr.batch_rule=none, attr.accum_dtype=float32 | Dense rank-two BF16 A[M,K], B[K,N], C[M,N]; matching positive static K; FP32 accumulation and one round-to-nearest-even BF16 result conversion |
 | common.reduce_sum.v3 | 1 | attr.axis, attr.keepdim, attr.accum_dtype=float32, attr.reassociate=false | Last-axis FP32 sum over a positive domain; preserves source reduction meaning without granting a new order or reassociation |
 
 Reduction axes are canonical nonnegative last axes. keepdim is exactly true
 or false; resulting rank must remain positive. Versions 1 and 2 of row sum
 and matmul retain their existing contracts. V3 is requested explicitly by the
 new source lane; it is not a silent reinterpretation of an old image.
+
+Version 4 admits standalone `torch.matmul`, `torch.mm`, and `@` on contiguous
+CPU BF16 sample tensors. The existing U2 carrier holds BF16 bits. The
+TensorDescriptorIR dtype supplies their interpretation and the contiguous
+layout specifies the dense calling contract. The two input values are direct
+operand kids. The native builder and mapped gatekeeper check identical types,
+arity, attributes, ranks, and contraction/result extents. The operator is
+pure. Its source contract does not authorize reassociation, a target choice,
+or input narrowing. The registered logical version uses existing WN, ST, TY,
+ELF and mapped-image layouts. Earlier matmul versions retain their contracts.
+[BF16 lowering and validation plan](AI-COMPILER-H20-GEMM-TUNING-TRACKER.md#bf16-milestone-sequence)
 
 Existing common.add, common.mul and common.div v1 use their published numpy
 broadcast contracts. masked_fill becomes an explicit fill_like and select

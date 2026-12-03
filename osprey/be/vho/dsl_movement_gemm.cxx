@@ -106,7 +106,8 @@ bool VHO_DSL_gemm_h3_plan(const DSL_TILE_PLAN_RECORD &tile,const DSL_FETCH_PLAN_
 
 /* Count the same selected consumer the native builder emits. H2 source facts
  * are prerequisites, never rewritten to predicted shared traffic. Full fixed
- * geometry/layout/capability identity prevents equal-cost recipe aliasing. */
+ * geometry/layout/capability identity distinguishes equal-cost recipes,
+ * including compact TMA consumers with different row ownership. */
 bool VHO_DSL_gemm_h4_plan(const DSL_TILE_PLAN_RECORD &tile,const DSL_FETCH_PLAN_RECORD &fetch,
     const DSL_HARDWARE_DESCRIPTION_RECORD &hardware,const DSL_MOVEMENT_FACTS &facts,DSL_H3_PLAN &out,std::string &reason)
 {
@@ -136,6 +137,8 @@ bool VHO_DSL_gemm_h4_plan(const DSL_TILE_PLAN_RECORD &tile,const DSL_FETCH_PLAN_
     std::ostringstream identity;identity<<"h4/"<<plan.id<<"/"<<tile.problem_m<<','<<tile.problem_n<<','<<tile.problem_k<<','<<tile.source_descriptor_ty<<'/'<<tile.cta_m<<','<<tile.cta_n<<','<<tile.cta_k<<','
         <<tile.thread_m<<','<<tile.thread_n<<','<<tile.a_shared_layout<<','<<tile.b_shared_layout<<','<<tile.a_shared_stride<<','
         <<fetch.flags<<','<<fetch.stage_count<<','<<fetch.prefetch_distance<<','<<fetch.issue_point<<','<<fetch.arrival_barrier<<','<<fetch.wait_point;
+    if ((tile.flags & DSL_TILE_PLAN_FLAG_INTERLEAVE_A_ROWS) != 0)
+        identity << "/interleaved-a-rows";
     plan.id=stage.id=identity.str();plan.capability="H4-F32-D-S1-T2-and-scalar-B-retention";
     out=plan;reason="h4-owned-work";return true;
 }

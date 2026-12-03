@@ -488,6 +488,8 @@ ST2C_formal_ref_decl(TOKEN_BUFFER tokens, const ST *st, CONTEXT context)
 } /* ST2C_formal_ref_decl */
 
 
+/* Emit a declared symbol in its current compilation scope. For CUDA an
+ * aligned, incomplete local shared array denotes one launch-sized arena. */
 static void
 ST2C_basic_decl(TOKEN_BUFFER tokens, const ST *st, CONTEXT context)
 {
@@ -544,6 +546,14 @@ ST2C_basic_decl(TOKEN_BUFFER tokens, const ST *st, CONTEXT context)
                Prepend_Token_String(decl_tokens, alignment);
             }
             Prepend_Token_String(decl_tokens, "__shared__");
+            if (TY_kind(tidx) == KIND_ARRAY && TY_size(tidx) == 0)
+            {
+               FmtAssert(ST_level(st) > GLOBAL_SYMTAB &&
+                         ST_sclass(st) == SCLASS_AUTO && TY_AR_ndims(tidx) == 1 &&
+                         TY_AR_lbnd_val(tidx, 0) == 0 && TY_AR_ubnd_val(tidx, 0) == -1,
+                         ("CUDA dynamic shared storage must be a local, one-dimensional array"));
+               Prepend_Token_String(decl_tokens, "extern");
+            }
          }
          else if (kind == DEVICE_SYMBOL_CONSTANT)
             Prepend_Token_String(decl_tokens, "__constant__");

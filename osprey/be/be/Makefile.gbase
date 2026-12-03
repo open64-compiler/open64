@@ -1284,3 +1284,6 @@ dsl_runtime_variant_opt.o dsl_telemetry_feedback_opt.o dsl_wgmma_opt.o dsl_wgmma
 
 # H4 pure consumer count owner.
 dsl_gemm_hierarchy.o dsl_movement_gemm.o dsl_lower.o: $(BUILD_TOT)/be/vho/dsl_gemm_hierarchy.h
+
+# The pipeline model consumes the complete transient WGMMA control layout.
+dsl_lower.o dsl_wgmma_opt.o dsl_wgmma_pipeline_model_opt.o: $(BUILD_TOT)/be/vho/dsl_wgmma_opt.h

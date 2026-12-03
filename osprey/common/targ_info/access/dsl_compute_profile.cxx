@@ -6,8 +6,9 @@
 #include "dsl_memory_hierarchy.h"
 #include <string.h>
 
-/* This intentionally bounded inventory is narrower than the ISA. Evidence is
- * CUDA 12.8.1/PTX 8.7; minimum_toolkit is our conservative feature floor. */
+/* This intentionally bounded inventory is narrower than the ISA. The
+ * evidence fields name each reference toolkit; minimum_toolkit is the
+ * conservative feature floor. */
 static const DSL_COMPUTE_PROFILE_RECORD DSL_compute_profiles[] = {
     {1, 1, DSL_HARDWARE_ARCH_SM_90A, "sm_90a", "wgmma_m64n64k16_f16_ss", DSL_COMPUTE_WGMMA,
      DSL_ACC_FORMAT_F16, DSL_ACC_FORMAT_F32, 64, 64, 16, 1, 128, 128, 0,
@@ -24,7 +25,11 @@ static const DSL_COMPUTE_PROFILE_RECORD DSL_compute_profiles[] = {
     {4, 1, DSL_HARDWARE_ARCH_SM_100A, "sm_100a", "tcgen05_m128n64k16_bf16_ss", DSL_COMPUTE_TCGEN05,
      DSL_ACC_FORMAT_BF16, DSL_ACC_FORMAT_F32, 128, 64, 16, 1, 128, 1, 32,
      DSL_COMPUTE_FRAGMENT_TCGEN05_128_64, 2, DSL_COMPUTE_ACCUMULATOR_TMEM, 0, 128, 64, 32, 512,
-     16, 806, 12080, 807, 12081, 2, 4091, DSL_COMPUTE_REQUIRED, DSL_COMPUTE_REQUIRED}
+     16, 806, 12080, 807, 12081, 2, 4091, DSL_COMPUTE_REQUIRED, DSL_COMPUTE_REQUIRED},
+    {5, 1, DSL_HARDWARE_ARCH_SM_90A, "sm_90a", "wgmma_m64n128k16_bf16_ss", DSL_COMPUTE_WGMMA,
+     DSL_ACC_FORMAT_BF16, DSL_ACC_FORMAT_F32, 64, 128, 16, 1, 128, 128, 0,
+     DSL_COMPUTE_FRAGMENT_WGMMA_64_128, 1, DSL_COMPUTE_ACCUMULATOR_RF, 64, 0, 0, 0, 0,
+     16, 800, 12000, 900, 13048, 1, 127, DSL_COMPUTE_REQUIRED, DSL_COMPUTE_REQUIRED}
 };
 
 /* Copy one complete bounded inventory row to caller storage. Null output

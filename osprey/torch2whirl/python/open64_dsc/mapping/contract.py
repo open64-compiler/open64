@@ -212,6 +212,8 @@ _CONTRACTS = {
 }
 
 _VERSIONED_CONTRACTS = {
+    (common.MATMUL, 4): OperatorContract(common.MATMUL, 4, 2,
+        ("attr.transpose_kid0", "attr.transpose_kid1", "attr.batch_rule", "attr.accum_dtype")),
     (common.MATMUL, 3): OperatorContract(common.MATMUL, 3, 2,
         ("attr.transpose_kid0", "attr.transpose_kid1", "attr.batch_rule", "attr.accum_dtype")),
     (common.REDUCE_SUM, 3): OperatorContract(common.REDUCE_SUM, 3, 1,

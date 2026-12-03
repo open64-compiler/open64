@@ -938,7 +938,12 @@ static const DSL_LOGICAL_OPERATOR_SEED DSL_logical_operator_seed[] = {
     { OPR_DSLFILLLIKE, "common.fill_like", 2,
         DSL_OPCODE_CATEGORY_EXECUTABLE, DSL_OPCODE_LEVEL_2_NUMERIC, 1,
         DSL_SHAPE_RULE_IDENTITY, DSL_EFFECT_MODEL_PURE,
-        DSL_LOWERING_MODEL_MARKER_ONLY, "DOPC_COMMON_FILLLIKE_V2", "attr.value_i64" }
+        DSL_LOWERING_MODEL_MARKER_ONLY, "DOPC_COMMON_FILLLIKE_V2", "attr.value_i64" },
+    { OPR_DSLMATMUL, "common.matmul", 4,
+        DSL_OPCODE_CATEGORY_EXECUTABLE, DSL_OPCODE_LEVEL_2_NUMERIC, 2,
+        DSL_SHAPE_RULE_CONTRACTION, DSL_EFFECT_MODEL_PURE,
+        DSL_LOWERING_MODEL_MARKER_ONLY, "DOPC_COMMON_MATMUL_V4",
+        "attr.transpose_kid0;attr.transpose_kid1;attr.batch_rule;attr.accum_dtype" }
 };
 
 static const DSL_FUSIBILITY_INFO DSL_fusibility_info[] = {

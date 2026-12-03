@@ -40,7 +40,8 @@ static BOOL VHO_DSL_typed_coordinate(ST *symbol, const char *name)
 }
 
 /* Preflight active-PU ownership, strict arithmetic controls and exact storage.
- * No allocation or mutation occurs on rejection, including aliased scratch. */
+ * Output storage follows the declared F4 or BF16 result format. No allocation
+ * or mutation occurs on rejection, including aliased scratch. */
 BOOL VHO_DSL_typed_simt_binding_verify(const DSL_TYPED_SIMT_RECORD *record,
     const DSL_NUMERICAL_CONTRACT_RECORD *numerical, const VHO_DSL_TYPED_SIMT_BINDING *binding,
     UINT32 execution, FILE *diagnostic)
@@ -57,6 +58,7 @@ BOOL VHO_DSL_typed_simt_binding_verify(const DSL_TYPED_SIMT_RECORD *record,
     ST *symbols[] = {binding->input_a, binding->input_b, binding->output, binding->row, binding->column, binding->index,
         binding->raw, binding->fraction, binding->exponent, binding->wide,
         binding->a_value, binding->b_value, binding->product, binding->accumulator};
+    const TYPE_ID output_type = numerical->output_format == DSL_ACC_FORMAT_BF16 ? MTYPE_U2 : MTYPE_F4;
     for (UINT32 index = 0; index < 14; ++index) {
         ST *symbol = symbols[index];
         if (!symbol || ST_class(symbol) != CLASS_VAR || ST_level(symbol) != CURRENT_SYMTAB ||
@@ -68,10 +70,11 @@ BOOL VHO_DSL_typed_simt_binding_verify(const DSL_TYPED_SIMT_RECORD *record,
                 return VHO_DSL_typed_error(diagnostic, "aliased bound symbols");
         TY_IDX type = ST_type(symbol);
         if (index < 3) {
+            const TYPE_ID element = index == 2 ? output_type : MTYPE_U2;
             if (TY_kind(type) != KIND_POINTER || !ST_is_value_parm(symbol) ||
                 TY_kind(TY_pointed(type)) != KIND_SCALAR ||
-                TY_mtype(TY_pointed(type)) != (index == 2 ? MTYPE_F4 : MTYPE_U2) ||
-                TY_size(TY_pointed(type)) != (index == 2 ? 4 : 2))
+                TY_mtype(TY_pointed(type)) != element ||
+                TY_size(TY_pointed(type)) != MTYPE_byte_size(element))
                 return VHO_DSL_typed_error(diagnostic, "wrong typed pointer formal");
         } else {
             TYPE_ID expected = index < 5 ? MTYPE_I8 : index == 5 ? MTYPE_I4 : index < 10 ? MTYPE_U4 : MTYPE_F4;
@@ -124,6 +127,34 @@ static WN *VHO_DSL_typed_address(ST *array, WN *index, UINT32 element_bytes)
     return WN_Add(Pointer_Mtype, VHO_DSL_typed_load(array),
         WN_Mpy(Pointer_Mtype, WN_Cvt(MTYPE_I8, Pointer_Mtype, index),
             WN_Intconst(Pointer_Mtype, element_bytes)));
+}
+
+/* Consume the caller-owned FP32 value once. Integer rounding implements ties
+ * to even and preserves signed zero and infinity. Quiet NaNs before dropping
+ * their low payload so an FP32 NaN cannot become BF16 infinity. */
+void VHO_DSL_typed_simt_store_result(WN *body,
+    const VHO_DSL_TYPED_SIMT_BINDING &binding, WN *index, WN *value)
+{
+    const TY_IDX pointer = ST_type(binding.output);
+    const TYPE_ID element = TY_mtype(TY_pointed(pointer));
+    if (element == MTYPE_U2) {
+        ST *bits = binding.raw;
+        WN_INSERT_BlockLast(body, VHO_DSL_typed_store(bits,
+            WN_Tas(MTYPE_U4, MTYPE_To_TY(MTYPE_U4), value)));
+        WN *upper = WN_Lshr(MTYPE_U4, VHO_DSL_typed_load(bits), WN_Intconst(MTYPE_I4, 16));
+        WN *tie = WN_Band(MTYPE_U4, upper, VHO_DSL_typed_u4(1));
+        WN *rounded = WN_Add(MTYPE_U4, VHO_DSL_typed_load(bits),
+            WN_Add(MTYPE_U4, VHO_DSL_typed_u4(0x7fff), tie));
+        WN *is_nan = WN_LT(MTYPE_U4, VHO_DSL_typed_u4(0x7f800000),
+                           VHO_DSL_typed_mask(bits, 0x7fffffff));
+        WN *quiet = WN_Bior(MTYPE_U4,
+            WN_Lshr(MTYPE_U4, VHO_DSL_typed_load(bits), WN_Intconst(MTYPE_I4, 16)),
+            VHO_DSL_typed_u4(0x40));
+        value = WN_Select(MTYPE_U4, is_nan, quiet,
+            WN_Lshr(MTYPE_U4, rounded, WN_Intconst(MTYPE_I4, 16)));
+    }
+    WN_INSERT_BlockLast(body, WN_Istore(element, 0, pointer,
+        VHO_DSL_typed_address(binding.output, index, MTYPE_byte_size(element)), value));
 }
 
 /* Return fresh row-major indexing; source/result width is supplied separately. */
@@ -233,8 +264,9 @@ static void VHO_DSL_typed_source(WN *node, SRCPOS source)
     }
 }
 
-/* Construct the same scalar dot under serial or independent-output topology.
- * Scratch regeneration omits annotation creation to keep postchecks read-only. */
+/* Construct the same scalar dot and declared output conversion under serial
+ * or independent-output topology. Scratch regeneration omits annotation
+ * creation to keep postchecks read-only. */
 static WN *VHO_DSL_typed_build(const DSL_TYPED_SIMT_RECORD &record,
     const DSL_NUMERICAL_CONTRACT_RECORD &numerical, const VHO_DSL_TYPED_SIMT_BINDING &binding,
     UINT32 execution, BOOL annotate)
@@ -250,10 +282,9 @@ static WN *VHO_DSL_typed_build(const DSL_TYPED_SIMT_RECORD &record,
     WN_INSERT_BlockLast(steps, VHO_DSL_typed_store(binding.accumulator,
         WN_Add(MTYPE_F4, VHO_DSL_typed_load(binding.accumulator), VHO_DSL_typed_load(binding.product))));
     WN_INSERT_BlockLast(dot, VHO_DSL_typed_loop(binding.index, record.problem_k, steps));
-    WN_INSERT_BlockLast(dot, WN_Istore(MTYPE_F4, 0, ST_type(binding.output),
-        VHO_DSL_typed_address(binding.output,
-            VHO_DSL_typed_index(binding.row, record.problem_n, binding.column), 4),
-        VHO_DSL_typed_load(binding.accumulator)));
+    VHO_DSL_typed_simt_store_result(dot, binding,
+        VHO_DSL_typed_index(binding.row, record.problem_n, binding.column),
+        VHO_DSL_typed_load(binding.accumulator));
     WN *body = WN_CreateBlock();
     if (annotate) {
         char description[768];

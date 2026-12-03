@@ -16,8 +16,8 @@
 
 #include "dsl_memory_hierarchy.h"
 
-/* Stable variant identities, not HBM byte counts or calibrated SKU profiles.
- * Only the generic baseline is admitted until separate device qualification.
+/* Stable variant identities and their default ISA. Explicit accelerated
+ * admission below still requires bound runtime/toolchain evidence at use.
  * Design: doc/AI-COMPILER-H20-MEMORY-HIERARCHY-IMPLEMENTATION-PLAN-v1.1.md. */
 static const DSL_HARDWARE_DEVICE_RECORD DSL_hardware_devices[] = {
     { DSL_HARDWARE_DEVICE_H20_96GB, 1, DSL_HARDWARE_ARCH_SM_90,
@@ -42,9 +42,9 @@ BOOL DSL_hardware_device_find(const char *name,
     return FALSE;
 }
 
-/* Validate the whole request before publishing identity data. This checks
- * static name/ISA admission only; resources, calibration and optimization
- * eligibility remain later owning-phase obligations. */
+/* Validate the whole request before publishing identity data. Admit explicit
+ * sm_90a for the H20 96 GB target. The owning phase still verifies resources,
+ * toolchain evidence and compute eligibility. */
 BOOL DSL_hardware_target_resolve(const char *architecture, const char *device,
     DSL_HARDWARE_TARGET_SELECTION *selection, FILE *diagnostics)
 {
@@ -66,11 +66,12 @@ BOOL DSL_hardware_target_resolve(const char *architecture, const char *device,
             "DSL_GPU_DEVICE-002: unsupported exact gpu_arch='%s'\n", name);
         return FALSE;
     }
-    if (device && arch.arch_id != resolved.device.baseline_arch_id) {
+    const BOOL h20_accelerated = resolved.device.device_id == DSL_HARDWARE_DEVICE_H20_96GB &&
+                                 arch.arch_id == DSL_HARDWARE_ARCH_SM_90A;
+    if (device && arch.arch_id != resolved.device.baseline_arch_id && !h20_accelerated) {
         if (diagnostics) fprintf(diagnostics,
             "DSL_GPU_DEVICE-003: gpu_arch='%s' is not admitted for "
-            "gpu_device='%s'; H1a permits sm_90 only; "
-            "architecture-specific device qualification is pending\n",
+            "gpu_device='%s'; the accelerated pair requires h20_96gb and sm_90a\n",
             name, device);
         return FALSE;
     }

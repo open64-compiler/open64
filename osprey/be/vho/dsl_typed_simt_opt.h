@@ -31,7 +31,8 @@ extern BOOL VHO_DSL_typed_simt_binding_verify(const DSL_TYPED_SIMT_RECORD *recor
 
 /* Construct an owned detached serial reference or direct-SIMT body in the
  * current PU. U2 input pointers represent the accepted F16/BF16 source;
- * output is F4. Private product/accumulator symbols must be volatile F4.
+ * output is F4 or the U2 carrier for a BF16 result. Private product and
+ * accumulator symbols must be volatile F4 regardless of the result format.
  * Caller guarantees naturally aligned, sufficiently sized buffers, disjoint
  * output and round-to-nearest-even/gradual-underflow execution. GRID launch
  * uses exactly threads_per_cta X threads, Y/Z thread dimensions one, and Z
@@ -40,6 +41,13 @@ extern BOOL VHO_DSL_typed_simt_binding_verify(const DSL_TYPED_SIMT_RECORD *recor
 extern BOOL VHO_DSL_typed_simt_materialize(const DSL_TYPED_SIMT_RECORD *record,
     const DSL_NUMERICAL_CONTRACT_RECORD *numerical, const VHO_DSL_TYPED_SIMT_BINDING *binding,
     UINT32 execution, WN **block, FILE *diagnostic);
+
+/* Append one output store to the caller's active-PU block. The verified
+ * binding determines storage and supplies U4 scratch. Take ownership of the
+ * row-major I8 index and the completed F4 value. BF16 rounds once at the
+ * store. This infallible builder requires a verified typed binding. */
+extern void VHO_DSL_typed_simt_store_result(WN *body,
+    const VHO_DSL_TYPED_SIMT_BINDING &binding, WN *index, WN *value);
 
 /* Revalidate exact geometry, numerical steps and source/storage identities
  * after edits. Borrow the body; never rewrite it or caller-owned symbols. */

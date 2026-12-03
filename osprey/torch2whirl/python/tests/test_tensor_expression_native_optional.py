@@ -23,11 +23,11 @@ class TensorExpressionNativeTests(unittest.TestCase):
     def tearDown(self):
         self.builder.abort_program()
 
-    def tensor(self, dtype, shape, formal=True):
+    def tensor(self, dtype, shape, formal=True, layout="logical"):
         self.ordinal += 1
         name = "tensor%d" % self.ordinal
         ty = self.builder.tensor_type(name, dtype, len(shape),
-            "[" + ",".join(map(str, shape)) + "]", {"layout": "logical"})
+            "[" + ",".join(map(str, shape)) + "]", {"layout": layout})
         value = self.builder.declare_pu_formal(self.pu, name, self.next_formal, ty,
                                               self.file, 1) if formal else None
         if formal:
@@ -100,6 +100,28 @@ class TensorExpressionNativeTests(unittest.TestCase):
         for name, version in (("common.reduce_max", 1), ("common.reduce_sum", 3)):
             with self.subTest(name=name), self.assertRaises(RuntimeError):
                 self.create(name, [x], attrs, f, version)
+
+    def test_native_bf16_matmul_requires_exact_version_and_dense_types(self):
+        _, left = self.tensor("bfloat16", (128, 144), layout="contiguous")
+        _, right = self.tensor("bfloat16", (144, 128), layout="contiguous")
+        _, wrong_k = self.tensor("bfloat16", (128, 128), layout="contiguous")
+        _, wrong_layout = self.tensor("bfloat16", (144, 128))
+        _, fp32 = self.tensor("float32", (144, 128), layout="contiguous")
+        result, _ = self.tensor("bfloat16", (128, 128), False, "contiguous")
+        wrong_result, _ = self.tensor("float32", (128, 128), False, "contiguous")
+        attrs = {"attr.transpose_kid0": "false", "attr.transpose_kid1": "false",
+                 "attr.batch_rule": "none", "attr.accum_dtype": "float32"}
+        for other in (wrong_k, wrong_layout, fp32):
+            with self.assertRaises(RuntimeError):
+                self.create("common.matmul", [left, other], attrs, result, 4)
+        with self.assertRaises(RuntimeError):
+            self.create("common.matmul", [left, right], attrs, wrong_result, 4)
+        with self.assertRaises(RuntimeError):
+            self.create("common.matmul", [left, right], attrs, result, 3)
+        with self.assertRaises(RuntimeError):
+            self.create("common.matmul", [left, right],
+                        dict(attrs, **{"attr.accum_dtype": "bfloat16"}), result, 4)
+        self.assertGreater(self.create("common.matmul", [left, right], attrs, result, 4), 0)
 
 
 if __name__ == "__main__":

@@ -47,6 +47,7 @@ BOOL VHO_DSL_Partition_Axis = FALSE;
 BOOL VHO_DSL_Partition_Axis_Set = FALSE;
 BOOL VHO_DSL_CUDA_TMA_Prefetch = FALSE;
 BOOL VHO_DSL_CUDA_TMA_Prefetch_Set = FALSE;
+BOOL VHO_DSL_cuda_tma_interleave_a_rows = FALSE;
 BOOL VHO_DSL_CUDA_SMEM_Layout_Search = TRUE;
 BOOL VHO_DSL_CUDA_SMEM_Layout_Search_Set = FALSE;
 BOOL VHO_DSL_CUDA_Tile_Apply = FALSE;
@@ -61,6 +62,10 @@ char *VHO_DSL_Normalization_Output = NULL;
 char *VHO_DSL_Normalization_Mode = NULL;
 char *VHO_DSL_Normalization_Host_Entry = NULL;
 char *VHO_DSL_GEMM_Plan_Search = NULL;
+char *VHO_DSL_GEMM_Compute = NULL;
+char *VHO_DSL_GEMM_Compute_Checkpoint = NULL;
+BOOL VHO_DSL_gemm_tma_advice = FALSE;
+BOOL VHO_DSL_gemm_pack_output_stores = FALSE;
 BOOL VHO_DSL_GEMM_Hierarchy = FALSE;
 BOOL VHO_DSL_H6_Memory = FALSE;
 char *VHO_DSL_GEMM_Hierarchy_Checkpoint = NULL;
@@ -114,6 +119,14 @@ static OPTION_DESC Options_DSL[] = {
     &VHO_DSL_GEMM_Memory_Latency_Set },
   { OVK_NAME, OV_VISIBLE, FALSE, "gemm_plan_search", "gemm_plan_search",
     0, 0, 0, &VHO_DSL_GEMM_Plan_Search, NULL },
+  { OVK_NAME, OV_VISIBLE, FALSE, "gemm_compute", "gemm_compute",
+    0, 0, 0, &VHO_DSL_GEMM_Compute, NULL },
+  { OVK_NAME, OV_VISIBLE, FALSE, "gemm_compute_checkpoint", "gemm_compute_checkpoint",
+    0, 0, 0, &VHO_DSL_GEMM_Compute_Checkpoint, NULL },
+  { OVK_BOOL, OV_VISIBLE, FALSE, "gemm_tma_advice", "gemm_tma_advice",
+    FALSE, 0, 0, &VHO_DSL_gemm_tma_advice, NULL },
+  { OVK_BOOL, OV_VISIBLE, FALSE, "gemm_pack_output_stores", "gemm_pack_output_stores",
+    FALSE, 0, 0, &VHO_DSL_gemm_pack_output_stores, NULL },
   { OVK_BOOL, OV_VISIBLE, TRUE, "cuda_smem_layout_search", "cuda_smem_layout_search",
     FALSE, 0, 0, &VHO_DSL_CUDA_SMEM_Layout_Search,
     &VHO_DSL_CUDA_SMEM_Layout_Search_Set },
@@ -123,6 +136,8 @@ static OPTION_DESC Options_DSL[] = {
   { OVK_BOOL, OV_VISIBLE, TRUE, "cuda_tma_prefetch", "cuda_tma_prefetch",
     FALSE, 0, 0, &VHO_DSL_CUDA_TMA_Prefetch,
     &VHO_DSL_CUDA_TMA_Prefetch_Set },
+  { OVK_BOOL, OV_VISIBLE, FALSE, "cuda_tma_interleave_a_rows", "cuda_tma_interleave_a_rows",
+    0, 0, 0, &VHO_DSL_cuda_tma_interleave_a_rows, NULL },
   { OVK_BOOL, OV_VISIBLE, TRUE, "cuda_tile_apply", "cuda_tile_apply",
     FALSE, 0, 0, &VHO_DSL_CUDA_Tile_Apply,
     &VHO_DSL_CUDA_Tile_Apply_Set },

@@ -123,11 +123,81 @@ static BOOL VHO_DSL_wgmma_test_mutations(const DSL_TYPED_SIMT_RECORD &record,
         !VHO_DSL_wgmma_verify(&record, &changed, &control, &binding, body, NULL);
 }
 
+/* Corrupt independent register constraints and copyouts on owned clones.
+ * Also reject aliased bindings before allocation. Keep source/output handles
+ * and symbol tables unchanged on every rejection. */
+static BOOL VHO_DSL_wgmma_test_registers(const DSL_TYPED_SIMT_RECORD &record,
+    const DSL_NUMERICAL_CONTRACT_RECORD &numerical, const VHO_DSL_WGMMA_CONTROL &control,
+    const VHO_DSL_WGMMA_BINDING &binding, WN *source, WN *body)
+{
+    const UINT32 locals = ST_Table_Size(CURRENT_SYMTAB), globals = ST_Table_Size(GLOBAL_SYMTAB);
+    VHO_DSL_WGMMA_BINDING aliased = binding;
+    aliased.accumulators[1] = aliased.accumulators[0];
+    WN *result = source;
+    if (VHO_DSL_wgmma_materialize(&record, &numerical, &control, &aliased, source, &result, NULL) || result != source)
+        return FALSE;
+    for (UINT32 fault = 0; fault < 6; ++fault) {
+        WN *bad = WN_COPY_Tree(body);
+        WN *proxy = VHO_DSL_test_find(bad, OPR_ASM_STMT), *atom = WN_next(WN_next(proxy));
+        WN *output = WN_first(WN_asm_constraints(atom)), *copyout = WN_next(atom);
+        switch (fault) {
+        case 0: WN_set_pragma_asm_opnd_num(output, 1); break;
+        case 1: WN_set_pragma_asm_copyout_preg(output, -3); break;
+        case 2: ++WN_asm_opnd_num(WN_kid(atom, 4)); break;
+        case 3: WN_st_idx(WN_kid0(WN_kid(atom, 4))) = ST_st_idx(binding.accumulators[1]); break;
+        case 4: WN_offset(WN_kid0(copyout)) = -3; break;
+        case 5: WN_st_idx(copyout) = ST_st_idx(binding.accumulators[1]); break;
+        }
+        const BOOL accepted = VHO_DSL_wgmma_verify(&record, &numerical, &control, &binding, bad, NULL);
+        WN_DELETE_Tree(bad);
+        if (accepted) return FALSE;
+    }
+    return locals == ST_Table_Size(CURRENT_SYMTAB) && globals == ST_Table_Size(GLOBAL_SYMTAB) &&
+        VHO_DSL_typed_simt_verify(&record, &numerical, &binding.simt, VHO_DSL_TYPED_SIMT_GRID, source, stderr) &&
+        VHO_DSL_wgmma_verify(&record, &numerical, &control, &binding, body, stderr);
+}
+
+/* Preserve the caller's source/output and ST tables on insufficient shared
+ * storage. Reject a change to an internal descriptor and a premature wait
+ * removed from the grouped body without changing the original. */
+static BOOL VHO_DSL_wgmma_test_panel(const DSL_TYPED_SIMT_RECORD &record,
+    const DSL_NUMERICAL_CONTRACT_RECORD &numerical, const VHO_DSL_WGMMA_CONTROL &control,
+    const VHO_DSL_WGMMA_BINDING &binding, WN *source, WN *body)
+{
+    VHO_DSL_WGMMA_CONTROL shortfall = control;
+    --shortfall.shared_limit_bytes;
+    WN *output = source;
+    const UINT32 source_locals = ST_Table_Size(CURRENT_SYMTAB);
+    if (VHO_DSL_wgmma_materialize(&record, &numerical, &shortfall, &binding, source, &output, NULL) ||
+        output != source || source_locals != ST_Table_Size(CURRENT_SYMTAB)) return FALSE;
+    const char *changes[] = {"add.u64 desc_b, desc_b, 128;", "wgmma.wait_group.sync.aligned 0;"};
+    for (UINT32 fault = 0; fault < 2; ++fault) {
+        WN *bad = WN_COPY_Tree(body);
+        WN *proxy = VHO_DSL_test_find(bad, OPR_ASM_STMT);
+        WN *group = WN_next(WN_next(proxy));
+        std::string text = WN_asm_string(group);
+        const size_t position = text.find(changes[fault]);
+        if (position == std::string::npos) { WN_DELETE_Tree(bad); return FALSE; }
+        text.erase(position, strlen(changes[fault]));
+        ST *identity = New_ST(CURRENT_SYMTAB);
+        ST_Init(identity, Save_Str(text.c_str()), CLASS_NAME, SCLASS_UNKNOWN, EXPORT_LOCAL, TY_IDX_ZERO);
+        Set_ST_Srcpos(*identity, binding.simt.source_position);
+        WN_st_idx(group) = ST_st_idx(identity);
+        const BOOL accepted = VHO_DSL_wgmma_verify(&record, &numerical, &control, &binding, bad, NULL);
+        WN_DELETE_Tree(bad);
+        if (accepted) return FALSE;
+    }
+    return VHO_DSL_wgmma_verify(&record, &numerical, &control, &binding, body, stderr);
+}
+
 /* Build a canonical typed GRID source, retain it immediately before lowering,
- * then publish only the verified full-wait Hopper body. No default selection. */
+ * then publish only the verified full-wait Hopper body. Optional fixture
+ * arguments exercise scalar fragments and the grouped K64 panel. */
 int main(int argc, char **argv)
 {
-    if (argc != 8) return 2;
+    const BOOL panel = argc == 9 && !strcmp(argv[8], "panel");
+    const BOOL registers = panel || (argc == 9 && !strcmp(argv[8], "registers"));
+    if (argc != 8 && !registers) return 2;
     VHO_DSL_test_initialize(); Opt_Level = 3; Enable_WN_Simp = atoi(argv[7]);
     PU_Info *pu = DSL_Builder_Create_Minimal_PU("typed_simt_case");
     DSL_BUILDER_PU_SOURCE_IDENTITY identity = {};
@@ -138,7 +208,8 @@ int main(int argc, char **argv)
     USRCPOS position; USRCPOS_clear(position); USRCPOS_filenum(position) = file_id; USRCPOS_linenum(position) = __LINE__;
     VHO_DSL_WGMMA_BINDING binding = {};
     binding.simt.source_position = USRCPOS_srcpos(position);
-    TY_IDX input_type = Make_Pointer_Type(MTYPE_To_TY(MTYPE_U2)), output_type = Make_Pointer_Type(MTYPE_To_TY(MTYPE_F4));
+    TY_IDX input_type = Make_Pointer_Type(MTYPE_To_TY(MTYPE_U2));
+    TY_IDX output_type = Make_Pointer_Type(MTYPE_To_TY(registers ? MTYPE_U2 : MTYPE_F4));
     binding.simt.input_a = VHO_DSL_test_symbol("input_a", input_type, SCLASS_FORMAL, binding.simt.source_position);
     binding.simt.input_b = VHO_DSL_test_symbol("input_b", input_type, SCLASS_FORMAL, binding.simt.source_position);
     binding.simt.output = VHO_DSL_test_symbol("output", output_type, SCLASS_FORMAL, binding.simt.source_position);
@@ -163,11 +234,20 @@ int main(int argc, char **argv)
         *private_symbols[index] = VHO_DSL_test_symbol(private_names[index], MTYPE_To_TY(MTYPE_I8), SCLASS_AUTO, binding.simt.source_position);
     ST **shared[] = {&binding.shared_a, &binding.shared_b}; const char *shared_names[] = {"mma_shared_a", "mma_shared_b"};
     for (UINT32 index = 0; index < 2; ++index) {
-        TY_IDX type = Make_Array_Type(MTYPE_U2, 1, 1024); Set_TY_align(type, 16); Set_TY_is_user_align(type);
+        TY_IDX type = Make_Array_Type(MTYPE_U2, 1, panel ? 4096 : 1024);
+        Set_TY_align(type, 16); Set_TY_is_user_align(type);
         *shared[index] = VHO_DSL_test_symbol(shared_names[index], type, SCLASS_AUTO, binding.simt.source_position);
         Set_ST_device_symbol_kind(**shared[index], DEVICE_SYMBOL_SHARED);
     }
-    binding.fragment = VHO_DSL_test_symbol("mma_fragment", Make_Array_Type(MTYPE_F4, 1, 32), SCLASS_AUTO, binding.simt.source_position);
+    if (registers) {
+        for (UINT32 index = 0; index < VHO_DSL_WGMMA_FRAGMENT_SIZE; ++index) {
+            char name[32];
+            snprintf(name, sizeof(name), "mma_acc_%u", index);
+            binding.accumulators[index] = VHO_DSL_test_symbol(name, MTYPE_To_TY(MTYPE_F4), SCLASS_AUTO, binding.simt.source_position);
+        }
+    } else {
+        binding.fragment = VHO_DSL_test_symbol("mma_fragment", Make_Array_Type(MTYPE_F4, 1, 32), SCLASS_AUTO, binding.simt.source_position);
+    }
     TY_IDX barrier_type; TY &barrier_signature = New_TY(barrier_type);
     TY_Init(barrier_signature, 0, KIND_FUNCTION, MTYPE_UNKNOWN, 0); Set_TY_has_prototype(barrier_type);
     TYLIST_IDX barrier_arguments;
@@ -185,12 +265,15 @@ int main(int argc, char **argv)
     DSL_NUMERICAL_CONTRACT_RECORD numerical = {};
     numerical.id = 1; numerical.source_format = numerical.input_format = strtoul(argv[3], NULL, 10);
     numerical.product_format = numerical.partial_format = numerical.outer_format = numerical.output_format = DSL_ACC_FORMAT_F32;
+    if (registers) numerical.output_format = DSL_ACC_FORMAT_BF16;
     numerical.permissions = DSL_ACC_PERMISSION_REASSOCIATE; numerical.maximum_span = record.problem_k;
     numerical.evidence_kind = DSL_ACC_EVIDENCE_ISA; numerical.evidence_id = 12081;
     VHO_DSL_WGMMA_CONTROL control = {};
     control.enable = 1; control.profile_id = numerical.input_format == 5 ? 1 : 2;
     control.arch_id = DSL_HARDWARE_ARCH_SM_90A; control.ptx = 807; control.toolkit = 12081;
-    control.acceptance_flags = VHO_DSL_WGMMA_ACCEPT_ISA; control.shared_limit_bytes = 4096;
+    control.acceptance_flags = VHO_DSL_WGMMA_ACCEPT_ISA;
+    control.shared_limit_bytes = panel ? 16384 : 4096;
+    control.stage_k = panel ? 64 : 0;
     ST *function = &St_Table[PU_Info_proc_sym(pu)]; Set_ST_device_symbol_kind(*function, DEVICE_SYMBOL_KERNEL); Set_ST_export(function, EXPORT_PREEMPTIBLE);
     TY_IDX function_type = ST_type(function); Set_TY_has_prototype(function_type); TYLIST_IDX list;
     Set_TYLIST_type(New_TYLIST(list), MTYPE_To_TY(MTYPE_V)); Set_TY_tylist(Ty_Table[function_type], list);
@@ -205,14 +288,19 @@ int main(int argc, char **argv)
 #ifdef VHO_DSL_WGMMA_PIPELINE_FIXTURE
     return VHO_DSL_pipeline_fixture(pu, entry, record, numerical, control, binding, before, argv);
 #endif
-    if (!VHO_DSL_wgmma_test_negatives(record, numerical, control, binding, before) || !DSL_Gatekeeper_Verify_PU(pu, stderr, NULL)) return 5;
+    if ((!registers && !VHO_DSL_wgmma_test_negatives(record, numerical, control, binding, before)) ||
+        !DSL_Gatekeeper_Verify_PU(pu, stderr, NULL)) return 5;
     if (!VHO_DSL_test_image(pu, argv[1])) return 6;
     WN *after = NULL;
     if (!VHO_DSL_wgmma_materialize(&record, &numerical, &control, &binding, before, &after, stderr)) return 7;
-    if (!VHO_DSL_wgmma_test_mutations(record, numerical, control, binding, after)) return 8;
+    if (registers ? !VHO_DSL_wgmma_test_registers(record, numerical, control, binding, before, after) :
+        !VHO_DSL_wgmma_test_mutations(record, numerical, control, binding, after)) return 8;
+    if (panel && !VHO_DSL_wgmma_test_panel(record, numerical, control, binding, before, after)) return 8;
     WN_func_body(entry) = after;
     if (!DSL_Gatekeeper_Verify_PU(pu, stderr, NULL) || !VHO_DSL_wgmma_print(stdout, &record, &numerical, &control, &binding, after)) return 9;
     if (!VHO_DSL_test_image(pu, argv[2])) return 10;
-    printf("MMA4-H passed: negatives=38 mutations=16 stale_records=2 default=SIMT native_gpu=unknown timing=unknown\n");
+    if (panel) printf("MMA4-H BF16 spatial fixture passed: shared capacity, descriptor stride and completion mutants rejected\n");
+    else if (registers) printf("MMA4-H BF16 register fixture passed: aliased binding and six operand/copyout mutations rejected\n");
+    else printf("MMA4-H passed: negatives=38 mutations=16 stale_records=2 default=SIMT native_gpu=unknown timing=unknown\n");
     return 0;
 }

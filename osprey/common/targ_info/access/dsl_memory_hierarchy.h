@@ -97,8 +97,8 @@ extern BOOL DSL_hardware_device_find
 
 /* Resolve optional exact names into caller-owned identity data. Missing arch
  * uses the device baseline or the legacy sm_90 default; missing device stays
- * unspecified. H1a admits only baseline sm_90 for explicit H20 keys; sm_90a
- * device qualification is pending. Architecture-only lookup is unchanged.
+ * unspecified. Both H20 keys admit baseline sm_90. An explicit sm_90a is
+ * admitted for h20_96gb and supplies target identity only.
  * Failure preserves output and optionally explains malformed/unsupported
  * input to diagnostics. No option mutation, probing, selection or WN access. */
 extern BOOL DSL_hardware_target_resolve

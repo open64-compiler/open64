@@ -67,12 +67,15 @@ def main():
         assert target.stat().st_size
         return target
 
-    def backend(case, image, opts, enabled=True, tma=True, level=3, checkpoint=True, output='selected.B'):
-        """One native invocation selects one plan; no fixture profiling is used."""
+    def backend(case, image, opts, enabled=True, tma=True, level=3,
+                checkpoint=True, output='selected.B', interleave=False):
+        """Select one native plan with the requested H4 controls."""
         case.mkdir()
         flags = '-DSL:ai_opt_trace=on:cuda_legacy_emit=off:gemm_plan_search=joint:gemm_cost_model=relative:cuda_smem_layout_search=off'
         flags += ':cuda_tma_prefetch=' + ('on' if tma else 'off') + ':cuda_whirl_output=' + output
         flags += ':gemm_hierarchy=' + ('on' if enabled else 'off')
+        if interleave:
+            flags += ':cuda_tma_interleave_a_rows=on'
         if checkpoint:
             flags += ':gemm_hierarchy_checkpoint=' + str(case / 'retention')
         run('driver', [tools / 'be/be', '-fB,' + str(image), '-fo,result.o', '-ft,phase.t', '-O' + str(level),
@@ -81,7 +84,7 @@ def main():
         return (case / 'phase.t').read_text()
 
     def qualify(case, trace):
-        """Compile actual WHIRL-derived CUDA into the existing delayed-copy host model."""
+        """Check mapped address edits and run CUDA under the delayed-copy host model."""
         selected = case / 'selected.B'
         text = reopen(selected, case).read_text()
         assert 'H4 GEMM:' in text
@@ -101,6 +104,18 @@ def main():
         tile = next(line.split() for line in trace.splitlines() if line.startswith('AI_OPT 7 TILE_CAND ') and int(line.split()[4]) == chosen)
         grid = next(line.split() for line in trace.splitlines() if line.startswith('AI_OPT 7 TILE_GRID ') and int(line.split()[4]) == chosen)
         tma = 'abi=tma_maps_ptr_v1' in trace
+        if 'H4 TMA row ownership:' in c.read_text():
+            assert retained and tma
+            assert re.search(r'^AI_H4_A_ROWS .*a_read_conflicts=0 bank_tie=1$', trace, re.M)
+            before, after = [
+                reopen(case / ('retention.rows.pu-0.' + boundary + '.B'), case)
+                for boundary in ('before', 'after')
+            ]
+            assert 'H4 TMA row ownership:' not in before.read_text()
+            assert 'H4 TMA row ownership:' in after.read_text()
+            diff = ''.join(difflib.unified_diff(before.read_text().splitlines(True),
+                after.read_text().splitlines(True), fromfile=str(before), tofile=str(after)))
+            (case / 'retention.rows.before-after.diff').write_text(diff)
         run('host-compile', ['g++', '-x', 'c++', '-std=c++11', '-O0', '-pthread', '-ffp-contract=off', '-fno-fast-math',
             '-I', helper / 'cuda_stub', '-c', c, '-o', case / 'kernel.o'], case)
         flags = ['-DAI_TEST_M=' + grid[6], '-DAI_TEST_N=' + grid[7], '-DAI_TEST_K=' + grid[8], '-DAI_TEST_THREADS=' + tile[22],
@@ -122,10 +137,14 @@ def main():
             fixture = out / (device + '-' + label + '.B')
             run(label + '-fixture', ['python3', '-B', helper / 'hierarchy_matmul_fixture.py', fixture, *shape], out)
             images[label] = fixture
-        for label, tma in [('aligned', True), ('aligned-sync', False), ('ragged', False), ('one-slot', True), ('generations', True)]:
-            image = images['aligned' if label == 'aligned-sync' else label]
+        for label, tma in [('aligned', True), ('aligned-sync', False),
+                           ('aligned-interleaved', True), ('ragged', False),
+                           ('one-slot', True), ('generations', True)]:
+            image = images['aligned' if label.startswith('aligned-') else label]
             case = out / (device + '-' + label)
-            trace = backend(case, image, opts, tma=tma)
+            interleaved = label == 'aligned-interleaved'
+            trace = backend(case, image, opts, tma=tma, interleave=interleaved)
+            assert ('AI_H4_A_ROWS ' in trace) == interleaved
             assert 'AI_H4_SEARCH 1 ' in trace and 'native_ST=unchanged native_TY=unchanged' in trace
             assert 'reuse_proved=1' in trace and 'term=spills known=0' in trace
             record = qualify(case, trace)

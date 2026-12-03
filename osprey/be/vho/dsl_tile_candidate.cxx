@@ -110,7 +110,8 @@ DSL_tile_instruction_name (UINT32 instruction)
 
 /* Check copied site/plan/stage topology, required lineage IDs, enum/flag
  * bounds, baseline identity, recorded shared-layout consistency and selection
- * membership without mutation. Deferred resources are nonbaseline-only. Return
+ * membership without mutation. Interleaved row ownership must use the
+ * supported compact geometry. Deferred resources are nonbaseline-only. Return
  * FALSE on the first structural defect with optional diagnostics; this is not
  * target legality, capacity admission or a proof of evolution-graph semantics. */
 BOOL
@@ -145,7 +146,8 @@ DSL_tile_plan_ir_verify (const DSL_TILE_PLAN_IR *ir, FILE *diagnostic)
                                  DSL_TILE_PLAN_FLAG_SEMANTICS_PRESERVING |
                                  DSL_TILE_PLAN_FLAG_PREFETCH_HINT |
                                  DSL_TILE_PLAN_FLAG_TMA_CANDIDATE |
-                                 DSL_TILE_PLAN_FLAG_DEFERRED_RESOURCES;
+                                 DSL_TILE_PLAN_FLAG_DEFERRED_RESOURCES |
+                                 DSL_TILE_PLAN_FLAG_INTERLEAVE_A_ROWS;
             if (plan.id != expected_plan || plan.site_id != site.id ||
                 plan.target_profile_id == 0 ||
                 plan.family <= DSL_TILE_FAMILY_UNKNOWN ||
@@ -179,6 +181,8 @@ DSL_tile_plan_ir_verify (const DSL_TILE_PLAN_IR *ir, FILE *diagnostic)
                 plan.rejection_reason > DSL_OPT_REJECT_PROVIDER_UNAVAILABLE ||
                 plan.candidate_id == 0 || plan.optimization_plan_id == 0 ||
                 (plan.flags & ~known_flags) != 0 || plan.reserved != 0 ||
+                ((plan.flags & DSL_TILE_PLAN_FLAG_INTERLEAVE_A_ROWS) != 0 &&
+                 !DSL_tile_supports_interleaved_a_rows(plan)) ||
                 baseline !=
                     ((plan.flags & DSL_TILE_PLAN_FLAG_BASELINE) != 0) ||
                 (baseline &&

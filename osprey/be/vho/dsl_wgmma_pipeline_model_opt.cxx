@@ -97,8 +97,8 @@ static BOOL VHO_DSL_pipeline_cost(const DSL_TYPED_SIMT_RECORD &record,
     return TRUE;
 }
 
-/* Enumerate complete SIMT and implemented Hopper choices under one source
- * contract. Unknown timing keeps all costs unavailable and emitted SIMT;
+/* Enumerate complete SIMT and implemented FP32-output Hopper choices under
+ * one source contract. Unknown timing keeps all costs unavailable and emitted SIMT;
  * only a strict non-overlapping synthetic envelope names a bounded winner. */
 BOOL VHO_DSL_wgmma_pipeline_analyze(const DSL_TYPED_SIMT_RECORD *record,
     const DSL_NUMERICAL_CONTRACT_RECORD *numerical, const VHO_DSL_WGMMA_PIPELINE_CONTROL *control,
@@ -107,6 +107,7 @@ BOOL VHO_DSL_wgmma_pipeline_analyze(const DSL_TYPED_SIMT_RECORD *record,
 {
     DSL_COMPUTE_PROFILE_RECORD profile;
     if (!result || !control || !DSL_typed_simt_verify(record, numerical, diagnostic) ||
+        numerical->output_format != DSL_ACC_FORMAT_F32 ||
         !DSL_compute_model_verify(model) || !DSL_compute_profile_get(control->compute.profile_id, &profile) ||
         profile.family != DSL_COMPUTE_WGMMA || model->compute_profile_id != profile.id ||
         model->family != DSL_COMPUTE_WGMMA || control->reserved ||

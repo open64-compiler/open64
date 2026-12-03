@@ -72,6 +72,88 @@ optimization work, not inferred by the CUDA emitter.
 
 ## Target Evidence And Validation Boundary
 
+### Register Fragment Trial for 1024³ BF16
+
+The `gemm_compute=hopper_wgmma_register_accumulators` request uses the same
+target and numerical admission as `hopper_wgmma`. The trial is scoped to
+the active standalone BF16 GEMM PU at `-O3` on the exact `h20_96gb/sm_90a`
+pair. It uses the verified static shape and canonical WGMMA recipe. The
+ordinary `hopper_wgmma` option remains the array-fragment control.
+
+VHO completes all three decisions before allocating the device PU and
+materializing its WHIRL. Candidate selection checks the existing cooperative
+plan and the exact trial shape. Profitability analysis records the number of
+explicit fragment bytes the new recipe removes, the accumulator register
+floor and the queried register budget. At `1024³` the recipe removes
+2,097,152 bytes of explicit fragment accesses per CTA across 64 K steps.
+The decision requires a legal candidate, resource evidence, and the
+explicit trial request. The register floor cannot establish final occupancy
+or predict latency. Automatic selection requires measured profitability.
+The immutable, request-local `AI_WGMMA_DECISION 1` journal emits `CANDIDATE`,
+`PROFITABILITY`, and `DECISION` rows in the backend log before materialization.
+The journal is ordinary compiler state and adds no mapped-image fields.
+
+The selected recipe uses 32 distinct F4 scalars, standard `ASM_CONSTRAINT`
+outputs, numbered tied `ASM_INPUT` operands, and immediate F4 copyouts from
+the ASM result pregs. Each step updates and carries the same scalars. The
+verifier checks the actual ties, destinations, order, effects, and complete
+body. `whirl2c -cuda` checks that each scalar input and immediate copyout
+name the same destination, then emits the verified binding with `+f`. It
+does not choose the binding. After the final wait, each scalar is rounded
+at its original BF16 output coordinate. The tile, CTA shape, A/B packing,
+proxy and register fences, commit, wait and CTA joins follow the same
+cooperative plan. Launch requirements match the array recipe above.
+
+The optional compute checkpoint saves the verified array body immediately
+before the register replacement and the verified register body immediately
+after it in the same device PU. A failed request publishes no final device
+image. Regression checks cover rejected register bindings and changed
+assembly ties and copyouts. Target evidence must show the absence of the
+old fragment accesses and report any changes in physical register usage
+and spills. H20 correctness and profiling qualify the trial independently.
+
+### Spatial Locality for a K64 Panel
+
+`gemm_compute=hopper_wgmma_spatial_locality` compares the same 1024³,
+128-thread, 64×64 register kernel at K16 and K64. Its model follows LNO's
+`Compute_Footprint` and `Cache_Model`: derive the address geometry and the
+memory-level footprint, compare legal strip sizes and their loop overhead,
+then pass the chosen size to a separate transformation. LNO's cache model
+requires loop access vectors, dependence information and a cache hierarchy
+owned by LNO. VHO gets the equivalent affine A, B and C access contracts
+from the verified dense matmul descriptor and models explicit Hopper
+shared-memory storage using the existing queried GPU resource service.
+
+`AI_WGMMA_LOCALITY 1` records candidate eligibility, expenses and the
+decision before device IR allocation. For K64 the live panel needs 16,384
+bytes versus 4,096 for K16. There are 16 stage transitions versus 64. Both
+request 262,144 logical operand bytes per CTA, keep 32 F4 values per thread,
+and issue the same 64 BF16 atoms in ascending K order. The model requires
+queried shared-memory capacity per CTA and per SM. This explicit experiment
+uses this evidence as an admission gate. It makes no prediction of elapsed
+time or physical occupancy. An ineligible candidate follows the preceding
+admitted BF16 recipe, including the serial path below `-O3`.
+
+Each warp reads consecutive source elements along K in A and along N in B.
+The same K16 operand layout holds each disjoint slice. A single proxy fence
+and CTA join publish the whole panel; four same-shape WGMMA operations in
+one commit group update the tied F4 values. Wait zero completes that group,
+then the CTA joins before overwriting the panel. The exact-shape restriction
+removes partial panels and the existing BF16 epilogue stores each output once.
+The verifier checks storage size and the actual ordered WHIRL body. This
+uses the existing ASM, shared symbols and CUDA emitter. The mapped preimage
+is the K16 register body in the same device PU.
+
+For follow-on work, the prefetch successor can add an explicit startup,
+steady-state producer/consumer schedule and drain to this plan. LNO groups
+prefetch references by access geometry; the scheduling lineage is Monica
+Lam's [1988 software-pipelining paper](https://suif.stanford.edu/papers/lam-sp.pdf).
+The output-tile phase can use LNO's distinct read and write footprints as
+its model while also charging CTA replication, register residency and
+shared-memory limits. These decisions can compose in the same compilation
+before a single rewrite. Benchmarking intermediate plans requires separate
+compilations from the same input and matched H20 timing.
+
 Pinned primary references: NVIDIA
 [PTX 8.7 WGMMA](https://docs.nvidia.com/cuda/archive/12.8.1/parallel-thread-execution/index.html#asynchronous-warpgroup-level-matrix-instructions),
 sections 9.7.15.5 (descriptors/fragments/arithmetic) and 9.7.15.7 (ordering),

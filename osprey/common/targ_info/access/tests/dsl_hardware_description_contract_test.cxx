@@ -90,12 +90,13 @@ static void DSL_test_failures()
     unsigned char saved_profile[sizeof(profile)];
     memcpy(saved_profile, &profile, sizeof(profile));
     assert(!DSL_compute_profile_get(0, &profile));
-    assert(!DSL_compute_profile_get(5, &profile));
+    assert(!DSL_compute_profile_get(6, &profile));
     assert(!DSL_compute_profile_get(1, NULL));
     assert(!DSL_compute_profile_find(NULL, "variant", &profile));
     assert(!DSL_compute_profile_find("sm_90a", NULL, &profile));
     assert(!DSL_compute_profile_find("sm_90", "wgmma_m64n64k16_f16_ss", &profile));
     assert(!DSL_compute_profile_find("sm_90a", "wgmma_m64n64k16_F16_ss", &profile));
+    assert(!DSL_compute_profile_find("sm_90", "wgmma_m64n128k16_bf16_ss", &profile));
     assert(!DSL_compute_profile_find("sm_90a", "wgmma_m64n64k16_f16_ss", NULL));
     assert(memcmp(&profile, &saved_profile, sizeof(profile)) == 0);
 
@@ -180,19 +181,25 @@ int main()
         resources.register_quantum = 0;
         assert(!DSL_hardware_resources_valid(resources));
     }
-    for (UINT32 profile_id = 1; profile_id <= 4; ++profile_id) {
+    for (UINT32 profile_id = 1; profile_id <= 5; ++profile_id) {
         DSL_COMPUTE_PROFILE_RECORD profile;
         DSL_COMPUTE_PROFILE_RECORD found;
         assert(DSL_compute_profile_get(profile_id, &profile));
         assert(DSL_compute_profile_find(profile.architecture, profile.variant, &found));
         assert(found.id == profile_id && profile.accumulator_format == DSL_ACC_FORMAT_F32);
         assert(profile.lowering_support == DSL_COMPUTE_REQUIRED && profile.native_support == DSL_COMPUTE_REQUIRED);
+        if (profile_id == 5) {
+            assert(profile.instruction_m == 64 && profile.instruction_n == 128 && profile.instruction_k == 16);
+            assert(profile.input_format == DSL_ACC_FORMAT_BF16 && profile.threads_per_cta == 128);
+            assert(profile.fragment_mapping == DSL_COMPUTE_FRAGMENT_WGMMA_64_128 &&
+                profile.accumulator_registers_per_thread == 64);
+        }
         DSL_test_dump_profile(profile);
     }
     assert(strcmp(DSL_target_profile_name(999), "unknown") == 0);
     assert(strcmp(DSL_memory_tier_name(999), "unknown") == 0);
     assert(strcmp(DSL_memory_scope_name(999), "unknown") == 0);
     assert(strcmp(DSL_memory_movement_name(999), "unknown") == 0);
-    printf("hardware contract passed: families=3 architectures=4 compute_profiles=4 exact_keys=true failure_outputs=unchanged timing=unchanged\n");
+    printf("hardware contract passed: families=3 architectures=4 compute_profiles=5 exact_keys=true failure_outputs=unchanged timing=unchanged\n");
     return 0;
 }

@@ -17,6 +17,7 @@ VERSIONS = {name: 1 for name in (
     "common.select", "common.logical_not", "common.fill_like",
     "common.reshape", "common.transpose")}
 VERSIONS.update({"common.matmul": 3, "common.reduce_sum": 3})
+BF16_MATMUL_VERSION = 4
 
 
 def broadcast(*shapes):
@@ -42,11 +43,22 @@ def infer_expression(name, version, attrs, operands):
     from .quantized_contract import SCHEMAS, DTYPES, infer_quantized
     if (name, version) in SCHEMAS:
         return infer_quantized(name, version, attrs, operands, broadcast)
-    if VERSIONS.get(name) != version:
+    bf16_matmul = name == "common.matmul" and version == BF16_MATMUL_VERSION
+    if not bf16_matmul and VERSIONS.get(name) != version:
         raise ValueError("unsupported tensor expression version")
     contract = operator_contract(name, version)
     if len(operands) != contract.arity or set(attrs) != set(contract.required_attrs):
         raise ValueError("tensor expression schema or arity mismatch")
+    if bf16_matmul:
+        if any(dtype != "bfloat16" or len(shape) != 2 or any(n <= 0 for n in shape)
+               for dtype, shape in operands):
+            raise ValueError("BF16 matmul requires rank-two BF16 operands with positive static extents")
+        left, right = operands[0][1], operands[1][1]
+        if (left[1] != right[0] or attrs["attr.batch_rule"] != "none" or
+                attrs["attr.accum_dtype"] != "float32" or
+                attrs["attr.transpose_kid0"] != "false" or attrs["attr.transpose_kid1"] != "false"):
+            raise ValueError("invalid BF16 matmul dimensions or attributes")
+        return "bfloat16", (left[0], right[1])
     for dtype, shape in operands:
         allowed = DTYPES | {"bool"} if name in ("common.reshape", "common.transpose") else {"float32", "bool"}
         if dtype not in allowed or not 1 <= len(shape) <= 16 or any(n <= 0 for n in shape):

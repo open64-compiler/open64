@@ -48,7 +48,17 @@ extern BOOL VHO_DSL_AI_Opt_Trace_Set;
 extern BOOL VHO_DSL_Partition_Axis;
 extern BOOL VHO_DSL_Partition_Axis_Set;
 extern BOOL VHO_DSL_CUDA_TMA_Prefetch;
+/* Enables an additional H4 compact TMA candidate in the active GEMM PU. */
+extern BOOL VHO_DSL_cuda_tma_interleave_a_rows;
 extern char *VHO_DSL_GEMM_Plan_Search;
+/* Opt-in cooperative WGMMA with its documented ISA arithmetic. A fresh
+ * checkpoint prefix optionally brackets the active device-PU replacement. */
+extern char *VHO_DSL_GEMM_Compute;
+extern char *VHO_DSL_GEMM_Compute_Checkpoint;
+/* Report the host launch and setup obligations for selected BF16 tensor-map GEMM. */
+extern BOOL VHO_DSL_gemm_tma_advice;
+/* Request the guarded BF16 pair store for an admitted 64x64 TMA schedule. */
+extern BOOL VHO_DSL_gemm_pack_output_stores;
 /* H4 is opt-in, O3/PU-local and requires H20/H2/H3/native-output admission. */
 extern BOOL VHO_DSL_GEMM_Hierarchy;
 /* Optional selected-only H6 owner route; unknown evidence keeps fallback. */

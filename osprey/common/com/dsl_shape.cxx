@@ -2089,7 +2089,39 @@ DSL_tensor_expression_contract(DSL_OPERATOR op, UINT16 version)
 {
     return DSL_quantized_expression_contract(op, version) ||
            (op >= OPR_DSLSUB && op <= OPR_DSLFILLLIKE && version == 1) ||
-           ((op == OPR_DSLMATMUL || op == OPR_DSLREDUCESUM) && version == 3);
+           (op == OPR_DSLMATMUL && (version == 3 || version == 4)) ||
+           (op == OPR_DSLREDUCESUM && version == 3);
+}
+
+/* Verify the dense BF16 matmul contract shared by native preflight and mapped
+ * reopen. Borrow live TYs and attributes, reject inconsistent storage, ranks,
+ * or dimensions, and leave type tables and numerical permission untouched. */
+static BOOL
+DSL_bf16_matmul_types_valid(const TY_IDX *operands, TY_IDX result_ty,
+                            const DSL_TENSOR_EXPRESSION_ATTRIBUTES *attributes)
+{
+    if (attributes->batch_rule == NULL || strcmp(attributes->batch_rule, "none") != 0 ||
+        attributes->accum_dtype == NULL || strcmp(attributes->accum_dtype, "float32") != 0 ||
+        attributes->transpose_kid0 == NULL || strcmp(attributes->transpose_kid0, "false") != 0 ||
+        attributes->transpose_kid1 == NULL || strcmp(attributes->transpose_kid1, "false") != 0)
+        return FALSE;
+
+    const TY_IDX types[] = { operands[0], operands[1], result_ty };
+    std::vector<UINT64> shapes[3];
+    for (UINT32 i = 0; i < 3; ++i) {
+        const TY_IDX type = types[i];
+        if (!DSL_Shape_Tensor_Core_Complete(type))
+            return FALSE;
+        const TY_IDX element = TY_tensor_element_ty(type);
+        const char *layout = TY_tensor_attribute(type, TY_TENSOR_SCHEMA_LAYOUT);
+        if (strcmp(TY_tensor_attribute(type, TY_TENSOR_SCHEMA_DTYPE), "bfloat16") != 0 ||
+            layout == NULL || strcmp(layout, "contiguous") != 0 ||
+            !DSL_Shape_TY_Valid(element) || TY_mtype(element) != MTYPE_U2 ||
+            !DSL_Shape_Static_Dimensions(type, &shapes[i]) || shapes[i].size() != 2)
+            return FALSE;
+    }
+    return shapes[0][1] == shapes[1][0] && shapes[0][0] == shapes[2][0] &&
+           shapes[1][1] == shapes[2][1];
 }
 
 /* Check both semantic dtype and its physical scalar carrier, without mutation. */
@@ -2120,7 +2152,7 @@ DSL_tensor_expression_broadcast(std::vector<UINT64> *shape,
     return TRUE;
 }
 
-/* Validate pure bounded FP32/predicate expressions before native result allocation.
+/* Validate typed bounded expressions before native result allocation and on reopen.
  * Contract: doc/AI-COMPILER-NATIVE-TENSOR-EXPRESSION-CONTRACT-v0.1.md.
  * Declared dimensions are checked against operands, never trusted as inference. */
 BOOL
@@ -2134,6 +2166,8 @@ DSL_tensor_expression_types_valid
     if (!DSL_tensor_expression_contract(op, version) || a == NULL ||
         operands == NULL || !DSL_Operator_Get_Info_Version(op, version, &info) ||
         count != (UINT32)info.nkids) return FALSE;
+    if (op == OPR_DSLMATMUL && version == 4)
+        return DSL_bf16_matmul_types_valid(operands, result_ty, a);
     std::vector< std::vector<UINT64> > shapes(count);
     for (UINT32 i = 0; i < count; ++i) {
         BOOL predicate = op == OPR_DSLLOGICALNOT || (op == OPR_DSLSELECT && i == 0);
@@ -2259,6 +2293,7 @@ static const DSL_SHAPE_RULE_ENTRY DSL_shape_rules[] = {
     { OPR_DSLLOGICALNOT, 1, DSL_tensor_expression_result },
     { OPR_DSLFILLLIKE, 1, DSL_tensor_expression_result },
     { OPR_DSLMATMUL, 3, DSL_tensor_expression_result },
+    { OPR_DSLMATMUL, 4, DSL_tensor_expression_result },
     { OPR_DSLREDUCESUM, 3, DSL_tensor_expression_result },
     { OPR_DSLMEANVARNORM, 1, DSL_mean_variance_norm_result },
     { OPR_DSLMEANVARNORM, 2, DSL_mean_variance_norm_result },

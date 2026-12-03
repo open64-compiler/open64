@@ -102,7 +102,9 @@ enum {
     DSL_TILE_PLAN_FLAG_TMA_CANDIDATE = 0x00000010,
     /* Eligible topology only: each movement must prove its own resources.
      * Design: doc/AI-COMPILER-OPTIMIZATION-MOVEMENT-RESOURCES.md. */
-    DSL_TILE_PLAN_FLAG_DEFERRED_RESOURCES = 0x00000020
+    DSL_TILE_PLAN_FLAG_DEFERRED_RESOURCES = 0x00000020,
+    /* Runtime-only row ownership for the compact H4 TMA tile. */
+    DSL_TILE_PLAN_FLAG_INTERLEAVE_A_ROWS = 0x00000040
 };
 
 typedef struct {
@@ -184,6 +186,37 @@ typedef struct {
     UINT32 flags;
     UINT32 reserved;
 } DSL_TILE_PLAN_RECORD;
+
+/* Identify the compact exact 64x64x16 recipe supported by the interleaved
+ * consumer. Both siblings use this geometry and identical tensor maps. */
+inline BOOL
+DSL_tile_supports_interleaved_a_rows (const DSL_TILE_PLAN_RECORD &tile)
+{
+    return (tile.flags & DSL_TILE_PLAN_FLAG_TMA_CANDIDATE) != 0 &&
+        tile.family == DSL_TILE_FAMILY_CUDA_64 &&
+        tile.edge_policy == DSL_TILE_EDGE_EXACT &&
+        tile.a_shared_layout == DSL_TILE_A_LAYOUT_ROW_MAJOR &&
+        tile.b_shared_layout == DSL_TILE_B_LAYOUT_ROW_MAJOR &&
+        tile.cta_m == 64 && tile.cta_n == 64 && tile.cta_k == 16 &&
+        tile.thread_m == 8 && tile.thread_n == 4 && tile.threads_per_cta == 128;
+}
+
+/* Return the distance between a thread's output rows in a valid tile. The
+ * bank/sector models and WHIRL construction share this ownership rule. */
+inline UINT32
+DSL_tile_a_row_step (const DSL_TILE_PLAN_RECORD &tile)
+{
+    return (tile.flags & DSL_TILE_PLAN_FLAG_INTERLEAVE_A_ROWS) != 0 ?
+        tile.cta_m / tile.thread_m : 1;
+}
+
+/* Return the starting row for one thread row group in a valid tile. */
+inline UINT32
+DSL_tile_a_row_base_scale (const DSL_TILE_PLAN_RECORD &tile)
+{
+    return (tile.flags & DSL_TILE_PLAN_FLAG_INTERLEAVE_A_ROWS) != 0 ?
+        1 : tile.thread_m;
+}
 
 typedef struct {
     DSL_TILE_STAGE_ID id;

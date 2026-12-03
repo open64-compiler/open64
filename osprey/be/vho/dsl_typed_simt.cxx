@@ -7,7 +7,8 @@
 /* Reject unsupported accepted-source contracts before VHO touches any tree.
  * Full increasing-K accumulation needs no reassociation permission. Read both
  * borrowed records without mutation; return FALSE with an optional diagnostic
- * for invalid identities, formats, dimensions, thread counts or output extent. */
+ * for invalid identities, formats, dimensions, thread counts or output extent.
+ * A BF16 source can explicitly request a BF16 result after the FP32 fold. */
 BOOL DSL_typed_simt_verify(const DSL_TYPED_SIMT_RECORD *record,
     const DSL_NUMERICAL_CONTRACT_RECORD *numerical, FILE *diagnostic)
 {
@@ -22,7 +23,10 @@ BOOL DSL_typed_simt_verify(const DSL_TYPED_SIMT_RECORD *record,
         (numerical->source_format == DSL_ACC_FORMAT_F16 || numerical->source_format == DSL_ACC_FORMAT_BF16) &&
         numerical->input_format == numerical->source_format &&
         numerical->product_format == DSL_ACC_FORMAT_F32 && numerical->partial_format == DSL_ACC_FORMAT_F32 &&
-        numerical->outer_format == DSL_ACC_FORMAT_F32 && numerical->output_format == DSL_ACC_FORMAT_F32 &&
+        numerical->outer_format == DSL_ACC_FORMAT_F32 &&
+        (numerical->output_format == DSL_ACC_FORMAT_F32 ||
+         (numerical->source_format == DSL_ACC_FORMAT_BF16 &&
+          numerical->output_format == DSL_ACC_FORMAT_BF16)) &&
         !(numerical->permissions & ~DSL_ACC_PERMISSION_REASSOCIATE) &&
         numerical->maximum_span >= record->problem_k &&
         numerical->evidence_kind >= DSL_ACC_EVIDENCE_ISA && numerical->evidence_kind <= DSL_ACC_EVIDENCE_NATIVE &&
