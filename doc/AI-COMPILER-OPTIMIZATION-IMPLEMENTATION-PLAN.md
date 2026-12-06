@@ -1,5 +1,23 @@
 # AI Compiler Optimization Implementation Plan
 
+## H20 BF16 tiling integration, 2026-12-05
+
+Adopt the [target-aware precision and offline regression design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
+and [HBT0-HBT5 implementation queue](AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md).
+Preserve explicit source precision and current execution/defaults. sm_90/sm_90a
+select capabilities, not arithmetic permission. HBT0 authenticates original
+PR #282 evidence, freezes coverage/tools/comparison and compiler-cost limits,
+and proves baseline repeatability before planner changes. HBT1/HBT2 join typed
+contracts and existing forced recipes to P7/P8/P9 with unchanged device and
+host/launch behavior. HBT3 adds bounded shadow costs; HBT4 closes offline parity.
+HBT5 requires hardware and separately reviewed MMA6 automatic selection.
+
+All gates are open; this is documentation-only adoption. The documented local
+BF16 tuning archive still needs recovery/authentication. Missing tools/evidence
+or changed execution blocks offline closure. Earlier completed tuning trials
+and historical tables retain their original scope. This queue does not mark
+MMA6, precision-format lowering or broader H7 hardware acceptance complete.
+
 ## H7 GPU qualification integration, 2026-11-13
 
 [H7 specification](AI-COMPILER-H7-H20-QUALIFICATION-v1.0.md) and [H20 plan v1.8](AI-COMPILER-H20-MEMORY-HIERARCHY-IMPLEMENTATION-PLAN-v1.8.md) define frozen selected-artifact qualification, observed H20 identity/resources, independent correctness/four-sanitizer gates, separate wall/event timing and optional profiling, integrated collection/shared return review and existing GS1/GS2 ownership. Old suites/scripts remain byte-identical. This extends software infrastructure only; actual device results, synthetic-profile calibration, matched native baselines and broader TMA providers remain visible gates. Search/WHIRL/COMMENT/fallback contracts remain; AOT serving selection and OpenCTI stay deferred.

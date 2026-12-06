@@ -65,6 +65,15 @@ Downstream CUDA/PTX compilation may already recover some operand reuse. The coun
 
 ## H20 BF16 Tensor Core tuning plan
 
+December 5 integration amendment: the [target-aware precision design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
+and [HBT0-HBT5 queue](AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md)
+now govern connecting the qualified BF16 recipes to multi-step P7/P8/P9.
+Preserve source precision and explicit-request execution. Authenticate/freeze
+baseline evidence before implementation; require device-image and host/launch
+parity for offline closure. New ranking remains shadow-only until separate
+hardware/MMA6 acceptance. The starting-point account below describes the
+historical bring-up; the tracker records completed measurements.
+
 See the [H20 GEMM tuning tracker](AI-COMPILER-H20-GEMM-TUNING-TRACKER.md) for
 the NVIDIA requirements, milestone checklists, and measured results.
 

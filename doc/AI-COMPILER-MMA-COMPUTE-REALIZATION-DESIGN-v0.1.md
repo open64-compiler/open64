@@ -21,6 +21,20 @@ an instruction shape, fragment mapping, and register floor. The
 [Hopper pipeline design](AI-COMPILER-MMA5-H-HOPPER-PIPELINE.md)
 defines the selected-body lowering and launch contract.
 
+## Target-aware BF16 tiling amendment, 2026-12-05
+
+The [H20 BF16 integration design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
+and [HBT0-HBT5 queue](AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md)
+control the next integration of measured BF16 recipes into P7/P8/P9. Preserve
+explicit source precision by default; target features do not authorize narrowing
+or relaxed accumulation. Bind storage, compute/internal/outer precision,
+conversion and acceptance separately. Integrate existing explicit requests with
+unchanged execution, then add shadow-only complete costs. Offline closure
+requires authenticated repeatable baseline, native-image and host/launch parity;
+changed execution and automatic promotion require separate H20/MMA6 acceptance.
+All HBT gates remain open. Earlier inventory/model status below is historical;
+PR #282's measured cases do not qualify an automatic selector or every target.
+
 ## 1. Decision And Current Boundary
 
 Treat matrix-multiply-accumulate (MMA) as a **compute realization of a semantic
