@@ -4,7 +4,8 @@ December 6, 2026. Status: **HBT0 offline acceptance complete** for the
 user-authorized reconstructed lineage and declared kernel-checkpoint/caller
 contract scope. [Closure evidence](AI-COMPILER-HBT0-OFFLINE-CLOSURE.md) covers
 admitted recipes, boundary/host checks and noise-qualified compiler cost.
-HBT1-HBT5 remain open. Historical GPU authentication and timing remain
+HBT1 is also complete in its [detached contract/join scope](AI-COMPILER-HBT1-TARGET-AWARE-PRECISION.md).
+HBT2-HBT5 remain open. Historical GPU authentication and timing remain
 unverified. The controlling [integration design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
 extends the [MMA queue](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#mma-compute-realization-queue)
 and [H20 tracker](AI-COMPILER-H20-GEMM-TUNING-TRACKER.md). This queue does not
@@ -51,7 +52,8 @@ protected. Forty-eight native BF16 boundaries, twelve exact-B default parity
 checks, compiled caller/epilogue contracts, F32 joint/H4 and finite-budget
 compatibility, pipeline negatives and a predeclared forty-case compiler-cost
 protocol close the local gate. No historical H20 authentication is inferred.
-HBT1 is the next milestone and is not started by this change.
+HBT1 subsequently closes the detached contract/join scope described below;
+HBT2 forced-request routing is next.
 
 Freeze develop e4f50f87c8c26331e730512e98fdafca120935cd and a coverage manifest.
 Locate/import the original PR #282 compiler, selected artifacts and job receipts
@@ -85,6 +87,12 @@ GPU run is claimed. The first coding milestone is this harness/baseline gate,
 not a BF16 planner change.
 
 ### HBT1: target-aware precision and candidate bridge
+
+December 6: [HBT1 offline implementation and evidence](AI-COMPILER-HBT1-TARGET-AWARE-PRECISION.md)
+complete source-policy resolution, the finite BF16 structural joins and their
+contract/default/compatibility gates. Existing production dispatch is unchanged;
+HBT2 still owns fixed-candidate construction/routing and selected materialization.
+HBT3 still owns the BF16 cost adapter. No timing or automatic promotion is implied.
 
 Preserve explicit source semantics, with FP32 only for otherwise unspecified
 floating precision/default unbound reduction state. Separate storage, realized

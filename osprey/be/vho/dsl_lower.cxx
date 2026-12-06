@@ -3646,8 +3646,9 @@ VHO_DSL_bf16_value_matches(WN *value, WN *definition)
 }
 
 /* Match the source ABI after gatekeeper validation. The body must have one
- * matmul and its declared result copy. Copy facts without retaining AST/ST
- * handles or exposing any pending state if the boundary differs. */
+ * matmul and its declared result copy. Resolve its strict source precision
+ * before target planning, retaining no AST/ST handles. Rejection exposes no
+ * pending facts or changes to the source PU. */
 BOOL
 VHO_DSL_bf16_gemm_source(PU_Info *source_pu, VHO_DSL_BF16_GEMM_SOURCE *facts,
                         FILE *diagnostic)
@@ -3687,9 +3688,22 @@ VHO_DSL_bf16_gemm_source(PU_Info *source_pu, VHO_DSL_BF16_GEMM_SOURCE *facts,
     const SRCPOS position = WN_Get_Linenum(definition);
     if (!position)
         return FALSE;
-    const VHO_DSL_BF16_GEMM_SOURCE validated = {
-        (UINT32)shape[0][0], (UINT32)shape[1][1], (UINT32)shape[0][1], position
-    };
+    VHO_DSL_BF16_GEMM_SOURCE validated = {};
+    validated.m = (UINT32)shape[0][0];
+    validated.n = (UINT32)shape[1][1];
+    validated.k = (UINT32)shape[0][1];
+    validated.position = position;
+    // Gatekeeper admission of matmul.v4 fixes BF16 storage/result and FP32
+    // arithmetic. Resolve this source policy before any target is consulted.
+    DSL_NUMERICAL_CONTRACT_RECORD numerical = {};
+    numerical.id = 1;
+    numerical.source_format = numerical.input_format = numerical.output_format = DSL_ACC_FORMAT_BF16;
+    numerical.product_format = numerical.partial_format = numerical.outer_format = DSL_ACC_FORMAT_F32;
+    numerical.maximum_span = validated.k;
+    numerical.evidence_kind = DSL_ACC_EVIDENCE_PUBLISHED;
+    numerical.evidence_id = 4;
+    if (!DSL_precision_contract_resolve(&numerical, 4, 1, &validated.precision, diagnostic))
+        return FALSE;
     *facts = validated;
     return TRUE;
 }
@@ -4214,12 +4228,24 @@ VHO_DSL_bf16_wgmma_registers(VHO_DSL_WGMMA_BINDING &binding,
  * two-slot TMA preimage in the same PU. A combined producer/store trial
  * retains the selected store in its cooperative preimage.
  * Restore caller scope and arithmetic controls before returning. Optional
- * TMA advice uses the finalized plan only after the body passes verification. */
+ * TMA advice uses the finalized plan only after the body passes verification.
+ * Revalidate captured source precision before allocating anything; only an
+ * existing explicit experimental request admits the historical WGMMA order. */
 PU_Info *
 VHO_DSL_bf16_gemm_device(const VHO_DSL_BF16_GEMM_SOURCE &facts,
                        BOOL *selected_wgmma, FILE *diagnostic)
 {
-    if (!selected_wgmma)
+    DSL_PRECISION_CONTRACT_RECORD source_precision;
+    if (!selected_wgmma ||
+        !DSL_precision_contract_resolve(&facts.precision.declared, 4, 1, &source_precision, diagnostic) ||
+        !DSL_precision_contract_equal(&source_precision, &facts.precision) ||
+        source_precision.effective.source_format != DSL_ACC_FORMAT_BF16 ||
+        source_precision.effective.input_format != DSL_ACC_FORMAT_BF16 ||
+        source_precision.effective.output_format != DSL_ACC_FORMAT_BF16 ||
+        source_precision.effective.product_format != DSL_ACC_FORMAT_F32 ||
+        source_precision.effective.partial_format != DSL_ACC_FORMAT_F32 ||
+        source_precision.effective.outer_format != DSL_ACC_FORMAT_F32 ||
+        source_precision.effective.permissions || source_precision.effective.maximum_span != facts.k)
         return NULL;
     VHO_DSL_WGMMA_CONTROL control = {};
     const BOOL use_wgmma = VHO_DSL_bf16_wgmma_control(facts, &control);
@@ -4322,10 +4348,10 @@ VHO_DSL_bf16_gemm_device(const VHO_DSL_BF16_GEMM_SOURCE &facts,
     record.problem_k = facts.k;
     record.threads_per_cta = execution == VHO_DSL_TYPED_SIMT_GRID ? 128 : 1;
     record.disjoint_output = 1;
-    DSL_NUMERICAL_CONTRACT_RECORD numerical = {};
+    DSL_NUMERICAL_CONTRACT_RECORD numerical = source_precision.effective;
     numerical.id = record.numerical_contract_id;
-    numerical.source_format = numerical.input_format = numerical.output_format = DSL_ACC_FORMAT_BF16;
-    numerical.product_format = numerical.partial_format = numerical.outer_format = DSL_ACC_FORMAT_F32;
+    // Preserve the historical explicit experimental request's acceptance.
+    // Target support alone never grants this alternative accumulation order.
     numerical.permissions = use_wgmma ? DSL_ACC_PERMISSION_REASSOCIATE : 0;
     numerical.maximum_span = facts.k;
     numerical.evidence_kind = DSL_ACC_EVIDENCE_PUBLISHED;

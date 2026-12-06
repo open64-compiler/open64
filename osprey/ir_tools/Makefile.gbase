@@ -643,6 +643,14 @@ dsl_tile_candidate_contract_test.o: \
 	$(COMMON_COM_DIR)/tests/dsl_tile_candidate_contract_test.cxx
 	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
 
+dsl_bf16_candidate_contract_test: dsl_compute_realization.o dsl_compute_profile.o dsl_typed_simt.o dsl_bf16_candidate_contract_test.o
+	$(link.c++f) -o $@ $^ $(LDFLAGS)
+
+dsl_bf16_candidate_contract_test.o: $(BE_VHO_DIR)/tests/dsl_bf16_candidate_contract_test.cxx $(BE_VHO_DIR)/dsl_compute_realization.h $(BE_VHO_DIR)/dsl_typed_simt.h $(COMMON_COM_DIR)/tests/dsl_compute_test_fixture.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+LDIRT += dsl_bf16_candidate_contract_test dsl_bf16_candidate_contract_test.o
+
 dsl_compute_realization_contract_test: dsl_compute_realization.o dsl_compute_profile.o dsl_compute_realization_contract_test.o
 	$(link.c++f) -o $@ dsl_compute_realization_contract_test.o dsl_compute_realization.o dsl_compute_profile.o $(LDFLAGS)
 
@@ -740,7 +748,8 @@ dsl_fetch_pipeline_contract_test.o: \
 # Keep these objects test-local; no frontend dependency is added to be.so.
 DSL_GEMM_COST_CONTRACT_OBJS = dsl_movement_gemm_test.o dsl_gemm_hierarchy_test.o \
         dsl_movement_facts_test.o dsl_movement_cost_test.o fhe_sha256.o \
-        dsl_compute_shadow_opt.o dsl_compute_model.o dsl_compute_realization.o
+        dsl_compute_shadow_opt.o dsl_compute_model.o dsl_compute_realization.o \
+        dsl_typed_simt.o dsl_typed_simt_opt.o dsl_wgmma_opt.o
 
 dsl_physical_plan_contract_test: $(DSL_GEMM_COST_CONTRACT_OBJS)
 
@@ -917,7 +926,7 @@ fhe_semantic_convert_test: $(OBJECTS) controls.o fhe_checkpoint.o \
 		fhe_convert.o fhe_ckks2c_collect.o fhe_ckks2c_emit.o \
 		fhe_ckks2c_lower.o fhe_semantic_runtime_lower.o \
 		fhe_standard_whirl.o \
-		fhe_ckks2c_publish.o fhe_ckks2c_checkpoint.o \
+		fhe_ckks2c_public_join.o fhe_ckks2c_publish.o fhe_ckks2c_checkpoint.o \
 		fhe_ckks_plan_bytes.o fhe_sha256.o \
 		fhe_semantic_convert.o fhe_semantic_convert_test.o
 	$(link.c++f) -o $@ fhe_semantic_convert_test.o controls.o \
@@ -925,7 +934,7 @@ fhe_semantic_convert_test: $(OBJECTS) controls.o fhe_checkpoint.o \
 		fhe_ckks2c_emit.o fhe_ckks2c_lower.o \
 		fhe_semantic_runtime_lower.o fhe_standard_whirl.o \
 		fhe_ckks2c_publish.o \
-		fhe_ckks2c_checkpoint.o fhe_ckks_plan_bytes.o fhe_sha256.o \
+		fhe_ckks2c_public_join.o fhe_ckks2c_checkpoint.o fhe_ckks_plan_bytes.o fhe_sha256.o \
 		fhe_semantic_convert.o \
 		$(OBJECTS) $(LDFLAGS)
 
@@ -1513,3 +1522,9 @@ dsl_h6_test: dsl_h6_test.o $(H6_TEST_OBJS) controls.o $(OBJECTS)
 # Legacy request/host tests require only the normalization half of H6.
 dsl_normalization_request_test: opt_dsl_h6_normalization_test.o
 opt_dsl_normalization_request_test.o opt_dsl_normalization_lower_test.o dsl_normalization_lower_test.o dsl_normalization_request_test.o: $(BE_OPT_DIR)/opt_dsl_normalization_lower.h $(BE_OPT_DIR)/opt_dsl_h6.h
+
+# The detached BF16 fixture consumes the same runtime profile vocabulary.
+dsl_bf16_candidate_contract_test.o: $(BE_VHO_DIR)/dsl_accumulation.h \
+    $(COMMON_TARG_INFO_ACCESS_DIR)/dsl_compute_profile.h \
+    $(COMMON_TARG_INFO_ACCESS_DIR)/dsl_compute_format.h \
+    $(COMMON_TARG_INFO_ACCESS_DIR)/dsl_memory_hierarchy.h

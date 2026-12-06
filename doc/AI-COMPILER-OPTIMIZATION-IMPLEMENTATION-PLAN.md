@@ -19,11 +19,14 @@ reproduces 33 cases across two rebuilt compilers with newly pinned CUDA tools.
 The [subsequent HBT0 offline closure](AI-COMPILER-HBT0-OFFLINE-CLOSURE.md)
 completes the admitted-recipe, boundary, external caller-contract and compiler-
 cost gates for the reconstructed lineage. Historical GPU authentication/timing
-remain unverified; HBT1 is next and has not started.
-No planner changes or automatic promotion are included.
+remain unverified. The [HBT1 implementation](AI-COMPILER-HBT1-TARGET-AWARE-PRECISION.md)
+adds resolved source precision and detached complete BF16 joins, with unchanged
+SIMT defaults and exact protected execution. HBT2 forced-request routing is next;
+production search/selection and automatic promotion remain unchanged.
 
 HBT0 offline acceptance is complete in its declared local checkpoint/caller
-contract scope. HBT1-HBT5 remain open.
+contract scope; HBT1 is complete in its detached contract/join scope.
+HBT2-HBT5 remain open.
 The historical BF16 tuning archive still needs recovery/authentication as a
 separate evidence axis. Missing required local coverage/tools or changed
 execution blocks offline closure. Earlier completed tuning trials

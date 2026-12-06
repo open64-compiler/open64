@@ -15,6 +15,7 @@
 #include "defs.h"
 #include "dsl_physical_plan_opt.h"
 #include "dsl_fetch_pipeline.h"
+#include "dsl_compute_realization.h"
 
 class WN;
 struct pu_info;
@@ -46,16 +47,19 @@ extern BOOL VHO_DSL_CUDA_Take_Program_Kernel
      FILE *diagnostic);
 
 /* Immutable dimensions and source position owned by the driver's one-PU
- * BF16 CUDA request. No live WN, ST or type handle survives the source scope. */
+ * BF16 CUDA request, including resolved source precision before planning.
+ * No live WN, ST or type handle survives the source scope. */
 typedef struct {
     UINT32 m;
     UINT32 n;
     UINT32 k;
     SRCPOS position;
+    DSL_PRECISION_CONTRACT_RECORD precision;
 } VHO_DSL_BF16_GEMM_SOURCE;
 
 /* Admit a verified standalone dense BF16 matmul in the active source PU.
- * Borrow the source and copy facts only on success. */
+ * Borrow the source and copy dimensions/strict numerical policy only on success;
+ * target capability supplies no source precision or reassociation permission. */
 extern BOOL VHO_DSL_bf16_gemm_source(struct pu_info *source_pu,
     VHO_DSL_BF16_GEMM_SOURCE *facts, FILE *diagnostic);
 

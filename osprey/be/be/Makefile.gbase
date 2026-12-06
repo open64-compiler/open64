@@ -1287,3 +1287,6 @@ dsl_gemm_hierarchy.o dsl_movement_gemm.o dsl_lower.o: $(BUILD_TOT)/be/vho/dsl_ge
 
 # The pipeline model consumes the complete transient WGMMA control layout.
 dsl_lower.o dsl_wgmma_opt.o dsl_wgmma_pipeline_model_opt.o: $(BUILD_TOT)/be/vho/dsl_wgmma_opt.h
+
+# BF16 source capture is a by-value runtime contract shared with the driver.
+driver.o dsl_lower.o: $(BE_VHO_DIR)/dsl_lower.h $(BE_VHO_DIR)/dsl_compute_realization.h
