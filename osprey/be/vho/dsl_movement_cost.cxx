@@ -2,14 +2,24 @@
 /* VHO-owned H3 detached physical model and request-wide bounded estimate cache.
  * Reuses H2 source ownership and H1 capacity/rate evidence. No compiler/native
  * allocation, callback, file/device observation or transformation is accepted.
+ * HBT3 shares this owner through opaque versioned POD reservations; typed
+ * units are never relabeled as H3 ns.
+ * Design: doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
  * Design: doc/AI-COMPILER-H3-MOVEMENT-COSTING-v1.0.md. */
 #include "dsl_movement_cost.h"
+#include "errors.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <time.h>
+#include <string.h>
+
+#ifdef DSL_H3_SEARCH_TEST_CLOCK
+/* Test-only clock injection is absent from production objects/options. */
+extern uint64_t DSL_h3_search_test_clock_us();
+#endif
 
 namespace {
 /* Model/refusal conditions remain release checks, not assertion-only guards. */
@@ -64,8 +74,12 @@ uint64_t VHO_h3_residents(const DSL_GPU_PLAN_SNAPSHOT &gpu,const DSL_H3_STAGE &s
 /* Host monotonic time bounds compiler work only; never measures a device or
  * candidate runtime. Search's public API admits no external callback. */
 uint64_t VHO_h3_clock() {
+#ifdef DSL_H3_SEARCH_TEST_CLOCK
+    return DSL_h3_search_test_clock_us();
+#else
     struct timespec now;VHO_h3_need(clock_gettime(CLOCK_MONOTONIC,&now)==0 && now.tv_sec>=0,"h3_clock_failed");
     return VHO_h3_add(VHO_h3_mul(uint64_t(now.tv_sec),1000000),uint64_t(now.tv_nsec/1000));
+#endif
 }
 /* H2 proof covers possible read reuse, not its realization. Cache scenarios
  * may use only proven immutable, known-layout accesses with owned lifetimes. */
@@ -216,7 +230,7 @@ void VHO_h3_print(FILE *file,const DSL_MOVEMENT_FACTS &facts,const DSL_H3_PLAN &
  * request's global budget. Callers create one owner per driver invocation. */
 bool DSL_H3_SEARCH::Configure(const DSL_H3_MODEL &model,const DSL_GPU_PLAN_SNAPSHOT &gpu,std::string &why) {
     if(!_model.key.empty() || !VHO_h3_model_valid(model,gpu,why)) return false;
-    try {uint64_t start=VHO_h3_clock();_model=model;_start_us=start;return true;}
+    try {uint64_t start=VHO_h3_clock();_model=model;_start_us=start;_physical_model=true;return true;}
     catch(const std::exception &error) {why=error.what();return false;}
 }
 /* Admission and bounded storage checks precede every copy/estimate. Cache hits
@@ -224,7 +238,7 @@ bool DSL_H3_SEARCH::Configure(const DSL_H3_MODEL &model,const DSL_GPU_PLAN_SNAPS
 bool DSL_H3_SEARCH::Evaluate(const DSL_MOVEMENT_FACTS &facts,const DSL_H3_PLAN &plan,DSL_H3_ESTIMATE &out,std::string &why) {
     out=DSL_H3_ESTIMATE();
     try {
-        VHO_h3_need(!_model.key.empty() && facts.Available(),"h3_not_configured_or_no_facts");
+        VHO_h3_need(_physical_model && !_typed_pending && !_model.key.empty() && facts.Available(),"h3_not_configured_or_no_facts");
         VHO_h3_need(_proposals<_model.request_limit*16,"h3_request_proposal_budget");
         ++_proposals;
         VHO_h3_need(VHO_h3_clock()-_start_us<_model.deadline_us,"h3_request_deadline");
@@ -237,7 +251,8 @@ bool DSL_H3_SEARCH::Evaluate(const DSL_MOVEMENT_FACTS &facts,const DSL_H3_PLAN &
         std::map<std::string,DSL_H3_ESTIMATE>::const_iterator cached=_cache.find(key);
         if(cached!=_cache.end()) {out=cached->second;out.cache_hit=true;why=out.reason;return out.complete;}
         VHO_h3_need(_unique<_model.request_limit,"h3_request_unique_budget");
-        VHO_h3_need(site==_sites.end() || site->second.unique<_model.site_limit,"h3_site_unique_budget");
+        VHO_h3_need(_site_usage.find(facts.Key()) == _site_usage.end() ||
+            _site_usage.find(facts.Key())->second < _model.site_limit,"h3_site_unique_budget");
         uint64_t charge=VHO_h3_add(VHO_h3_mul(body.size(),2),16384);
         if(site==_sites.end()) charge=VHO_h3_add(charge,facts.Storage_charge());
         const uint64_t scratch=8388608;
@@ -245,7 +260,7 @@ bool DSL_H3_SEARCH::Evaluate(const DSL_MOVEMENT_FACTS &facts,const DSL_H3_PLAN &
             _charged<=_model.memory_limit-scratch-charge,"h3_detached_memory_budget");
         if(site==_sites.end()) {DSL_H3_SITE value;value.facts=facts;_sites.insert(std::make_pair(facts.Key(),value));site=_sites.find(facts.Key());}
         VHO_h3_need(site->second.facts.Same_content(facts),"h3_fact_digest_collision");
-        ++_unique;++site->second.unique;_charged+=charge;
+        ++_unique;++site->second.unique;++_site_usage[facts.Key()];_charged+=charge;
         DSL_H3_ESTIMATE estimate;bool complete=VHO_h3_estimate(facts,_model,plan,estimate,why);_cache.insert(std::make_pair(key,estimate));
         // An atomic estimate completing at the deadline remains a qualified
         // incumbent. The next proposal stops; no partially evaluated winner.
@@ -265,4 +280,108 @@ uint64_t DSL_H3_SEARCH::Working_items(uint64_t bytes_per_item) {
 /* Request accounting is explicit and never represented as device performance. */
 void DSL_H3_SEARCH::Print(FILE *file) const {
     if(file && !_model.key.empty()) fprintf(file,"AI_H3_SEARCH 1 unique=%llu proposals=%llu charged_bytes=%llu scratch_reserve=8388608 site_limit=%llu request_limit=%llu memory_limit=%llu deadline_us=%llu stop=%s conclusion=best-estimated-in-declared-space\n",(unsigned long long)_unique,(unsigned long long)_proposals,(unsigned long long)_charged,(unsigned long long)_model.site_limit,(unsigned long long)_model.request_limit,(unsigned long long)_model.memory_limit,(unsigned long long)_model.deadline_us,_stop.empty()?"catalog_or_existing_portfolio":_stop.c_str());
+}
+
+/* Establish only the existing accounting envelope. This does not admit the
+ * ordinary H3 physical cost engine or manufacture an imported timing model. */
+bool DSL_H3_SEARCH::Configure_shadow_budget(uint64_t site_limit,
+    uint64_t request_limit, uint64_t memory_limit, uint64_t deadline_us,
+    std::string &reason)
+{
+    if (!_model.key.empty() || !site_limit || site_limit > 128 ||
+        !request_limit || request_limit > 1024 || memory_limit < 4096 ||
+        memory_limit > 67108864 || !deadline_us || deadline_us > 3600000000ULL) {
+        reason = "h3_invalid_shadow_budget";
+        return false;
+    }
+    try {
+        const uint64_t start = VHO_h3_clock();
+        DSL_H3_MODEL budget;
+        budget.key = "hbt3-shadow-budget-v1";
+        budget.site_limit = site_limit; budget.request_limit = request_limit;
+        budget.memory_limit = memory_limit; budget.deadline_us = deadline_us;
+        _model = budget; _start_us = start;
+        return true;
+    } catch (const std::exception &error) { reason = error.what(); return false; }
+}
+
+/* Reserve before allocating a cache payload. Shared counters cover physical
+ * and typed work; site keys must bind the owning phase's complete source.
+ * The caller supplies an empty ticket; live tickets from any owner reject
+ * without replacement. Cached incomplete timings are valid POD results, never
+ * ranked cost grants. */
+bool DSL_H3_SEARCH::Begin_typed(const std::string &site, const std::string &key,
+    uint64_t bytes, void *cached, bool *hit, DSL_H3_TYPED_TICKET *ticket,
+    std::string &reason)
+{
+    bool inserted_site = false;
+    try {
+        VHO_h3_need(!_model.key.empty() && !_typed_pending && cached && hit && ticket && !ticket->_owner &&
+            !site.empty() && site.size() <= 65536 && !key.empty() && key.size() <= 65536 &&
+            bytes && bytes <= 65536, "h3_invalid_typed_request");
+        VHO_h3_need(_proposals < _model.request_limit * 16, "h3_request_proposal_budget");
+        ++_proposals;
+        VHO_h3_need(VHO_h3_clock() - _start_us < _model.deadline_us, "h3_request_deadline");
+        std::ostringstream framed;
+        VHO_h3_field(framed, site); VHO_h3_field(framed, key);
+        const std::string full = framed.str();
+        std::map<std::string,DSL_H3_TYPED_ENTRY>::iterator found = _typed_cache.find(full);
+        if (found != _typed_cache.end()) {
+            VHO_h3_need(found->second._payload.size() == bytes, "h3_typed_size_mismatch");
+            VHO_h3_need(found->second._committed, "h3_typed_cached_refusal");
+            memcpy(cached, &found->second._payload[0], bytes);
+            *hit = true; *ticket = DSL_H3_TYPED_TICKET(); ++_typed_hits;
+            return true;
+        }
+        VHO_h3_need(_unique < _model.request_limit, "h3_request_unique_budget");
+        std::map<std::string,uint64_t>::iterator source = _site_usage.find(site);
+        VHO_h3_need(source == _site_usage.end() || source->second < _model.site_limit,
+            "h3_site_unique_budget");
+        uint64_t charge = VHO_h3_add(VHO_h3_mul(full.size(), 2), VHO_h3_add(bytes, 16384));
+        if (source == _site_usage.end()) charge = VHO_h3_add(charge, site.size() + 4096);
+        const uint64_t scratch = 8388608;
+        VHO_h3_need(_model.memory_limit >= scratch && charge <= _model.memory_limit - scratch &&
+            _charged <= _model.memory_limit - scratch - charge, "h3_detached_memory_budget");
+        VHO_h3_need(_ticket_token != ~uint64_t(0), "h3_ticket_overflow");
+        DSL_H3_TYPED_ENTRY entry;
+        entry._payload.resize(bytes);
+        if (source == _site_usage.end()) {
+            source = _site_usage.insert(std::make_pair(site, uint64_t(0))).first;
+            inserted_site = true;
+        }
+        const std::pair<std::map<std::string,DSL_H3_TYPED_ENTRY>::iterator,bool> inserted =
+            _typed_cache.insert(std::make_pair(full, entry));
+        Is_True(inserted.second, ("H3 typed owner: a preflighted absent cache key must insert exactly once"));
+        VHO_h3_need(inserted.second, "h3_typed_internal_duplicate");
+        _pending_typed = inserted.first;
+        ++_unique; ++source->second; _charged += charge;
+        _typed_pending = true; ++_ticket_token;
+        DSL_H3_TYPED_TICKET issued;
+        issued._owner = this; issued._token = _ticket_token;
+        *ticket = issued; *hit = false;
+        return true;
+    } catch (const std::exception &error) {
+        if (inserted_site) _site_usage.erase(site);
+        reason = error.what(); _stop = reason;
+        return false;
+    }
+}
+
+/* Only the reservation owner can commit a fixed-size detached result. No cost
+ * interpretation occurs here; failed estimates cannot be mistaken for hits. */
+bool DSL_H3_SEARCH::Finish_typed(DSL_H3_TYPED_TICKET *ticket, const void *payload, uint64_t bytes,
+    bool success, const std::string &reason)
+{
+    if (!ticket || ticket->_owner != this || ticket->_token != _ticket_token ||
+        !_typed_pending || bytes != _pending_typed->second._payload.size() || (success && !payload)) return false;
+    DSL_H3_TYPED_ENTRY &entry = _pending_typed->second;
+    if (success) memcpy(&entry._payload[0], payload, entry._payload.size());
+    // The borrowed reason is not retained: refusal identity is fixed and no
+    // unbounded caller string or throwing allocation enters publication.
+    (void)reason; entry._committed = success;
+    _typed_pending = false; *ticket = DSL_H3_TYPED_TICKET();
+    try {
+        if (VHO_h3_clock() - _start_us >= _model.deadline_us) _stop = "h3_request_deadline";
+    } catch (const std::exception &error) { _stop = error.what(); }
+    return true;
 }

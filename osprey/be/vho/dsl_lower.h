@@ -18,6 +18,7 @@
 #include "dsl_fetch_pipeline.h"
 #include "dsl_compute_realization.h"
 #include "dsl_bf16_plan_opt.h"
+#include "dsl_bf16_shadow_model.h"
 
 class WN;
 struct pu_info;
@@ -58,6 +59,16 @@ extern BOOL VHO_DSL_bf16_gemm_source(struct pu_info *source_pu,
  * device allocation. Output changes only on success; timing stays unknown. */
 extern BOOL VHO_DSL_bf16_gemm_plan(const VHO_DSL_BF16_GEMM_SOURCE &facts,
     DSL_BF16_FIXED_PLAN *plan, FILE *diagnostic);
+
+/* Prepare an explicit detached ordinal without rewriting process options.
+ * Reuse forced admission/fallback; no native allocation or execution grant. */
+extern BOOL VHO_DSL_bf16_gemm_plan_request(const VHO_DSL_BF16_GEMM_SOURCE &facts,
+    UINT32 request, BOOL pack_stores, DSL_BF16_FIXED_PLAN *plan, FILE *diagnostic);
+
+/* Optional O3 ai_opt_trace consumer: share driver-owned global budgets and
+ * report unknown/shadow-only alternatives without changing the forced plan. */
+extern void VHO_DSL_bf16_gemm_shadow(const DSL_BF16_FIXED_PLAN &forced,
+    DSL_H3_SEARCH *owner);
 
 /* Revalidate live source/context/options and joined rows, then construct only
  * the decoded selection in a fresh driver-owned PU. Rejection leaves output

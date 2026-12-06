@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 Open64 Project */
 /* VHO HBT2 live-PU negative handoff fixture. Reopen a frozen source image in
- * driver-owned scope, prepare an admitted detached plan, and prove rejection
+ * driver-owned scope, prepare an admitted detached plan, run the HBT3 shadow
+ * catalog without source/table mutation, and prove selected-device rejection
  * precedes native allocation/mutation. No valid device materialization or GPU
  * execution is requested. Design:
  * doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md. */
@@ -14,6 +15,7 @@
 #include "config_opt.h"
 #include "config_targ_opt.h"
 #include "controls.h"
+#include "tracing.h"
 #include "dsl_gpu_profile.h"
 #include "dsl_lower.h"
 #include "dsl_image_service.h"
@@ -175,7 +177,8 @@ static void DSL_bf16_live_reject(const DSL_BF16_FIXED_PLAN &plan, const char *na
 }
 
 /* Load a frozen BF16 source plus pinned profile, prepare one valid base K16
- * plan, then exercise malformed/stale boundaries only. Arguments are input.B,
+ * plan, exercise valid shadow catalogs and table/source isolation, then reject
+ * malformed/stale device handoffs. Arguments are input.B,
  * profile.json, profile SHA256 and its declared CUDA/PTX toolchain. Preparation
  * proves admission without constructing a valid device; source/options/context
  * mutations are temporary and restored before reader teardown. */
@@ -219,6 +222,37 @@ int main(int argc, char **argv)
     assert(plan.wgmma == 1 && plan.request == 1 && !plan.schedule.register_fragment &&
         plan.tiles[1].cta_k == 16 && plan.source.precision.effective.permissions == 0);
     DSL_bf16_live_assert_unchanged(initial);
+
+    // HBT3 enumerates only detached candidates. Snapshot the whole active PU,
+    // managed/native table census, controls and sealed context around the actual
+    // production loop, including a truncated request and lower-level no-op.
+    Set_Trace(TP_WOPT2, AI_OPT_TRACE_FLAG);
+    VHO_DSL_AI_Opt_Trace = TRUE;
+    FILE *saved_trace = TFile;
+    FILE *shadow_trace = tmpfile(); assert(shadow_trace);
+    Set_Trace_File_internal(shadow_trace);
+    DSL_H3_SEARCH shadow_owner;
+    VHO_DSL_bf16_gemm_shadow(plan, &shadow_owner);
+    assert(shadow_owner.Proposals() == 15 && shadow_owner.Unique() == (facts.m == 128 ? 2u : 15u));
+    DSL_bf16_live_assert_unchanged(initial);
+    assert(VHO_DSL_GEMM_Compute == compute && !VHO_DSL_gemm_pack_output_stores && VHO_DSL_GPU_Context == imported.Context());
+    std::string budget_reason; DSL_H3_SEARCH truncated;
+    assert(truncated.Configure_shadow_budget(1,1,16777216,1000000,budget_reason));
+    VHO_DSL_bf16_gemm_shadow(plan,&truncated);
+    assert(truncated.Unique() == 1 && truncated.Proposals() == 2);
+    DSL_bf16_live_assert_unchanged(initial);
+    Opt_Level = 2; DSL_H3_SEARCH lower_level;
+    VHO_DSL_bf16_gemm_shadow(plan,&lower_level);
+    assert(!lower_level.Proposals()); Opt_Level = 3;
+    DSL_bf16_live_assert_unchanged(initial);
+    rewind(shadow_trace); char line[4096]; UINT32 summaries = 0;
+    while (fgets(line,sizeof(line),shadow_trace)) {
+        fputs(line,stdout);
+        if (strstr(line,"AI_BF16_SHADOW 1 SUMMARY")) ++summaries;
+    }
+    assert(summaries == 2);
+    Set_Trace_File_internal(saved_trace); fclose(shadow_trace);
+    VHO_DSL_AI_Opt_Trace = FALSE;
 
     // Malformed owned projections cannot cross the device allocation boundary.
     // Source extents, accepted span and P9 lineage must all bind the actual

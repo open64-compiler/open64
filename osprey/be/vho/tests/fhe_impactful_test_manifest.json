@@ -1,6 +1,10 @@
 {
   "schema_version": 1,
   "lanes": {
+    "hbt3-typed-shadow": {
+      "status": "environment",
+      "command": "rebuild/run dsl_bf16_shadow_contract_test and dsl_bf16_shadow_budget_test with pinned mock profile/SHA; run dsl_bf16_live_handoff_contract_test on frozen pilot and large sources; retain exact work/cost, rank, budget and source-isolation evidence"
+    },
     "hbt0-baseline": {
       "status": "automated",
       "command": "python3 -B -m unittest discover -s osprey/be/vho/tests -p 'test_hbt0*.py'"
@@ -127,6 +131,17 @@
     }
   },
   "rules": [
+    {
+      "name": "hbt3-typed-shadow-and-shared-accounting",
+      "patterns": [
+        "osprey/be/vho/dsl_bf16_shadow_model.*",
+        "osprey/be/vho/dsl_movement_cost.h",
+        "osprey/be/vho/dsl_movement_cost.cxx",
+        "osprey/be/vho/tests/dsl_bf16_shadow_contract_test.cxx",
+        "osprey/be/vho/tests/dsl_bf16_shadow_budget_test.cxx"
+      ],
+      "lanes": ["hbt3-typed-shadow", "hygiene", "backend-numerical-contracts", "backend-link-boundary", "mapped-reopen", "hbt0-baseline", "hbt0-native-contracts"]
+    },
     {
       "name": "hbt2-fixed-bf16-shared-routing",
       "patterns": [
