@@ -171,8 +171,12 @@ reconstruction from the same frozen source. Its [receipt and finite coverage](AI
 can anchor new offline comparisons without asserting historical equivalence.
 Keep original receipt pins unchanged and GPU authentication/timing unverified.
 The local policy excludes only the reviewed first CUDA timestamp comment;
-all WHIRL, PTX, whole-cubin and resource bytes remain exact. Unclosed boundary,
-host-launch and compiler-cost gates still block full HBT0/HBT4 closure.
+all WHIRL, PTX, whole-cubin and resource bytes remain exact. The subsequent
+[HBT0 offline closure](AI-COMPILER-HBT0-OFFLINE-CLOSURE.md) completes the local
+boundary, external caller-contract and noise-qualified compiler-cost gates.
+The baseline emits no production BF16 host-launch PU: its recorded caller
+obligations are checked by a compiled mock adapter. Real driver/opaque-map/GPU
+qualification remains HBT5 work; HBT4 must validate the actual integration.
 
 Protect both workloads (128x128x144 and 1024 cubed), existing explicit recipes
 where admitted, O0-O3 typed defaults, strict/generic-target/resource refusals,

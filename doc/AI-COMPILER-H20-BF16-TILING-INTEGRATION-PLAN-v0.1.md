@@ -1,8 +1,11 @@
 # H20 BF16 multi-step tiling integration plan v0.1
 
-December 6, 2026. Status: HBT0-HBT5 remain open. A [new local offline baseline](AI-COMPILER-HBT0-LOCAL-BASELINE.md)
-reproduces 33 cases across two compiler builds. No planner integration, recovered
-historical baseline or fresh H20 acceptance is claimed. The controlling [integration design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
+December 6, 2026. Status: **HBT0 offline acceptance complete** for the
+user-authorized reconstructed lineage and declared kernel-checkpoint/caller
+contract scope. [Closure evidence](AI-COMPILER-HBT0-OFFLINE-CLOSURE.md) covers
+admitted recipes, boundary/host checks and noise-qualified compiler cost.
+HBT1-HBT5 remain open. Historical GPU authentication and timing remain
+unverified. The controlling [integration design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
 extends the [MMA queue](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#mma-compute-realization-queue)
 and [H20 tracker](AI-COMPILER-H20-GEMM-TUNING-TRACKER.md). This queue does not
 renumber or complete MMA6, the PREC queue, H7 or historical tuning experiments.
@@ -41,15 +44,14 @@ reconstruction. It does not authenticate original jobs or close untested gates.
 
 ### HBT0: authenticated baseline and repeatability
 
-December 5 preparation: [recovery and gate report](AI-COMPILER-HBT0-BASELINE-RECOVERY.md)
-records frozen source/rules, 25 explicit request cases, eleven unresolved
-original receipt locators and tested host comparison primitives. HBT0 remains
-incomplete. The December 6 reconstruction now proves native artifact
-repeatability for its 33-case scope with a newly authenticated tool download;
-original job/toolchain/launch authentication remains unverified. Full boundary/
-host coverage and a noise-qualified compiler-cost gate remain pending. HBT1
-is not authorized by this partial gate. See the local baseline report for the
-separate manifest pin, exact-byte rules and narrow CUDA timestamp exception.
+December 5 preparation and the [initial local reconstruction](AI-COMPILER-HBT0-LOCAL-BASELINE.md)
+remain retained unchanged. The [offline closure](AI-COMPILER-HBT0-OFFLINE-CLOSURE.md)
+adds a separately pinned admitted-resource corpus; both baseline identities are
+protected. Forty-eight native BF16 boundaries, twelve exact-B default parity
+checks, compiled caller/epilogue contracts, F32 joint/H4 and finite-budget
+compatibility, pipeline negatives and a predeclared forty-case compiler-cost
+protocol close the local gate. No historical H20 authentication is inferred.
+HBT1 is the next milestone and is not started by this change.
 
 Freeze develop e4f50f87c8c26331e730512e98fdafca120935cd and a coverage manifest.
 Locate/import the original PR #282 compiler, selected artifacts and job receipts

@@ -16,11 +16,14 @@ HBT5 requires hardware and separately reviewed MMA6 automatic selection.
 HBT0 preparation is now recorded in the [baseline recovery report](AI-COMPILER-HBT0-BASELINE-RECOVERY.md).
 The separately authorized [December 6 local baseline](AI-COMPILER-HBT0-LOCAL-BASELINE.md)
 reproduces 33 cases across two rebuilt compilers with newly pinned CUDA tools.
-Historical GPU authentication/timing remain unverified. Boundary/host coverage
-and noise-qualified compiler cost still block full HBT0 closure.
+The [subsequent HBT0 offline closure](AI-COMPILER-HBT0-OFFLINE-CLOSURE.md)
+completes the admitted-recipe, boundary, external caller-contract and compiler-
+cost gates for the reconstructed lineage. Historical GPU authentication/timing
+remain unverified; HBT1 is next and has not started.
 No planner changes or automatic promotion are included.
 
-Full HBT milestones remain open; the finite local artifact gate has passed.
+HBT0 offline acceptance is complete in its declared local checkpoint/caller
+contract scope. HBT1-HBT5 remain open.
 The historical BF16 tuning archive still needs recovery/authentication as a
 separate evidence axis. Missing required local coverage/tools or changed
 execution blocks offline closure. Earlier completed tuning trials

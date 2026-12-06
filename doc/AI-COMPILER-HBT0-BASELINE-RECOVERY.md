@@ -1,14 +1,17 @@
 # HBT0 baseline recovery and offline gate preparation
 
-December 5, 2026 historical recovery record. HBT0 remains incomplete.
+December 5, 2026 historical recovery record. Historical authentication remains
+unverified. The subsequent [local offline closure](AI-COMPILER-HBT0-OFFLINE-CLOSURE.md)
+completes the expressly authorized reconstructed HBT0 gate; it does not
+authenticate or replace any original H20 archive.
 December 6 update: a separately authorized [new local offline baseline](AI-COMPILER-HBT0-LOCAL-BASELINE.md)
 now reproduces 33 cases across two rebuilds; historical authentication/timing
 remain unverified. Statements below describe the December 5 recovery attempt.
 No planner, lowerer, emitter, driver, option or .B format changes are included.
 The [integration queue](AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md)
 now accepts the separately authorized local lineage for finite offline
-comparisons; full coverage, host contracts and stable cost gates still precede
-HBT1. The historical recovery requirements below retain their original scope.
+comparisons. The later closure supplies the remaining local boundary, caller-
+contract and stable cost evidence before any HBT1 work. The historical recovery requirements below retain their original scope.
 
 ## Frozen identity and comparison rules
 

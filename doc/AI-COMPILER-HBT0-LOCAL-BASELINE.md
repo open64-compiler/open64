@@ -7,6 +7,11 @@ historical H20 archives. Historical GPU authentication and timing remain
 **unverified**; GPU execution and sanitizers were not run. No planner, lowerer,
 emitter, driver, compiler option, dependency or .B format changed.
 
+The [subsequent offline closure](AI-COMPILER-HBT0-OFFLINE-CLOSURE.md) completes
+the remaining local gates with an additional admitted-resource baseline and a
+noise-qualified compiler-cost corpus. The original receipt below stays immutable;
+its noisy single-invocation observations are not relabeled as passed.
+
 ## Identity and evidence
 
 The independently committed [local pin](../osprey/be/vho/tests/hbt0_local_baseline_pin.json)
@@ -125,7 +130,7 @@ to all protected byte roles, CUDA body changes, missing/empty evidence,
 unrecognized headers, unlisted device images, symlinks and wrong manifest pins.
 Neither candidates nor this new manifest can replace original receipt pins.
 
-The broader HBT0 gate stays open: strict/generic-target/resource/budget/
+The initial reconstruction left these HBT0 gates open: strict/generic-target/resource/budget/
 checkpoint refusal families, packed-store misalignment fallback, representative
 F32 joint-search coverage, complete executable host launch/tensor-map contracts
 and a stable compiler-cost environment remain to be closed. Original H20

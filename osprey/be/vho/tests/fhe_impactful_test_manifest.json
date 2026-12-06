@@ -5,6 +5,10 @@
       "status": "automated",
       "command": "python3 -B -m unittest discover -s osprey/be/vho/tests -p 'test_hbt0*.py'"
     },
+    "hbt0-native-contracts": {
+      "status": "environment",
+      "command": "Use doc/AI-COMPILER-HBT0-OFFLINE-CLOSURE.md to rebuild hbt0_host_contract.cxx against pinned CUDA headers and target_buffer_service.c, audit the pinned selected corpus and rerun host/epilogue contracts; preserve the producer receipt"
+    },
     "hygiene": {
       "status": "automated",
       "command": "git diff --check"
@@ -134,6 +138,17 @@
         "osprey/be/vho/tests/hbt0_local_baseline_pin.json"
       ],
       "lanes": ["hygiene", "hbt0-baseline"]
+    },
+    {
+      "name": "hbt0-offline-contracts",
+      "patterns": [
+        "osprey/be/vho/tests/hbt0_offline_contracts.py",
+        "osprey/be/vho/tests/test_hbt0_offline_contracts.py",
+        "osprey/be/vho/tests/hbt0_host_contract.cxx",
+        "osprey/be/vho/tests/hbt0_epilogue_review.py",
+        "osprey/be/vho/tests/hbt0_offline_policy.json"
+      ],
+      "lanes": ["hygiene", "hbt0-baseline", "hbt0-native-contracts"]
     },
     {
       "name": "documentation",
