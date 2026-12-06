@@ -12,7 +12,12 @@ contracts and existing forced recipes to P7/P8/P9 with unchanged device and
 host/launch behavior. HBT3 adds bounded shadow costs; HBT4 closes offline parity.
 HBT5 requires hardware and separately reviewed MMA6 automatic selection.
 
-All gates are open; this is documentation-only adoption. The documented local
+HBT0 preparation is now recorded in the [baseline recovery report](AI-COMPILER-HBT0-BASELINE-RECOVERY.md).
+Source and comparison rules are pinned and host gate tests pass, but original
+receipts/toolchain/launch bindings and native repeatability remain incomplete.
+No planner changes or automatic promotion are included.
+
+All HBT acceptance gates remain open; the original queue adoption is documentation-only. The documented local
 BF16 tuning archive still needs recovery/authentication. Missing tools/evidence
 or changed execution blocks offline closure. Earlier completed tuning trials
 and historical tables retain their original scope. This queue does not mark

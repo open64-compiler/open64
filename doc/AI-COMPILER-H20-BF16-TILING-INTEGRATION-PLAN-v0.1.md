@@ -38,6 +38,12 @@ do not silently substitute an unqualified baseline or regenerate expensive runs.
 
 ### HBT0: authenticated baseline and repeatability
 
+December 5 preparation: [recovery and gate report](AI-COMPILER-HBT0-BASELINE-RECOVERY.md)
+records frozen source/rules, 25 explicit request cases, eleven unresolved
+original receipt locators and tested host comparison primitives. HBT0 remains
+incomplete: original job/toolchain/launch authentication and native two-build
+repeatability have not run. This partial commit does not authorize HBT1.
+
 Freeze develop e4f50f87c8c26331e730512e98fdafca120935cd and a coverage manifest.
 Locate/import the original PR #282 compiler, selected artifacts and job receipts
 under the retention policy. Authenticate exact paths/checksums and links to
