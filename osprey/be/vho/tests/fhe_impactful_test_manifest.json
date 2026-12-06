@@ -128,6 +128,26 @@
   },
   "rules": [
     {
+      "name": "hbt2-fixed-bf16-shared-routing",
+      "patterns": [
+        "osprey/be/vho/dsl_bf16_plan_opt.*",
+        "osprey/be/vho/dsl_tile_candidate.*",
+        "osprey/be/vho/dsl_fetch_pipeline.*",
+        "osprey/be/vho/dsl_opt_plan.h",
+        "osprey/be/vho/tests/dsl_bf16_fixed_plan_contract_test.cxx",
+        "osprey/be/vho/tests/dsl_bf16_live_handoff_contract_test.cxx",
+        "osprey/be/vho/tests/dsl_bf16_shared_plan_contract_test.cxx"
+      ],
+      "lanes": [
+        "hygiene",
+        "backend-numerical-contracts",
+        "backend-link-boundary",
+        "mapped-reopen",
+        "hbt0-baseline",
+        "hbt0-native-contracts"
+      ]
+    },
+    {
       "name": "bf16-precision-and-runtime-joins",
       "patterns": [
         "osprey/be/vho/dsl_compute_realization.h",

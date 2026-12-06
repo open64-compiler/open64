@@ -9,6 +9,8 @@
  * Relocation preserves executable behavior and adds no .B rows, sections or
  * reader/writer changes. Policy remains in the companion *_opt implementation.
  * Design: doc/AI-COMPILER-OPTIMIZATION-AIO10-FETCH-PIPELINE.md.
+ * HBT2 adds explicitly provisional compute joins, never cost/selection authority.
+ * Design: doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
  * Ownership: doc/DSL-BACKEND-OWNERSHIP-RELOCATION.md.
  */
 
@@ -78,10 +80,66 @@ DSL_fetch_wait_point_name (UINT32 point)
            DSL_fetch_wait_name_table[point] : "unknown";
 }
 
+/* Recognize an unavailable triple without adding sentinel values. Borrow
+ * caller costs; this predicate grants neither a zero estimate nor selection. */
+static BOOL
+DSL_fetch_costs_unknown (UINT64 raw, UINT64 hidden, UINT64 unhidden)
+{
+    return raw == DSL_TILE_UNKNOWN_U64 && hidden == DSL_TILE_UNKNOWN_U64 &&
+        unhidden == DSL_TILE_UNKNOWN_U64;
+}
+
+/* Validate ordinary cost arithmetic without wraparound or sentinel aliases.
+ * Read caller values only; FALSE rejects mixed/unavailable costs atomically. */
+static BOOL
+DSL_fetch_costs_known (UINT64 raw, UINT64 hidden, UINT64 unhidden)
+{
+    return raw != DSL_TILE_UNKNOWN_U64 && hidden != DSL_TILE_UNKNOWN_U64 &&
+        unhidden != DSL_TILE_UNKNOWN_U64 &&
+        hidden <= DSL_TILE_UNKNOWN_U64 - unhidden && raw == hidden + unhidden;
+}
+
+/* Bound the detached compute movement shape and deny all selection/legality
+ * authority. Operand payload geometry is reconciled after its two rows pass
+ * structural checks; target/profile/precision/protocol proof stays external. */
+static BOOL
+DSL_fetch_compute_join_valid (const DSL_FETCH_PLAN_RECORD &plan)
+{
+    const BOOL tma = plan.engine == DSL_MEMORY_MOVEMENT_MULTIDIMENSIONAL_ASYNC;
+    const UINT32 required = DSL_FETCH_PLAN_FLAG_COMPUTE_JOIN |
+        DSL_FETCH_PLAN_FLAG_PROVISIONAL | (tma ? DSL_FETCH_PLAN_FLAG_ASYNC : 0);
+    return plan.flags == required &&
+        plan.target_profile_id == DSL_TARGET_PROFILE_NVIDIA_HOPPER &&
+        plan.legality == DSL_OPT_LEGALITY_UNKNOWN &&
+        plan.rejection_reason == DSL_OPT_REJECT_INCOMPLETE_ANALYSIS &&
+        plan.fetch_count == 2 && plan.edge_policy == DSL_TILE_EDGE_EXACT &&
+        (tma ? (plan.stage_count >= 2 && plan.stage_count <= 4 &&
+                plan.prefetch_distance == plan.stage_count - 1 &&
+                plan.issue_point == DSL_FETCH_ISSUE_PROLOGUE &&
+                plan.arrival_barrier == DSL_FETCH_BARRIER_ARRIVAL &&
+                plan.wait_point == DSL_FETCH_WAIT_PIPELINE_STAGE &&
+                (plan.barrier_count == plan.stage_count * 2 ||
+                 (plan.stage_count == 2 && plan.barrier_count == 2))) :
+               (plan.engine == DSL_MEMORY_MOVEMENT_VECTOR &&
+                plan.stage_count == 1 && plan.prefetch_distance == 0 &&
+                plan.issue_point == DSL_FETCH_ISSUE_CONSUMER &&
+                plan.arrival_barrier == DSL_FETCH_BARRIER_CTA &&
+                plan.wait_point == DSL_FETCH_WAIT_BEFORE_CONSUMER &&
+                plan.barrier_count == 1)) &&
+        plan.resources.model == 1 &&
+        plan.resources.shared_bytes == plan.buffering_bytes &&
+        plan.resources.shared_limit_bytes == plan.buffering_capacity_bytes &&
+        plan.buffering_bytes != 0 &&
+        plan.buffering_bytes <= plan.buffering_capacity_bytes;
+}
+
 /* Read-only structural check of copied site/plan/fetch/stage ranges,
  * selection and tile joins, direct-versus-staged fields, stored cost sums and
  * optional resource ledgers. A version-one ledger must fit its recorded limits
  * for a proven plan; target formulas and semantic legality are not re-proved.
+ * Marked compute joins are unselected UNKNOWN/INCOMPLETE vector/TMA rows with
+ * all plan/operand costs UNKNOWN; those sentinels never enter arithmetic.
+ * Ordinary known costs use checked sums and cannot carry UNKNOWN sentinels.
  * The H4 flag is runtime-only vocabulary; owning VHO preflights its meaning.
  * Return FALSE at the first detected defect with optional diagnostics, leaving
  * caller records and the store unchanged. */
@@ -113,12 +171,18 @@ DSL_fetch_pipeline_ir_verify
                            (diagnostic, "plan range overflow", site.id);
             const DSL_FETCH_PLAN_RECORD &plan = ir->plans[expected_plan - 1];
             BOOL baseline = j == 0;
+            const BOOL compute_join =
+                (plan.flags & DSL_FETCH_PLAN_FLAG_COMPUTE_JOIN) != 0;
+            if (compute_join && (baseline || site.selected_plan_id != 0 ||
+                                 !DSL_fetch_compute_join_valid(plan)))
+                return DSL_Fetch_IR_Report(diagnostic, "invalid compute join", plan.id);
             UINT32 known_flags = DSL_FETCH_PLAN_FLAG_BASELINE |
                                  DSL_FETCH_PLAN_FLAG_PROVISIONAL |
                                  DSL_FETCH_PLAN_FLAG_ASYNC |
                                  DSL_FETCH_PLAN_FLAG_DIRECT |
                                  DSL_FETCH_PLAN_FLAG_RETAIN_B |
-                                 DSL_FETCH_PLAN_FLAG_SEMANTICS_PRESERVING;
+                                 DSL_FETCH_PLAN_FLAG_SEMANTICS_PRESERVING |
+                                 DSL_FETCH_PLAN_FLAG_COMPUTE_JOIN;
             if (plan.id != expected_plan || plan.site_id != site.id ||
                 plan.tile_plan_id != site.selected_tile_plan_id ||
                 plan.target_profile_id == 0 ||
@@ -132,8 +196,10 @@ DSL_fetch_pipeline_ir_verify
                 plan.wait_point > DSL_FETCH_WAIT_PIPELINE_STAGE ||
                 plan.edge_policy <= DSL_TILE_EDGE_UNKNOWN ||
                 plan.edge_policy > DSL_TILE_EDGE_PREDICATED ||
-                plan.raw_movement_cost !=
-                    plan.hidden_movement_cost + plan.unhidden_movement_cost ||
+                !(compute_join ? DSL_fetch_costs_unknown(plan.raw_movement_cost,
+                    plan.hidden_movement_cost, plan.unhidden_movement_cost) :
+                    DSL_fetch_costs_known(plan.raw_movement_cost,
+                    plan.hidden_movement_cost, plan.unhidden_movement_cost)) ||
                 plan.legality > DSL_OPT_LEGALITY_REJECTED ||
                 plan.rejection_reason > DSL_OPT_REJECT_PROVIDER_UNAVAILABLE ||
                 plan.candidate_id == 0 || plan.optimization_plan_id == 0 ||
@@ -177,6 +243,7 @@ DSL_fetch_pipeline_ir_verify
             UINT64 raw = 0;
             UINT64 hidden = 0;
             UINT64 unhidden = 0;
+            UINT64 payload[2] = {0, 0};
             for (UINT32 f = 0; f < plan.fetch_count; ++f) {
                 if (expected_fetch > ir->fetches.size())
                     return DSL_Fetch_IR_Report
@@ -196,9 +263,10 @@ DSL_fetch_pipeline_ir_verify
                     fetch.transaction_bytes == 0 ||
                     fetch.minimum_alignment == 0 ||
                     fetch.bytes_per_stage == 0 ||
-                    fetch.raw_movement_cost !=
-                        fetch.hidden_movement_cost +
-                        fetch.unhidden_movement_cost ||
+                    !(compute_join ? DSL_fetch_costs_unknown(fetch.raw_movement_cost,
+                        fetch.hidden_movement_cost, fetch.unhidden_movement_cost) :
+                        DSL_fetch_costs_known(fetch.raw_movement_cost,
+                        fetch.hidden_movement_cost, fetch.unhidden_movement_cost)) ||
                     fetch.legality != plan.legality ||
                     fetch.rejection_reason != plan.rejection_reason ||
                     (fetch.flags & ~fetch_flags) != 0 ||
@@ -209,18 +277,58 @@ DSL_fetch_pipeline_ir_verify
                       fetch.evolution_edge_id != 0 || fetch.flags != 0)))
                     return DSL_Fetch_IR_Report
                                (diagnostic, "invalid fetch", fetch.id);
-                raw += fetch.raw_movement_cost;
+                /* Unavailable compute costs stay unavailable, never fabricated
+                 * as zero by summing UINT64 sentinels. Ordinary totals reject
+                 * overflow before mutation of the local accounting state. */
+                if (compute_join) {
+                    const BOOL tma = plan.engine == DSL_MEMORY_MOVEMENT_MULTIDIMENSIONAL_ASYNC;
+                    const UINT32 required = DSL_FETCH_RECORD_FLAG_STAGED |
+                        DSL_FETCH_RECORD_FLAG_REQUIRES_BARRIER |
+                        (tma ? DSL_FETCH_RECORD_FLAG_ASYNC : 0);
+                    if (fetch.flags != required ||
+                        fetch.source_tier_kind != DSL_MEMORY_TIER_HBM ||
+                        fetch.destination_tier_kind != DSL_MEMORY_TIER_SHARED ||
+                        fetch.minimum_alignment != (tma ? 16u : 2u) ||
+                        !fetch.source_evolution_node_id || !fetch.result_evolution_node_id ||
+                        (tma ? (fetch.bytes_per_stage != 8192 && fetch.bytes_per_stage != 16384) :
+                               (fetch.bytes_per_stage != 2048 && fetch.bytes_per_stage != 8192)))
+                        return DSL_Fetch_IR_Report(diagnostic, "invalid compute operand", fetch.id);
+                    payload[f] = fetch.bytes_per_stage;
+                } else {
+                    if (fetch.raw_movement_cost >= DSL_TILE_UNKNOWN_U64 - raw ||
+                        fetch.hidden_movement_cost >= DSL_TILE_UNKNOWN_U64 - hidden ||
+                        fetch.unhidden_movement_cost >= DSL_TILE_UNKNOWN_U64 - unhidden)
+                        return DSL_Fetch_IR_Report(diagnostic, "movement cost overflow", fetch.id);
+                    raw += fetch.raw_movement_cost;
+                    hidden += fetch.hidden_movement_cost;
+                    unhidden += fetch.unhidden_movement_cost;
+                }
                 if (direct && (fetch.destination_tier_kind != DSL_MEMORY_TIER_REGISTER ||
                     fetch.flags != 0 || fetch.evolution_edge_id != 0 ||
                     fetch.source_evolution_node_id != fetch.result_evolution_node_id))
                     return DSL_Fetch_IR_Report(diagnostic, "invalid direct fetch", fetch.id);
-                hidden += fetch.hidden_movement_cost;
-                unhidden += fetch.unhidden_movement_cost;
                 ++expected_fetch;
             }
-            if (plan.raw_movement_cost != raw ||
+            /* Payloads are bounded above before this arithmetic. Logical
+             * panel/barrier reservations do not certify native padding or RF. */
+            if (compute_join) {
+                const BOOL tma = plan.engine == DSL_MEMORY_MOVEMENT_MULTIDIMENSIONAL_ASYNC;
+                const BOOL dynamic = tma &&
+                    (payload[0] != 8192 || payload[1] != 8192 || plan.stage_count > 2);
+                const BOOL producer = tma && plan.barrier_count == plan.stage_count * 2;
+                const UINT32 threads = plan.resources.threads_per_cta;
+                const UINT64 overhead = !tma ? 0 : dynamic ? 1024 : plan.barrier_count * 8;
+                const UINT32 cooperative_threads = payload[0] == 16384 ?
+                    (payload[1] == 16384 ? 512 : 256) : 128;
+                if ((!tma && (payload[0] != payload[1] || threads != 128)) ||
+                    (producer && (payload[0] != 8192 || payload[1] != 8192 || threads != 160)) ||
+                    (tma && !producer && threads != cooperative_threads) ||
+                    plan.buffering_bytes != (payload[0] + payload[1]) * plan.stage_count + overhead)
+                    return DSL_Fetch_IR_Report(diagnostic, "compute payload reservation mismatch", plan.id);
+            }
+            if (!compute_join && (plan.raw_movement_cost != raw ||
                 plan.hidden_movement_cost != hidden ||
-                plan.unhidden_movement_cost != unhidden)
+                plan.unhidden_movement_cost != unhidden))
                 return DSL_Fetch_IR_Report
                            (diagnostic, "plan cost mismatch", plan.id);
             for (UINT32 s = 0; s < plan.stage_count; ++s) {

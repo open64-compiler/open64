@@ -19,7 +19,8 @@ static BOOL DSL_compute_error(FILE *diagnostic, const char *reason)
 
 /* Validate only structural references and the reviewed bounded inventory.
  * Alias, exact descriptor/fragment bit mapping, progress and numerical proofs
- * remain the VHO materializer's responsibility. Read caller-owned records
+ * remain the VHO materializer's responsibility. HBT2 marks WGMMA runtime
+ * projections explicitly; older unbound inventory keeps UNKNOWN. Read caller-owned records
  * without mutation and return FALSE with optional diagnostics on rejection. */
 static BOOL DSL_compute_realization_verify_impl(const DSL_COMPUTE_REALIZATION_RECORD *record,
     const DSL_COMPUTE_REALIZATION_LINKS *links, BOOL bf16, FILE *diagnostic)
@@ -54,7 +55,10 @@ static BOOL DSL_compute_realization_verify_impl(const DSL_COMPUTE_REALIZATION_RE
     if (record->descriptor_recipe != profile.descriptor_recipe ||
         record->a_source_tier != DSL_MEMORY_TIER_SHARED || record->b_source_tier != DSL_MEMORY_TIER_SHARED ||
         record->fragment_mapping != profile.fragment_mapping ||
-        tile.target_profile_id != target || tile.instruction_family != DSL_TILE_INSTRUCTION_UNKNOWN ||
+        tile.target_profile_id != target ||
+        (tile.instruction_family != DSL_TILE_INSTRUCTION_UNKNOWN &&
+         !(bf16 && tile.instruction_family == DSL_TILE_INSTRUCTION_WGMMA &&
+           tile.flags == (DSL_TILE_PLAN_FLAG_PROVISIONAL | DSL_TILE_PLAN_FLAG_COMPUTE_JOIN))) ||
         tile.instruction_m != profile.instruction_m || tile.instruction_n != profile.instruction_n ||
         tile.instruction_k != profile.instruction_k || (!bf16 && tile.cta_m != profile.instruction_m) ||
         (!bf16 && tile.cta_n != profile.instruction_n) || !tile.cta_k || tile.cta_k % profile.instruction_k ||
@@ -391,7 +395,8 @@ BOOL DSL_compute_bf16_realization_verify(const DSL_COMPUTE_REALIZATION_RECORD *r
         movement.resources.register_bytes_per_thread != storage.register_bytes_per_thread ||
         movement.resources.register_capacity_per_thread != storage.register_capacity_per_thread ||
         movement.resources.reserved || movement.reserved ||
-        movement.flags != (DSL_FETCH_PLAN_FLAG_PROVISIONAL | (tma ? DSL_FETCH_PLAN_FLAG_ASYNC : 0)) ||
+        movement.flags != (DSL_FETCH_PLAN_FLAG_PROVISIONAL | (tma ? DSL_FETCH_PLAN_FLAG_ASYNC : 0) |
+            (tile.instruction_family == DSL_TILE_INSTRUCTION_WGMMA ? DSL_FETCH_PLAN_FLAG_COMPUTE_JOIN : 0)) ||
         movement.raw_movement_cost != DSL_TILE_UNKNOWN_U64 ||
         movement.hidden_movement_cost != DSL_TILE_UNKNOWN_U64 ||
         movement.unhidden_movement_cost != DSL_TILE_UNKNOWN_U64)

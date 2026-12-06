@@ -202,6 +202,56 @@ typedef struct {
     UINT32 reserved;
 } DSL_OPT_PLAN_MEMBER_RECORD;
 
+/* A user's fixed request is not a complete-cost winner. This explicit P9
+ * disposition authorizes only the owning phase's next materializer preflight;
+ * ordinary recorded selection continues to require proven same-target costs.
+ * Runtime-only design: doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md. */
+enum { DSL_OPT_FORCED_PENDING_MATERIALIZATION = 1 };
+typedef struct {
+    ST_IDX owner_pu_st;
+    DSL_IR_NODE_ID semantic_node_id;
+    DSL_OPT_PLAN_ID plan_id;
+    DSL_OPT_CANDIDATE_ID candidate_id;
+    UINT32 target_profile_id;
+    UINT32 request;
+    UINT64 generation;
+    UINT32 status;
+    UINT32 reserved;
+} DSL_OPT_FORCED_DISPOSITION_RECORD;
+
+/* Verify a single explicit request's closed plan/member/candidate join without
+ * cost ranking, context mutation or executable legality claims. Borrow all
+ * inputs; stale/unknown identity or nonprovisional state fails with optional
+ * diagnostics. Native materialization and publication remain phase-owned. */
+inline BOOL DSL_opt_plan_forced_disposition_verify(const DSL_OPT_PLAN_RECORD *plan,
+    const DSL_OPT_CANDIDATE_RECORD *candidate, const DSL_OPT_PLAN_MEMBER_RECORD *member,
+    const DSL_OPT_FORCED_DISPOSITION_RECORD *disposition, ST_IDX owner,
+    DSL_IR_NODE_ID node, UINT32 request, UINT64 generation, UINT32 target,
+    FILE *diagnostic)
+{
+    if (!plan || !candidate || !member || !disposition || !owner || !node ||
+        !request || !generation || !target || !plan->id || !candidate->id ||
+        plan->owner_pu_st != owner || candidate->owner_pu_st != owner ||
+        candidate->semantic_node_id != node || candidate->kind != DSL_OPT_CANDIDATE_KERNEL ||
+        candidate->flags != DSL_OPT_CANDIDATE_FLAG_PROVISIONAL || candidate->parent_candidate_id ||
+        candidate->legality != DSL_OPT_LEGALITY_UNKNOWN ||
+        candidate->rejection_reason != DSL_OPT_REJECT_INCOMPLETE_ANALYSIS ||
+        plan->flags != DSL_OPT_PLAN_FLAG_ANALYSIS_ONLY || plan->cost_id || plan->fallback_plan_id ||
+        plan->legality != DSL_OPT_LEGALITY_UNKNOWN ||
+        plan->rejection_reason != DSL_OPT_REJECT_INCOMPLETE_ANALYSIS ||
+        plan->first_member != 1 || plan->member_count != 1 ||
+        member->plan_id != plan->id || member->candidate_id != candidate->id ||
+        member->ordinal || member->reserved || disposition->owner_pu_st != owner ||
+        disposition->semantic_node_id != node || disposition->plan_id != plan->id ||
+        disposition->candidate_id != candidate->id || disposition->target_profile_id != target ||
+        disposition->request != request || disposition->generation != generation ||
+        disposition->status != DSL_OPT_FORCED_PENDING_MATERIALIZATION || disposition->reserved) {
+        if (diagnostic) fprintf(diagnostic, "optimization plan: invalid forced disposition\n");
+        return FALSE;
+    }
+    return TRUE;
+}
+
 typedef struct {
     DSL_OPT_PLAN_ID selected_plan_id;
     UINT32 target_profile_id;

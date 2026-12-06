@@ -20,7 +20,8 @@
  * doc/AI-COMPILER-OPTIMIZATION-OCCUPANCY.md,
  * doc/AI-COMPILER-OPTIMIZATION-AIO10-FETCH-PIPELINE.md, and
  * doc/AI-COMPILER-HARDWARE-RESOURCE-AND-MEMORY-PLANNING-DESIGN-v0.1.md and
- * doc/AI-COMPILER-H20-GEMM-TUNING-TRACKER.md.
+ * doc/AI-COMPILER-H20-GEMM-TUNING-TRACKER.md and
+ * doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
  */
 
 #include "../com/dsl_gpu_plan.h"
@@ -3647,8 +3648,8 @@ VHO_DSL_bf16_value_matches(WN *value, WN *definition)
 
 /* Match the source ABI after gatekeeper validation. The body must have one
  * matmul and its declared result copy. Resolve its strict source precision
- * before target planning, retaining no AST/ST handles. Rejection exposes no
- * pending facts or changes to the source PU. */
+ * before target planning, copying table IDs but no AST/ST pointers. Rejection
+ * exposes no pending facts or changes to the source PU. */
 BOOL
 VHO_DSL_bf16_gemm_source(PU_Info *source_pu, VHO_DSL_BF16_GEMM_SOURCE *facts,
                         FILE *diagnostic)
@@ -3693,6 +3694,22 @@ VHO_DSL_bf16_gemm_source(PU_Info *source_pu, VHO_DSL_BF16_GEMM_SOURCE *facts,
     validated.n = (UINT32)shape[1][1];
     validated.k = (UINT32)shape[0][1];
     validated.position = position;
+    validated.owner_pu_st = PU_Info_proc_sym(source_pu);
+    DSL_PU_SOURCE_IDENTITY_RECORD identity;
+    if (DSL_Call_Image_Find_PU_Identity(validated.owner_pu_st, &identity))
+        validated.mapped_source_identity = identity.id;
+    const ST_IDX symbols[] = { WN_st_idx(WN_formal(entry, 0)),
+        WN_st_idx(WN_formal(entry, 1)), WN_st_idx(definition) };
+    for (UINT32 index = 0; index < 3; ++index) {
+        DSL_IR_VALUE_RECORD value;
+        if (!DSL_IR_Image_Find_PU_Value(symbols[index], ST_name(symbols[index]),
+                ST_name(validated.owner_pu_st), &value))
+            return FALSE;
+        validated.values[index] = value.id;
+        validated.descriptors[index] = value.ty;
+        if (index == 2) validated.semantic_node_id = value.producer_node_id;
+    }
+    if (!validated.semantic_node_id) return FALSE;
     // Gatekeeper admission of matmul.v4 fixes BF16 storage/result and FP32
     // arithmetic. Resolve this source policy before any target is consulted.
     DSL_NUMERICAL_CONTRACT_RECORD numerical = {};
@@ -4220,38 +4237,105 @@ VHO_DSL_bf16_wgmma_registers(VHO_DSL_WGMMA_BINDING &binding,
     }
 }
 
-/* Construct and verify the selected body in the driver's isolated PU. For
- * WGMMA, bracket replacement of the admitted body with optional mapped
- * images. Spatial trials use the K16 register preimage; TMA trials keep
- * the K64 cooperative body as their preimage with unused map formals.
- * Wider tiles, packed stores and a specialized producer use the 64x64
- * two-slot TMA preimage in the same PU. A combined producer/store trial
- * retains the selected store in its cooperative preimage.
- * Restore caller scope and arithmetic controls before returning. Optional
- * TMA advice uses the finalized plan only after the body passes verification.
- * Revalidate captured source precision before allocating anything; only an
- * existing explicit experimental request admits the historical WGMMA order. */
-PU_Info *
-VHO_DSL_bf16_gemm_device(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-                       BOOL *selected_wgmma, FILE *diagnostic)
+/* Preserve the accepted request vocabulary as an immutable ordinal. Unknown
+ * strings remain a driver diagnostic; zero denotes the default SIMT request. */
+static UINT32 VHO_DSL_bf16_request()
 {
-    DSL_PRECISION_CONTRACT_RECORD source_precision;
-    if (!selected_wgmma ||
-        !DSL_precision_contract_resolve(&facts.precision.declared, 4, 1, &source_precision, diagnostic) ||
-        !DSL_precision_contract_equal(&source_precision, &facts.precision) ||
-        source_precision.effective.source_format != DSL_ACC_FORMAT_BF16 ||
-        source_precision.effective.input_format != DSL_ACC_FORMAT_BF16 ||
-        source_precision.effective.output_format != DSL_ACC_FORMAT_BF16 ||
-        source_precision.effective.product_format != DSL_ACC_FORMAT_F32 ||
-        source_precision.effective.partial_format != DSL_ACC_FORMAT_F32 ||
-        source_precision.effective.outer_format != DSL_ACC_FORMAT_F32 ||
-        source_precision.effective.permissions || source_precision.effective.maximum_span != facts.k)
+    const char *names[] = { "hopper_wgmma", "hopper_wgmma_register_accumulators",
+        "hopper_wgmma_spatial_locality", "hopper_wgmma_tma_prefetch",
+        "hopper_wgmma_tma_packed_store", "hopper_wgmma_tma_producer_2",
+        "hopper_wgmma_tma_producer_3", "hopper_wgmma_tma_producer_4",
+        "hopper_wgmma_tma_atom_64x128", "hopper_wgmma_tma_tile_128x64",
+        "hopper_wgmma_tma_tile_128x128" };
+    if (!VHO_DSL_GEMM_Compute) return 0;
+    for (UINT32 index = 0; index < sizeof(names) / sizeof(names[0]); ++index)
+        if (!strcmp(VHO_DSL_GEMM_Compute, names[index])) return index + 1;
+    return 12;
+}
+
+/* Run existing admission once in the active source PU. Keep all established
+ * fallback decisions and diagnostic bytes, then project the completed recipe
+ * into shared rows. Nothing here constructs a device PU, WN, ST or TY. */
+BOOL VHO_DSL_bf16_gemm_plan(const VHO_DSL_BF16_GEMM_SOURCE &facts,
+    DSL_BF16_FIXED_PLAN *plan, FILE *diagnostic)
+{
+    DSL_BF16_FIXED_RECIPE recipe = {};
+    recipe.wgmma = VHO_DSL_bf16_wgmma_control(facts, &recipe.control);
+    recipe.execution = Opt_Level >= 3 ? VHO_DSL_TYPED_SIMT_GRID : VHO_DSL_TYPED_SIMT_SERIAL;
+    const VHO_DSL_WGMMA_DECISION_JOURNAL journal = VHO_DSL_bf16_wgmma_decide(facts,
+        recipe.control, recipe.wgmma, recipe.execution, diagnostic);
+    if (recipe.wgmma) {
+        recipe.register_fragment = journal.select_registers;
+        recipe.control.stage_k = journal.stage_k;
+        recipe.control.tma_slots = journal.tma_slots;
+        recipe.control.tile_m = journal.tile_m;
+        recipe.control.tile_n = journal.tile_n;
+        if (journal.shared_limit) recipe.control.shared_limit_bytes = journal.shared_limit;
+        recipe.control.output_store_bits = journal.output_store_bits;
+        recipe.control.producer_threads = journal.producer_threads;
+        if (journal.native_profile) recipe.control.profile_id = journal.native_profile;
+        recipe.control.atom_n = journal.atom_n;
+    }
+    return DSL_bf16_plan_build(&facts, &recipe, VHO_DSL_GPU_Context,
+        VHO_DSL_bf16_request(), VHO_DSL_gemm_pack_output_stores ? 1 : 0,
+        Opt_Level, plan, diagnostic);
+}
+
+/* Compatibility entry point prepares the same shared handoff as the driver;
+ * no independent policy or allocation path survives this wrapper. */
+PU_Info *VHO_DSL_bf16_gemm_device(const VHO_DSL_BF16_GEMM_SOURCE &facts,
+    BOOL *selected_wgmma, FILE *diagnostic)
+{
+    DSL_BF16_FIXED_PLAN plan;
+    return VHO_DSL_bf16_gemm_plan(facts, &plan, diagnostic) ?
+        VHO_DSL_bf16_gemm_selected_device(plan, selected_wgmma, diagnostic) : NULL;
+}
+
+/* Revalidate the active source, complete context/options and shared selection
+ * before allocation. Preserve every existing checkpoint/scratch allocation in
+ * its historical order: unused predecessor bindings are part of exact .B
+ * parity. The existing typed and WGMMA body verifiers still gate publication;
+ * restore caller scope/arithmetic controls on every materialization path. */
+PU_Info *VHO_DSL_bf16_gemm_selected_device(const DSL_BF16_FIXED_PLAN &plan,
+    BOOL *selected_wgmma, FILE *diagnostic)
+{
+    VHO_DSL_BF16_GEMM_SOURCE facts;
+    DSL_BF16_FIXED_RECIPE decoded;
+    if (!selected_wgmma || !VHO_DSL_bf16_gemm_source(Current_PU_Info, &facts, diagnostic) ||
+        !DSL_bf16_plan_decode(&plan, &facts, VHO_DSL_GPU_Context, VHO_DSL_bf16_request(),
+            VHO_DSL_gemm_pack_output_stores ? 1 : 0, Opt_Level, &decoded, diagnostic))
         return NULL;
-    VHO_DSL_WGMMA_CONTROL control = {};
-    const BOOL use_wgmma = VHO_DSL_bf16_wgmma_control(facts, &control);
-    const UINT32 execution = Opt_Level >= 3 ? VHO_DSL_TYPED_SIMT_GRID : VHO_DSL_TYPED_SIMT_SERIAL;
-    const VHO_DSL_WGMMA_DECISION_JOURNAL journal = VHO_DSL_bf16_wgmma_decide(facts, control, use_wgmma,
-        execution, diagnostic);
+    // Recheck historical admission without reporting or constructing anything.
+    // A valid but substituted candidate cannot change the frozen request.
+    DSL_BF16_FIXED_PLAN current;
+    DSL_BF16_FIXED_RECIPE expected;
+    if (!VHO_DSL_bf16_gemm_plan(facts, &current, NULL) ||
+        !DSL_bf16_plan_decode(&current, &facts, VHO_DSL_GPU_Context, VHO_DSL_bf16_request(),
+            VHO_DSL_gemm_pack_output_stores ? 1 : 0, Opt_Level, &expected, diagnostic) ||
+        memcmp(&decoded, &expected, sizeof(decoded)))
+        return NULL;
+    const DSL_PRECISION_CONTRACT_RECORD &source_precision = facts.precision;
+    const BOOL use_wgmma = decoded.wgmma;
+    const UINT32 execution = decoded.execution;
+    VHO_DSL_WGMMA_CONTROL control = decoded.control;
+    VHO_DSL_WGMMA_DECISION_JOURNAL journal = {};
+    journal.select_registers = decoded.register_fragment;
+    journal.stage_k = control.stage_k;
+    journal.tma_slots = control.tma_slots;
+    journal.tile_m = control.tile_m; journal.tile_n = control.tile_n;
+    journal.shared_limit = control.shared_limit_bytes;
+    journal.output_store_bits = control.output_store_bits;
+    journal.producer_threads = control.producer_threads;
+    journal.native_profile = control.atom_n ? control.profile_id : 0;
+    journal.atom_n = control.atom_n;
+    // Checkpoints start with the original narrow control; final shared rows
+    // supply the selected atom/geometry only at the existing commit boundary.
+    if (use_wgmma) {
+        control.profile_id = 2; control.stage_k = control.tma_slots = 0;
+        control.tile_m = control.tile_n = control.output_store_bits = 0;
+        control.producer_threads = control.atom_n = 0;
+        control.shared_limit_bytes = VHO_DSL_GPU_Context->Resource(DSL_GPU_SHARED_BYTES_PER_CTA_DEFAULT)->lower;
+    }
     const SYMTAB_IDX level = CURRENT_SYMTAB;
     const SCOPE saved_scope = Scope_tab[level];
     PU *saved_pu = Current_pu;

@@ -116,6 +116,11 @@ fallback and unchanged default outputs. No new auto/precision option is added.
 
 ### HBT2: forced selection through shared P7/P8/P9
 
+December 6: [HBT2 implementation and offline gates](AI-COMPILER-HBT2-FORCED-BF16-ROUTING.md)
+describes owned fixed-candidate routing, source/context freshness and explicit
+P9 forced disposition. HBT3 still owns typed shadow costs/ranking; neither
+historical GPU authentication nor timing is promoted by this offline work.
+
 Translate each existing explicit Hopper request into a fixed complete candidate.
 Keep the current dispatch result, including defaults, admitted experiments and
 refusals. Revalidate source/profile/permission/resource identity at the driver
