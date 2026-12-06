@@ -112,7 +112,9 @@ class ImpactfulTestSelectorTest(unittest.TestCase):
     def test_hbt0_tooling_is_offline_only(self) -> None:
         """Exact host-tool paths run receipt/comparator tests, not compiler replay."""
 
-        for name in ("hbt0_baseline.py", "test_hbt0_baseline.py", "hbt0_policy.json"):
+        for name in ("hbt0_baseline.py", "test_hbt0_baseline.py", "hbt0_policy.json",
+                     "hbt0_local_compare.py", "test_hbt0_local_compare.py",
+                     "hbt0_local_baseline_pin.json"):
             path = "osprey/be/vho/tests/" + name
             with self.subTest(path=path):
                 self.assertEqual(self.lanes(path), {"hygiene", "hbt0-baseline"})

@@ -1,8 +1,8 @@
 # H20 BF16 multi-step tiling integration plan v0.1
 
-December 5, 2026. Status: documentation-only adoption. HBT0-HBT5 are open;
-no implementation, offline parity, recovered baseline or fresh H20 acceptance
-is claimed. The controlling [integration design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
+December 6, 2026. Status: HBT0-HBT5 remain open. A [new local offline baseline](AI-COMPILER-HBT0-LOCAL-BASELINE.md)
+reproduces 33 cases across two compiler builds. No planner integration, recovered
+historical baseline or fresh H20 acceptance is claimed. The controlling [integration design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
 extends the [MMA queue](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#mma-compute-realization-queue)
 and [H20 tracker](AI-COMPILER-H20-GEMM-TUNING-TRACKER.md). This queue does not
 renumber or complete MMA6, the PREC queue, H7 or historical tuning experiments.
@@ -30,9 +30,12 @@ HBT0 authenticate/freeze baseline and comparator protocol
 HBT0 is a prerequisite for planner implementation; final gates are cumulative.
 Documentation can be accepted now without implying any queue gate passed.
 No local H20 is required for HBT0-HBT4. HBT5 remains pending applicable hardware.
-If the original archives or pinned CUDA tools cannot be recovered, keep the
-affected implementation/native parity gate incomplete and report exact gaps;
-do not silently substitute an unqualified baseline or regenerate expensive runs.
+Missing original archives blocks historical-native identity claims. Missing
+pinned tools or required coverage blocks the applicable local parity gate.
+Report exact gaps; do not silently substitute an unqualified baseline or
+regenerate expensive runs.
+The December 6 user authorization explicitly permits a separately named local
+reconstruction. It does not authenticate original jobs or close untested gates.
 
 ## Milestones and acceptance
 
@@ -41,14 +44,21 @@ do not silently substitute an unqualified baseline or regenerate expensive runs.
 December 5 preparation: [recovery and gate report](AI-COMPILER-HBT0-BASELINE-RECOVERY.md)
 records frozen source/rules, 25 explicit request cases, eleven unresolved
 original receipt locators and tested host comparison primitives. HBT0 remains
-incomplete: original job/toolchain/launch authentication and native two-build
-repeatability have not run. This partial commit does not authorize HBT1.
+incomplete. The December 6 reconstruction now proves native artifact
+repeatability for its 33-case scope with a newly authenticated tool download;
+original job/toolchain/launch authentication remains unverified. Full boundary/
+host coverage and a noise-qualified compiler-cost gate remain pending. HBT1
+is not authorized by this partial gate. See the local baseline report for the
+separate manifest pin, exact-byte rules and narrow CUDA timestamp exception.
 
 Freeze develop e4f50f87c8c26331e730512e98fdafca120935cd and a coverage manifest.
 Locate/import the original PR #282 compiler, selected artifacts and job receipts
 under the retention policy. Authenticate exact paths/checksums and links to
 historical H20 runs. The documented primary ai/h4 root is currently absent;
-its recovery is pending, not established by this plan.
+its recovery is pending, not established by this plan. Under the December 6
+authorization, the independently pinned new local lineage may instead anchor
+offline acceptance, while historical authentication remains explicitly
+unverified. Local coverage, repeatability and host/cost requirements still apply.
 
 Protect both BF16 workloads and every admitted explicit recipe, typed defaults,
 O-level/strict/target/resource/budget boundaries, aligned/two-byte-aligned store
@@ -66,7 +76,8 @@ non-executable allowlist. Demonstrate mutation rejection. Freeze the repeated
 CPU-time/elapsed/peak-memory protocol and noise-aware acceptance envelope before
 candidate results; unresolved instability or missing tools blocks the gate.
 
-Exit: authenticated baseline package, repeatability and comparator reports,
+Exit: authenticated original package or expressly authorized/pinned new local
+lineage, repeatability and comparator reports,
 coverage/host contract inventory and explicit compiler-cost thresholds. No new
 GPU run is claimed. The first coding milestone is this harness/baseline gate,
 not a BF16 planner change.

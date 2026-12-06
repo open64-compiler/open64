@@ -5,21 +5,25 @@
 Adopt the [target-aware precision and offline regression design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
 and [HBT0-HBT5 implementation queue](AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md).
 Preserve explicit source precision and current execution/defaults. sm_90/sm_90a
-select capabilities, not arithmetic permission. HBT0 authenticates original
-PR #282 evidence, freezes coverage/tools/comparison and compiler-cost limits,
+select capabilities, not arithmetic permission. HBT0 pins either authenticated
+original PR #282 evidence or the expressly authorized new offline lineage,
+freezes coverage/tools/comparison and compiler-cost limits,
 and proves baseline repeatability before planner changes. HBT1/HBT2 join typed
 contracts and existing forced recipes to P7/P8/P9 with unchanged device and
 host/launch behavior. HBT3 adds bounded shadow costs; HBT4 closes offline parity.
 HBT5 requires hardware and separately reviewed MMA6 automatic selection.
 
 HBT0 preparation is now recorded in the [baseline recovery report](AI-COMPILER-HBT0-BASELINE-RECOVERY.md).
-Source and comparison rules are pinned and host gate tests pass, but original
-receipts/toolchain/launch bindings and native repeatability remain incomplete.
+The separately authorized [December 6 local baseline](AI-COMPILER-HBT0-LOCAL-BASELINE.md)
+reproduces 33 cases across two rebuilt compilers with newly pinned CUDA tools.
+Historical GPU authentication/timing remain unverified. Boundary/host coverage
+and noise-qualified compiler cost still block full HBT0 closure.
 No planner changes or automatic promotion are included.
 
-All HBT acceptance gates remain open; the original queue adoption is documentation-only. The documented local
-BF16 tuning archive still needs recovery/authentication. Missing tools/evidence
-or changed execution blocks offline closure. Earlier completed tuning trials
+Full HBT milestones remain open; the finite local artifact gate has passed.
+The historical BF16 tuning archive still needs recovery/authentication as a
+separate evidence axis. Missing required local coverage/tools or changed
+execution blocks offline closure. Earlier completed tuning trials
 and historical tables retain their original scope. This queue does not mark
 MMA6, precision-format lowering or broader H7 hardware acceptance complete.
 

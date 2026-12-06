@@ -166,6 +166,14 @@ the original bundle before claiming native identity with historical runs.
 Other H20 receipts and a fresh offline rebuild are not replacements for that
 missing lineage. Report unresolved absence as a retention/qualification gap.
 
+December 6 authorization permits a separately named, pinned local offline
+reconstruction from the same frozen source. Its [receipt and finite coverage](AI-COMPILER-HBT0-LOCAL-BASELINE.md)
+can anchor new offline comparisons without asserting historical equivalence.
+Keep original receipt pins unchanged and GPU authentication/timing unverified.
+The local policy excludes only the reviewed first CUDA timestamp comment;
+all WHIRL, PTX, whole-cubin and resource bytes remain exact. Unclosed boundary,
+host-launch and compiler-cost gates still block full HBT0/HBT4 closure.
+
 Protect both workloads (128x128x144 and 1024 cubed), existing explicit recipes
 where admitted, O0-O3 typed defaults, strict/generic-target/resource refusals,
 packed-store alignment fallback, and representative F32 joint-search cases.

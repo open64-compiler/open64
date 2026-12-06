@@ -3,7 +3,7 @@
   "lanes": {
     "hbt0-baseline": {
       "status": "automated",
-      "command": "python3 -B osprey/be/vho/tests/test_hbt0_baseline.py"
+      "command": "python3 -B -m unittest discover -s osprey/be/vho/tests -p 'test_hbt0*.py'"
     },
     "hygiene": {
       "status": "automated",
@@ -128,7 +128,10 @@
       "patterns": [
         "osprey/be/vho/tests/hbt0_baseline.py",
         "osprey/be/vho/tests/test_hbt0_baseline.py",
-        "osprey/be/vho/tests/hbt0_policy.json"
+        "osprey/be/vho/tests/hbt0_policy.json",
+        "osprey/be/vho/tests/hbt0_local_compare.py",
+        "osprey/be/vho/tests/test_hbt0_local_compare.py",
+        "osprey/be/vho/tests/hbt0_local_baseline_pin.json"
       ],
       "lanes": ["hygiene", "hbt0-baseline"]
     },
