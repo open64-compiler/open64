@@ -35,6 +35,20 @@ changed execution and automatic promotion require separate H20/MMA6 acceptance.
 All HBT gates remain open. Earlier inventory/model status below is historical;
 PR #282's measured cases do not qualify an automatic selector or every target.
 
+## Blackwell TMEM operator-reuse amendment, 2026-12-07
+
+The [TMEM multi-step tiling design](AI-COMPILER-BLACKWELL-TMEM-TILING-DESIGN-v0.1.md)
+refines the planned SM100 branch. MMA4-B first owns one TMEM arena and standalone
+MMA/epilogue/teardown; MMA5-B joins operand delivery, TMEM layout/lifetimes/events
+and full costs. Subsequent BT3/BT4 gates separately admit and materialize one
+producer-consumer edge in a single CTA/kernel. Standalone acceptance below is
+not fusion acceptance. Exact target/operand paths, source-visible rounding,
+all-reader completion and whole-region fallback remain mandatory; an FP32
+accumulator cannot bypass a required BF16 intermediate conversion. The
+[BT0-BT6 queue](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#blackwell-tmem-tiling-queue-bt)
+keeps all new implementation, native validation and promotion gates open.
+No new option, carrier, schema or automatic selection is delivered here.
+
 ## 1. Decision And Current Boundary
 
 Treat matrix-multiply-accumulate (MMA) as a **compute realization of a semantic

@@ -1,5 +1,19 @@
 # AI Compiler Optimization Implementation Plan
 
+## Blackwell TMEM tiling design, 2026-12-07
+
+Adopt the [Blackwell TMEM multi-step design](AI-COMPILER-BLACKWELL-TMEM-TILING-DESIGN-v0.1.md)
+under the existing exact `gpu_arch` selector, initially `sm_100a` with
+`cta_group::1`. Extend P7/P8/P9 jointly with TMEM result/operand representations,
+source-visible conversion boundaries, lane/column arena reservations and typed
+readiness/completion/reuse. Inter-operator retention is a separately proved fused
+single-CTA/kernel contract, not persistence between launches or permission to
+skip BF16/F16 rounding. The [BT0-BT6 queue](#blackwell-tmem-tiling-queue-bt)
+refines MMA4-B/MMA5-B and later composition/native qualification without
+renumbering them. Planning descriptions remain non-executable; all BT coding
+and hardware gates are open. This documentation adds no code, option, schema,
+precision permission, automatic promotion or change to H20/Hopper/SIMT defaults.
+
 ## H20 BF16 tiling integration, 2026-12-05
 
 Adopt the [target-aware precision and offline regression design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
@@ -403,8 +417,8 @@ documentation milestone; numerical FP8/FP4 coding stays deferred.
 | MMA3: typed baseline | Add F16/BF16 source and explicit FP32-accumulation fixtures, ingestion/numerical contracts and a lowerable same-contract SIMT fallback. Reuse current scalar machinery only where semantics match. | Exact-divisible, adversarial numerical and rejection cases; mapped `.B/.T`, scalar WHIRL-derived `.cu`, source/result-format and precision-preservation checks. Reports identify fallback dtype and any conversions. | Native active-PU typed source/lowering API implemented and validated: 18 cases, 88 execution runs, exhaustive F16/BF16 widening and explicit separately rounded FP32 arithmetic. See [MMA3 scope/evidence](AI-COMPILER-MMA3-TYPED-SIMT-BASELINE.md). General FX ingestion and automatic F32-planner typed dispatch remain disabled; native MMA/timing unverified. |
 | MMA4-H: Hopper first lowering | After MMA1/MMA3, `sm_90a`, one consumer warpgroup/CTA, dense F16/BF16, FP32 register accumulator, descriptor-valid synchronous SMEM delivery, fully waited WGMMA. No TMA requirement or assumed overlap. | Actual WHIRL MMA/fence/commit/wait and fragment mapping; uniform participation, alignment/layout/shape/precision negatives, independent reader-completion checks, mapped reopen and manual `.cu`/PTX compile review when toolchain available. `COMPUTE_ACTION` must describe actual operations, not scalar stand-ins. | Implemented as an explicit O3 active-PU API; default remains SIMT. Ten typed cases produce real ASM-carried WGMMA and compile 20 before/after kernels to native CUDA PTX/cubin. Conservative private F32 fragment is materialized between fully waited atoms; no pipelining or automatic promotion. See [MMA4-H scope/evidence](AI-COMPILER-MMA4-H-HOPPER-LOWERING.md). GPU arithmetic/timing remain unknown. |
 | MMA5-H: Hopper pipeline/joint selection | After MMA2/MMA4-H, add compatible two-slot TMA and non-TMA choices, finite outstanding compute groups, async-read lifetime joins, launch guards and SIMT fallback. | Prove TMA-ready is not MMA-done; no premature slot overwrite or accumulator read/reset. Recompute complete resource/cost/selection independently; `fetch-pipeline.log` explains waits, reuse and exposure. Default stays SIMT during development. | Implemented and validated: 20 delivery/type/shape cases, 40 before/after CUDA cubins, 80 host protocol runs, 1100 preflight negatives, 2474 tree mutations, 210 source mutations and 660 independent model corners. Four complete conditional candidates reuse existing model/occupancy services; default remains SIMT and native timing unknown. Cross-batch overlap and automatic promotion are not implied. See [MMA5-H scope/evidence](AI-COMPILER-MMA5-H-HOPPER-PIPELINE.md). |
-| MMA4-B: SM100 first lowering | Separate branch after shared contracts and typed fallback; `sm_100a`, `cta_group::1`, dense F16/BF16, FP32 TMEM accumulation. Explicit TMEM allocation/completion/read/deallocation/permit protocol. Do not adapt Hopper RF accounting by renaming it. | Native carrier/verifier/emitter tests, TMEM layout/quanta/limits, allocation/progress negatives, missing completion/teardown rejection, mapped reopen and manual CUDA/PTX review. `residency.log` includes TMEM and epilogue RF; no SM120 support inferred. | Not started; current Blackwell emission remains rejected. |
-| MMA5-B: SM100 pipeline/joint selection | After MMA2/MMA4-B, integrate supported operand pipelines and TMEM result/epilogue service with shared-engine costs. Single-CTA recipe only. | Independent complete-plan costs, RF/SMEM/TMEM contention and safe reuse, cost reconciliation, underfill, numerical/guard failure and SIMT fallback. | Not started. |
+| MMA4-B: SM100 first lowering | Separate branch after shared contracts and typed fallback; `sm_100a`, `cta_group::1`, dense F16/BF16, FP32 TMEM accumulation. Explicit TMEM allocation/completion/read/deallocation/permit protocol. Do not adapt Hopper RF accounting by renaming it. BT0/BT1 specify the first one-arena lifetime and selected-WHIRL proof; operator fusion remains a later gate. | Native carrier/verifier/emitter tests, TMEM layout/quanta/limits, allocation/progress negatives, missing completion/teardown rejection, mapped reopen and manual CUDA/PTX review. `residency.log` includes TMEM and epilogue RF; no SM120 support inferred. | Not started; current Blackwell emission remains rejected. |
+| MMA5-B: SM100 pipeline/joint selection | After MMA2/MMA4-B, integrate supported operand pipelines and TMEM result/epilogue service with shared-engine costs. Single-CTA recipe only. BT2 adds the bounded TMEM arena/generation/event join; BT3/BT4 separately gate reuse across operators. | Independent complete-plan costs, RF/SMEM/TMEM contention and safe reuse, cost reconciliation, underfill, numerical/guard failure and SIMT fallback. | Not started. |
 | MMA6: guarded promotion and review closure | After implemented recipes and same-boundary model audit, review proposed `gemm_compute=simt|shadow|auto`, default `simt`. Existing joint/-O3/device-output controls remain gates; arithmetic permission is separate. | Automatic promotion only under reviewed complete uncertainty/benefit rule; missing/overlapping bounds preserve SIMT. Trace controls, invalid options, default/legacy parity, multiple-PU isolation, exact targets, real WHIRL action audit and historical parser compatibility. | Not started; option is not registered. |
 | MMA7: native certification/calibration | Exact target/toolkit and source/numerical acceptance, after compiler-side review. Calibrate rates from measured instructions and full kernels, not advertised peak ratios. | PTX/SASS identity, allocation/spills and occupancy, numerical error by contract, paired same-target baseline kernel/invocation timings, raw samples and immutable receipts. Reports separate predicted ranking from observed results. | Blocked on GPU availability only for this native gate, not design/compiler review. |
 | MMA8: later profiles | Explicitly authorized TF32, FP8 promotion, Blackwell FP4 packing/scales, SM120, sparse, split-K, clusters/CTA pairs, persistent/warp-specialized schedules and composed Attention/MoE. | Independent numerical, resource, ownership/progress and profitability recipes; all extra movement/scale/routing/launch costs. Retain original-source fallback. | Deferred; no implied support from MMA4/5. |
@@ -435,6 +449,48 @@ RF/SMEM/TMEM and limiters; `fetch-pipeline.log` issue/completion/reuse;
 `optimization-summary.log` states selected compute/movement/precision/target,
 old/shadow/emitted winner, reason and remaining gates; `optimization.log`
 retains the phase collection. No analysis-only record closes a lowering gate.
+
+### Blackwell TMEM Tiling Queue (BT)
+
+December 7, 2026: design/planning adopted; **every implementation gate below is
+open**. This queue will implement the [TMEM contract](AI-COMPILER-BLACKWELL-TMEM-TILING-DESIGN-v0.1.md)
+within existing P0-P11 and MMA/R3 services. GPU execution scope starts at one CTA;
+compiler analysis stays inside the driver-established active PU/canonical region.
+Minimum optimization level is O3; O0-O2 retain their established behavior.
+
+| Gate | Dependencies and owning work | Required acceptance and retained evidence | Status |
+| --- | --- | --- | --- |
+| BT0: exact target and contract audit | Read the pinned PTX/CUTLASS mechanisms; inspect existing `common/targ_info/access/dsl_compute_profile.*`, target controls, numerical contracts and WHIRL carriers. Define real native single-operator/pair fixtures before allocating new representations. | Exact sm_100a/tool/variant/access/allocation/proxy/participation table; source precision/intermediate casts and all consumers; candidate invalidation keys; source/whole-region fallback; required carrier/reader/verifier/host obligations. No generic Blackwell or SM120 inheritance. | Open; documentation is not implementation. |
+| BT1: standalone TMEM lowering | After BT0 and same-contract typed fallback; implement MMA4-B in VHO/selected lowering, target/verifier and emitter owners. One bounded TMEM arena, dense F16/BF16 with explicit FP32 accumulation, cta_group::1, real epilogue and teardown. | Independent layout/numerical/column-boundary tests; allocation/progress/permit and missing-wait/free negatives; original source/table/context isolation on failure; mapped B/T and old/current readers; actual TCGEN05 CUDA/PTX/native resource review. Assembler success is not GPU correctness. | Open; standalone only. |
+| BT2: P7/P8 lifetime, pipeline and cost join | After BT1 and MMA2; refine MMA5-B with a bounded use of general P8/R3 access-lifetime/interference services. Join SMEM stages, TMEM views/generations, complete RF, barrier state and exact actor/event scopes. | Literal arena/event/cost oracles; independent all-reader reuse and progress proof; valid disjoint/overlay alternatives; quanta/overflow/alias/stale-join rejection; full traffic/conversion/wait/allocation/residency costs and unknown-rate handling. Does not complete the general R3 allocator. | Open; ranking shadow-only. |
+| BT3: one operator-reuse contract | After BT2 and phase-owned fusion/effect/alias/numerical proof for a real canonical producer-consumer source. Bind producer result to consumer A/D or a required RF/SMEM bridge; preserve every cast/materialization and escaping use. | Compatible and incompatible tiles/major modes/packing/precision, full consumer reduction coverage, fan-out/multiple-use refusals, required BF16/F16 rounding, direct-TMEM-B rejection, and same-contract unfused reference. No WN mutation during planning; default execution unchanged. | Open; no fusion implied by MMA4-B/5-B. |
+| BT4: selected fused WHIRL | After BT3 and complete lowerable region/guard/fallback. Owning VHO or canonical-loop LNO phase applies only the reviewed winner; emitter prints its selected allocations, accesses, conversion and completion operations. | Independent before/after B/T/source/full diff; explicit omitted global intermediate and preserved rounding/outputs; actual arena/wait/bridge/teardown action audit; mutation and atomic-publication/rollback tests; generated source explains real storage and operator ownership. Native compile and current/old reader compatibility. | Open; requires working carrier/verifier/materializer. |
+| BT5: native SM100 qualification | After applicable BT1/BT4 compiler proof and separately available target; reuse the host/target package/lease/receiver services with an admitted Blackwell adapter, not an H20 result or mock. | Independent actual fused/unfused outputs and guards; native function/allocation/resource/launch/descriptor observations; repeated generations and relevant instrumented memory/race/init/sync checks; paired rotated unprofiled whole-region timing and separate setup under a frozen uncertainty/regression policy; raw evidence and independent return validation. | Open; target availability and applicability unverified. |
+| BT6: calibration and promotion review | After applicable BT5 evidence, same-contract fallback and MMA6/7 control/calibration review. Freeze evaluation workload and held-out admissible edges before candidate measurement. | Physical profile/rank/regret and bounded-benefit evidence; missing/overlapping costs preserve incumbent; source precision and experimental permissions remain separate; default SIMT/Hopper/H20 behavior unchanged unless a new control is explicitly reviewed. | Open; no automatic TMEM selection enabled. |
+
+Reuse existing phase-owned `dsl_compute_realization`, `dsl_tile_candidate`,
+`dsl_fetch_pipeline`, movement/resource/cost and LNO dependence services.
+Immutable hardware facts remain under `common/targ_info`; nonpersistent analysis
+and transformation policy do not move to common/com. Required persistent target
+meaning is reviewed before implementation under WHIRL compatibility rules;
+`whirl2c` cannot infer missing fusion, allocation or synchronization decisions.
+All source, effect/alias/layout, numerical, option and target/profile revisions
+invalidate dependent plans and require selected-application freshness checks.
+
+Keep source precision and required intermediate rounding at every edge. Charge
+removed global materializations only when actual selected WHIRL eliminates them;
+include TMEM/register/SMEM bridges, conversion/epilogue RF, barriers/teardown,
+physical reservations and occupancy effects in complete-region comparisons.
+Predicted times never prove safe reuse; unavailable target service remains
+unknown. Initial column packing does not prove hardware resident-CTA capacity.
+
+Every gate uses existing compact phase reports and retained commands/source,
+raw before/after B/T/diffs, CUDA/PTX/SASS/resources, numerical/protocol failures
+and immutable receipts. Follow the reusable
+[host/target development protocol](HOST-TARGET-COMPILER-DEVELOPMENT-PROTOCOL.md).
+Host/reference, assembler-only and actual target correctness/timing are separate
+statuses. HBT0-HBT4 execution-preservation receipts and HBT5/H20 work are unchanged;
+they do not qualify SM100 TMEM or a multi-operator kernel.
 
 ### Building Block Research Queue
 

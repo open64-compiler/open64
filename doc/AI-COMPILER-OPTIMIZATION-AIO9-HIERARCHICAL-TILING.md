@@ -13,6 +13,20 @@ common/com paths below predate the
 [owner relocation](DSL-BACKEND-OWNERSHIP-RELOCATION.md).
 
 
+## Blackwell TMEM follow-on, 2026-12-07
+
+The [TMEM tiling design](AI-COMPILER-BLACKWELL-TMEM-TILING-DESIGN-v0.1.md)
+and [BT0-BT6 queue](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#blackwell-tmem-tiling-queue-bt)
+extend the Blackwell candidate space with a distinct TMEM allocation/access
+resource under exact `gpu_arch=sm_100a`. Joint P7/P8/P9 refinement must prove
+producer-consumer tile, precision/conversion, arena and completion compatibility.
+Value retention across operators and overlay after access completion are separate
+alternatives. Begin with standalone `cta_group::1` MMA, then admit one fused
+producer-consumer edge; no cross-kernel retention or SM120 support is inferred.
+The existing G0-G11 check-only slice and `blackwell_wide` family do not implement
+TMEM lowering, fusion, an allocator or hardware qualification. All BT execution
+gates remain open; source precision and SIMT defaults are unchanged.
+
 ## Purpose
 
 AIO-9 implements the first check-only AI-P7 vertical slice. It constructs a

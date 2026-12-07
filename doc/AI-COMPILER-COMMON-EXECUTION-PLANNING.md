@@ -72,6 +72,16 @@ It binds contraction instruction/fragment mapping to work partition, RF/SMEM/
 TMEM lifetimes and typed compute-completion events. Existing scalar F32
 D/S1/T2 support does not imply MMA lowering. General implementation remains open.
 
+2026-12-07 Blackwell specialization:
+[TMEM multi-step tiling](AI-COMPILER-BLACKWELL-TMEM-TILING-DESIGN-v0.1.md)
+applies these same three views to TMEM result retention between admitted
+operators and physical lane/column reuse after all conflicting accesses finish.
+The first scope is exact `sm_100a`, one CTA/kernel and preserved source precision;
+scalar bridges and required casts remain explicit. P8 owns the shared arena/
+generation/event proof; P9 compares complete fused/unfused plans. The bounded
+BT queue does not implement or replace the general P8 allocator, change common
+record ownership, grant cross-PU scope or certify a native Blackwell target.
+
 2026-10-28 specialization proposal:
 [LayerNorm execution planning v0.1](AI-COMPILER-LAYERNORM-OPTIMIZATION-DESIGN-v0.1.md)
 applies both layers to direct/retained centered recipes and explicitly authorized
