@@ -22,15 +22,15 @@ source=rv64-branch-reach.c
 cp "$test_root/$source" "$source"
 run_stage writer.log "$bin_dir/riscv64_whirl_fixture" --branch-reach "$large" "$small" "$PWD/$source" branch.B.pending
 mv branch.B.pending branch.B
-run_stage inspector.log "$bin_dir/ir_b2a" -st -src branch.B branch.T
-grep -Fq 'if (a < b)' branch.T
-grep -Eq 'I4U8LT' branch.T
-grep -Fq 'return 29;' branch.T
 
 # Save both the driver's verdict and the same lowered input viewed as a trace.
 status=0
 "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" branch.B -o branch.s > compile.log 2>&1 || status=$?
 printf 'Driver exit status: %s\n' "$status" > compile-status.log
+inspect_rv64_whirl branch inspector.log
+grep -Fq 'if (a < b)' branch.T
+grep -Eq 'I4U8LT' branch.T
+grep -Fq 'return 29;' branch.T
 trace_status=0
 "$phase_dir/be" -O0 -S -fs,branch.trace.s -ft,branch.verified-lower.t \
     -tt14:0xffffffff -tt39:1 -fB,branch.B "$source" > trace.log 2>&1 || trace_status=$?

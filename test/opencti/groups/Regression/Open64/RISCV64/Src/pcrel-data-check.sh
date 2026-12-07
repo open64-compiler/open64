@@ -29,10 +29,10 @@ for side in before after; do
     cp "$test_root/$source" "$source"
     run_stage "$stem.writer.log" "$bin_dir/riscv64_whirl_fixture" "--$stem" "$PWD/$source" "$stem.B.pending"
     mv "$stem.B.pending" "$stem.B"
-    run_stage "$stem.inspector.log" "$bin_dir/ir_b2a" -st -src "$stem.B" "$stem.T"
+    run_stage "$stem.compile.log" "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" "$stem.B" -o "$stem.s"
+    inspect_rv64_whirl "$stem" "$stem.inspector.log"
     grep -Fq 'return pcrel_data;' "$stem.T"
     grep -Eq 'U8U8LDID 0 .*pcrel_data' "$stem.T"
-    run_stage "$stem.compile.log" "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" "$stem.B" -o "$stem.s"
     run_stage "$stem.trace.log" "$phase_dir/be" -O0 -S "-fs,$stem.trace.s" "-ft,$stem.verified-lower.t" \
         -tt14:0xffffffff -tt39:1 "-fB,$stem.B" "$source"
     run_stage "$stem.trace-assembly.diff" diff -u "$stem.s" "$stem.trace.s"

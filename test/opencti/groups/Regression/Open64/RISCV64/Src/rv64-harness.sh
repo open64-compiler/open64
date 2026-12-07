@@ -17,6 +17,16 @@ run_stage()
     fi
 }
 
+# Preserve a backend trace before writing its case-insensitive .T counterpart.
+inspect_rv64_whirl()
+{
+    inspection_stem=$1
+    if [ -f "$inspection_stem.t" ]; then
+        mv "$inspection_stem.t" "$inspection_stem.cg.t"
+    fi
+    run_stage "$2" "$bin_dir/ir_b2a" -st -src "$inspection_stem.B" "$inspection_stem.T"
+}
+
 
 # Check that the real driver, backend, writer and inspector are available.
 require_rv64_compiler()

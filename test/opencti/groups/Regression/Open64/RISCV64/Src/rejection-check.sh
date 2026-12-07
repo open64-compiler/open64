@@ -62,12 +62,6 @@ case "$mode" in
 esac
 run_stage writer.log "$bin_dir/riscv64_whirl_fixture" "$@" "$PWD/$source" reject.B.pending
 mv reject.B.pending reject.B
-run_stage inspector.log "$bin_dir/ir_b2a" -st -src reject.B reject.T
-grep -Eq "$marker" reject.T
-case "$mode" in
-    variadic-call) grep -Eq 'U8CALL.*variadic_external' reject.T ;;
-esac
-
 # Unlike a normal stage, a rejection succeeds only on the documented error path.
 require_rejection()
 {
@@ -120,5 +114,10 @@ case "$mode" in
                 ;;
         esac
         ;;
+esac
+inspect_rv64_whirl reject inspector.log
+grep -Eq "$marker" reject.T
+case "$mode" in
+    variadic-call) grep -Eq 'U8CALL.*variadic_external' reject.T ;;
 esac
 printf 'PASS %s\n' "$case_name"

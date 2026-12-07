@@ -38,7 +38,10 @@ if [ "$stem" != leaf ]; then
 fi
 run_stage writer.log "$bin_dir/riscv64_whirl_fixture" "$@" "$PWD/$source" "$stem.B.pending"
 mv "$stem.B.pending" "$stem.B"
-run_stage inspector.log "$bin_dir/ir_b2a" -st -src "$stem.B" "$stem.T"
+LD_LIBRARY_PATH="$phase_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH
+run_stage compile.log "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" "$stem.B" -o "$stem.s"
+inspect_rv64_whirl "$stem" inspector.log
 case "$stem" in
     add64)
         grep -Fq 'return a + b; /* RV64 add64 source fixture */' "$stem.T"
@@ -68,9 +71,6 @@ case "$stem" in
         grep -Fq 'return 42UL; /* RV64 source fixture */' "$stem.T"
         ;;
 esac
-LD_LIBRARY_PATH="$phase_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export LD_LIBRARY_PATH
-run_stage compile.log "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" "$stem.B" -o "$stem.s"
 test -s "$stem.s"
 test ! -e "$stem.o"
 # Compare just the named function body, with labels preserved for branch checks.

@@ -25,8 +25,8 @@ compile_fixture()
     shift
     run_stage writer.log "$bin_dir/riscv64_whirl_fixture" "$@" "$PWD/$stem.c" "$stem.B.pending"
     mv "$stem.B.pending" "$stem.B"
-    run_stage inspector.log "$bin_dir/ir_b2a" -st -src "$stem.B" "$stem.T"
     run_stage compile.log "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" "$stem.B" -o "$stem.s"
+    inspect_rv64_whirl "$stem" inspector.log
     test ! -e "$stem.o"
     symbol=$(printf '%s' "$stem" | tr '-' '_')
     awk -v symbol="$symbol" '

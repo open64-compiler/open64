@@ -29,7 +29,6 @@ for stem in add64 div32; do
     run_stage "$stem-writer.log" "$bin_dir/riscv64_whirl_fixture" "--lp64d-$stem" \
         "$PWD/rv64-lp64d-$stem.c" "$stem.B.pending"
     mv "$stem.B.pending" "$stem.B"
-    run_stage "$stem-inspector.log" "$bin_dir/ir_b2a" -st -src "$stem.B" "$stem.T"
     run_stage "$stem-header.log" "${cross}readelf" -h "$stem.B"
     grep -Fq '0x4, double-float ABI' "$stem-header.log"
     run_stage "$stem-gcc.log" "$gcc" -O2 -frounding-math -ffreestanding -fno-pic -fno-pie \
@@ -38,8 +37,6 @@ for stem in add64 div32; do
     run_stage "$stem-reference-as.log" "${cross}as" -march=rv64gc -mabi=lp64d -mno-relax \
         -o "$stem-reference.o" "$stem-reference.s"
 done
-grep -Fq 'return a + b;' add64.T
-grep -Fq 'return a / b;' div32.T
 
 status=0
 "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" add64.B -o inconsistent.s \
@@ -47,6 +44,11 @@ status=0
 test "$status" -eq 2
 test ! -e inconsistent.s
 grep -Fq 'WHIRL image for the selected RV64 ABI' abi-mismatch.log
+for stem in add64 div32; do
+    inspect_rv64_whirl "$stem" "$stem-inspector.log"
+done
+grep -Fq 'return a + b;' add64.T
+grep -Fq 'return a / b;' div32.T
 
 for level in O0 O1 O2 O3; do
     mkdir "$level"

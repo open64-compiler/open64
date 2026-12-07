@@ -40,14 +40,14 @@ check_access()
     run_stage writer.log "$bin_dir/riscv64_whirl_fixture" "--$stem" "$width" "$offset" \
         "$PWD/$stem.c" "$stem.B.pending"
     mv "$stem.B.pending" "$stem.B"
-    run_stage inspector.log "$bin_dir/ir_b2a" -st -src "$stem.B" "$stem.T"
+    run_stage compile.log "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" "$stem.B" -o "$stem.s"
+    inspect_rv64_whirl "$stem" inspector.log
     grep -Fq "base[$index]" "$stem.T"
     if [ "$access" = load ]; then
         grep -Eq "U8U${width}ILOAD $offset[[:space:]]" "$stem.T"
     else
         grep -Eq "U${width}ISTORE $offset[[:space:]]" "$stem.T"
     fi
-    run_stage compile.log "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" "$stem.B" -o "$stem.s"
     test ! -e "$stem.o"
     awk -v symbol="$symbol" '
         $0 == symbol ":" { in_body = 1; next }
