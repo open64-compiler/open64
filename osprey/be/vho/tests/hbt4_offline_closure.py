@@ -38,6 +38,7 @@ AUDIT_FILES = {
     'osprey/be/vho/tests/test_hbt4_offline_closure.py',
     'osprey/be/vho/tests/fhe_impactful_test_manifest.json',
     'doc/AI-COMPILER-HBT4-OFFLINE-INTEGRATION-CLOSURE.md',
+    'doc/HOST-TARGET-COMPILER-DEVELOPMENT-PROTOCOL.md',
     'doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md'}
 PRODUCT_SUFFIXES = {'.B', '.T', '.cu', '.ptx', '.cubin'}
 F32_CASES = {'joint-' + x for x in ('short', 'long', 'edges', 'default')} | {

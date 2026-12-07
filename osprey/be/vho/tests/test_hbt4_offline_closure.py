@@ -134,6 +134,8 @@ class ClosureTests(unittest.TestCase):
         changed, untracked = ['doc/AI-COMPILER-HBT4-OFFLINE-INTEGRATION-CLOSURE.md'], ['']
         with mock.patch.object(subprocess, 'check_output', side_effect=git_output), mock.patch.object(subprocess, 'run'):
             self.assertEqual(closure.audit_source(self.root)['production_inputs'], 'unchanged')
+            changed[0] = 'doc/HOST-TARGET-COMPILER-DEVELOPMENT-PROTOCOL.md'
+            self.assertEqual(closure.audit_source(self.root)['production_inputs'], 'unchanged')
             changed[0] = 'osprey/be/vho/dsl_lower.cxx'
             with self.assertRaisesRegex(ValueError, 'production change'):
                 closure.audit_source(self.root)

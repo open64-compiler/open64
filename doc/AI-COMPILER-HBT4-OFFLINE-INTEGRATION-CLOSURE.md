@@ -143,3 +143,9 @@ It does not authenticate historical GPU jobs, native tensor-map bits, driver
 behavior, ISA arithmetic, GPU races or performance on untested workloads or tools.
 HBT5 remains pending applicable hardware and separate authorization; automatic
 promotion and broader MMA6/H7 acceptance are not delivered here.
+
+The [HBT5 H20 verification handoff](AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md#hbt5-h20-verification-handoff)
+lists receipt transfer, commands available now, the unfinished BF16 hardware
+adapter/receiver, real numerical/sanitizer/resource/timing gates and the required
+return package. The offline receipt stays immutable; this documentation does not
+claim the hardware adapter or any GPU gate has been delivered.
