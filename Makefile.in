@@ -304,7 +304,7 @@ $(NATIVE_BUILD_DIR)/wopt/wopt.so wopt.so: be.so
 	$(MAKE) -C $(NATIVE_BUILD_DIR)/wopt
 
 $(NATIVE_BUILD_DIR)/lno/lno.so lno.so: wopt.so ipl.so
-	$(MAKE) -C $(NATIVE_BUILD_DIR)/lno
+	$(MAKE) -C $(NATIVE_BUILD_DIR)/lno default
 
 $(NATIVE_BUILD_DIR)/ipa/ipa.so ipa.so: ipl.so
 	$(MAKE) -C $(NATIVE_BUILD_DIR)/ipa
