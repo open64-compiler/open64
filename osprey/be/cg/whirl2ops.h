@@ -149,6 +149,11 @@ extern BOOL Prefetch_Kind_Enabled(WN *wn);
  */
 extern void TN_CORRESPOND_Free(void);
 
+// Append the shared expansion of a binary expression whose operands already
+// have TN bindings. If result is null, allocate a result TN of the WN type.
+TN *Convert_WHIRL_Binary_To_OPs(const WN *expr, TN *first, TN *second,
+                               TN *result, OPS *ops);
+
 extern BB * Add_Label(LABEL_IDX);
 
 #if defined(KEY) || defined(TARG_PPC32)

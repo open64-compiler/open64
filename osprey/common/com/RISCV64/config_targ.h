@@ -1,0 +1,99 @@
+// Expose RV64 target and ABI configuration to the compiler phases.
+// Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
+
+#ifndef config_targ_INCLUDED
+#define config_targ_INCLUDED
+
+#include "mtypes.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum { ABI_UNDEF, ABI_lp64, ABI_lp64d } TARGET_ABI;
+typedef enum {
+  TARGET_ISA_UNDEF, TARGET_ISA_rv64im, TARGET_ISA_rv64ima, TARGET_ISA_rv64gc, TARGET_ISA_rv64gcv
+} TARGET_ISA;
+typedef enum { TARGET_UNDEF, TARGET_generic } TARGET_PROCESSOR;
+
+extern TARGET_ABI Target_ABI;
+extern TARGET_ISA Target_ISA;
+extern TARGET_PROCESSOR Target;
+
+#define Is_Target_32bit() (FALSE)
+#define Is_Target_64bit() (Target_ABI == ABI_lp64 || Target_ABI == ABI_lp64d)
+#define Is_Target_Anyx86() (FALSE)
+
+// Shared emulation can use the full-width integer intermediate.
+#define Slow_CVTDL FALSE
+#define IEEE_FP_FORMAT TRUE
+#define IBM_FP_FORMAT FALSE
+#define ARCH_recip_is_exact FALSE
+#define ARCH_has_bit_tests FALSE
+#define DEFAULT_KEEP_CVT TRUE
+#define FORCE_NOOPS FALSE
+
+#define FPX_I 0x01
+#define FPX_U 0x02
+#define FPX_O 0x04
+#define FPX_Z 0x08
+#define FPX_V 0x10
+#define FPX_ALL 0x1f
+#define EXC_ALL 0x1f
+
+#define MAX_64BITS_OBJECT_SIZE 0x000000ffffffffffULL
+#define MAX_32BITS_OBJECT_SIZE 0x000000007fffffffULL
+#define MAX_LABEL_SYMVAL 0x03fffff0
+#define MAX_FUNC_SYMVAL 0x03fffff0
+#define DEFAULT_GSPACE 0
+
+extern CLASS_INDEX Spill_Int_Mtype, Spill_Float_Mtype;
+extern CLASS_INDEX Spill_Int32_Mtype, Spill_Float32_Mtype;
+extern CLASS_INDEX Max_Int_Mtype, Max_Uint_Mtype;
+extern CLASS_INDEX Def_Int_Mtype, Def_Uint_Mtype;
+extern BOOL Use_32_Bit_Pointers;
+extern INT Pointer_Size;
+extern CLASS_INDEX Pointer_Mtype, Pointer_Mtype2;
+extern TYPE_ID Pointer_type, Pointer_type2;
+extern TYPE_ID Boolean_type, Boolean_type2, Integer_type;
+extern INT Comparison_Result_Size;
+extern CLASS_INDEX Comparison_Result_Mtype;
+extern BOOL Char_Type_Is_Signed;
+extern INT16 FP_Exception_Enable_Max, FP_Exception_Enable_Min;
+extern INT16 Symbolic_Debug_Mode, Max_Symbolic_Debug_Mode;
+extern INT32 Align_Instructions;
+extern BOOL Allow_Word_Aligned_Doubles, Generate_Position_Independent_Code;
+extern BOOL Split_64_Bit_Int_Ops, Split_Quad_Ops, Simulate_32_Bit_Interface;
+extern BOOL No_Quad_Aligned_Branch, Only_Unsigned_64_Bit_Ops, Has_GP_Groups;
+extern BOOL Use_Load_Store_Offset;
+extern BOOL Eager_Bottom_Load, Eager_Ptr_Deref, Eager_Null_Ptr_Deref;
+extern BOOL ARCH_mask_shift_counts, ARCH_generate_nor;
+
+#define SDM_NONE 0
+#define SDM_LINE 0x01
+#define SDM_SYMBOL 0x02
+#define SDM_SEQLINE 0x04
+#define SDM_GEN_FP 0x08
+#define SDM_USE_FP 0x10
+#define Want_Line_Debugging (Symbolic_Debug_Mode & SDM_LINE)
+#define Want_Sequential_Line_Debugging (Symbolic_Debug_Mode & SDM_SEQLINE)
+#define Want_Symbol_Debugging (Symbolic_Debug_Mode & SDM_SYMBOL)
+#define Want_Any_Debugging (Symbolic_Debug_Mode & (SDM_LINE | SDM_SEQLINE | SDM_SYMBOL))
+#define Gen_Frame_Ptr (Symbolic_Debug_Mode & SDM_GEN_FP)
+#define Use_Frame_Ptr_For_Sdb (Symbolic_Debug_Mode & SDM_USE_FP)
+#define Set_Gen_Frame_Ptr (Max_Symbolic_Debug_Mode |= SDM_GEN_FP, Symbolic_Debug_Mode |= SDM_GEN_FP)
+#define Set_Use_Frame_Ptr_For_Sdb (Max_Symbolic_Debug_Mode |= SDM_USE_FP, Symbolic_Debug_Mode |= SDM_USE_FP)
+
+extern const char *Abi_Name(TARGET_ABI abi);
+extern const char *Isa_Name(TARGET_ISA isa);
+extern const char *Targ_Name(TARGET_PROCESSOR processor);
+extern void Preconfigure_Target(void);
+extern void Configure_Target(void);
+extern void IPA_Configure_Target(void);
+extern void Configure_Source_Target(char *filename);
+extern BOOL Set_Target_ABI(BOOL is_64bit, INT isa);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

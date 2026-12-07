@@ -15588,7 +15588,7 @@ static void generate_trampoline_code(WN *block)
  *
  * for LOWER_ENTRY_EXIT
  *		create trapuv code (uninitialized variable)
- *		create varargs register assignment
+ *              create varargs register assignments at the target save width
  *		create slink sym initialization
  *
  * for LOWER_RETURN_VAL
@@ -15662,7 +15662,11 @@ static WN *lower_entry(WN *tree, LOWER_ACTIONS actions)
       *  For varargs, the func-entry just has the list of fixed
       *  parameters, so also have to store the vararg registers. 
       */
+#ifdef TARG_RISCV64
+      TYPE_ID type = MTYPE_I8; // The LP64 save area preserves the entire GPR.
+#else
       TYPE_ID	type = Def_Int_Mtype;
+#endif
 
 #ifdef TARG_X8664
       INT num_vararg_xmms = 0;

@@ -357,8 +357,7 @@ else
 endif
 
 #
-#  Verify that BUILD_TARGET is defined and is either MIPS, IA64 or IA32.
-#  Temporarily, allow no BUILD_TARGET, which defaults to MIPS.
+#  Validate the compiler output target. An unspecified target defaults to MIPS.
 #
 
 ifdef BUILD_TARGET
@@ -372,7 +371,9 @@ ifdef BUILD_TARGET
  ifneq ($(BUILD_TARGET), SL)
  ifneq ($(BUILD_TARGET), PPC32)
  ifneq ($(BUILD_TARGET), LOONGSON)
+ ifneq ($(BUILD_TARGET), RISCV64)
    ABORT_BUILD = BUILD_TARGET has bad value - $(BUILD_TARGET)!
+ endif
  endif
  endif
  endif
@@ -401,6 +402,9 @@ BUILD_TARGET_DIR = ia64
 endif
 ifeq ($(BUILD_TARGET), X8664)
 BUILD_TARGET_DIR = x8664
+endif
+ifeq ($(BUILD_TARGET), RISCV64)
+BUILD_TARGET_DIR = RISCV64
 endif
 ifeq ($(BUILD_TARGET), NVISA)
 BUILD_TARGET_DIR = NVISA

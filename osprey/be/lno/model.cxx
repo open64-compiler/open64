@@ -377,6 +377,11 @@ typedef HASH_TABLE<WN*,INT> WN2INT;
 #define Reserved_Int_Regs	0
 #endif
 
+#ifdef TARG_RISCV64
+// Target_INTRs already excludes x0 through x4. Budget x8 for a frame pointer.
+#define Reserved_Int_Regs 1
+#endif
+
 #define MTYPE_is_double(m)	(MTYPE_size_reg(m)==MTYPE_size_reg(MTYPE_I8))
 
 static MEM_POOL Model_Local_Pool;

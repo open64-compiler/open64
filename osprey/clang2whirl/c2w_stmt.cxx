@@ -43,6 +43,9 @@ using namespace clang;
 
 // open64 header files
 #include "open64inc.h"
+#ifdef TARG_RISCV64
+#include "erglob.h"
+#endif
 
 std::set<ST_IDX> eh_cleanup_set; // set of ST_IDX for EH cleanups
 
@@ -312,6 +315,8 @@ Push_scope_cleanup(const Stmt *t)
                                                 new vector<ST*>();
 }
 
+#ifndef TARG_RISCV64
+// Translate a supported asm clobber register into an IDNAME node.
 static WN *
 CreateIdnameFromReg(INT reg) {
   if (reg < 0)
@@ -335,6 +340,7 @@ CreateIdnameFromReg(INT reg) {
 
   return WN_CreateIdname((WN_OFFSET)preg, st);
 }
+#endif
 
 static void
 Record_Loop_Switch(const Stmt::StmtClass stmt, LABEL_IDX break_label_idx, LABEL_IDX continue_label_idx) {
@@ -381,9 +387,16 @@ Append_label(LABEL_IDX label_idx, SRCPOS spos) {
   WN_Set_Linenum(wn, spos);
 }
 
+// Encode GNU asm on targets with a clobber map. RV64 diagnoses it before
+// constructing WHIRL because this native port reserves asm for later work.
 WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
   TRACE_FUNC();
   SRCPOS spos = SetSrcPos(getLocation(stmt));
+#ifdef TARG_RISCV64
+  Set_Error_Line(Srcpos_To_Line(spos));
+  ErrMsg(EC_Misc_User_Abort, "RISC-V clang2whirl does not support inline assembly");
+  return NULL;
+#else
 
   // track opnds and their constraints
   INT opnd_map[MAX_ASM_OPERANDS];
@@ -539,6 +552,7 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
   }
 
   return asm_block;
+#endif
 }
 
 WN *WhirlStmtBuilder::ConvertAttributedStmt(const AttributedStmt *stmt) {

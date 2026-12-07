@@ -274,9 +274,15 @@ WhirlBuilder::WhirlBuilder(const INPUT_LANG lang, DiagnosticsEngine &diag)
 WhirlBuilder::~WhirlBuilder() {
 }
 
+// Open a mapped WHIRL image using the ABI selected by Clang's target.
+// Reject incompatible native-target input before creating the output file.
 void
 WhirlBuilder::Initialize(const char *infile, const char *outfile) {
   TRACE_FUNC();
+#ifdef TARG_RISCV64
+  const clang::TargetInfo &target = Context()->getTargetInfo();
+  TARGET_64BIT = target.getPointerWidth(0) == 64;
+#else
   if (Context()->getTargetInfo().getPointerWidth(0) == 32) {
     TARGET_64BIT = FALSE;
     ABI_Name = "n32";
@@ -285,6 +291,7 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
     TARGET_64BIT = TRUE;
     ABI_Name = "n64";
   }
+#endif
 
 #ifdef BUILD_MASTIFF
   // initialize use or gen c++ intrinsic
@@ -316,6 +323,15 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
           ("_pu_root/_pu_last already assigned?"));
   Src_File_Name = (char *) infile;
   Irb_File_Name = (char *) outfile;
+
+#ifdef TARG_RISCV64
+  if (!TARGET_64BIT || target.getTriple().getArch() != llvm::Triple::riscv64 ||
+      target.getABI() != "lp64d") {
+    ErrMsg(EC_Misc_User_Abort, "RISC-V clang2whirl requires a riscv64 LP64D target");
+  }
+  ISA_Name = "rv64gc";
+  ABI_Name = "lp64d";
+#endif
   
   Preconfigure();
   Init_Controls_Tbl();

@@ -417,7 +417,7 @@ Initialize_Register_Class(
       Set_CLASS_REG_PAIR_rclass(CLASS_REG_PAIR_static_link, rclass);
     }
 #endif
-#if defined(TARG_MIPS) || defined(TARG_IA64) || defined(TARG_PPC32) || defined(TARG_LOONGSON)
+#if defined(TARG_MIPS) || defined(TARG_IA64) || defined(TARG_PPC32) || defined(TARG_LOONGSON) || defined(TARG_RISCV64)
     else if ( ABI_PROPERTY_Is_global_ptr(rclass, isa_reg) ) {
       Set_CLASS_REG_PAIR_reg(CLASS_REG_PAIR_gp, reg);
       Set_CLASS_REG_PAIR_rclass(CLASS_REG_PAIR_gp, rclass);
@@ -444,6 +444,8 @@ Initialize_Register_Class(
       Set_CLASS_REG_PAIR_reg(CLASS_REG_PAIR_ep, reg);
       Set_CLASS_REG_PAIR_rclass(CLASS_REG_PAIR_ep, rclass);
     }
+#endif
+#if defined(TARG_MIPS) || defined(TARG_IA64) || defined(TARG_LOONGSON) || defined(TARG_RISCV64)
     else if ( ABI_PROPERTY_Is_zero(rclass, isa_reg) ) {
       Set_CLASS_REG_PAIR_reg(CLASS_REG_PAIR_zero, reg);
       Set_CLASS_REG_PAIR_rclass(CLASS_REG_PAIR_zero, rclass);
@@ -1389,7 +1391,7 @@ Set_Register_Never_Allocatable (char *regname)
 	case 'r':
 		rclass = ISA_REGISTER_CLASS_integer;
 		break;
-#if !defined(TARG_SL)
+#if !defined(TARG_SL) && !defined(TARG_RISCV64)
 	case 'f':
 		rclass = ISA_REGISTER_CLASS_float;
 		break;

@@ -169,6 +169,8 @@ CODEREP::Is_non_volatile_terminal(OPT_STAB *opt_stab) const
   }
 }
 
+// Visit the occurrences for the active PRE mode. Native RV64 WOPT
+// supports optimization without requiring the optional VSA component.
 void
 EOCC::Collect_real_occurrences( void )
 {
@@ -234,7 +236,11 @@ EOCC::Collect_real_occurrences( void )
       else {
 	Is_True(Etable()->Pre_kind() == PK_VSA, 
 		("EOCC::Collect_real_occurrences: illegal kind"));
+#if defined(TARG_RISCV64) && !defined(BUILD_MASTIFF)
+        FmtAssert(FALSE, ("RV64 native WOPT does not include the VSA PRE mode"));
+#else
 	Etable()->VSA_bottom_up_stmt(stmt);
+#endif
       }
     }
 

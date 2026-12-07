@@ -163,6 +163,9 @@ endif
 ifeq ($(BUILD_TARGET), UWASM)
 HOSTDEFS += -D__MIPS_AND_IA64_ELF_H
 endif
+ifeq ($(BUILD_TARGET), RISCV64)
+HOSTDEFS += -D__MIPS_AND_IA64_ELF_H
+endif
 
 ifeq ($(BUILD_OPTIMIZE), DEBUG)
 HOSTDEFS += -DIs_True_On
@@ -1126,6 +1129,12 @@ $(LD_PLUGIN_TARGET) : $(LD_PLUGIN_OBJS) $(LD_PLUGIN_DSO_LIBS)
 #  Include the usual commonrules
 #----------------------------------------------------------------------
 include $(COMMONRULES)
+
+ifeq ($(BUILD_TARGET), RISCV64)
+# The supported compiler host is x86-64 Linux. Use only its host hooks.
+config_host.o: $(COMMON_COM_DIR)/x8664/config_host.c
+	$(cc) $(CFLAGS) -c $<
+endif
 
 #----------------------------------------------------------------------
 #  Special case rules for files that want to be individualistic

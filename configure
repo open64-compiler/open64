@@ -2211,6 +2211,19 @@ BUILD_VENDOR=
 # Set variables based on the target machine that the compiler will generate
 # code for.
 case "$target" in
+  riscv64-*-linux*)
+    case "$build:$host" in
+      x86_64-*-linux*:x86_64-*-linux*) ;;
+      *) as_fn_error $? "the native RISC-V output target requires an x86-64 Linux build and host" "$LINENO" 5 ;;
+    esac
+    MACHINE_TYPE=riscv64
+    BUILD_TARGET=RISCV64
+    BUILD_MULTILIB=NO
+    BUILD_GNU3=NO
+    BUILD_FORTRAN=NO
+    BUILD_JFE=NO
+    BUILD_SKIP_IPA=YES
+    ;;
 	x86_64*-*-linux*)
 		MACHINE_TYPE=x86_64
 		BUILD_TARGET=X8664
@@ -2442,7 +2455,7 @@ fi
 # under targdir_lib you need to add it to AC_CONFIG_FILES and add it to
 # LIBLIST.
 
-if test "${BUILD_TARGET}" = "SL"; then
+if test "${BUILD_TARGET}" = "SL" || test "${BUILD_TARGET}" = "RISCV64"; then
   LIBLIST="include"
 elif test "${BUILD_TARGET}" = "IA64"; then
   LIBLIST="include libopenmp libmv"
@@ -2462,7 +2475,7 @@ ac_config_files="$ac_config_files osprey/targdir_lib/Makefile osprey/targdir_lib
 if test "${BUILD_TARGET}" = "SL"; then
 ac_config_files="$ac_config_files osprey/targdir_lib/libinstr/Makefile:osprey/targdir_lib/libinstr2/Makefile.in"
 
-else
+elif test "${BUILD_TARGET}" != "RISCV64"; then
 ac_config_files="$ac_config_files osprey/targdir_lib/libopenmp/Makefile osprey/targdir_lib/libhugetlbfs/Makefile osprey/targdir_lib/libmv/Makefile"
 
 fi
@@ -2508,9 +2521,9 @@ fi
 
 
 
-# Configure cygnus and GCC subdirectories.
+# Configure the legacy toolchain for targets that use it.
 
-if test "x$TORCH2WHIRL_ONLY" != "xYES"; then
+if test "x$TORCH2WHIRL_ONLY" != "xYES" && test "$BUILD_TARGET" != "RISCV64"; then
 
 subdirs="$subdirs osprey/cygnus"
 
@@ -3894,7 +3907,7 @@ fi
 # Starting JFE Checks (only when --enable-jfe or default)
 #
 
-if test "x$TORCH2WHIRL_ONLY" != "xYES"; then
+if test "x$TORCH2WHIRL_ONLY" != "xYES" && test "$BUILD_TARGET" != "RISCV64"; then
 
 if [ "x$enable_jfe" != "xno" ]; then
 

@@ -99,6 +99,10 @@ typedef enum {
   ISA_SL         = 18,
   ISA_PPC32	= 19,
   ISA_UWASM      = 20,
+  ISA_RV64IM     = 21,
+  ISA_RV64IMA    = 22,
+  ISA_RV64GC     = 23,
+  ISA_RV64GCV    = 24,
 #ifdef TARG_LOONGSON /* add support for 2e,2f and 3 decoding*/
   ISA_LOONGSON2e =14,
   ISA_LOONGSON2f =15,

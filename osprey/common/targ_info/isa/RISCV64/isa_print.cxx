@@ -1,0 +1,149 @@
+// Generate assembly printer forms for the RV64 scalar and vector TOPs.
+// Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
+
+#include "topcode.h"
+#include "isa_print_gen.h"
+#include "rv64_ops.h"
+
+// TOP identifiers use underscores where the assembler expects dots.
+static const char *RV64_Asm_Name(TOP top)
+{
+  switch (top) {
+    case TOP_amoadd_d_aqrl: return "amoadd.d.aqrl";
+    case TOP_amoxor_d_aqrl: return "amoxor.d.aqrl";
+    case TOP_fence_rw_rw: return "fence rw,rw";
+    case TOP_fadd_s: return "fadd.s";
+    case TOP_fadd_d: return "fadd.d";
+    case TOP_fsub_s: return "fsub.s";
+    case TOP_fsub_d: return "fsub.d";
+    case TOP_fmul_s: return "fmul.s";
+    case TOP_fmul_d: return "fmul.d";
+    case TOP_fdiv_s: return "fdiv.s";
+    case TOP_fdiv_d: return "fdiv.d";
+    case TOP_fsgnj_s: return "fsgnj.s";
+    case TOP_fsgnj_d: return "fsgnj.d";
+    case TOP_vsetvli_e32m1:
+    case TOP_vsetvli_e64m1: return "vsetvli";
+    case TOP_vle32_v:
+    case TOP_vle32_v_masked: return "vle32.v";
+    case TOP_vse32_v:
+    case TOP_vse32_v_masked: return "vse32.v";
+    case TOP_vle64_v:
+    case TOP_vle64_v_masked: return "vle64.v";
+    case TOP_vse64_v:
+    case TOP_vse64_v_masked: return "vse64.v";
+    case TOP_vadd_vv:
+    case TOP_vadd_vv_masked: return "vadd.vv";
+    case TOP_vmsne_vi_zero: return "vmsne.vi";
+    default: return TOP_Name(top);
+  }
+}
+
+// Generate assembly spellings, including the explicit encoded mask qualifier.
+int main()
+{
+  ISA_Print_Begin("RISCV64");
+  Set_AsmName_Func(RV64_Asm_Name);
+
+  ISA_PRINT_TYPE alu = ISA_Print_Type_Create("alu", "%s %s,%s,%s");
+  Name();
+  Result(0);
+  Operand(0);
+  Operand(1);
+  Instruction_Print_Group(alu, RV64_R(RV64_TOP) RV64_FP(RV64_TOP) RV64_I(RV64_TOP)
+                          TOP_vadd_vv,
+                          RV64_SHIFT6(RV64_TOP) RV64_SHIFT5(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE load = ISA_Print_Type_Create("load", "%s %s,%s(%s)");
+  Name();
+  Result(0);
+  Operand(1);
+  Operand(0);
+  Instruction_Print_Group(load, RV64_LOAD(RV64_TOP) RV64_JR(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE store = ISA_Print_Type_Create("store", "%s %s,%s(%s)");
+  Name();
+  Operand(0);
+  Operand(2);
+  Operand(1);
+  Instruction_Print_Group(store, RV64_STORE(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE atomic = ISA_Print_Type_Create("atomic", "%s %s,%s,(%s)");
+  Name();
+  Result(0);
+  Operand(0);
+  Operand(1);
+  Instruction_Print_Group(atomic, RV64_ATOMIC(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE vector_config = ISA_Print_Type_Create("vector config", "%s %s,%s,e32,m1,ta,ma");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(vector_config, TOP_vsetvli_e32m1, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE vector_config64 = ISA_Print_Type_Create("vector config e64", "%s %s,%s,e64,m1,ta,ma");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(vector_config64, TOP_vsetvli_e64m1, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE vector_load = ISA_Print_Type_Create("vector load", "%s %s,(%s)");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(vector_load, TOP_vle32_v, TOP_vle64_v, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE vector_store = ISA_Print_Type_Create("vector store", "%s %s,(%s)");
+  Name();
+  Operand(0);
+  Operand(1);
+  Instruction_Print_Group(vector_store, TOP_vse32_v, TOP_vse64_v, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE vector_mask = ISA_Print_Type_Create("vector nonzero predicate", "%s %s,%s,0");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(vector_mask, TOP_vmsne_vi_zero, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE masked_load = ISA_Print_Type_Create("masked vector load", "%s %s,(%s),%s.t");
+  Name();
+  Result(0);
+  Operand(0);
+  Operand(1);
+  Instruction_Print_Group(masked_load, TOP_vle32_v_masked, TOP_vle64_v_masked, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE masked_store = ISA_Print_Type_Create("masked vector store", "%s %s,(%s),%s.t");
+  Name();
+  Operand(0);
+  Operand(1);
+  Operand(2);
+  Instruction_Print_Group(masked_store, TOP_vse32_v_masked, TOP_vse64_v_masked, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE masked_alu = ISA_Print_Type_Create("masked vector ALU", "%s %s,%s,%s,%s.t");
+  Name();
+  Result(0);
+  Operand(0);
+  Operand(1);
+  Operand(2);
+  Instruction_Print_Group(masked_alu, TOP_vadd_vv_masked, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE branch = ISA_Print_Type_Create("branch", "%s %s,%s,%s");
+  Name();
+  Operand(0);
+  Operand(1);
+  Operand(2);
+  Instruction_Print_Group(branch, RV64_BRANCH(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE upper_or_jump = ISA_Print_Type_Create("upper_or_jump", "%s %s,%s");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(upper_or_jump, RV64_U(RV64_TOP) RV64_J(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE fixed = ISA_Print_Type_Create("fixed", "%s");
+  Name();
+  Instruction_Print_Group(fixed, RV64_FIXED(RV64_TOP) RV64_FENCE(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_Print_End();
+  return 0;
+}

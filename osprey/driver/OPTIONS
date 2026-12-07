@@ -1331,6 +1331,18 @@ I-u%s		;		Cc	ld	"-u %s"
 
 %%% gcc compiler options
 
+#ifdef TARG_RISCV64
+-m32       Validate_RISCV_Option("-mabi","ilp32","lp64"); ALL NONE ""
+        "Reject 32-bit ABI selection for the native RISC-V target"
+-march=%s  Parse_RISCV_March(optargs); ALL NONE ""
+        "Select RV64IM, RV64IMA, RV64GC, or RV64GCV"
+-mabi=%s   Parse_RISCV_ABI(optargs); ALL NONE ""
+        "Select LP64 for RV64IM/A or LP64D for RV64GC/V"
+-mcpu=%s   Validate_RISCV_Option("-mcpu",optargs,"generic"); ALL NONE ""
+        "Use the generic RISC-V processor"
+-mtune=%s  Validate_RISCV_Option("-mtune",optargs,"generic"); ALL NONE ""
+        "Tune for the generic RISC-V processor"
+#else
 -mcpu=%s	set_cpu(optargs,M_CPU);	ALL	NONE	""
 	"Set CPU type"
 #if !defined(SL)
@@ -1339,6 +1351,7 @@ I-u%s		;		Cc	ld	"-u %s"
 #endif
 -mtune=%s	set_cpu(optargs,M_TUNE);	ALL	NONE	""
 	"Set CPU type"
+#endif
 -pipe	;		ALL	NONE	""
 	""
 --help	{print_help = TRUE;}	ALL	NONE	""

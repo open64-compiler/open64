@@ -114,6 +114,15 @@
     #define PHASEPATH	 "/ia32-sgi-linux/bin"
     #define GNUPHASEPATH "/lib"
 
+#elif defined(TARG_RISCV64)
+    #define NAMEPREFIX          "riscv64-linux-gnu-"
+    #define BINPATH             "/bin"
+    #define ALTBINPATH          BINPATH
+    #define LIBPATH             "/lib/gcc-lib/riscv64-open64-linux/" OPEN64_FULL_VERSION
+    #define ALTLIBPATH          LIBPATH
+    #define PHASEPATH           LIBPATH
+    #define GNUPHASEPATH        LIBPATH
+
 #elif defined(TARG_PPC32)
 #define NAMEPREFIX	 ""
 #define BINPATH		"/bin"
@@ -219,6 +228,12 @@
     #define OPEN64_PHASE_PATH "x8664-linux/bin"
     #define OPEN64_CMPLR_NAME_PREFIX "open"
     #define OPEN64_TARGET_NAME "x8664"
+#elif defined(TARG_RISCV64)
+    #define OPEN64_TARGET "riscv64-unknown-linux-gnu"
+    #define VERSION ""
+    #define OPEN64_PHASE_PATH "riscv64-linux/bin"
+    #define OPEN64_CMPLR_NAME_PREFIX "open"
+    #define OPEN64_TARGET_NAME "riscv64"
 #elif defined(TARG_UWASM)
     #define OPEN64_TARGET "uwasm" 
     #define VERSION ""

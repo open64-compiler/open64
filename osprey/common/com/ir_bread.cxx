@@ -89,6 +89,9 @@
 #include "config_targ.h"	    /* for Target_ABI */
 #include "config_debug.h"	    /* for ir_version_check */
 #include "config_elf_targ.h"
+#ifdef TARG_RISCV64
+#include "rv64_whirl_elf.h"
+#endif
 #include "irbdata.h"		    /* for init_data */
 #include "wn_core.h"		    /* for WN */
 #include "wn.h"		            /* for max_region_id */
@@ -834,6 +837,7 @@ Set_Verbose_Info (BOOL val)
 }
 
 
+// Validate the typed mapped-image header and resolve compatible target state.
 template <class ELF>
 static INT
 check_elf_header (char* baseaddr, Elf64_Word size, const ELF& tag)
@@ -875,6 +879,8 @@ check_elf_header (char* baseaddr, Elf64_Word size, const ELF& tag)
 }
 
 
+// Select the image layout after size and magic checks. RV64 validates its
+// fixed tuple before typed header processing can interpret section offsets.
 static INT
 check_elf_header (char *baseaddr, Elf64_Word size)
 {
@@ -884,6 +890,16 @@ check_elf_header (char *baseaddr, Elf64_Word size)
     
     if (!IS_ELF (*ehdr))
 	return ERROR_RETURN;
+
+#ifdef TARG_RISCV64
+    const RV64_WHIRL_HEADER_STATUS status = RV64_WHIRL_Check_Header(*ehdr);
+    if (status == RV64_WHIRL_WRONG_FILE_TYPE) {
+        errno = EINVAL;
+        return ERROR_RETURN;
+    }
+    if (status == RV64_WHIRL_WRONG_TARGET)
+        return ABI_MISMATCH;
+#endif
 
     if (ehdr->e_ident[EI_CLASS] == ELFCLASS64)
 	return check_elf_header (baseaddr, size, ELF64());
@@ -1715,6 +1731,7 @@ void *local_fhandle;	/* file handle, used in isr.cxx  */
 static char *global_ir_file;	/* name of ir input file */
 static char *local_ir_file;	/* name of ir input file */
 
+// Open and validate a mapped image, reporting reader errors before use.
 #ifdef __MINGW32__
 static void
 open_specified_input (char *input_file,
@@ -1735,9 +1752,14 @@ open_specified_input (char *input_file,
     if (*fhandle == (void*) REVISION_MISMATCH) {
 	ErrMsg ( EC_IR_Revision, file_revision, *ir_input);
     } else if (*fhandle == (void*) ABI_MISMATCH) {
+#ifdef TARG_RISCV64
+        ErrMsg(EC_IR_Revision, "expected an ELF64 little-endian WHIRL image for the selected RV64 ABI",
+               *ir_input);
+#else
 	ErrMsg ( EC_IR_Revision,
 		 "abi of whirl file doesn't match abi from command-line",
 		 *ir_input);
+#endif
     } else if (*fhandle == (void*) READER_ERROR) {
 	ErrMsg ( EC_IR_Open, *ir_input, errno );
     }

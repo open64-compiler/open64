@@ -539,7 +539,8 @@ public:
   // set output file name from linker plugin call back
   void Set_output_name(const char *str);
 
-  // add an command line option, called when ld-plugin option is called
+  // Consume plugin-owned options and forward the rest to the backend.
+  // Record the selected target ABI when forwarding a recognized ABI option.
   void Add_arg(const char *arg) {
     // TODO, handle ld_plugin args here and pass the rest to backend
     // need strdup() ???
@@ -551,11 +552,17 @@ public:
       _libs.push_back(strdup(library));
       return;
     } else if (strncmp(arg, "-TARG:abi=", 10) == 0) {
+#if defined(TARG_RISCV64)
+      if (strcmp(arg + 10, "lp64") == 0) {
+        Target_ABI = ABI_lp64;
+      }
+#else
       if (strcmp(arg + 10, "n32") == 0) {
         Target_ABI = ABI_n32;
       } else if (strcmp(arg + 10, "n64") == 0) {
         Target_ABI = ABI_n64;
       }
+#endif
     }
     if (strcmp(arg, "-sw") == 0) {  // MASTIFF-OPT: "-show" --> "-sw"
       // turn off for now, need another option to control, too many debug info

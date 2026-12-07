@@ -2484,8 +2484,8 @@ Calculate_Stack_Frame_Sizes (WN *PU_tree)
  *
  * Process_Stack_Variable
  *
- * Given a variable allocated to the stack, select the appropriate stack
- * frame segment for it, and deal with it.
+ * Merge an automatic object or an allocatable root block into its frame
+ * segment. Set its alignment and base for subsequent address resolution.
  *
  * This routine is used for variables only!
  *
@@ -2517,6 +2517,10 @@ Process_Stack_Variable ( ST *st )
 #ifdef TARG_UWASM
    /* uwasm alwasy use SP base */
    base = SP_Sym;
+#elif defined(TARG_RISCV64)
+   /* Fixed RV64 frames use SP-relative objects. CG legalizes displacements
+    * after the shared allocator has assigned local and spill offsets. */
+   base = Current_PU_Stack_Model == SMODEL_DYNAMIC ? FP_Sym : SP_Sym;
 #else
    /* attach large objects to FP (if exists), else attach to SP */
    if (Current_PU_Stack_Model == SMODEL_SMALL || 

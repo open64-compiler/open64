@@ -1,0 +1,3171 @@
+// Implement the RV64 assembly CG phase for the admitted procedure contracts.
+// Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
+
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <algorithm>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "defs.h"
+#include "cgir.h"
+#include "cgexp.h"
+#include "cg_flags.h"
+#include "cgdriver.h"
+#include "config.h"
+#include "data_layout.h"
+#include "dwarf_DST.h"
+#include "errors.h"
+#include "erglob.h"
+#include "file_util.h"
+#include "flags.h"
+#include "glob.h"
+#include "irbdata.h"
+#include "hb_sched.h"
+#include "lra.h"
+#include "op_map.h"
+#include "printsrc.h"
+#include "srcpos.h"
+#include "stab.h"
+#include "stblock.h"
+#include "targ_const.h"
+#include "targ_sim.h"
+#include "ti_asm.h"
+#include "tn_map.h"
+#include "tracing.h"
+#include "whirl2ops.h"
+#include "targ_abi_properties.h"
+#include "targ_isa_lits.h"
+#include "targ_isa_subset.h"
+#include "targ_proc.h"
+#include "wn.h"
+
+struct ALIAS_MANAGER;
+extern void (*CG_Process_Command_Line_p)(INT, char **, INT, char **);
+extern void (*CG_Init_p)();
+extern void (*CG_Fini_p)();
+extern void (*CG_PU_Initialize_p)(WN *);
+extern void (*CG_PU_Finalize_p)();
+extern WN *(*CG_Generate_Code_p)(WN *, ALIAS_MANAGER *, DST_IDX, BOOL);
+extern void (*EH_Generate_Range_List_p)(WN *);
+
+static char *assembly_path;
+static FILE *assembly_stream;
+static bool emitted_leaf;
+static unsigned next_local_label;
+static std::vector<ST_IDX> emitted_data_symbols;
+static std::map<std::string, unsigned> emitted_source_files;
+static BOOL rv64_compressed = FALSE;
+static BOOL rv64_link_relax = FALSE;
+
+// Reject unsupported inputs or output requests through the compiler diagnostics.
+static void Reject_Leaf(const char *reason)
+{
+  ErrMsg(EC_Misc_User_Abort, reason);
+}
+
+// Use the same local postallocation scheduling option names as classic CG.
+static OPTION_DESC rv64_cg_options[] = {
+  { OVK_BOOL, OV_INTERNAL, TRUE, "local_scheduler", "local_sched",
+    0, 0, 0, &LOCS_Enable_Scheduling, NULL },
+  { OVK_BOOL, OV_INTERNAL, TRUE, "post_local_scheduler", "post_local_sched",
+    0, 0, 0, &LOCS_POST_Enable_Scheduling, NULL },
+  { OVK_BOOL, OV_VISIBLE, FALSE, "compressed", "compressed",
+    0, 0, 0, &rv64_compressed, NULL, "Allow C encoding in LP64D floating procedures" },
+  { OVK_BOOL, OV_VISIBLE, FALSE, "link_relax", "link_relax",
+    0, 0, 0, &rv64_link_relax, NULL, "Allow linker relaxation of LP64D calls" },
+  { OVK_COUNT }
+};
+
+static OPTION_GROUP rv64_cg_groups[] = {
+  { "CG", ':', '=', rv64_cg_options },
+  { NULL }
+};
+
+// Select CG-owned output options after the backend initializes the tuple.
+// Accept standard optimization levels and reject unsupported output modes. The selected
+// assembly path is borrowed from the backend for the duration of compilation.
+void CG_Process_Command_Line(INT argc, char **argv, INT, char **)
+{
+  FmtAssert(PROCESSOR_Value == PROCESSOR_generic &&
+            ((ABI_PROPERTIES_ABI_Value == ABI_PROPERTIES_ABI_lp64 &&
+              (ISA_SUBSET_Value == ISA_SUBSET_rv64im || ISA_SUBSET_Value == ISA_SUBSET_rv64ima)) ||
+             (ABI_PROPERTIES_ABI_Value == ABI_PROPERTIES_ABI_lp64d &&
+              (ISA_SUBSET_Value == ISA_SUBSET_rv64gc || ISA_SUBSET_Value == ISA_SUBSET_rv64gcv))),
+            ("RV64 CG received an uninitialized target tuple"));
+  BOOL assembly = FALSE;
+  for (INT index = 0; index < argc; ++index) {
+    char *option = argv[index];
+    if (option[0] == '-' && Process_Command_Line_Group(option + 1, rv64_cg_groups)) {
+      continue;
+    }
+    if (strcmp(option, "-S") == 0 || strcmp(option, "-s") == 0) {
+      assembly = TRUE;
+    } else if (strncmp(option, "-fa,", 4) == 0 || strncmp(option, "-fs,", 4) == 0) {
+      assembly_path = option + 4;
+      assembly = TRUE;
+    } else if (strncmp(option, "-fo,", 4) == 0) {
+      Reject_Leaf("RV64 CG does not emit object files");
+    }
+  }
+  if (Debug_Level != 0 && ABI_PROPERTIES_ABI_Value != ABI_PROPERTIES_ABI_lp64d) {
+    Reject_Leaf("RV64 CG does not emit debug information");
+  }
+  if (!assembly) {
+    Reject_Leaf("RV64 CG requires assembly output (-S)");
+  }
+  if (Opt_Level > 3) {
+    Reject_Leaf("RV64 CG supports optimization levels -O0 through -O3");
+  }
+  if ((rv64_compressed || rv64_link_relax) && ABI_PROPERTIES_ABI_Value != ABI_PROPERTIES_ABI_lp64d) {
+    Reject_Leaf("RV64 CG compressed instructions and linker relaxation require RV64GC or RV64GCV");
+  }
+}
+
+// Check that a symbol can be written verbatim as an assembler identifier.
+static bool Plain_Assembler_Name(const char *name)
+{
+  return name[0] != '\0' && !(name[0] >= '0' && name[0] <= '9') &&
+         name[strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789")] == '\0';
+}
+
+// Recognize standalone global data. Allow TLS only for the caller's
+// explicit TLS relocation path, which does not emit the storage.
+static bool Plain_Global_Data(const ST *symbol, bool allow_tls = false)
+{
+  return ST_class(symbol) == CLASS_VAR && ST_level(symbol) == GLOBAL_SYMTAB &&
+         ST_base_idx(symbol) == ST_st_idx(symbol) && ST_ofst(symbol) == 0 &&
+         !ST_is_weak_symbol(symbol) && (allow_tls || !ST_is_thread_local(symbol)) &&
+         !ST_is_thread_private(symbol) && !ST_has_named_section(symbol) &&
+         Plain_Assembler_Name(ST_name(symbol));
+}
+
+// Identify variables that own allocated storage in the current image.
+struct RV64_Allocated_Data {
+  BOOL operator()(UINT32, const ST *symbol) const
+  {
+    if (ST_class(symbol) != CLASS_VAR) {
+      return FALSE;
+    }
+    switch (ST_sclass(symbol)) {
+      case SCLASS_PSTATIC:
+      case SCLASS_FSTATIC:
+      case SCLASS_COMMON:
+      case SCLASS_UGLOBAL:
+      case SCLASS_DGLOBAL:
+      case SCLASS_CPLINIT:
+      case SCLASS_EH_REGION:
+      case SCLASS_EH_REGION_SUPP:
+      case SCLASS_DISTR_ARRAY:
+      case SCLASS_THREAD_PRIVATE_FUNCS:
+        return TRUE;
+      default:
+        return FALSE;
+    }
+  }
+};
+
+// Read one static U8 word from its mapped initializer. Preserve the target
+// bits, including a set high bit, when the caller formats the .dword.
+static bool Read_Global_Word(const ST *symbol, UINT64 &value)
+{
+  if (ST_sclass(symbol) != SCLASS_DGLOBAL || ST_export(symbol) != EXPORT_PREEMPTIBLE ||
+      !ST_is_initialized(symbol) || ST_is_const_var(symbol) || !Plain_Global_Data(symbol)) {
+    return false;
+  }
+  const TY_IDX type = ST_type(symbol);
+  if (TY_kind(type) != KIND_SCALAR || TY_mtype(type) != MTYPE_U8 ||
+      TY_size(type) != 8 || TY_align(type) != 8 || TY_is_volatile(type)) {
+    return false;
+  }
+  const INITO_IDX object = Find_INITO_For_Symbol(symbol);
+  if (object == 0 || INITO_val(object) == 0) {
+    return false;
+  }
+  const INITV &initializer = Initv_Table[INITO_val(object)];
+  const INITVKIND kind = INITV_kind(initializer);
+  if (INITV_next(initializer) != 0 ||
+      (kind != INITVKIND_ZERO && kind != INITVKIND_ONE && kind != INITVKIND_VAL) ||
+      INITV_repeat2(initializer) != 1) {
+    return false;
+  }
+  if (kind == INITVKIND_VAL) {
+    const TCON &constant = INITV_tc_val(initializer);
+    if (TCON_ty(constant) != MTYPE_U8) {
+      return false;
+    }
+    value = static_cast<UINT64>(Targ_To_Host(constant));
+  } else {
+    if (initializer.Mtype() != MTYPE_U8) {
+      return false;
+    }
+    value = kind == INITVKIND_ONE ? 1 : 0;
+  }
+  return true;
+}
+
+// Emit supported data into the private stream and stop on unsupported storage.
+struct RV64_Emit_Global_Data {
+  BOOL operator()(UINT32 index, const ST *symbol) const
+  {
+    if (!RV64_Allocated_Data()(index, symbol)) {
+      return FALSE;
+    }
+    UINT64 value;
+    if (!Read_Global_Word(symbol, value)) {
+      return TRUE;
+    }
+    emitted_data_symbols.push_back(ST_st_idx(symbol));
+    const char *name = ST_name(symbol);
+    fprintf(assembly_stream, ".pushsection .data\n.p2align 3\n.globl %s\n"
+            ".type %s,@object\n%s:\n .dword 0x%016llx\n.size %s,8\n.popsection\n",
+            name, name, name, static_cast<unsigned long long>(value), name);
+    return FALSE;
+  }
+};
+
+// Stage admitted global data and keep the assembly private until all PUs pass.
+static void Begin_Assembly()
+{
+  emitted_data_symbols.clear();
+  emitted_source_files.clear();
+  if (assembly_path == NULL) {
+    assembly_path = New_Extension(Last_Pathname_Component(Src_File_Name), ".s");
+  }
+  assembly_stream = tmpfile();
+  if (assembly_stream == NULL) {
+    Reject_Leaf("RV64 CG could not stage assembly output");
+  }
+  fprintf(assembly_stream, ".attribute arch, \"%s\"\n.option norvc\n.option norelax\n.text\n",
+          ISA_SUBSET_Name(ISA_SUBSET_Value));
+  if (For_all_until(St_Table, GLOBAL_SYMTAB, RV64_Emit_Global_Data()) != 0) {
+    Reject_Leaf("RV64 CG global data requires a standalone initialized U8 word");
+  }
+}
+
+// Publish the staged assembly at the driver-selected path after successful CG.
+static void Finish_Assembly()
+{
+  if (!emitted_leaf) {
+    Reject_Leaf("RV64 scalar leaf CG requires at least one leaf");
+  }
+  if (fflush(assembly_stream) != 0 || fseek(assembly_stream, 0, SEEK_SET) != 0) {
+    Reject_Leaf("RV64 CG could not flush staged assembly");
+  }
+  FILE *output = fopen(assembly_path, "w");
+  if (output == NULL) {
+    Reject_Leaf("RV64 CG could not open the assembly output");
+  }
+  char buffer[4096];
+  size_t count;
+  bool failed = false;
+  while ((count = fread(buffer, 1, sizeof(buffer), assembly_stream)) != 0) {
+    if (fwrite(buffer, 1, count, output) != count) {
+      failed = true;
+      break;
+    }
+  }
+  failed = failed || ferror(assembly_stream);
+  fclose(assembly_stream);
+  if (fclose(output) != 0 || failed) {
+    unlink(assembly_path);
+    Reject_Leaf("RV64 CG could not write the assembly output");
+  }
+}
+
+// A register-only leaf may have no persistent storage in its local scope.
+static void Begin_PU(WN *)
+{
+  if (For_all_until(St_Table, CURRENT_SYMTAB, RV64_Allocated_Data()) != 0) {
+    Reject_Leaf("RV64 scalar leaf CG does not emit static local data");
+  }
+}
+
+// The leaf uses the ABI result register and owns no per-PU resources.
+static void Finish_PU() {}
+
+// This phase has no exception range format. Reject EH before code generation.
+static void Check_EH(WN *pu)
+{
+  if (PU_has_exc_scopes(Pu_Table[ST_pu(WN_st(pu))])) {
+    Reject_Leaf("RV64 scalar leaf CG does not support exception scopes");
+  }
+}
+
+// Emit a selected TOP through the generated printer. Operands and results
+// follow the TOP's declared order and already have assembly syntax.
+static void Emit_Selected(TOP top, const char **results, const char **operands)
+{
+  if (fputc(' ', assembly_stream) == EOF ||
+      TI_ASM_Print_Inst(top, results, operands, assembly_stream) < 0 ||
+      fputc('\n', assembly_stream) == EOF) {
+    Reject_Leaf("RV64 CG could not write a selected instruction");
+  }
+}
+
+// Emit a one-result, two-operand instruction through the generated format.
+static void Emit_Instruction(TOP top, const char *destination, const char *first,
+                             const char *second)
+{
+  const char *results[] = {destination};
+  const char *operands[] = {first, second};
+  Emit_Selected(top, results, operands);
+}
+
+// Use the same printer for instructions with a decimal immediate operand.
+static void Emit_Immediate(TOP top, const char *destination, const char *source, INT immediate)
+{
+  char literal[16];
+  snprintf(literal, sizeof(literal), "%d", immediate);
+  Emit_Instruction(top, destination, source, literal);
+}
+
+// Count the instructions for a constant and optionally emit them. Signed
+// 32-bit values use LUI/ADDIW. Wider bit patterns build on signed 12-bit chunks.
+// Split with quotient and remainder so the signed extrema never overflow.
+static INT Emit_Constant(const char *result, const char *zero, INT64 value, bool emit = true)
+{
+  if (ISA_LC_Value_In_Class(value, LC_simm12)) {
+    if (emit) {
+      Emit_Immediate(TOP_addi, result, zero, static_cast<INT>(value));
+    }
+    return 1;
+  }
+
+  INT low = static_cast<UINT64>(value) & 0xfff;
+  if (low >= 2048) {
+    low -= 4096;
+  }
+  const INT64 upper = value / 4096 + (value % 4096 - low) / 4096;
+  const bool fits_word = value >= INT32_MIN && value <= INT32_MAX;
+  INT count = 1;
+  if (fits_word) {
+    if (emit) {
+      char immediate[16];
+      snprintf(immediate, sizeof(immediate), "%u", static_cast<unsigned>(upper) & 0xfffff);
+      const char *results[] = {result};
+      const char *operands[] = {immediate};
+      Emit_Selected(TOP_lui, results, operands);
+    }
+  } else {
+    count += Emit_Constant(result, zero, upper, emit);
+    if (emit) {
+      Emit_Immediate(TOP_slli, result, result, 12);
+    }
+  }
+  if (low != 0) {
+    // ADDIW recovers the correct XLEN sign when the LUI rounded into bit 31.
+    if (emit) {
+      Emit_Immediate(fits_word ? TOP_addiw : TOP_addi, result, result, low);
+    }
+    ++count;
+  }
+  return count;
+}
+
+// A validated incoming formal. Its first slot identifies the register or
+// incoming stack location of a scalar or the first word of an aggregate.
+struct RV64_Formal {
+  ST_IDX symbol;
+  TY_IDX type;
+  const char *reg;
+  PREG_NUM preg;
+  PREG_NUM promoted_preg;
+  INT64 stack_offset;
+};
+
+struct RV64_Formals {
+  INT count;
+  bool has_aggregate;
+  std::vector<RV64_Formal> bindings;
+};
+
+// Match a validated LDID to its original formal or its verified entry PREG.
+static bool Matches_Entry_Formal(const WN *value, const RV64_Formal &formal)
+{
+  const WN_OFFSET offset = WN_load_offset(value);
+  if (ST_class(WN_st(value)) == CLASS_PREG) {
+    return formal.promoted_preg != 0 && offset == formal.promoted_preg;
+  }
+  return offset == 0 && WN_st_idx(value) == formal.symbol;
+}
+
+// Identify an original formal read or the corresponding WOPT-promoted PREG.
+// WOPT may use a different ST to spell the register, so compare PREG numbers
+// after confirming the node's value width and checking for a PREG symbol.
+static INT Formal_Index(const WN *value, const RV64_Formals &formals,
+                         TYPE_ID result, TYPE_ID desc)
+{
+  if (WN_operator(value) != OPR_LDID || WN_rtype(value) != result ||
+      WN_desc(value) != desc || WN_field_id(value) != 0) {
+    Reject_Leaf("RV64 CG requires a direct scalar formal read");
+  }
+  for (INT index = 0; index < formals.count; ++index) {
+    const RV64_Formal &formal = formals.bindings[index];
+    if (Matches_Entry_Formal(value, formal) && TY_kind(formal.type) == KIND_SCALAR &&
+        desc == TY_mtype(formal.type)) {
+      return index;
+    }
+  }
+  Reject_Leaf("RV64 CG operand does not match an entry formal");
+  return -1;
+}
+
+// Resolve a register formal consumed by a register-only emission path.
+static const char *Formal_Register(const WN *value, const RV64_Formals &formals,
+                                   TYPE_ID result, TYPE_ID desc)
+{
+  const char *reg = formals.bindings[Formal_Index(value, formals, result, desc)].reg;
+  if (reg == NULL) {
+    Reject_Leaf("RV64 CG operation requires a register argument");
+  }
+  return reg;
+}
+
+// Consume the shared lowering copies for each register chunk of a struct
+// formal. Stack chunks remain at their original incoming SP offsets.
+static WN *Bind_Aggregate_Formal(WN *copy, const RV64_Formal &binding, PLOC location)
+{
+  Setup_Struct_Input_Parameter_Locations(binding.type);
+  INT64 offset = 0;
+  for (PLOC piece = Get_Struct_Input_Parameter_Location(location);
+       PLOC_is_nonempty(piece); piece = Get_Struct_Input_Parameter_Location(piece)) {
+    if (PLOC_on_stack(piece)) {
+      break;
+    }
+    if (copy == NULL || WN_operator(copy) != OPR_STID || WN_desc(copy) != MTYPE_I8 ||
+        WN_st_idx(copy) != binding.symbol || WN_store_offset(copy) != offset ||
+        WN_field_id(copy) != 0) {
+      Reject_Leaf("RV64 CG expected an LP64 aggregate entry copy");
+    }
+    const WN *input = WN_kid0(copy);
+    if (WN_operator(input) != OPR_LDID || WN_rtype(input) != MTYPE_I8 ||
+        WN_desc(input) != MTYPE_I8 || ST_class(WN_st(input)) != CLASS_PREG ||
+        WN_load_offset(input) != PLOC_reg(piece) || WN_field_id(input) != 0) {
+      Reject_Leaf("RV64 CG expected an LP64 aggregate input PREG");
+    }
+    copy = WN_next(copy);
+    offset += 8;
+  }
+  return copy;
+}
+
+// Ignore diagnostic WOPT basic-block comments between real statements.
+static WN *Skip_Optimizer_Comments(WN *stmt)
+{
+  while (stmt != NULL && WN_operator(stmt) == OPR_COMMENT) {
+    stmt = WN_next(stmt);
+  }
+  return stmt;
+}
+
+// Bind ordered inputs through shared LP64 or LP64D classification, including
+// an implicit result address when shared lowering creates one. Permit the
+// array pointers preceding the RVV count. Consume and verify register copies.
+// Stack inputs already occupy their ABI slots.
+static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_array)
+{
+  const TY_IDX type = ST_pu_type(WN_st(pu));
+  const TYLIST_IDX signature = TY_tylist(type);
+  if (!TY_has_prototype(type) || signature == 0) {
+    Reject_Leaf("RV64 CG requires a prototype for the scalar leaf");
+  }
+  TYLIST_IDX parameter = signature + 1;
+  const TY_IDX result = TY_ret_type(type);
+  const bool has_hidden_result = RV64_LP64_Integer_Struct_Words(result) == 3;
+  Setup_Input_Parameter_Locations(type);
+  formals.bindings.resize(formals.count);
+  std::set<ST_IDX> seen;
+
+  for (INT index = 0; index < formals.count; ++index) {
+    const WN *formal = WN_formal(pu, index);
+    if (formal == NULL || WN_operator(formal) != OPR_IDNAME) {
+      Reject_Leaf("RV64 CG requires a symbol for each entry formal");
+    }
+    const ST *symbol = WN_st(formal);
+    const TY_IDX arg_type = ST_type(symbol);
+    const TYPE_ID mtype = TY_mtype(arg_type);
+    const bool integer = TY_kind(arg_type) == KIND_SCALAR &&
+                         (mtype == MTYPE_U4 || mtype == MTYPE_U8 || mtype == MTYPE_I8);
+    const bool real = TY_kind(arg_type) == KIND_SCALAR && RV64_LP64D_Real(mtype);
+    const bool hidden = has_hidden_result && index == 0;
+    const bool address = (index <= INT(has_hidden_result) ||
+                          (vector_array && index < formals.count - 1)) &&
+                         TY_kind(arg_type) == KIND_POINTER && mtype == Pointer_type;
+    TY_IDX declared = hidden ? 0 : Tylist_Table[parameter];
+    TY_IDX comparable = arg_type;
+    if (vector_array && index == 0) {
+      // C drops top-level restrict from the function type. Keep it on
+      // the original formal for the later memory-dependence check.
+      Clear_TY_is_restrict(declared);
+      Clear_TY_is_restrict(comparable);
+    }
+    const bool matches = hidden ? address && TY_pointed(arg_type) == result
+                                : declared == comparable;
+    const INT words = RV64_LP64_Integer_Struct_Words(arg_type);
+    const bool aggregate = words == 1 || words == 2;
+    if (ST_class(symbol) != CLASS_VAR || ST_sclass(symbol) != SCLASS_FORMAL ||
+        (!integer && !real && !address && !aggregate) || TY_is_volatile(arg_type) ||
+        (!aggregate && TY_size(arg_type) != MTYPE_byte_size(mtype)) ||
+        !matches) {
+      Reject_Leaf("RV64 CG requires supported LP64 value parameters");
+    }
+    if (!hidden) {
+      ++parameter;
+    }
+    const PLOC location = Get_Input_Parameter_Location(arg_type);
+    RV64_Formal &binding = formals.bindings[index];
+    binding.symbol = WN_st_idx(formal);
+    binding.type = arg_type;
+    binding.preg = PLOC_reg(location);
+    if (!seen.insert(binding.symbol).second) {
+      Reject_Leaf("RV64 CG requires distinct formals matching the prototype");
+    }
+    binding.stack_offset = PLOC_offset(location) - Formal_Save_Area_Size;
+    if (aggregate) {
+      formals.has_aggregate = true;
+      copy = Bind_Aggregate_Formal(copy, binding, location);
+      continue;
+    }
+    if (PLOC_on_stack(location)) {
+      FmtAssert(binding.stack_offset >= 0 && binding.stack_offset % 8 == 0,
+                ("invalid RV64 LP64 incoming stack argument"));
+      continue;
+    }
+    const ISA_REGISTER_CLASS bank = real ? ISA_REGISTER_CLASS_float : ISA_REGISTER_CLASS_integer;
+    const INT reg = PLOC_reg(location) - (real ? Float_Preg_Min_Offset : Int_Preg_Min_Offset);
+    FmtAssert(reg >= 0 && reg < 32 && ABI_PROPERTY_Is_func_arg(bank, reg),
+              ("invalid RV64 LP64 argument register"));
+    const ST_IDX formal_idx = WN_st_idx(formal);
+    if (Opt_Level >= 2) {
+      copy = Skip_Optimizer_Comments(copy);
+    }
+    if (copy == NULL || WN_operator(copy) != OPR_STID || WN_desc(copy) != mtype ||
+        WN_field_id(copy) != 0) {
+      Reject_Leaf("RV64 CG expected an entry copy into the formal");
+    }
+    const WN_OFFSET dest = WN_store_offset(copy);
+    if (Opt_Level >= 2 && ST_class(WN_st(copy)) == CLASS_PREG && !Preg_Is_Dedicated(dest)) {
+      binding.promoted_preg = dest;
+    } else if (WN_st_idx(copy) != formal_idx || dest != 0) {
+      Reject_Leaf("RV64 CG expected an entry copy into the formal");
+    }
+    const WN *input = WN_kid0(copy);
+    if (WN_operator(input) != OPR_LDID || WN_rtype(input) != mtype ||
+        WN_desc(input) != mtype || ST_class(WN_st(input)) != CLASS_PREG ||
+        WN_load_offset(input) != PLOC_reg(location) || WN_field_id(input) != 0) {
+      Reject_Leaf("RV64 CG expected the LP64 input PREG in the entry copy");
+    }
+    binding.reg = ABI_PROPERTY_Reg_Name(bank, reg);
+    copy = WN_next(copy);
+  }
+  if (TYLIST_type(Tylist_Table[parameter]) != 0) {
+    Reject_Leaf("RV64 CG formal count does not match the prototype");
+  }
+  return copy;
+}
+
+// Read a lowered scalar return from its ABI register and expose its successor. Mainopt may
+// change a literal's width or signedness while preserving the result bits.
+static const WN *Return_Value(const WN *assignment, TYPE_ID mtype, const WN *&next)
+{
+  const WN *ret = assignment == NULL ? NULL : WN_next(assignment);
+  const PREG_NUM preg = RV64_LP64D_Real(mtype)
+      ? First_Float_Preg_Return_Offset : First_Int_Preg_Return_Offset;
+  if (assignment == NULL || WN_operator(assignment) != OPR_STID ||
+      WN_desc(assignment) != mtype || ST_class(WN_st(assignment)) != CLASS_PREG ||
+      WN_store_offset(assignment) != preg ||
+      ret == NULL || WN_operator(ret) != OPR_RETURN) {
+    Reject_Leaf("RV64 CG requires a lowered scalar return in its ABI register");
+  }
+  next = WN_next(ret);
+  const WN *value = WN_kid0(assignment);
+  const TYPE_ID type = WN_rtype(value);
+  const bool optimized_integer_literal = Opt_Level >= 2 && WN_operator(value) == OPR_INTCONST &&
+      (type == MTYPE_I4 || type == MTYPE_U4 || type == MTYPE_I8 || type == MTYPE_U8);
+  if (type != mtype && !optimized_integer_literal) {
+    Reject_Leaf("RV64 CG return expression does not match the declared type");
+  }
+  return value;
+}
+
+// Map admitted binary WHIRL operators to XLEN instructions. Division
+// and remainder require a valid source-language divisor and quotient.
+static TOP Select_Binary_TOP(OPERATOR op, TYPE_ID mtype)
+{
+  if (mtype != MTYPE_U8 && mtype != MTYPE_I8) {
+    return TOP_UNDEFINED;
+  }
+  switch (op) {
+    case OPR_ADD: return TOP_add;
+    case OPR_SUB: return TOP_sub;
+    case OPR_MPY: return TOP_mul;
+    case OPR_DIV: return mtype == MTYPE_I8 ? TOP_div : TOP_divu;
+    case OPR_REM: return mtype == MTYPE_I8 ? TOP_rem : TOP_remu;
+    case OPR_BAND: return TOP_and;
+    case OPR_BIOR: return TOP_or;
+    case OPR_BXOR: return TOP_xor;
+    default: return TOP_UNDEFINED;
+  }
+}
+
+// Resolve a scalar argument or result PREG to a dedicated CG register TN.
+static TN *Bound_Preg_TN(PREG_NUM preg, INT size = 8)
+{
+  ISA_REGISTER_CLASS rclass;
+  REGISTER reg;
+  FmtAssert(CGTARG_Preg_Register_And_Class(preg, &rclass, &reg),
+            ("missing LP64 preg binding"));
+  return Build_Dedicated_TN(rclass, reg, size);
+}
+
+// Translate an allocated TN to its assembly spelling. Vector registers
+// use architectural names, while scalar registers use the ABI aliases.
+static const char *Allocated_Register(TN *tn)
+{
+  FmtAssert(TN_is_register(tn) && TN_register(tn) != REGISTER_UNDEFINED,
+            ("RV64 assembly operand requires a physical register"));
+  const ISA_REGISTER_CLASS bank = TN_register_class(tn);
+  const REGISTER reg = TN_register(tn);
+  return bank == ISA_REGISTER_CLASS_vector ? REGISTER_name(bank, reg) :
+         ABI_PROPERTY_Reg_Name(bank, REGISTER_machine_id(bank, reg));
+}
+
+// Print allocated scalar and vector operands through the generated formats.
+// Emit the compressed spelling for an eligible return and suppress identity copies.
+static void Emit_Allocated_OP(OP *op, bool compressed)
+{
+  const TOP top = OP_code(op);
+  if (top == TOP_fence_rw_rw) {
+    Emit_Selected(top, NULL, NULL);
+    return;
+  }
+  switch (top) {
+    case TOP_vsetvli_e32m1:
+    case TOP_vsetvli_e64m1:
+    case TOP_vmsne_vi_zero:
+    case TOP_vle32_v:
+    case TOP_vle32_v_masked:
+    case TOP_vse32_v:
+    case TOP_vse32_v_masked:
+    case TOP_vle64_v:
+    case TOP_vle64_v_masked:
+    case TOP_vse64_v:
+    case TOP_vse64_v_masked:
+    case TOP_vadd_vv:
+    case TOP_vadd_vv_masked: {
+      const char *result = OP_results(op) == 1 ? Allocated_Register(OP_result(op, 0)) : NULL;
+      const char *operands[3];
+      FmtAssert(OP_results(op) <= 1 && OP_opnds(op) <= 3,
+                ("unexpected RV64 vector operand count"));
+      for (INT index = 0; index < OP_opnds(op); ++index) {
+        operands[index] = Allocated_Register(OP_opnd(op, index));
+      }
+      Emit_Selected(top, result != NULL ? &result : NULL, operands);
+      return;
+    }
+    default: break;
+  }
+  FmtAssert(OP_results(op) == 1 && OP_opnds(op) == 2,
+            ("unexpected RV64 leaf operation"));
+  TN *result = OP_result(op, 0);
+  TN *first = OP_opnd(op, 0);
+  TN *second = OP_opnd(op, 1);
+  if (compressed && top == TOP_jalr && result == Zero_TN && first == RA_TN &&
+      TN_has_value(second) && TN_value(second) == 0) {
+    fputs(" c.jr ra\n", assembly_stream);
+    return;
+  }
+  if (top == TOP_addi || top == TOP_jalr) {
+    FmtAssert(TN_has_value(second), ("RV64 leaf immediate was lost"));
+    if (top != TOP_addi || TN_register(result) != TN_register(first) || TN_value(second) != 0) {
+      Emit_Immediate(top, Allocated_Register(result), Allocated_Register(first), TN_value(second));
+    }
+  } else {
+    if (OP_copy(op) && TN_register_class(result) == TN_register_class(first) &&
+        TN_register(result) == TN_register(first)) {
+      return;
+    }
+    Emit_Instruction(top, Allocated_Register(result), Allocated_Register(first),
+                     Allocated_Register(second));
+  }
+}
+
+// Recursively expand a register-only expression using region-owned TNs.
+// Bound the live subtree temporaries to the allocatable caller-save registers.
+static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
+                                  unsigned depth, OPS *ops)
+{
+  const TYPE_ID type = WN_rtype(value);
+  const bool real = RV64_LP64D_Real(type);
+  if (depth > 6 || (!real && type != MTYPE_I8 && type != MTYPE_U8)) {
+    Reject_Leaf("RV64 CG cannot allocate this scalar expression in a leaf block");
+  }
+  if (WN_operator(value) == OPR_LDID) {
+    const RV64_Formal &formal = formals.bindings[Formal_Index(value, formals, type, type)];
+    return Bound_Preg_TN(formal.preg, MTYPE_byte_size(type));
+  }
+  if (!real && WN_operator(value) == OPR_INTCONST &&
+      ISA_LC_Value_In_Class(WN_const_val(value), LC_simm12)) {
+    TN *result = Build_TN_Of_Mtype(type);
+    Build_OP(TOP_addi, result, Zero_TN, Gen_Literal_TN(WN_const_val(value), 4), ops);
+    return result;
+  }
+  const OPERATOR op = WN_operator(value);
+  if (real ? (op != OPR_ADD && op != OPR_SUB && op != OPR_MPY && op != OPR_DIV)
+           : Select_Binary_TOP(op, type) == TOP_UNDEFINED) {
+    Reject_Leaf("RV64 CG requires an admitted XLEN arithmetic expression");
+  }
+  if (real && (WN_rtype(WN_kid0(value)) != type || WN_rtype(WN_kid1(value)) != type)) {
+    Reject_Leaf("RV64 LP64D CG requires equal-width arithmetic operands");
+  }
+  TN *first = Expand_Leaf_Expression(WN_kid0(value), formals, depth + 1, ops);
+  TN *second = Expand_Leaf_Expression(WN_kid1(value), formals, depth + 1, ops);
+  return Convert_WHIRL_Binary_To_OPs(value, first, second, NULL, ops);
+}
+
+// Initialize shared CG state and allocate a block owned by the current PU.
+static BB *Begin_Leaf_Block()
+{
+  static bool registers_initialized;
+  if (!registers_initialized) {
+    REGISTER_Begin();
+    Init_Dedicated_TNs();
+    CGTARG_Initialize();
+    registers_initialized = true;
+  }
+  CG_opt_level = 0;
+  CG_localize_tns = TRUE;
+  BB_PU_Initialize();
+  Init_TNs_For_PU();
+  Init_TNs_For_REGION();
+  TN_MAP_Init();
+  OP_MAP_Init();
+  Init_CG_Expand();
+
+  return Gen_BB();
+}
+
+// Transfer operations to the block, allocate registers, optionally schedule,
+// print using the requested encoding mode, and release the block storage.
+static void Emit_Leaf_Block(BB *bb, OPS *ops, bool schedule, bool compressed = false)
+{
+  BB_Append_Ops(bb, ops);
+  LRA_Allocate_Leaf_BB(bb);
+  if (schedule && Opt_Level >= 2 && LOCS_Enable_Scheduling && LOCS_POST_Enable_Scheduling) {
+    HB_Schedule scheduler;
+    scheduler.Init(bb, HBS_CRITICAL_PATH, INT32_MAX, NULL, NULL);
+    scheduler.Schedule_BB(bb, NULL, 1);
+    FmtAssert(OP_code(BB_last_op(bb)) == TOP_jalr, ("RV64 scheduler moved the terminal return"));
+    if (Get_Trace(TP_SCHED, 1)) {
+      fprintf(TFile, "RV64 allocated leaf schedule for BB:%d\n", BB_id(bb));
+      OP *scheduled;
+      FOR_ALL_BB_OPs_FWD(bb, scheduled) {
+        fprintf(TFile, "  cycle %d %s\n", OP_scycle(scheduled), TOP_Name(OP_code(scheduled)));
+      }
+    }
+  }
+  OP *op;
+  FOR_ALL_BB_OPs_FWD(bb, op) {
+    Emit_Allocated_OP(op, compressed);
+  }
+  OP_MAP_Finish();
+  Free_BB_Memory();
+}
+
+// Expand an integer expression into shared CG operations and return its value.
+static void Emit_Shared_Integer_Return(const WN *value, const RV64_Formals &formals)
+{
+  BB *bb = Begin_Leaf_Block();
+  OPS ops = OPS_EMPTY;
+  TN *expression = Expand_Leaf_Expression(value, formals, 0, &ops);
+  TN *result = Bound_Preg_TN(First_Int_Preg_Return_Offset);
+  Build_OP(TOP_addi, result, expression, Gen_Literal_TN(0, 4), &ops);
+  Set_OP_copy(OPS_last(&ops));
+  Exp_Return(RA_TN, &ops);
+  Emit_Leaf_Block(bb, &ops, true);
+}
+
+// Expand a register-only LP64D return. Arithmetic stays in source order
+// within this leaf, and the sign-injecting copy preserves the result bits.
+static void Emit_Shared_Floating_Return(const WN *body, TYPE_ID type, const RV64_Formals &formals)
+{
+  const WN *next;
+  const WN *value = Return_Value(body, type, next);
+  if (next != NULL) {
+    Reject_Leaf("RV64 LP64D CG requires the return to end the leaf");
+  }
+  BB *bb = Begin_Leaf_Block();
+  OPS ops = OPS_EMPTY;
+  TN *expression = Expand_Leaf_Expression(value, formals, 0, &ops);
+  TN *result = Bound_Preg_TN(First_Float_Preg_Return_Offset, MTYPE_byte_size(type));
+  Build_OP(type == MTYPE_F4 ? TOP_fsgnj_s : TOP_fsgnj_d, result, expression, expression, &ops);
+  Set_OP_copy(OPS_last(&ops));
+  Exp_Return(RA_TN, &ops);
+  Emit_Leaf_Block(bb, &ops, false, rv64_compressed);
+}
+
+// Emit an admitted scalar expression and return through the ABI result register.
+static void Emit_Scalar_Return(const WN *value, const RV64_Formals &formals,
+                               const char *result, const char *zero, const char *return_address)
+{
+  const OPERATOR op = WN_operator(value);
+  const TYPE_ID mtype = WN_rtype(value);
+  const TOP binary = formals.count == 2 ? Select_Binary_TOP(op, mtype) : TOP_UNDEFINED;
+  if (binary != TOP_UNDEFINED) {
+    if (Opt_Level >= 1 || WN_opcode(value) == OPC_U8ADD ||
+        WN_operator(WN_kid0(value)) != OPR_LDID || WN_operator(WN_kid1(value)) != OPR_LDID) {
+      Emit_Shared_Integer_Return(value, formals);
+      return;
+    }
+    const char *left = Formal_Register(WN_kid0(value), formals, mtype, mtype);
+    const char *right = Formal_Register(WN_kid1(value), formals, mtype, mtype);
+    Emit_Instruction(binary, result, left, right);
+  } else if (formals.count == 1 && mtype == MTYPE_U8 && op == OPR_ADD &&
+             WN_operator(WN_kid1(value)) == OPR_INTCONST &&
+             WN_rtype(WN_kid1(value)) == MTYPE_U8) {
+    const INT64 immediate = WN_const_val(WN_kid1(value));
+    if (!ISA_LC_Value_In_Class(immediate, LC_simm12)) {
+      Reject_Leaf("RV64 CG requires a signed 12-bit immediate for this scalar add");
+    }
+    const char *input = Formal_Register(WN_kid0(value), formals, MTYPE_U8, MTYPE_U8);
+    Emit_Immediate(TOP_addi, result, input, immediate);
+  } else if (formals.count == 1 && op == OPR_LDID && mtype == MTYPE_U8 &&
+             WN_desc(value) == MTYPE_U4) {
+    // LP64 passes U32 with a sign-extended upper half. Recover its U64 value.
+    const char *input = Formal_Register(value, formals, MTYPE_U8, MTYPE_U4);
+    Emit_Immediate(TOP_slli, result, input, 32);
+    Emit_Immediate(TOP_srli, result, result, 32);
+  } else if (formals.count == 0 && op == OPR_INTCONST) {
+    INT64 literal = WN_const_val(value);
+    if (mtype == MTYPE_I4) {
+      literal = INT32(literal);
+    } else if (mtype == MTYPE_U4) {
+      literal = UINT32(literal);
+    }
+    Emit_Constant(result, zero, literal);
+  } else {
+    Reject_Leaf("RV64 CG requires a supported scalar return expression");
+  }
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+static const INT RV64_INSTRUCTION_BYTES = 4;
+
+// The shared address and constant scratch is free across this leaf sequence.
+static const char *Leaf_Scratch_Register();
+
+// Validate and size the straight-line fallthrough, optionally emitting it.
+// An admitted update is a nonvolatile U8 add into the first formal's register.
+// The block ends in a return of a U8 constant or an incoming U8 formal.
+static INT64 Conditional_Fallthrough(const WN *stmt, const RV64_Formals &formals,
+                                     const char *result, const char *zero,
+                                     const char *return_address, const WN *&label, bool emit)
+{
+  INT64 instructions = 0;
+  while (stmt != NULL && WN_operator(stmt) == OPR_STID &&
+         WN_st_idx(stmt) == formals.bindings[0].symbol) {
+    const WN *add = WN_kid0(stmt);
+    if (WN_desc(stmt) != MTYPE_U8 || WN_store_offset(stmt) != 0 || WN_field_id(stmt) != 0 ||
+        TY_is_volatile(WN_ty(stmt)) || WN_operator(add) != OPR_ADD || WN_rtype(add) != MTYPE_U8 ||
+        WN_operator(WN_kid1(add)) != OPR_INTCONST || WN_rtype(WN_kid1(add)) != MTYPE_U8) {
+      Reject_Leaf("RV64 CG branch fallthrough requires U8 formal constant updates");
+    }
+    const WN *input = WN_kid0(add);
+    const char *reg = Formal_Register(input, formals, MTYPE_U8, MTYPE_U8);
+    if (WN_st_idx(input) != formals.bindings[0].symbol) {
+      Reject_Leaf("RV64 CG branch update must read the formal it writes");
+    }
+    const INT64 immediate = WN_const_val(WN_kid1(add));
+    if (ISA_LC_Value_In_Class(immediate, LC_simm12)) {
+      if (emit) {
+        Emit_Immediate(TOP_addi, reg, reg, immediate);
+      }
+    } else {
+      const char *scratch = Leaf_Scratch_Register();
+      instructions += Emit_Constant(scratch, zero, immediate, emit);
+      if (emit) {
+        Emit_Instruction(TOP_add, reg, reg, scratch);
+      }
+    }
+    ++instructions;
+    stmt = WN_next(stmt);
+  }
+  const WN *value = Return_Value(stmt, MTYPE_U8, label);
+  if (WN_operator(value) == OPR_INTCONST) {
+    instructions += Emit_Constant(result, zero, WN_const_val(value), emit);
+  } else {
+    const char *reg = Formal_Register(value, formals, MTYPE_U8, MTYPE_U8);
+    if (strcmp(reg, result) != 0) {
+      if (emit) {
+        Emit_Immediate(TOP_addi, result, reg, 0);
+      }
+      ++instructions;
+    }
+  }
+  if (emit) {
+    Emit_Immediate(TOP_jalr, zero, return_address, 0);
+  }
+  return (instructions + 1) * RV64_INSTRUCTION_BYTES;
+}
+
+// Emit a conditional transfer over the fallthrough and a terminal constant
+// return at its target. Invert the comparison and use JAL when B-type reach
+// is insufficient. Reject targets beyond JAL reach before emitting the body.
+static void Emit_Conditional_Return(const WN *branch, const RV64_Formals &formals,
+                                    const char *result, const char *zero,
+                                    const char *return_address)
+{
+  const WN *test = WN_kid0(branch);
+  const TYPE_ID desc = WN_desc(test);
+  if (formals.count != 2 || WN_operator(test) != OPR_LT || WN_rtype(test) != MTYPE_I4 ||
+      (desc != MTYPE_I8 && desc != MTYPE_U8)) {
+    Reject_Leaf("RV64 CG requires a signed or unsigned 64-bit less-than branch");
+  }
+  const WN *label;
+  const INT64 fallthrough_bytes = Conditional_Fallthrough(WN_next(branch), formals,
+                                                          result, zero, return_address,
+                                                          label, false);
+  if (label == NULL || WN_operator(label) != OPR_LABEL ||
+      WN_label_number(label) != WN_label_number(branch)) {
+    Reject_Leaf("RV64 CG requires a branch to the second terminal return");
+  }
+  const WN *next;
+  const WN *taken = Return_Value(WN_next(label), MTYPE_U8, next);
+  if (next != NULL || WN_operator(taken) != OPR_INTCONST) {
+    Reject_Leaf("RV64 CG requires a terminal U8 constant return at the branch target");
+  }
+  // The entry's alignment precedes both PCs. The span has no padding or
+  // compressed instructions. With the long form, JAL is one instruction
+  // later than the branch and the target also moves by one instruction.
+  const INT64 displacement = RV64_INSTRUCTION_BYTES + fallthrough_bytes;
+  const bool near = ISA_LC_Value_In_Class(displacement, LC_pcrel13);
+  if (!near && !ISA_LC_Value_In_Class(displacement, LC_pcrel21)) {
+    char diagnostic[128];
+    snprintf(diagnostic, sizeof(diagnostic),
+             "RV64 CG conditional target is %lld bytes from JAL and outside its range",
+             static_cast<long long>(displacement));
+    Reject_Leaf(diagnostic);
+  }
+  const bool branch_when_true = WN_operator(branch) == OPR_TRUEBR;
+  const bool when_true = near ? branch_when_true : !branch_when_true;
+  const TOP opcode = desc == MTYPE_I8 ? (when_true ? TOP_blt : TOP_bge)
+                                     : (when_true ? TOP_bltu : TOP_bgeu);
+  char target[32];
+  snprintf(target, sizeof(target), ".Lrv64_leaf_%u", next_local_label++);
+  char skip[32];
+  if (!near) {
+    snprintf(skip, sizeof(skip), ".Lrv64_leaf_%u", next_local_label++);
+  }
+  const char *operands[] = {
+    Formal_Register(WN_kid0(test), formals, desc, desc),
+    Formal_Register(WN_kid1(test), formals, desc, desc),
+    near ? target : skip
+  };
+  Emit_Selected(opcode, NULL, operands);
+  if (!near) {
+    const char *results[] = {zero};
+    const char *jump[] = {target};
+    Emit_Selected(TOP_jal, results, jump);
+    fprintf(assembly_stream, "%s:\n", skip);
+  }
+  Conditional_Fallthrough(WN_next(branch), formals, result, zero, return_address, label, true);
+  fprintf(assembly_stream, "%s:\n", target);
+  Emit_Constant(result, zero, WN_const_val(taken));
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// Confirm the selected temporary GPR is disjoint from LP64 inputs and results.
+static const char *Leaf_Temporary_Register(INT scratch_reg)
+{
+  const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+  FmtAssert(ABI_PROPERTY_Is_allocatable(gpr, scratch_reg) &&
+            ABI_PROPERTY_Is_caller(gpr, scratch_reg) &&
+            !ABI_PROPERTY_Is_func_arg(gpr, scratch_reg) &&
+            !ABI_PROPERTY_Is_func_val(gpr, scratch_reg),
+            ("invalid RV64 leaf scratch register"));
+  return ABI_PROPERTY_Reg_Name(gpr, scratch_reg);
+}
+
+// Address legalization owns t0, independently of expression temporaries.
+static const char *Leaf_Scratch_Register()
+{
+  return Leaf_Temporary_Register(5);
+}
+
+// Return the incoming register for a naturally aligned typed base access.
+// A WOPT-promoted pointer must be the verified copy of that same formal.
+static const char *Memory_Base(const WN *base, TY_IDX address_type, TYPE_ID desc,
+                                WN_OFFSET offset, const RV64_Formals &formals)
+{
+  if (address_type != formals.bindings[0].type || TY_kind(address_type) != KIND_POINTER ||
+      WN_operator(base) != OPR_LDID || !Matches_Entry_Formal(base, formals.bindings[0]) ||
+      WN_rtype(base) != Pointer_type || WN_desc(base) != Pointer_type ||
+      WN_field_id(base) != 0 || WN_ty(base) != address_type) {
+    Reject_Leaf("RV64 CG requires a direct typed address formal");
+  }
+  const TY_IDX object = TY_pointed(address_type);
+  const INT width = MTYPE_byte_size(desc);
+  if (TY_kind(object) != KIND_SCALAR || TY_mtype(object) != desc || TY_is_volatile(object) ||
+      TY_size(object) != width || TY_align(object) < width || offset % width != 0) {
+    Reject_Leaf("RV64 CG requires a naturally aligned scalar memory access");
+  }
+  return formals.bindings[0].reg;
+}
+
+// Expand a full-barrier 64-bit fetch-and-update of an aligned U8 through two
+// direct LP64 formals. Reject any other shape before constructing CGIR.
+static void Emit_Atomic_Update(const WN *call, TYPE_ID result_type,
+                               const RV64_Formals &formals)
+{
+  const bool add = WN_intrinsic(call) == INTRN_FETCH_AND_ADD_I8;
+  const TOP top = add ? TOP_amoadd_d_aqrl : TOP_amoxor_d_aqrl;
+  if ((!add && WN_intrinsic(call) != INTRN_FETCH_AND_XOR_I8) ||
+      !ISA_SUBSET_Member(ISA_SUBSET_Value, top) ||
+      result_type != MTYPE_U8 || formals.count != 2 ||
+      WN_rtype(call) != MTYPE_U8 ||
+      WN_kid_count(call) != 2) {
+    Reject_Leaf("RV64 CG requires a U8 atomic fetch-and-update leaf with two formals");
+  }
+  const WN *address = WN_kid0(call);
+  const WN *delta = WN_kid1(call);
+  if (WN_operator(address) != OPR_PARM || WN_rtype(address) != Pointer_type ||
+      !WN_Parm_By_Value(address) || WN_operator(delta) != OPR_PARM ||
+      WN_rtype(delta) != MTYPE_U8 || !WN_Parm_By_Value(delta) ||
+      WN_ty(delta) != formals.bindings[1].type) {
+    Reject_Leaf("RV64IMA CG requires by-value address and delta parameters");
+  }
+  Memory_Base(WN_kid0(address), WN_ty(address), MTYPE_U8, 0, formals);
+  if (Formal_Index(WN_kid0(delta), formals, MTYPE_U8, MTYPE_U8) != 1) {
+    Reject_Leaf("RV64IMA CG requires the delta from the second formal");
+  }
+
+  const WN *next;
+  const WN *value = Return_Value(WN_next(call), MTYPE_U8, next);
+  const PREG_NUM result_preg = First_Int_Preg_Return_Offset;
+  if (next != NULL || WN_operator(value) != OPR_LDID || WN_desc(value) != MTYPE_U8 ||
+      ST_class(WN_st(value)) != CLASS_PREG || WN_load_offset(value) != result_preg ||
+      WN_field_id(value) != 0) {
+    Reject_Leaf("RV64IMA CG requires the original memory value as the leaf result");
+  }
+
+  BB *bb = Begin_Leaf_Block();
+  OPS ops = OPS_EMPTY;
+  // The AMO reads the address in a0 before assigning the old memory value to a0.
+  Build_OP(top, Bound_Preg_TN(result_preg),
+           Bound_Preg_TN(formals.bindings[1].preg), Bound_Preg_TN(formals.bindings[0].preg), &ops);
+  Set_OP_volatile(OPS_last(&ops));
+  if (Get_Trace(TP_CGEXP, 2)) {
+    fprintf(TFile, "RV64 intrinsic expansion: %s\n",
+            add ? "FETCH_AND_ADD_I8 -> amoadd.d.aqrl" : "FETCH_AND_XOR_I8 -> amoxor.d.aqrl");
+  }
+  Exp_Return(RA_TN, &ops);
+  Emit_Leaf_Block(bb, &ops, false);
+}
+
+// Lower the legacy full memory barrier in a leaf whose result is a small
+// integer constant. The volatile OP passes through shared allocation.
+static void Emit_Atomic_Fence(const WN *call, TYPE_ID result_type, const RV64_Formals &formals)
+{
+  if (!ISA_SUBSET_Member(ISA_SUBSET_Value, TOP_fence_rw_rw) || result_type != MTYPE_U8 ||
+      formals.count != 0 || WN_rtype(call) != MTYPE_V || WN_kid_count(call) != 0) {
+    Reject_Leaf("RV64 CG requires a full-barrier intrinsic with no arguments");
+  }
+  const WN *next;
+  const WN *value = Return_Value(WN_next(call), MTYPE_U8, next);
+  if (next != NULL || WN_operator(value) != OPR_INTCONST ||
+      !ISA_LC_Value_In_Class(WN_const_val(value), LC_simm12)) {
+    Reject_Leaf("RV64 CG requires an immediate return value after this fence");
+  }
+  BB *bb = Begin_Leaf_Block();
+  OPS ops = OPS_EMPTY;
+  Build_OP(TOP_fence_rw_rw, &ops);
+  Set_OP_volatile(OPS_last(&ops));
+  Build_OP(TOP_addi, Bound_Preg_TN(First_Int_Preg_Return_Offset), Zero_TN,
+           Gen_Literal_TN(WN_const_val(value), 4), &ops);
+  Exp_Return(RA_TN, &ops);
+  Emit_Leaf_Block(bb, &ops, false);
+}
+
+// Preserve an encodable displacement. For a nearby out-of-range displacement
+// split it at an aligned signed-12-bit value. Otherwise materialize the full
+// signed offset. Only the temporary register changes in either case.
+static INT Legalize_Displacement(const char *&base, INT64 offset, INT width, const char *zero)
+{
+  if (ISA_LC_Value_In_Class(offset, LC_simm12)) {
+    return offset;
+  }
+  const char *scratch = Leaf_Scratch_Register();
+  const INT64 limit = ISA_LC_Max(LC_simm12);
+  const INT64 step = offset < 0 ? ISA_LC_Min(LC_simm12) : limit - limit % width;
+  const INT64 rest = offset - step;
+  if (ISA_LC_Value_In_Class(rest, LC_simm12)) {
+    Emit_Immediate(TOP_addi, scratch, base, step);
+    base = scratch;
+    return rest;
+  }
+  Emit_Constant(scratch, zero, offset);
+  Emit_Instruction(TOP_add, scratch, base, scratch);
+  base = scratch;
+  return 0;
+}
+
+// Map the unsigned WHIRL access descriptor to an RV64 load or store TOP.
+static TOP Memory_TOP(TYPE_ID desc, bool store)
+{
+  switch (desc) {
+    case MTYPE_U1: return store ? TOP_sb : TOP_lbu;
+    case MTYPE_U2: return store ? TOP_sh : TOP_lhu;
+    case MTYPE_U4: return store ? TOP_sw : TOP_lwu;
+    case MTYPE_U8: return store ? TOP_sd : TOP_ld;
+    default: return TOP_UNDEFINED;
+  }
+}
+
+// The generated store printer orders operands as value, base and displacement.
+static void Emit_Store(TOP opcode, const char *source, const char *base, INT offset)
+{
+  char literal[16];
+  snprintf(literal, sizeof(literal), "%d", offset);
+  const char *operands[] = {source, base, literal};
+  Emit_Selected(opcode, NULL, operands);
+}
+
+// Emit either a single zero-extending load or a single store followed by
+// return of the store's original U8 value. The address scratch cannot alias it.
+static void Emit_Memory_Leaf(const WN *body, const RV64_Formals &formals,
+                              const char *result, const char *zero, const char *return_address)
+{
+  const bool store = formals.count == 2;
+  const WN *next;
+  const WN *value = Return_Value(store ? WN_next(body) : body, MTYPE_U8, next);
+  const WN *access = store ? body : value;
+  const TYPE_ID desc = WN_desc(access);
+  const TOP opcode = Memory_TOP(desc, store);
+  if (next != NULL || opcode == TOP_UNDEFINED || WN_field_id(access) != 0 ||
+      WN_operator(access) != (store ? OPR_ISTORE : OPR_ILOAD)) {
+    Reject_Leaf("RV64 CG requires a single scalar load or store");
+  }
+  const TY_IDX address_type = store ? WN_ty(access) : WN_load_addr_ty(access);
+  if (!store && (TY_mtype(WN_ty(access)) != desc ||
+                 TY_align(WN_ty(access)) < MTYPE_byte_size(desc) || TY_is_volatile(WN_ty(access)))) {
+    Reject_Leaf("RV64 CG requires natural alignment on the load type");
+  }
+  const WN_OFFSET offset = store ? WN_store_offset(access) : WN_load_offset(access);
+  const WN *address = store ? WN_kid1(access) : WN_kid0(access);
+  const char *base = Memory_Base(address, address_type, desc, offset, formals);
+  const char *source = NULL;
+  if (store) {
+    source = Formal_Register(WN_kid0(access), formals, MTYPE_U8, MTYPE_U8);
+    Formal_Register(value, formals, MTYPE_U8, MTYPE_U8);
+  }
+  const INT encoded = Legalize_Displacement(base, offset, MTYPE_byte_size(desc), zero);
+  if (store) {
+    Emit_Store(opcode, source, base, encoded);
+    Emit_Immediate(TOP_addi, result, source, 0);
+  } else {
+    Emit_Immediate(opcode, result, base, encoded);
+  }
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// Match only a direct, nonvolatile U8 read of the given symbol.
+static bool Is_U8_Symbol_Read(const WN *value, ST_IDX symbol)
+{
+  return WN_operator(value) == OPR_LDID && WN_rtype(value) == MTYPE_U8 &&
+         WN_desc(value) == MTYPE_U8 && WN_st_idx(value) == symbol &&
+         WN_load_offset(value) == 0 && WN_field_id(value) == 0 &&
+         !TY_is_volatile(WN_ty(value));
+}
+
+// Match a U8 literal without evaluating an arbitrary WHIRL subtree.
+static bool Is_Loop_Constant(const WN *value, INT64 expected)
+{
+  return WN_operator(value) == OPR_INTCONST && WN_rtype(value) == MTYPE_U8 &&
+         WN_const_val(value) == expected;
+}
+
+// Match an update of a register-bound U8 symbol at offset zero.
+static bool Is_Loop_Store(const WN *stmt, ST_IDX symbol)
+{
+  return WN_operator(stmt) == OPR_STID && WN_desc(stmt) == MTYPE_U8 &&
+         WN_st_idx(stmt) == symbol && WN_store_offset(stmt) == 0 &&
+         WN_field_id(stmt) == 0 && !TY_is_volatile(WN_ty(stmt));
+}
+
+// Recognize three array pointers, an optional mask pointer, and a U8 count
+// before binding registers. Qualification and accesses are checked separately.
+static bool Is_RVV_Array_Signature(TY_IDX prototype, TYPE_ID result, INT formals)
+{
+  if ((formals != 4 && formals != 5) || result != MTYPE_U8 ||
+      !TY_has_prototype(prototype) || TY_is_varargs(prototype)) {
+    return false;
+  }
+  TYLIST_IDX param = TY_parms(prototype);
+  for (INT index = 0; index < formals - 1; ++index, ++param) {
+    const TY_IDX type = Tylist_Table[param];
+    if (type == 0 || TY_kind(type) != KIND_POINTER) {
+      return false;
+    }
+  }
+  return Tylist_Table[param] == MTYPE_To_TY(MTYPE_U8) && Tylist_Table[param + 1] == 0;
+}
+
+// Match exactly base + element size * index, after shared array-address lowering.
+static bool Is_RVV_Array_Address(const WN *addr, const RV64_Formal &base,
+                                 ST_IDX index, TYPE_ID lane_type)
+{
+  if (WN_operator(addr) != OPR_ADD || WN_rtype(addr) != Pointer_type) {
+    return false;
+  }
+  const WN *ptr = WN_kid0(addr);
+  const WN *offset = WN_kid1(addr);
+  return Is_U8_Symbol_Read(ptr, base.symbol) && WN_ty(ptr) == base.type &&
+         WN_operator(offset) == OPR_MPY && WN_rtype(offset) == MTYPE_U8 &&
+         Is_U8_Symbol_Read(WN_kid0(offset), index) &&
+         Is_Loop_Constant(WN_kid1(offset), MTYPE_byte_size(lane_type));
+}
+
+// Match a lane-width load of the indexed element from its declared base at offset zero.
+static bool Is_RVV_Array_Load(const WN *load, const RV64_Formal &base,
+                              ST_IDX index, TYPE_ID lane_type)
+{
+  return WN_operator(load) == OPR_ILOAD && WN_rtype(load) == lane_type &&
+         WN_desc(load) == lane_type && WN_load_offset(load) == 0 && WN_field_id(load) == 0 &&
+         WN_load_addr_ty(load) == base.type && WN_ty(load) == TY_pointed(base.type) &&
+         Is_RVV_Array_Address(WN_kid0(load), base, index, lane_type);
+}
+
+// Match the lowered unsigned count > index comparison used by both loop edges.
+static bool Is_RVV_Array_Test(const WN *branch, ST_IDX count, ST_IDX index)
+{
+  const WN *test = WN_kid0(branch);
+  return WN_operator(test) == OPR_GT && WN_rtype(test) == MTYPE_I4 && WN_desc(test) == MTYPE_U8 &&
+         Is_U8_Symbol_Read(WN_kid0(test), count) && Is_U8_Symbol_Read(WN_kid1(test), index);
+}
+
+// Verify the entire scalar loop and return its common unsigned lane type.
+// A masked loop must skip the sole store and both data loads when the
+// same-width mask element is zero.
+// Restrict on the destination allows grouping the reads before the stores.
+static TYPE_ID Validate_RVV_Array_Add(const WN *body, const RV64_Formals &formals)
+{
+  const INT count_slot = formals.count - 1;
+  const bool masked = formals.count == 5;
+  const RV64_Formal &out = formals.bindings[0];
+  const TYPE_ID lane_type = TY_mtype(TY_pointed(out.type));
+  if (lane_type != MTYPE_U4 && lane_type != MTYPE_U8) {
+    Reject_Leaf("RV64GCV array add requires U32 or U64 elements");
+  }
+  const UINT lane_bytes = MTYPE_byte_size(lane_type);
+  for (INT input = 0; input < count_slot; ++input) {
+    const TY_IDX element = TY_pointed(formals.bindings[input].type);
+    if (TY_kind(element) != KIND_SCALAR || TY_mtype(element) != lane_type ||
+        TY_size(element) != lane_bytes || TY_align(element) < lane_bytes || TY_is_volatile(element)) {
+      Reject_Leaf("RV64GCV array add requires matching naturally aligned, nonvolatile lane types");
+    }
+  }
+  if (!TY_is_restrict(out.type) || TY_is_const(TY_pointed(out.type))) {
+    Reject_Leaf("RV64GCV array add requires a writable restrict-qualified destination");
+  }
+  const WN *statements[10];
+  const INT statement_count = masked ? 10 : 8;
+  for (INT index = 0; index < statement_count; ++index) {
+    if (body == NULL) {
+      Reject_Leaf("RV64GCV array add requires one lowered counted loop");
+    }
+    statements[index] = body;
+    body = WN_next(body);
+  }
+  const WN *init = statements[0];
+  const WN *entry_test = statements[1];
+  const WN *loop = statements[2];
+  const WN *store = statements[masked ? 4 : 3];
+  const WN *increment = statements[statement_count - 4];
+  const WN *backedge = statements[statement_count - 3];
+  const WN *done = statements[statement_count - 2];
+  const WN *return_store = statements[statement_count - 1];
+  if (WN_operator(init) != OPR_STID || WN_operator(entry_test) != OPR_FALSEBR ||
+      WN_operator(loop) != OPR_LABEL || WN_operator(store) != OPR_ISTORE ||
+      WN_operator(backedge) != OPR_TRUEBR || WN_operator(done) != OPR_LABEL ||
+      WN_label_number(entry_test) != WN_label_number(done) ||
+      WN_label_number(backedge) != WN_label_number(loop) ||
+      WN_label_number(loop) == WN_label_number(done)) {
+    Reject_Leaf("RV64GCV array add requires one lowered counted loop with two local edges");
+  }
+  const ST *counter = WN_st(init);
+  const ST_IDX index = ST_st_idx(counter);
+  const ST_IDX count = formals.bindings[count_slot].symbol;
+  if (ST_class(counter) != CLASS_VAR || ST_sclass(counter) != SCLASS_AUTO ||
+      ST_level(counter) != CURRENT_SYMTAB || !Is_Loop_Store(init, index) ||
+      !Is_Loop_Constant(WN_kid0(init), 0) || !Is_Loop_Store(increment, index) ||
+      !Is_RVV_Array_Test(entry_test, count, index) || !Is_RVV_Array_Test(backedge, count, index)) {
+    Reject_Leaf("RV64GCV array add requires a U64 induction variable from zero to count");
+  }
+  const WN *step = WN_kid0(increment);
+  if (WN_operator(step) != OPR_ADD || WN_rtype(step) != MTYPE_U8 ||
+      !Is_U8_Symbol_Read(WN_kid0(step), index) || !Is_Loop_Constant(WN_kid1(step), 1)) {
+    Reject_Leaf("RV64GCV array add requires a unit induction step");
+  }
+  if (masked) {
+    const WN *branch = statements[3];
+    const WN *skip = statements[5];
+    if (WN_operator(branch) != OPR_FALSEBR || WN_operator(skip) != OPR_LABEL ||
+        WN_label_number(branch) != WN_label_number(skip) ||
+        WN_label_number(skip) == WN_label_number(loop) ||
+        WN_label_number(skip) == WN_label_number(done)) {
+      Reject_Leaf("RV64GCV masked array add requires a local branch around the sole store");
+    }
+    const WN *test = WN_kid0(branch);
+    if (WN_operator(test) != OPR_NE || WN_rtype(test) != MTYPE_I4 || WN_desc(test) != lane_type ||
+        !Is_RVV_Array_Load(WN_kid0(test), formals.bindings[3], index, lane_type) ||
+        WN_operator(WN_kid1(test)) != OPR_INTCONST || WN_rtype(WN_kid1(test)) != lane_type ||
+        WN_const_val(WN_kid1(test)) != 0) {
+      Reject_Leaf(lane_type == MTYPE_U8
+          ? "RV64GCV masked array add requires a nonzero test on a unit-stride U64 mask"
+          : "RV64GCV masked array add requires a nonzero test on a unit-stride U32 mask");
+    }
+  }
+  const WN *sum = WN_kid0(store);
+  // The source pointer retains restrict even when lowering drops the
+  // qualifier from the indirect store's access descriptor.
+  TY_IDX store_type = WN_ty(store);
+  TY_IDX output_type = out.type;
+  Clear_TY_is_restrict(store_type);
+  Clear_TY_is_restrict(output_type);
+  if (WN_desc(store) != lane_type || WN_store_offset(store) != 0 || WN_field_id(store) != 0 ||
+      store_type != output_type || !Is_RVV_Array_Address(WN_kid1(store), out, index, lane_type) ||
+      WN_operator(sum) != OPR_ADD || WN_rtype(sum) != lane_type ||
+      !Is_RVV_Array_Load(WN_kid0(sum), formals.bindings[1], index, lane_type) ||
+      !Is_RVV_Array_Load(WN_kid1(sum), formals.bindings[2], index, lane_type)) {
+    Reject_Leaf("RV64GCV array add requires a same-width unsigned add, two unit-stride loads and one store");
+  }
+  const WN *next = NULL;
+  const WN *value = Return_Value(return_store, MTYPE_U8, next);
+  if (next != NULL || !Is_U8_Symbol_Read(value, count)) {
+    Reject_Leaf("RV64GCV array add requires a terminal return of the original count");
+  }
+  return lane_type;
+}
+
+// Emit a frameless strip-mined loop around one allocated vector block.
+// A mask is recomputed into dedicated v0 each iteration, guarding both data
+// loads, the add and the store. All vector TNs die before the unscheduled
+// block's backedge. Returned VL times the verified lane size advances each pointer.
+static void Emit_RVV_Array_Add(const WN *body, const RV64_Formals &formals,
+                               const char *zero, const char *return_address)
+{
+  const TYPE_ID lane_type = Validate_RVV_Array_Add(body, formals);
+  const INT lane_bytes = MTYPE_byte_size(lane_type);
+  const bool wide = lane_type == MTYPE_U8;
+  const TOP configure = wide ? TOP_vsetvli_e64m1 : TOP_vsetvli_e32m1;
+  const TOP load = wide ? TOP_vle64_v : TOP_vle32_v;
+  const bool masked = formals.count == 5;
+  const INT count_slot = formals.count - 1;
+  const char *out = formals.bindings[0].reg;
+  const char *remaining = formals.bindings[count_slot].reg;
+  const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+  const char *saved_count = ABI_PROPERTY_Reg_Name(gpr, masked ? 15 : 14);
+  const char *vl_name = ABI_PROPERTY_Reg_Name(gpr, 5);
+  char loop[40], done[40];
+  const unsigned label = next_local_label++;
+  snprintf(loop, sizeof(loop), ".Lrv64_vloop_%u", label);
+  snprintf(done, sizeof(done), ".Lrv64_vdone_%u", label);
+
+  Emit_Immediate(TOP_addi, saved_count, remaining, 0);
+  const char *skip[] = {remaining, zero, done};
+  Emit_Selected(TOP_beq, NULL, skip);
+  fprintf(assembly_stream, "%s:\n", loop);
+
+  BB *bb = Begin_Leaf_Block();
+  OPS ops = OPS_EMPTY;
+  TN *vl = Bound_Preg_TN(Int_Preg_Min_Offset + 5);
+  const ISA_REGISTER_CLASS vr = ISA_REGISTER_CLASS_vector;
+  // TN size is only the minimum register-size metadata. VL controls the accesses.
+  const INT register_size = ISA_REGISTER_CLASS_INFO_Bit_Size(ISA_REGISTER_CLASS_Info(vr)) / 8;
+  TN *left = Gen_Register_TN(vr, register_size);
+  TN *right = Gen_Register_TN(vr, register_size);
+  TN *sum = Gen_Register_TN(vr, register_size);
+  Build_OP(configure, vl, Bound_Preg_TN(formals.bindings[count_slot].preg), &ops);
+  Set_OP_volatile(OPS_last(&ops));
+  TN *out_base = Bound_Preg_TN(formals.bindings[0].preg);
+  TN *left_base = Bound_Preg_TN(formals.bindings[1].preg);
+  TN *right_base = Bound_Preg_TN(formals.bindings[2].preg);
+  if (masked) {
+    const REGISTER mask_reg = REGISTER_SET_Choose(REGISTER_SUBCLASS_members(ISA_REGISTER_SUBCLASS_v0));
+    TN *predicate = Build_Dedicated_TN(vr, mask_reg, register_size);
+    TN *mask_lanes = Gen_Register_TN(vr, register_size);
+    const TOP masked_load = wide ? TOP_vle64_v_masked : TOP_vle32_v_masked;
+    const TOP masked_store = wide ? TOP_vse64_v_masked : TOP_vse32_v_masked;
+    Build_OP(load, mask_lanes, Bound_Preg_TN(formals.bindings[3].preg), &ops);
+    Build_OP(TOP_vmsne_vi_zero, predicate, mask_lanes, &ops);
+    Build_OP(masked_load, left, left_base, predicate, &ops);
+    Build_OP(masked_load, right, right_base, predicate, &ops);
+    Build_OP(TOP_vadd_vv_masked, sum, left, right, predicate, &ops);
+    Build_OP(masked_store, sum, out_base, predicate, &ops);
+  } else {
+    const TOP store = wide ? TOP_vse64_v : TOP_vse32_v;
+    Build_OP(load, left, left_base, &ops);
+    Build_OP(load, right, right_base, &ops);
+    Build_OP(TOP_vadd_vv, sum, left, right, &ops);
+    Build_OP(store, sum, out_base, &ops);
+  }
+  if (Get_Trace(TP_CGEXP, 2)) {
+    fprintf(TFile, "RVV strip mining: %sU%dADD, e%d,m1,ta,ma, hardware VL\n",
+            masked ? "masked " : "", lane_bytes, lane_bytes * 8);
+  }
+  Emit_Leaf_Block(bb, &ops, false);
+  Emit_Instruction(TOP_sub, remaining, remaining, vl_name);
+  Emit_Immediate(TOP_slli, vl_name, vl_name, wide ? 3 : 2);
+  for (INT index = 0; index < count_slot; ++index) {
+    const char *address = formals.bindings[index].reg;
+    Emit_Instruction(TOP_add, address, address, vl_name);
+  }
+  const char *repeat[] = {remaining, zero, loop};
+  Emit_Selected(TOP_bne, NULL, repeat);
+  fprintf(assembly_stream, "%s:\n", done);
+  Emit_Immediate(TOP_addi, out, saved_count, 0);
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// Match either loop branch's comparison of the countdown against zero.
+static bool Is_Countdown_Test(const WN *branch, ST_IDX counter)
+{
+  const WN *test = WN_kid0(branch);
+  return WN_operator(test) == OPR_NE && WN_rtype(test) == MTYPE_I4 &&
+         WN_desc(test) == MTYPE_U8 && Is_U8_Symbol_Read(WN_kid0(test), counter) &&
+         Is_Loop_Constant(WN_kid1(test), 0);
+}
+
+// Admit a pre-tested countdown with two live U8 values, no observable
+// memory operations and no transfers outside its two verified local labels.
+static void Emit_Counted_Loop(const WN *body, const RV64_Formals &formals,
+                              const char *result, const char *zero,
+                              const char *return_address)
+{
+  if (formals.count != 1 || TY_mtype(formals.bindings[0].type) != MTYPE_U8) {
+    Reject_Leaf("RV64 CG requires one U8 counter parameter for a countdown loop");
+  }
+
+  const OPERATOR shape[] = {
+    OPR_STID, OPR_FALSEBR, OPR_LABEL, OPR_STID,
+    OPR_STID, OPR_TRUEBR, OPR_LABEL
+  };
+  const WN *parts[sizeof(shape) / sizeof(shape[0])];
+  for (unsigned index = 0; index < sizeof(shape) / sizeof(shape[0]); ++index) {
+    if (body == NULL || WN_operator(body) != shape[index]) {
+      Reject_Leaf("RV64 CG requires a pre-tested countdown loop with one backedge");
+    }
+    parts[index] = body;
+    body = WN_next(body);
+  }
+  const WN *init = parts[0];
+  const WN *guard = parts[1];
+  const WN *head = parts[2];
+  const WN *accumulate = parts[3];
+  const WN *decrement = parts[4];
+  const WN *backedge = parts[5];
+  const WN *exit = parts[6];
+
+  const ST_IDX counter = formals.bindings[0].symbol;
+  const ST_IDX sum = WN_st_idx(init);
+  const ST *local = WN_st(init);
+  const TY_IDX local_type = ST_type(local);
+  if (sum == counter || ST_level(local) != CURRENT_SYMTAB ||
+      ST_class(local) != CLASS_VAR || ST_sclass(local) != SCLASS_AUTO ||
+      TY_kind(local_type) != KIND_SCALAR || TY_mtype(local_type) != MTYPE_U8 ||
+      TY_size(local_type) != 8 || TY_is_volatile(local_type) ||
+      !Is_Loop_Store(init, sum) || !Is_Loop_Constant(WN_kid0(init), 0) ||
+      !Is_Loop_Store(accumulate, sum) || !Is_Loop_Store(decrement, counter)) {
+    Reject_Leaf("RV64 CG requires a register-only U8 sum and countdown");
+  }
+  const WN *add = WN_kid0(accumulate);
+  const WN *sub = WN_kid0(decrement);
+  if (WN_operator(add) != OPR_ADD || WN_rtype(add) != MTYPE_U8 ||
+      !((Is_U8_Symbol_Read(WN_kid0(add), sum) && Is_U8_Symbol_Read(WN_kid1(add), counter)) ||
+        (Is_U8_Symbol_Read(WN_kid0(add), counter) && Is_U8_Symbol_Read(WN_kid1(add), sum))) ||
+      WN_operator(sub) != OPR_SUB || WN_rtype(sub) != MTYPE_U8 ||
+      !Is_U8_Symbol_Read(WN_kid0(sub), counter) || !Is_Loop_Constant(WN_kid1(sub), 1)) {
+    Reject_Leaf("RV64 CG requires a sum update followed by decrement-by-one");
+  }
+
+  const WN *next;
+  const WN *value = Return_Value(body, MTYPE_U8, next);
+  if (next != NULL || !Is_U8_Symbol_Read(value, sum) ||
+      !Is_Countdown_Test(guard, counter) || !Is_Countdown_Test(backedge, counter) ||
+      WN_label_number(head) == WN_label_number(exit) ||
+      WN_label_number(guard) != WN_label_number(exit) ||
+      WN_label_number(backedge) != WN_label_number(head)) {
+    Reject_Leaf("RV64 CG requires a zero-trip exit and a matching countdown backedge");
+  }
+
+  // The only other live value is the incoming counter register. A leaf
+  // uses the caller-clobbered t0 for the sum and requires no stack frame.
+  const char *sum_reg = Leaf_Scratch_Register();
+  const char *counter_reg = formals.bindings[0].reg;
+  char head_label[32];
+  char exit_label[32];
+  const unsigned label_id = next_local_label++;
+  snprintf(head_label, sizeof(head_label), ".Lrv64_head_%u", label_id);
+  snprintf(exit_label, sizeof(exit_label), ".Lrv64_exit_%u", label_id);
+  const char *skip[] = {counter_reg, zero, exit_label};
+  const char *repeat[] = {counter_reg, zero, head_label};
+
+  Emit_Immediate(TOP_addi, sum_reg, zero, 0);
+  Emit_Selected(TOP_beq, NULL, skip);
+  fprintf(assembly_stream, "%s:\n", head_label);
+  Emit_Instruction(TOP_add, sum_reg, sum_reg, counter_reg);
+  Emit_Immediate(TOP_addi, counter_reg, counter_reg, -1);
+  Emit_Selected(TOP_bne, NULL, repeat);
+  fprintf(assembly_stream, "%s:\n", exit_label);
+  Emit_Immediate(TOP_addi, result, sum_reg, 0);
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// The stack expression keeps two caller-clobbered values in registers.
+// Spill locations belong to the shared frame allocator and are resolved
+// after allocation; t0 is available at every stack access for legalization.
+struct RV64_Stack_Expression {
+  const RV64_Formals &formals;
+  ST_IDX local;
+  WN_OFFSET element;
+  INT64 local_offset;
+  const char *sp;
+  const char *zero;
+  std::vector<INT64> spills;
+
+  RV64_Stack_Expression(const RV64_Formals &arguments, ST_IDX array, WN_OFFSET index,
+                        const char *stack_pointer, const char *zero_reg)
+    : formals(arguments), local(array), element(index), local_offset(0),
+      sp(stack_pointer), zero(zero_reg)
+  {}
+};
+
+// Select the simple unsigned register operators accepted in a stack leaf.
+static TOP Stack_Operator(OPERATOR operation)
+{
+  switch (operation) {
+    case OPR_ADD: return TOP_add;
+    case OPR_MPY: return TOP_mul;
+    case OPR_BXOR: return TOP_xor;
+    default: return TOP_UNDEFINED;
+  }
+}
+
+// Validate the tree and count simultaneously occupied spill slots. Leaves use
+// one register. When the right subtree is binary it needs both registers,
+// so its evaluation keeps the left result live on the stack.
+static unsigned Count_Stack_Spills(const WN *value, const RV64_Stack_Expression &stack)
+{
+  if (WN_rtype(value) != MTYPE_U8) {
+    Reject_Leaf("RV64 CG requires a U8 stack expression");
+  }
+  const OPERATOR op = WN_operator(value);
+  if (op == OPR_INTCONST) {
+    return 0;
+  }
+  if (op == OPR_LDID) {
+    if (WN_st_idx(value) == stack.local) {
+      if (WN_desc(value) != MTYPE_U8 || WN_load_offset(value) != stack.element ||
+          WN_field_id(value) != 0 || TY_is_volatile(WN_ty(value))) {
+        Reject_Leaf("RV64 CG requires a read of the initialized stack element");
+      }
+    } else {
+      Formal_Register(value, stack.formals, MTYPE_U8, MTYPE_U8);
+    }
+    return 0;
+  }
+  if (Stack_Operator(op) == TOP_UNDEFINED) {
+    Reject_Leaf("RV64 CG encountered an unsupported stack expression operator");
+  }
+
+  const WN *right = WN_kid1(value);
+  const unsigned left_spills = Count_Stack_Spills(WN_kid0(value), stack);
+  const unsigned right_spills = Count_Stack_Spills(right, stack) +
+                                (Stack_Operator(WN_operator(right)) != TOP_UNDEFINED);
+  return left_spills > right_spills ? left_spills : right_spills;
+}
+
+// Translate an allocated object location into a checked SP-relative access.
+static INT64 Stack_Displacement(ST *object, WN_OFFSET element, INT64 frame_size)
+{
+  ST *base;
+  INT64 offset;
+  Base_Symbol_And_Offset(object, &base, &offset);
+  offset += element;
+  FmtAssert(base == SP_Sym && offset >= 0 && offset <= frame_size - 8 && offset % 8 == 0,
+            ("invalid RV64 fixed-frame slot"));
+  return offset;
+}
+
+// Adjust the ABI-aligned stack with a legal immediate or a reserved scratch.
+static void Adjust_Stack(const char *sp, const char *zero, INT64 delta)
+{
+  if (ISA_LC_Value_In_Class(delta, LC_simm12)) {
+    Emit_Immediate(TOP_addi, sp, sp, delta);
+  } else {
+    const char *scratch = Leaf_Scratch_Register();
+    Emit_Constant(scratch, zero, delta);
+    Emit_Instruction(TOP_add, sp, sp, scratch);
+  }
+}
+
+// Legalize an XLEN access once its stack or pointer-relative offset is known.
+static void Emit_Stack_Access(const char *address, const char *zero, TOP opcode,
+                              const char *reg, INT64 offset)
+{
+  const char *base = address;
+  const INT encoded = Legalize_Displacement(base, offset, 8, zero);
+  if (opcode == TOP_sd) {
+    Emit_Store(opcode, reg, base, encoded);
+  } else {
+    Emit_Immediate(opcode, reg, base, encoded);
+  }
+}
+
+// Materialize an XLEN literal, incoming formal, or whole aggregate field.
+// The frame delta recovers the entry stack pointer after adjustment.
+static const char *Emit_XLEN_Value(const WN *value, const RV64_Formals &formals,
+                                   TYPE_ID type, const char *scratch, INT64 frame,
+                                   const char *sp, const char *zero)
+{
+  if (WN_operator(value) == OPR_INTCONST && WN_rtype(value) == type) {
+    Emit_Constant(scratch, zero, WN_const_val(value));
+    return scratch;
+  }
+  if (WN_operator(value) == OPR_LDID && WN_rtype(value) == type && WN_desc(value) == type) {
+    for (INT index = 0; index < formals.count; ++index) {
+      const RV64_Formal &formal = formals.bindings[index];
+      if (formal.symbol != WN_st_idx(value) || TY_kind(formal.type) != KIND_STRUCT) {
+        continue;
+      }
+      const INT64 offset = WN_load_offset(value);
+      if (offset < 0 || offset % 8 != 0 || UINT64(offset) >= TY_size(formal.type) ||
+          (WN_field_id(value) != 0 && WN_field_id(value) != UINT64(offset / 8 + 1))) {
+        Reject_Leaf("RV64 CG requires a whole XLEN aggregate field read");
+      }
+      const INT64 stack_offset = formal.stack_offset + offset;
+      if (stack_offset < 0) {
+        const INT reg = First_Int_Preg_Param_Offset - 1 +
+                        (stack_offset + Formal_Save_Area_Size) / 8;
+        return ABI_PROPERTY_Reg_Name(ISA_REGISTER_CLASS_integer, reg);
+      }
+      Emit_Stack_Access(sp, zero, TOP_ld, scratch, frame + stack_offset);
+      return scratch;
+    }
+  }
+  const RV64_Formal &binding = formals.bindings[Formal_Index(value, formals, type, type)];
+  if (binding.reg != NULL) {
+    return binding.reg;
+  }
+  Emit_Stack_Access(sp, zero, TOP_ld, scratch, frame + binding.stack_offset);
+  return scratch;
+}
+
+// Emit a terminal XLEN expression after binding register and stack inputs.
+// Two scratch registers keep independent operands live until the ALU op.
+static void Emit_Stack_Argument_Return(const WN *body, TYPE_ID type,
+                                        const RV64_Formals &formals, const char *result,
+                                        const char *zero, const char *return_address)
+{
+  const WN *next;
+  const WN *value = Return_Value(body, type, next);
+  if (next != NULL) {
+    Reject_Leaf("RV64 CG requires a terminal scalar return for stack arguments");
+  }
+  const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+  const char *sp = ABI_PROPERTY_Reg_Name(gpr, 2);
+  const char *first_scratch = ABI_PROPERTY_Reg_Name(gpr, 6);
+  const char *second_scratch = ABI_PROPERTY_Reg_Name(gpr, 7);
+  const TOP binary = Select_Binary_TOP(WN_operator(value), type);
+  if (binary != TOP_UNDEFINED) {
+    const char *left = Emit_XLEN_Value(WN_kid0(value), formals, type, first_scratch, 0, sp, zero);
+    const char *right = Emit_XLEN_Value(WN_kid1(value), formals, type, second_scratch, 0, sp, zero);
+    Emit_Instruction(binary, result, left, right);
+  } else {
+    const char *reg = Emit_XLEN_Value(value, formals, type, first_scratch, 0, sp, zero);
+    if (strcmp(result, reg) != 0) {
+      Emit_Immediate(TOP_addi, result, reg, 0);
+    }
+  }
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// Read one lowered U8 access through the va_start address. The relative
+// offset from the last named formal crosses into the incoming stack area.
+static const char *Emit_Vararg_Value(const WN *value, const RV64_Formals &formals,
+                                    const char *scratch, INT64 frame,
+                                    const char *sp, const char *zero)
+{
+  const RV64_Formal &last = formals.bindings.back();
+  if (WN_operator(value) == OPR_LDID && WN_st_idx(value) == last.symbol &&
+      WN_rtype(value) == MTYPE_U8 && WN_desc(value) == MTYPE_U8 &&
+      WN_field_id(value) == 0 && WN_load_offset(value) > 0 &&
+      WN_load_offset(value) % 8 == 0) {
+    const INT64 displacement = INT64(WN_load_offset(value)) + last.stack_offset + frame;
+    Emit_Stack_Access(sp, zero, TOP_ld, scratch, displacement);
+    return scratch;
+  }
+  return Emit_XLEN_Value(value, formals, MTYPE_U8, scratch, frame, sp, zero);
+}
+
+// Materialize the entry-lowered save area directly below the incoming SP.
+// Validate each shared-lowering register copy before emitting the prologue.
+static void Emit_Variadic_Return(const WN *body, const RV64_Formals &formals,
+                                 const char *result, const char *zero,
+                                 const char *return_address)
+{
+  if (formals.bindings.empty()) {
+    Reject_Leaf("RV64 CG requires a named variadic formal");
+  }
+  const RV64_Formal &last = formals.bindings.back();
+  const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+  const char *sp = ABI_PROPERTY_Reg_Name(gpr, 2);
+  const INT first_unused = First_Int_Preg_Param_Offset + formals.count;
+  const INT past_last = Last_Int_Preg_Param_Offset + 1;
+  const INT save_bytes = first_unused < past_last ? 8 * (past_last - first_unused) : 0;
+  const INT frame = (save_bytes + 15) & -16;
+
+  for (INT preg = first_unused; preg < past_last; ++preg) {
+    if (body == NULL || WN_operator(body) != OPR_STID || WN_desc(body) != MTYPE_I8 ||
+        WN_store_offset(body) != 0 || ST_base_idx(WN_st(body)) != last.symbol ||
+        ST_ofst(WN_st(body)) != 8 * (preg - last.preg)) {
+      Reject_Leaf("RV64 CG expected a variadic register save into its LP64 slot");
+    }
+    const WN *input = WN_kid0(body);
+    if (WN_operator(input) != OPR_LDID || WN_rtype(input) != MTYPE_I8 ||
+        WN_desc(input) != MTYPE_I8 || ST_class(WN_st(input)) != CLASS_PREG ||
+        WN_load_offset(input) != preg) {
+      Reject_Leaf("RV64 CG expected an LP64 variadic argument PREG");
+    }
+    body = WN_next(body);
+  }
+  const WN *next;
+  const WN *value = Return_Value(body, MTYPE_U8, next);
+  if (next != NULL) {
+    Reject_Leaf("RV64 CG requires a terminal scalar variadic return");
+  }
+
+  if (frame != 0) {
+    Adjust_Stack(sp, zero, -frame);
+    for (INT preg = first_unused; preg < past_last; ++preg) {
+      Emit_Stack_Access(sp, zero, TOP_sd, ABI_PROPERTY_Reg_Name(gpr, preg - 1),
+                        frame + 8 * (preg - past_last));
+    }
+  }
+  const char *first = ABI_PROPERTY_Reg_Name(gpr, 6);
+  const char *second = ABI_PROPERTY_Reg_Name(gpr, 7);
+  const TOP binary = Select_Binary_TOP(WN_operator(value), MTYPE_U8);
+  if (binary != TOP_UNDEFINED) {
+    const char *left = Emit_Vararg_Value(WN_kid0(value), formals, first, frame, sp, zero);
+    const char *right = Emit_Vararg_Value(WN_kid1(value), formals, second, frame, sp, zero);
+    Emit_Instruction(binary, result, left, right);
+  } else {
+    const char *reg = Emit_Vararg_Value(value, formals, first, frame, sp, zero);
+    if (strcmp(result, reg) != 0) {
+      Emit_Immediate(TOP_addi, result, reg, 0);
+    }
+  }
+  if (frame != 0) {
+    Adjust_Stack(sp, zero, frame);
+  }
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// Emit the prevalidated expression left first. Spill and reload across a
+// binary right subtree, which would otherwise overwrite the left result.
+static void Emit_Stack_Expression(const WN *value, const RV64_Stack_Expression &stack,
+                                  const char *dest, const char *other, unsigned depth)
+{
+  const OPERATOR op = WN_operator(value);
+  if (op == OPR_INTCONST) {
+    Emit_Constant(dest, stack.zero, WN_const_val(value));
+  } else if (op == OPR_LDID) {
+    if (WN_st_idx(value) == stack.local) {
+      Emit_Stack_Access(stack.sp, stack.zero, TOP_ld, dest, stack.local_offset);
+    } else {
+      const char *reg = Formal_Register(value, stack.formals, MTYPE_U8, MTYPE_U8);
+      Emit_Immediate(TOP_addi, dest, reg, 0);
+    }
+  } else {
+    const WN *right = WN_kid1(value);
+    Emit_Stack_Expression(WN_kid0(value), stack, dest, other, depth);
+    if (Stack_Operator(WN_operator(right)) != TOP_UNDEFINED) {
+      FmtAssert(depth < stack.spills.size(), ("RV64 expression spill exceeds its frame plan"));
+      const INT64 spill = stack.spills[depth];
+      Emit_Stack_Access(stack.sp, stack.zero, TOP_sd, dest, spill);
+      Emit_Stack_Expression(right, stack, other, dest, depth + 1);
+      Emit_Stack_Access(stack.sp, stack.zero, TOP_ld, dest, spill);
+    } else {
+      Emit_Stack_Expression(right, stack, other, dest, depth);
+    }
+    Emit_Instruction(Stack_Operator(op), dest, dest, other);
+  }
+}
+
+// Admit a fixed local array with one initialized U8 element and a terminal
+// expression. Allocate both the local and the compiler-created spill slots
+// through shared data layout before selecting any stack displacement.
+static void Emit_Stack_Leaf(const WN *store, const RV64_Formals &formals,
+                             const char *result, const char *zero, const char *return_address)
+{
+  ST *local = WN_st(store);
+  const TY_IDX array = ST_type(local);
+  const WN_OFFSET element = WN_store_offset(store);
+  if (TY_kind(array) != KIND_ARRAY || ST_sclass(local) != SCLASS_AUTO ||
+      ST_level(local) != CURRENT_SYMTAB || TY_mtype(TY_AR_etype(array)) != MTYPE_U8 ||
+      TY_is_volatile(TY_AR_etype(array)) || TY_align(array) < 8 ||
+      TY_size(array) < 8 || element < 0 || element % 8 != 0 ||
+      static_cast<UINT64>(element) > TY_size(array) - 8 ||
+      WN_desc(store) != MTYPE_U8 || WN_field_id(store) != 0 || TY_is_volatile(WN_ty(store)) ||
+      (Current_PU_Stack_Model != SMODEL_SMALL && Current_PU_Stack_Model != SMODEL_LARGE)) {
+    Reject_Leaf("RV64 CG requires an aligned element in a fixed local array");
+  }
+  const char *initial = Formal_Register(WN_kid0(store), formals, MTYPE_U8, MTYPE_U8);
+  const WN *next;
+  const WN *value = Return_Value(WN_next(store), MTYPE_U8, next);
+  if (next != NULL) {
+    Reject_Leaf("RV64 CG requires the return to end the stack leaf");
+  }
+
+  const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+  FmtAssert(ABI_PROPERTY_Is_stack_ptr(gpr, 2), ("invalid RV64 stack pointer register"));
+  RV64_Stack_Expression stack(formals, ST_st_idx(local), element,
+                              ABI_PROPERTY_Reg_Name(gpr, 2), zero);
+  const unsigned spill_count = Count_Stack_Spills(value, stack);
+  Allocate_Object(local);
+  std::vector<ST *> slots;
+  for (unsigned i = 0; i < spill_count; ++i) {
+    ST *slot = Gen_Temp_Symbol(MTYPE_To_TY(MTYPE_U8), "rv64_spill");
+    Allocate_Temp_To_Memory(slot);
+    slots.push_back(slot);
+  }
+  const INT64 frame_size = Finalize_Stack_Frame();
+  FmtAssert(frame_size >= 16 && frame_size % 16 == 0, ("invalid RV64 fixed frame size"));
+  stack.local_offset = Stack_Displacement(local, element, frame_size);
+  for (unsigned i = 0; i < spill_count; ++i) {
+    stack.spills.push_back(Stack_Displacement(slots[i], 0, frame_size));
+  }
+
+  const char *left = Leaf_Temporary_Register(6);
+  const char *right = Leaf_Temporary_Register(7);
+  Adjust_Stack(stack.sp, stack.zero, -frame_size);
+  Emit_Stack_Access(stack.sp, stack.zero, TOP_sd, initial, stack.local_offset);
+  Emit_Stack_Expression(value, stack, left, right, 0);
+  Emit_Immediate(TOP_addi, result, left, 0);
+  Adjust_Stack(stack.sp, stack.zero, frame_size);
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// Resolve a lowered base and displacement to a word emitted by this phase,
+// or to an external declaration at offset zero. Only exact words qualify.
+static const ST *PC_Relative_Data_Symbol(const ST *base, WN_OFFSET offset, TY_IDX type)
+{
+  if (offset == 0 && ST_sclass(base) == SCLASS_EXTERN &&
+      Plain_Global_Data(base, Target_ABI == ABI_lp64d) && ST_type(base) == type) {
+    return base;
+  }
+  for (std::vector<ST_IDX>::const_iterator iter = emitted_data_symbols.begin();
+       iter != emitted_data_symbols.end(); ++iter) {
+    ST *symbol = &St_Table[*iter];
+    if (ST_type(symbol) != type) {
+      continue;
+    }
+    if (symbol == base && offset == 0) {
+      return symbol;
+    }
+    if (ST_class(base) == CLASS_BLOCK) {
+      ST *section;
+      INT64 section_offset;
+      Base_Symbol_And_Offset_For_Addressing(symbol, 0, &section, &section_offset);
+      if (section == base && section_offset == offset) {
+        return symbol;
+      }
+    }
+  }
+  Reject_Leaf("RV64 CG PC-relative load requires a plain global data symbol");
+  return NULL;
+}
+
+// Read an aligned U8 global through a medany pair, the PIC GOT, or the
+// initial-exec TLS GOT. Shared lowering supplies ILOAD(LDA). GAS and the
+// linker resolve the targeted pair using the same AUIPC-site anchor.
+static void Emit_PC_Relative_Return(const WN *load, const char *procedure, const char *result,
+                                    const char *zero, const char *return_address)
+{
+  const WN *address = WN_kid0(load);
+  const TY_IDX type = WN_ty(load);
+  const TY_IDX pointer = WN_load_addr_ty(load);
+  if (WN_desc(load) != MTYPE_U8 || WN_field_id(load) != 0 ||
+      TY_kind(type) != KIND_SCALAR || TY_mtype(type) != MTYPE_U8 ||
+      TY_align(type) < 8 || TY_is_volatile(type) ||
+      TY_kind(pointer) != KIND_POINTER || TY_pointed(pointer) != type ||
+      WN_operator(address) != OPR_LDA || WN_rtype(address) != Pointer_type ||
+      WN_lda_offset(address) != 0 || WN_field_id(address) != 0 || WN_ty(address) != pointer) {
+    Reject_Leaf("RV64 CG requires a naturally aligned U8 load at a symbol address");
+  }
+  // Generic lowering can rewrite a definition into a section-relative ILOAD.
+  // Recover its symbol using the same layout query so GAS owns final offsets.
+  const ST *symbol = PC_Relative_Data_Symbol(WN_st(address), WN_load_offset(load), type);
+  const char *name = ST_name(symbol);
+  const bool tls = ST_is_thread_local(symbol);
+  const bool got = Target_ABI == ABI_lp64d && (Gen_PIC_Shared || Gen_PIC_Call_Shared) &&
+                   ST_is_preemptible(symbol);
+  if (tls && (Target_ABI != ABI_lp64d || ST_tls_model(symbol) != TLS_INITIAL_EXEC)) {
+    Reject_Leaf("RV64 CG requires the LP64D initial-exec model for this TLS reference");
+  }
+
+  // LO12 names the AUIPC site. The linker uses that site's PC and HI20 result.
+  const std::string label = std::string(".Lrv64_pcrel_") + procedure;
+  if (got && !tls) {
+    // The supported GNU assembler expands PIC LA into the GOT pair and
+    // emits its private anchor even on versions without a GOT HI20 modifier.
+    fprintf(assembly_stream, " .option push\n .option pic\n la %s,%s\n .option pop\n",
+            result, name);
+  } else {
+    const char *modifier = tls ? "%tls_ie_pcrel_hi(" : "%pcrel_hi(";
+    const std::string high = std::string(modifier) + name + ")";
+    const std::string low = std::string("%pcrel_lo(") + label + ")";
+    const char *results[] = {result};
+    const char *operands[] = {high.c_str()};
+    fprintf(assembly_stream, "%s:\n", label.c_str());
+    Emit_Selected(TOP_auipc, results, operands);
+    Emit_Instruction(TOP_ld, result, result, low.c_str());
+  }
+  if (tls) {
+    const char *tp = ABI_PROPERTY_Reg_Name(ISA_REGISTER_CLASS_integer, 4);
+    Emit_Instruction(TOP_add, result, result, tp);
+  }
+  if (tls || got) {
+    Emit_Instruction(TOP_ld, result, result, "0");
+  }
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// Recognize the lowered prefix for a one-argument indirect call or a
+// two-argument direct call. The caller validates the copies and signature.
+static const WN *Call_After_Copies(const WN *body)
+{
+  if (body == NULL || WN_operator(body) != OPR_STID) {
+    return NULL;
+  }
+  const WN *second = WN_next(body);
+  if (second != NULL && WN_operator(second) == OPR_ICALL) {
+    return second;
+  }
+  if (second == NULL || WN_operator(second) != OPR_STID) {
+    return NULL;
+  }
+  const WN *call = WN_next(second);
+  return call != NULL && WN_operator(call) == OPR_CALL ? call : NULL;
+}
+
+// Bind scalar actuals to LP64 registers and validate the lowered copies
+// against the call's formal reads. For ICALL the final kid is the target.
+static void Bind_Call_Arguments(const WN *call, const WN *copy,
+                                const RV64_Formals &formals, TY_IDX prototype, INT count,
+                                const char *sources[2], const char *destinations[2])
+{
+  const TY_IDX u8 = MTYPE_To_TY(MTYPE_U8);
+  const INT target_kids = WN_operator(call) == OPR_ICALL ? 1 : 0;
+  if (prototype == 0 || TY_kind(prototype) != KIND_FUNCTION || TY_tylist(prototype) == 0 ||
+      !TY_has_prototype(prototype) || TY_is_varargs(prototype) ||
+      TY_ret_type(prototype) != u8 || WN_rtype(call) != MTYPE_U8 ||
+      WN_kid_count(call) != count + target_kids) {
+    Reject_Leaf("RV64 CG requires a fixed U8 call with the expected argument count");
+  }
+  Setup_Output_Parameter_Locations(prototype);
+  const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+  TYLIST_IDX param = TY_parms(prototype);
+  for (INT index = 0; index < count; ++index, ++param) {
+    const WN *parm = WN_kid(call, index);
+    if (TYLIST_type(Tylist_Table[param]) != u8 || WN_operator(parm) != OPR_PARM ||
+        WN_rtype(parm) != MTYPE_U8 || WN_ty(parm) != u8 || !WN_Parm_By_Value(parm)) {
+      Reject_Leaf("RV64 CG requires U8 value arguments matching the callee prototype");
+    }
+    const PLOC location = Get_Output_Parameter_Location(u8);
+    const INT reg = PLOC_reg(location) - 1;
+    FmtAssert(reg >= 0 && reg < 32 && ABI_PROPERTY_Is_func_arg(gpr, reg),
+              ("invalid RV64 outgoing LP64 register"));
+    const char *source = Formal_Register(WN_kid0(parm), formals, MTYPE_U8, MTYPE_U8);
+    if (ST_class(WN_st(copy)) != CLASS_PREG || WN_desc(copy) != MTYPE_I8 ||
+        WN_field_id(copy) != 0 || WN_store_offset(copy) != PLOC_reg(location) ||
+        strcmp(Formal_Register(WN_kid0(copy), formals, MTYPE_U8, MTYPE_U8), source) != 0) {
+      Reject_Leaf("RV64 CG call arguments do not match the lowered output PREGs");
+    }
+    sources[index] = source;
+    destinations[index] = ABI_PROPERTY_Reg_Name(gpr, reg);
+    copy = WN_next(copy);
+  }
+  if (TYLIST_type(Tylist_Table[param]) != 0) {
+    Reject_Leaf("RV64 CG call arguments do not match the declared arity");
+  }
+}
+
+// Emit the validated argument copies in dependency order. A source
+// displaced by the copies can already reside in the call-preserved register.
+static void Emit_Call_Copies(INT count, const char *sources[2], const char *destinations[2])
+{
+  const INT first = count == 2 && strcmp(sources[1], destinations[0]) == 0 ? 1 : 0;
+  for (INT order = 0; order < count; ++order) {
+    const INT index = order == 0 ? first : 1 - first;
+    if (strcmp(sources[index], destinations[index]) != 0) {
+      Emit_Immediate(TOP_addi, destinations[index], sources[index], 0);
+    }
+  }
+}
+
+// Find the call result and the incoming formals actually used after the
+// call. Addition is modulo XLEN, so its tree may be emitted as a flat sum.
+static void Collect_Call_Sum(const WN *value, ST_IDX local, const RV64_Formals &formals,
+                             bool &uses_result, bool live[2])
+{
+  if (WN_operator(value) == OPR_ADD && WN_rtype(value) == MTYPE_U8) {
+    Collect_Call_Sum(WN_kid0(value), local, formals, uses_result, live);
+    Collect_Call_Sum(WN_kid1(value), local, formals, uses_result, live);
+    return;
+  }
+  if (!uses_result && Is_U8_Symbol_Read(value, local)) {
+    uses_result = true;
+    return;
+  }
+  for (INT index = 0; index < 2; ++index) {
+    if (!live[index] && Is_U8_Symbol_Read(value, formals.bindings[index].symbol)) {
+      Formal_Register(value, formals, MTYPE_U8, MTYPE_U8);
+      live[index] = true;
+      return;
+    }
+  }
+  Reject_Leaf("RV64 CG requires a sum of the call result and distinct live formals");
+}
+
+// Return the local symbol that receives the lowered U8 call-result PREG.
+static ST_IDX Scalar_Call_Result(const WN *save)
+{
+  if (save == NULL || WN_operator(save) != OPR_STID || WN_desc(save) != MTYPE_U8 ||
+      WN_store_offset(save) != 0 || WN_field_id(save) != 0 || TY_is_volatile(WN_ty(save))) {
+    Reject_Leaf("RV64 CG requires a local copy of the scalar call result");
+  }
+  const ST *local = WN_st(save);
+  const WN *read = WN_kid0(save);
+  if (ST_class(local) != CLASS_VAR || ST_sclass(local) != SCLASS_AUTO ||
+      ST_level(local) != CURRENT_SYMTAB || TY_mtype(ST_type(local)) != MTYPE_U8 ||
+      TY_is_volatile(ST_type(local)) || WN_operator(read) != OPR_LDID ||
+      WN_rtype(read) != MTYPE_U8 || WN_desc(read) != MTYPE_U8 ||
+      ST_class(WN_st(read)) != CLASS_PREG ||
+      WN_load_offset(read) != First_Int_Preg_Return_Offset || WN_field_id(read) != 0) {
+    Reject_Leaf("RV64 CG requires a direct read of the LP64 call result register");
+  }
+  return ST_st_idx(local);
+}
+
+// Resolve a direct call target admitted by the static assembly path.
+static const ST *Direct_Call_Target(const WN *call)
+{
+  const ST *callee = WN_st(call);
+  if (ST_class(callee) != CLASS_FUNC ||
+      (ST_sclass(callee) != SCLASS_EXTERN && ST_sclass(callee) != SCLASS_TEXT) ||
+      !Plain_Assembler_Name(ST_name(callee))) {
+    Reject_Leaf("RV64 CG requires a plain direct-call symbol");
+  }
+  return callee;
+}
+
+// Verify that every outgoing named argument already occupies the same
+// LP64D register as its incoming formal. Return the direct call after
+// consuming the shared lowering copies, or NULL when the body is a leaf.
+static const WN *LP64D_Forwarding_Call(const WN *body, const RV64_Formals &formals, TYPE_ID type)
+{
+  const WN *call = body;
+  for (INT index = 0; index < formals.count && call != NULL; ++index) {
+    if (WN_operator(call) != OPR_STID) {
+      return NULL;
+    }
+    call = WN_next(call);
+  }
+  if (call == NULL || WN_operator(call) != OPR_CALL) {
+    return NULL;
+  }
+  const ST *callee = Direct_Call_Target(call);
+  const TY_IDX prototype = ST_pu_type(callee);
+  if (TY_mtype(TY_ret_type(prototype)) != type || WN_rtype(call) != type ||
+      !TY_has_prototype(prototype) || TY_is_varargs(prototype) ||
+      WN_kid_count(call) != formals.count) {
+    Reject_Leaf("RV64 LP64D CG requires an identical direct forwarding signature");
+  }
+  TYLIST_IDX parameter = TY_parms(prototype);
+  for (INT index = 0; index < formals.count; ++index, ++parameter, body = WN_next(body)) {
+    const RV64_Formal &formal = formals.bindings[index];
+    const TYPE_ID mtype = TY_mtype(formal.type);
+    const WN *parm = WN_kid(call, index);
+    const TYPE_ID move_type = mtype == MTYPE_U8 ? MTYPE_I8 : mtype;
+    if (Tylist_Table[parameter] != formal.type || formal.reg == NULL ||
+        ST_class(WN_st(body)) != CLASS_PREG ||
+        (WN_desc(body) != mtype && WN_desc(body) != move_type) ||
+        WN_store_offset(body) != formal.preg || WN_field_id(body) != 0 ||
+        WN_operator(parm) != OPR_PARM || WN_ty(parm) != formal.type ||
+        WN_rtype(parm) != mtype || !WN_Parm_By_Value(parm)) {
+      Reject_Leaf("RV64 LP64D CG requires matching named forwarding registers");
+    }
+    const WN *input = WN_kid0(body);
+    const WN *argument = WN_kid0(parm);
+    if (Formal_Index(input, formals, mtype, mtype) != index ||
+        (WN_operator(argument) != OPR_LDID || WN_rtype(argument) != mtype ||
+         WN_desc(argument) != mtype || WN_field_id(argument) != 0 ||
+         (!Matches_Entry_Formal(argument, formal) &&
+          (ST_class(WN_st(argument)) != CLASS_PREG || WN_load_offset(argument) != formal.preg)))) {
+      Reject_Leaf("RV64 LP64D CG requires the original arguments in forwarding order");
+    }
+  }
+  const WN *next;
+  const WN *value = Return_Value(WN_next(call), type, next);
+  if (Tylist_Table[parameter] != 0 || next != NULL ||
+      WN_operator(value) != OPR_LDID || WN_desc(value) != type ||
+      ST_class(WN_st(value)) != CLASS_PREG || WN_field_id(value) != 0 ||
+      WN_load_offset(value) != First_Float_Preg_Return_Offset) {
+    Reject_Leaf("RV64 LP64D CG requires the forwarded return value in fa0");
+  }
+  return call;
+}
+
+// Emit one LP64D direct call with an aligned frame and a matching CFI rule
+// for each save, restore, and stack adjustment. The result stays in fa0.
+static void Emit_LP64D_Forward(const WN *call, const char *zero, const char *ra)
+{
+  const char *sp = ABI_PROPERTY_Reg_Name(ISA_REGISTER_CLASS_integer, 2);
+  Set_Frame_Has_Calls(TRUE);
+  ST *ra_slot = Gen_Temp_Symbol(MTYPE_To_TY(MTYPE_U8), "rv64_saved_ra");
+  Allocate_Temp_To_Memory(ra_slot);
+  const INT64 frame = Finalize_Stack_Frame();
+  const INT64 offset = Stack_Displacement(ra_slot, 0, frame);
+  Adjust_Stack(sp, zero, -frame);
+  fprintf(assembly_stream, " .cfi_def_cfa_offset %lld\n", static_cast<long long>(frame));
+  Emit_Stack_Access(sp, zero, TOP_sd, ra, offset);
+  fprintf(assembly_stream, " .cfi_offset 1,%lld\n", static_cast<long long>(offset - frame));
+  const char *plt = Gen_PIC_Shared || Gen_PIC_Call_Shared ? "@plt" : "";
+  fprintf(assembly_stream, " call %s%s\n", ST_name(WN_st(call)), plt);
+  Emit_Stack_Access(sp, zero, TOP_ld, ra, offset);
+  fputs(" .cfi_restore 1\n", assembly_stream);
+  Adjust_Stack(sp, zero, frame);
+  fputs(" .cfi_def_cfa_offset 0\n", assembly_stream);
+  if (rv64_compressed) {
+    fprintf(assembly_stream, " c.jr %s\n", ra);
+  } else {
+    Emit_Immediate(TOP_jalr, zero, ra, 0);
+  }
+}
+
+// Emit a fixed frame for one direct or indirect call followed by a scalar
+// return. Live formals use s1/s2. Their original contents and ra use frame slots.
+static void Emit_Call_Return(const WN *call, const WN *copies, const RV64_Formals &formals,
+                             const char *result, const char *zero, const char *return_address)
+{
+  if (formals.count != 2 || Current_PU_Stack_Model == SMODEL_DYNAMIC) {
+    Reject_Leaf("RV64 CG requires two incoming formals and a fixed call frame");
+  }
+  const bool indirect = WN_operator(call) == OPR_ICALL;
+  const INT count = indirect ? 1 : 2;
+  const char *target = NULL;
+  TY_IDX prototype;
+  if (indirect) {
+    prototype = WN_ty(call);
+  } else {
+    const ST *callee = Direct_Call_Target(call);
+    target = ST_name(callee);
+    prototype = ST_pu_type(callee);
+  }
+  const char *sources[2];
+  const char *destinations[2];
+  Bind_Call_Arguments(call, copies, formals, prototype, count, sources, destinations);
+  if (indirect) {
+    const WN *address = WN_kid(call, count);
+    const TY_IDX pointer = formals.bindings[0].type;
+    if (TY_kind(pointer) != KIND_POINTER || TY_pointed(pointer) != prototype ||
+        WN_operator(address) != OPR_LDID || WN_st_idx(address) != formals.bindings[0].symbol ||
+        WN_rtype(address) != Pointer_type || WN_desc(address) != Pointer_type ||
+        WN_load_offset(address) != 0 || WN_field_id(address) != 0 || WN_ty(address) != pointer) {
+      Reject_Leaf("RV64 CG indirect call requires a direct read of its typed function pointer");
+    }
+  }
+
+  const WN *save = WN_next(call);
+  const ST_IDX local = Scalar_Call_Result(save);
+  const WN *next;
+  const WN *value = Return_Value(WN_next(save), MTYPE_U8, next);
+  bool uses_result = false;
+  bool live[2] = {};
+  Collect_Call_Sum(value, local, formals, uses_result, live);
+  if (next != NULL || !uses_result || (!live[0] && !live[1])) {
+    Reject_Leaf("RV64 CG requires a terminal sum with a value live across the call");
+  }
+
+  const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+  FmtAssert(ABI_PROPERTY_Is_stack_ptr(gpr, 2), ("invalid RV64 stack pointer"));
+  const char *sp = ABI_PROPERTY_Reg_Name(gpr, 2);
+  const TY_IDX u8 = MTYPE_To_TY(MTYPE_U8);
+  Set_Frame_Has_Calls(TRUE);
+  ST *ra_slot = Gen_Temp_Symbol(u8, "rv64_saved_ra");
+  Allocate_Temp_To_Memory(ra_slot);
+
+  const INT saved_regs[] = {9, 18};  // s1 and s2
+  const char *saved[2] = {};
+  ST *saved_slots[2] = {};
+  for (INT index = 0; index < 2; ++index) {
+    if (live[index]) {
+      const INT reg = saved_regs[index];
+      FmtAssert(ABI_PROPERTY_Is_callee(gpr, reg) && ABI_PROPERTY_Is_allocatable(gpr, reg),
+                ("invalid RV64 call-preserved register"));
+      saved[index] = ABI_PROPERTY_Reg_Name(gpr, reg);
+      saved_slots[index] = Gen_Temp_Symbol(u8, "rv64_saved_argument");
+      Allocate_Temp_To_Memory(saved_slots[index]);
+    }
+  }
+  const INT64 frame = Finalize_Stack_Frame();
+  FmtAssert(frame >= 16 && frame % 16 == 0, ("invalid RV64 non-leaf frame alignment"));
+  const INT64 ra_offset = Stack_Displacement(ra_slot, 0, frame);
+  INT64 saved_offsets[2] = {};
+  Adjust_Stack(sp, zero, -frame);
+  Emit_Stack_Access(sp, zero, TOP_sd, return_address, ra_offset);
+  for (INT index = 0; index < 2; ++index) {
+    if (live[index]) {
+      saved_offsets[index] = Stack_Displacement(saved_slots[index], 0, frame);
+      Emit_Stack_Access(sp, zero, TOP_sd, saved[index], saved_offsets[index]);
+      Emit_Immediate(TOP_addi, saved[index], formals.bindings[index].reg, 0);
+      for (INT arg = 0; arg < count; ++arg) {
+        if (strcmp(sources[arg], formals.bindings[index].reg) == 0) {
+          sources[arg] = saved[index];
+        }
+      }
+    }
+  }
+  const char *address_register = NULL;
+  if (indirect) {
+    // Stack accesses above may use t0. Capture the pointer now, before
+    // the outgoing argument overwrites a0, and consume t0 in the call.
+    address_register = Leaf_Scratch_Register();
+    Emit_Immediate(TOP_addi, address_register, formals.bindings[0].reg, 0);
+  }
+  Emit_Call_Copies(count, sources, destinations);
+  if (indirect) {
+    Emit_Immediate(TOP_jalr, return_address, address_register, 0);
+  } else {
+    // GNU as emits a PC-relative call relocation for static linking.
+    fprintf(assembly_stream, " call %s\n", target);
+  }
+  for (INT index = 0; index < 2; ++index) {
+    if (live[index]) {
+      Emit_Instruction(TOP_add, result, result, saved[index]);
+      Emit_Stack_Access(sp, zero, TOP_ld, saved[index], saved_offsets[index]);
+    }
+  }
+  Emit_Stack_Access(sp, zero, TOP_ld, return_address, ra_offset);
+  Adjust_Stack(sp, zero, frame);
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// Find a direct call using wide scalar, variadic, or aggregate placement.
+// Emission verifies the argument copies before publishing the procedure.
+static const WN *Wide_Call_After_Copies(const WN *body)
+{
+  while (body != NULL && (WN_operator(body) == OPR_STID || WN_operator(body) == OPR_ISTORE)) {
+    body = WN_next(body);
+  }
+  if (body == NULL || WN_operator(body) != OPR_CALL) {
+    return NULL;
+  }
+  if (WN_kid_count(body) > 2 || TY_is_varargs(ST_pu_type(WN_st(body)))) {
+    return body;
+  }
+  for (INT index = 0; index < WN_kid_count(body); ++index) {
+    if (WN_operator(WN_kid(body, index)) == OPR_PARM && WN_rtype(WN_kid(body, index)) == MTYPE_M) {
+      return body;
+    }
+  }
+  return NULL;
+}
+
+struct RV64_Call_Argument {
+  const WN *value;
+  PLOC location;
+  ST *register_home;
+  const char *aggregate_base;
+  INT64 aggregate_offset;
+};
+
+// Verify that shared lowering copied the same U8 literal or formal read.
+static bool Same_XLEN_Call_Value(const WN *value, const WN *copy,
+                                 const RV64_Formals &formals)
+{
+  if (WN_operator(value) == OPR_INTCONST && WN_rtype(value) == MTYPE_U8) {
+    return WN_operator(copy) == OPR_INTCONST && WN_rtype(copy) == MTYPE_U8 &&
+           WN_const_val(value) == WN_const_val(copy);
+  }
+  return Formal_Index(value, formals, MTYPE_U8, MTYPE_U8) ==
+         Formal_Index(copy, formals, MTYPE_U8, MTYPE_U8);
+}
+
+// Match a lowered XLEN read of a previously computed address.
+static bool Is_Preg_Read(const WN *value, PREG_NUM preg)
+{
+  return WN_operator(value) == OPR_LDID && WN_field_id(value) == 0 &&
+         ST_class(WN_st(value)) == CLASS_PREG && WN_load_offset(value) == preg;
+}
+
+// Match the shared lowering for one aggregate sourced from a pointer formal.
+// The aggregate copies precede the scalar copies in the lowered call block.
+static const WN *Collect_Aggregate_Arguments(const WN *copies, const WN *call, const WN *parm,
+                                             const RV64_Formals &formals, PLOC location,
+                                             std::vector<RV64_Call_Argument> &arguments)
+{
+  const WN *load = WN_kid0(parm);
+  if (formals.count != 1 || TY_kind(formals.bindings[0].type) != KIND_POINTER ||
+      TY_pointed(formals.bindings[0].type) != WN_ty(parm) || WN_operator(load) != OPR_MLOAD ||
+      WN_load_offset(load) != 0 || WN_field_id(load) != 0 ||
+      WN_operator(WN_kid1(load)) != OPR_INTCONST ||
+      UINT64(WN_const_val(WN_kid1(load))) != TY_size(WN_ty(parm))) {
+    Reject_Leaf("RV64 CG requires an aligned aggregate loaded from the pointer formal");
+  }
+  const WN *source = WN_kid0(load);
+  if (!Is_U8_Symbol_Read(source, formals.bindings[0].symbol) ||
+      copies == call || WN_operator(copies) != OPR_STID || WN_desc(copies) != Pointer_type ||
+      ST_class(WN_st(copies)) != CLASS_PREG || Preg_Is_Dedicated(WN_store_offset(copies)) ||
+      !Is_U8_Symbol_Read(WN_kid0(copies), formals.bindings[0].symbol)) {
+    Reject_Leaf("RV64 CG expected shared lowering to capture the aggregate source address");
+  }
+  const PREG_NUM source_preg = WN_store_offset(copies);
+  copies = WN_next(copies);
+  Setup_Struct_Output_Parameter_Locations(WN_ty(parm));
+  INT64 offset = 0;
+  for (PLOC piece = Get_Struct_Output_Parameter_Location(location);
+       PLOC_is_nonempty(piece); piece = Get_Struct_Output_Parameter_Location(piece), offset += 8) {
+    RV64_Call_Argument argument = {};
+    argument.location = piece;
+    argument.aggregate_base = formals.bindings[0].reg;
+    argument.aggregate_offset = offset;
+    if (PLOC_on_stack(piece)) {
+      if (copies == call || WN_operator(copies) != OPR_STID ||
+          ST_class(WN_st(copies)) != CLASS_PREG || WN_desc(copies) != Pointer_type) {
+        Reject_Leaf("RV64 CG expected a destination address for the aggregate stack chunks");
+      }
+      const PREG_NUM destination = WN_store_offset(copies);
+      const WN *address = WN_kid0(copies);
+      const INT64 displacement = PLOC_offset(piece) - Formal_Save_Area_Size +
+                                 Stack_Offset_Adjustment - offset;
+      if ((displacement == 0 && !Is_Preg_Read(address, Stack_Pointer_Preg_Offset)) ||
+          (displacement != 0 && (WN_operator(address) != OPR_ADD ||
+           !Is_Preg_Read(WN_kid0(address), Stack_Pointer_Preg_Offset) ||
+           WN_operator(WN_kid1(address)) != OPR_INTCONST ||
+           WN_const_val(WN_kid1(address)) != displacement))) {
+        Reject_Leaf("RV64 CG aggregate stack copy does not match its LP64 offset");
+      }
+      copies = WN_next(copies);
+      do {
+        if (copies == call || WN_operator(copies) != OPR_ISTORE || WN_desc(copies) != MTYPE_U8 ||
+            WN_store_offset(copies) != offset || !Is_Preg_Read(WN_kid1(copies), destination)) {
+          Reject_Leaf("RV64 CG expected a lowered XLEN aggregate stack store");
+        }
+        const WN *input = WN_kid0(copies);
+        if (WN_operator(input) != OPR_ILOAD || WN_desc(input) != MTYPE_U8 ||
+            WN_load_offset(input) != offset || !Is_Preg_Read(WN_kid0(input), source_preg)) {
+          Reject_Leaf("RV64 CG expected the matching aggregate source chunk");
+        }
+        arguments.push_back(argument);
+        copies = WN_next(copies);
+        offset += 8;
+        piece = Get_Struct_Output_Parameter_Location(piece);
+        argument.location = piece;
+        argument.aggregate_offset = offset;
+      } while (PLOC_is_nonempty(piece));
+      return copies;
+    }
+    if (copies == call || WN_operator(copies) != OPR_STID || WN_desc(copies) != MTYPE_I8 ||
+        ST_class(WN_st(copies)) != CLASS_PREG || WN_store_offset(copies) != PLOC_reg(piece)) {
+      Reject_Leaf("RV64 CG expected a lowered XLEN aggregate register copy");
+    }
+    const WN *input = WN_kid0(copies);
+    if (WN_operator(input) != OPR_ILOAD || WN_desc(input) != MTYPE_I8 ||
+        WN_load_offset(input) != offset || !Is_Preg_Read(WN_kid0(input), source_preg)) {
+      Reject_Leaf("RV64 CG expected the matching aggregate source chunk");
+    }
+    arguments.push_back(argument);
+    copies = WN_next(copies);
+  }
+  return copies;
+}
+
+// Emit a direct U8 call with scalar actuals and an optional aggregate actual.
+// Register homes prevent any argument shuffle from destroying a live input.
+// Shared data layout reserves outgoing arguments below the private homes.
+static void Emit_Wide_Call_Return(const WN *call, const WN *copies, const RV64_Formals &formals,
+                                  const char *zero, const char *return_address)
+{
+  const ST *callee = Direct_Call_Target(call);
+  const TY_IDX prototype = ST_pu_type(callee);
+  const TY_IDX u8 = MTYPE_To_TY(MTYPE_U8);
+  if (Current_PU_Stack_Model == SMODEL_DYNAMIC || TY_ret_type(prototype) != u8 ||
+      !TY_has_prototype(prototype) || WN_rtype(call) != MTYPE_U8) {
+    Reject_Leaf("RV64 CG requires a prototyped U8 call and fixed stack frame");
+  }
+  Setup_Output_Parameter_Locations(prototype);
+  std::vector<RV64_Call_Argument> arguments;
+  std::vector<RV64_Call_Argument> aggregate;
+  TYLIST_IDX parameter = TY_parms(prototype);
+  for (INT index = 0; index < WN_kid_count(call); ++index) {
+    const TY_IDX named_type = TYLIST_type(Tylist_Table[parameter]);
+    const WN *parm = WN_kid(call, index);
+    if (named_type != 0 && TY_kind(named_type) == KIND_STRUCT && aggregate.empty() &&
+        WN_operator(parm) == OPR_PARM && WN_rtype(parm) == MTYPE_M &&
+        WN_ty(parm) == named_type && WN_Parm_By_Value(parm)) {
+      ++parameter;
+      copies = Collect_Aggregate_Arguments(copies, call, parm, formals,
+                                          Get_Output_Parameter_Location(named_type), aggregate);
+      continue;
+    }
+    if ((named_type != u8 && (named_type != 0 || !TY_is_varargs(prototype))) ||
+        WN_operator(parm) != OPR_PARM ||
+        WN_rtype(parm) != MTYPE_U8 || WN_ty(parm) != u8 || !WN_Parm_By_Value(parm) ||
+        WN_kid0(parm) == NULL) {
+      Reject_Leaf("RV64 CG call arguments do not match their lowered U8 copies");
+    }
+    if (named_type != 0) {
+      ++parameter;
+    }
+    RV64_Call_Argument argument = {};
+    argument.value = WN_kid0(parm);
+    argument.location = Get_Output_Parameter_Location(u8);
+    arguments.push_back(argument);
+  }
+  INT64 stack_bytes = 0;
+  for (unsigned index = 0; index < arguments.size(); ++index) {
+    const RV64_Call_Argument &argument = arguments[index];
+    const PLOC location = argument.location;
+    if (copies == call || WN_operator(copies) != OPR_STID || WN_field_id(copies) != 0 ||
+        !Same_XLEN_Call_Value(argument.value, WN_kid0(copies), formals)) {
+      Reject_Leaf("RV64 CG call arguments do not match their lowered U8 copies");
+    }
+    if (PLOC_on_stack(location)) {
+      const INT64 offset = PLOC_offset(location) - Formal_Save_Area_Size + Stack_Offset_Adjustment;
+      if (WN_st(copies) != SP_Sym || WN_desc(copies) != MTYPE_U8 ||
+          WN_store_offset(copies) != offset) {
+        Reject_Leaf("RV64 CG outgoing argument does not match its LP64 stack slot");
+      }
+      stack_bytes = offset + 8;
+    } else if (ST_class(WN_st(copies)) != CLASS_PREG || WN_desc(copies) != MTYPE_I8 ||
+               WN_store_offset(copies) != PLOC_reg(location)) {
+      Reject_Leaf("RV64 CG outgoing argument does not match its LP64 register");
+    }
+    copies = WN_next(copies);
+  }
+  if (copies != call || TYLIST_type(Tylist_Table[parameter]) != 0) {
+    Reject_Leaf("RV64 CG call argument count does not match its prototype");
+  }
+  arguments.insert(arguments.end(), aggregate.begin(), aggregate.end());
+  for (unsigned index = 0; index < aggregate.size(); ++index) {
+    const PLOC location = aggregate[index].location;
+    if (PLOC_on_stack(location)) {
+      const INT64 end = PLOC_offset(location) - Formal_Save_Area_Size + Stack_Offset_Adjustment + 8;
+      stack_bytes = std::max(stack_bytes, end);
+    }
+  }
+  const WN *save = WN_next(call);
+  const ST_IDX local = Scalar_Call_Result(save);
+  const WN *next;
+  const WN *value = Return_Value(WN_next(save), MTYPE_U8, next);
+  if (next != NULL || !Is_U8_Symbol_Read(value, local)) {
+    Reject_Leaf("RV64 CG requires a terminal return of the wide call result");
+  }
+
+  Set_Frame_Has_Calls(TRUE);
+  ST *ra_slot = Gen_Temp_Symbol(u8, "rv64_saved_ra");
+  Allocate_Temp_To_Memory(ra_slot);
+  for (unsigned index = 0; index < arguments.size(); ++index) {
+    RV64_Call_Argument &argument = arguments[index];
+    if (!PLOC_on_stack(argument.location)) {
+      argument.register_home = Gen_Temp_Symbol(u8, "rv64_outgoing_register");
+      Allocate_Temp_To_Memory(argument.register_home);
+    }
+  }
+  const INT64 frame = Finalize_Stack_Frame();
+  const INT64 ra_offset = Stack_Displacement(ra_slot, 0, frame);
+  FmtAssert(frame % 16 == 0 && ra_offset >= stack_bytes,
+            ("invalid RV64 outgoing stack area or return-address slot"));
+  const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+  const char *sp = ABI_PROPERTY_Reg_Name(gpr, 2);
+  const char *scratch = ABI_PROPERTY_Reg_Name(gpr, 6);
+  Adjust_Stack(sp, zero, -frame);
+  Emit_Stack_Access(sp, zero, TOP_sd, return_address, ra_offset);
+  for (unsigned index = 0; index < arguments.size(); ++index) {
+    const RV64_Call_Argument &argument = arguments[index];
+    const char *reg = scratch;
+    if (argument.aggregate_base != NULL) {
+      Emit_Stack_Access(argument.aggregate_base, zero, TOP_ld, scratch, argument.aggregate_offset);
+    } else {
+      reg = Emit_XLEN_Value(argument.value, formals, MTYPE_U8, scratch, frame, sp, zero);
+    }
+    const INT64 offset = argument.register_home != NULL
+        ? Stack_Displacement(argument.register_home, 0, frame)
+        : PLOC_offset(argument.location) - Formal_Save_Area_Size + Stack_Offset_Adjustment;
+    Emit_Stack_Access(sp, zero, TOP_sd, reg, offset);
+  }
+  for (unsigned index = 0; index < arguments.size(); ++index) {
+    const RV64_Call_Argument &argument = arguments[index];
+    if (argument.register_home != NULL) {
+      const INT64 offset = Stack_Displacement(argument.register_home, 0, frame);
+      const char *reg = ABI_PROPERTY_Reg_Name(gpr, PLOC_reg(argument.location) - 1);
+      Emit_Stack_Access(sp, zero, TOP_ld, reg, offset);
+    }
+  }
+  fprintf(assembly_stream, " call %s\n", ST_name(callee));
+  Emit_Stack_Access(sp, zero, TOP_ld, return_address, ra_offset);
+  Adjust_Stack(sp, zero, frame);
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// Validate a pointer temporary that shared aggregate lowering introduces.
+static PREG_NUM Capture_Address(const WN *copy, ST_IDX symbol)
+{
+  if (copy == NULL || WN_operator(copy) != OPR_STID || WN_desc(copy) != Pointer_type ||
+      ST_class(WN_st(copy)) != CLASS_PREG || Preg_Is_Dedicated(WN_store_offset(copy)) ||
+      !Is_U8_Symbol_Read(WN_kid0(copy), symbol)) {
+    Reject_Leaf("RV64 CG expected a lowered aggregate address capture");
+  }
+  return WN_store_offset(copy);
+}
+
+// Preserve the return address while forwarding a call whose arguments
+// already occupy their final LP64 registers and whose result is returned as is.
+static void Emit_Aggregate_Forward_Call(const ST *callee, const char *zero,
+                                        const char *return_address)
+{
+  const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+  const char *sp = ABI_PROPERTY_Reg_Name(gpr, 2);
+  Set_Frame_Has_Calls(TRUE);
+  ST *ra_slot = Gen_Temp_Symbol(MTYPE_To_TY(MTYPE_U8), "rv64_saved_ra");
+  Allocate_Temp_To_Memory(ra_slot);
+  const INT64 frame = Finalize_Stack_Frame();
+  const INT64 offset = Stack_Displacement(ra_slot, 0, frame);
+  Adjust_Stack(sp, zero, -frame);
+  Emit_Stack_Access(sp, zero, TOP_sd, return_address, offset);
+  fprintf(assembly_stream, " call %s\n", ST_name(callee));
+  Emit_Stack_Access(sp, zero, TOP_ld, return_address, offset);
+  Adjust_Stack(sp, zero, frame);
+}
+
+// Emit a three-word return into the address provided in a0. The shared
+// lowering either copies an indirect value or forwards the hidden address.
+static void Emit_Hidden_Return(const WN *body, TY_IDX result_type, const RV64_Formals &formals,
+                               const char *zero, const char *return_address)
+{
+  if (formals.count != 2 || TY_kind(formals.bindings[1].type) != KIND_POINTER ||
+      TY_pointed(formals.bindings[1].type) != result_type || body == NULL) {
+    Reject_Leaf("RV64 CG requires a hidden result and one typed source pointer");
+  }
+  const RV64_Formal &destination = formals.bindings[0];
+  const RV64_Formal &source = formals.bindings[1];
+  const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+  const WN *second = WN_next(body);
+  const WN *third = second == NULL ? NULL : WN_next(second);
+  if (third != NULL && WN_operator(third) == OPR_CALL) {
+    const ST *callee = Direct_Call_Target(third);
+    const TY_IDX prototype = ST_pu_type(callee);
+    const WN *ret = WN_next(third);
+    if (TY_ret_type(prototype) != result_type || WN_rtype(third) != MTYPE_V ||
+        WN_kid_count(third) != 2 || ret == NULL || WN_operator(ret) != OPR_RETURN ||
+        WN_next(ret) != NULL || Current_PU_Stack_Model == SMODEL_DYNAMIC) {
+      Reject_Leaf("RV64 CG requires a terminal call forwarding an LP64 hidden result");
+    }
+    Setup_Output_Parameter_Locations(prototype);
+    for (INT index = 0; index < 2; ++index) {
+      const RV64_Formal &formal = formals.bindings[index];
+      const WN *copy = index == 0 ? body : second;
+      const WN *parm = WN_kid(third, index);
+      const PLOC location = Get_Output_Parameter_Location(formal.type);
+      if (WN_operator(parm) != OPR_PARM || WN_ty(parm) != formal.type ||
+          WN_operator(copy) != OPR_STID || WN_desc(copy) != MTYPE_I8 ||
+          ST_class(WN_st(copy)) != CLASS_PREG || WN_store_offset(copy) != PLOC_reg(location) ||
+          PLOC_reg(location) != formal.preg ||
+          !Is_U8_Symbol_Read(WN_kid0(copy), formal.symbol) ||
+          !Is_U8_Symbol_Read(WN_kid0(parm), formal.symbol)) {
+        Reject_Leaf("RV64 CG expected to forward the hidden result address and source pointer");
+      }
+    }
+    Emit_Aggregate_Forward_Call(callee, zero, return_address);
+  } else {
+    const PREG_NUM input = Capture_Address(body, source.symbol);
+    const PREG_NUM output = Capture_Address(second, destination.symbol);
+    const WN *store = third;
+    const char *words[] = {ABI_PROPERTY_Reg_Name(gpr, 6), ABI_PROPERTY_Reg_Name(gpr, 7),
+                           ABI_PROPERTY_Reg_Name(gpr, 28)};
+    for (INT index = 0; index < 3; ++index) {
+      const INT64 offset = index * 8;
+      if (store == NULL || WN_operator(store) != OPR_ISTORE || WN_desc(store) != MTYPE_U8 ||
+          WN_store_offset(store) != offset || !Is_Preg_Read(WN_kid1(store), output)) {
+        Reject_Leaf("RV64 CG expected a store to the LP64 hidden result address");
+      }
+      const WN *load = WN_kid0(store);
+      if (WN_operator(load) != OPR_ILOAD || WN_desc(load) != MTYPE_U8 ||
+          WN_load_offset(load) != offset || !Is_Preg_Read(WN_kid0(load), input)) {
+        Reject_Leaf("RV64 CG expected a corresponding XLEN load from the returned value");
+      }
+      store = WN_next(store);
+    }
+    if (store == NULL || WN_operator(store) != OPR_RETURN || WN_next(store) != NULL) {
+      Reject_Leaf("RV64 CG requires a terminal hidden aggregate return");
+    }
+    for (INT index = 0; index < 3; ++index) {
+      Emit_Stack_Access(source.reg, zero, TOP_ld, words[index], index * 8);
+    }
+    for (INT index = 0; index < 3; ++index) {
+      Emit_Stack_Access(destination.reg, zero, TOP_sd, words[index], index * 8);
+    }
+  }
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// Check the lowered assignment to a result register and expose its value.
+static const WN *Aggregate_Result_Word(const WN *copy, PREG_NUM preg)
+{
+  if (copy == NULL || WN_operator(copy) != OPR_STID || WN_desc(copy) != MTYPE_U8 ||
+      ST_class(WN_st(copy)) != CLASS_PREG || WN_store_offset(copy) != preg ||
+      WN_field_id(copy) != 0) {
+    Reject_Leaf("RV64 CG expected a lowered LP64 aggregate result PREG");
+  }
+  return WN_kid0(copy);
+}
+
+// Return one or two integer words in the result registers. Capture both
+// loads before writing a0, which may still carry the aggregate source pointer.
+static void Emit_Register_Aggregate_Return(const WN *body, TY_IDX result_type,
+                                           const RV64_Formals &formals,
+                                           const char *zero, const char *return_address)
+{
+  if (formals.count != 1 || TY_kind(formals.bindings[0].type) != KIND_POINTER ||
+      TY_pointed(formals.bindings[0].type) != result_type || body == NULL) {
+    Reject_Leaf("RV64 CG requires a typed source pointer for a register aggregate return");
+  }
+  const RV64_Formal &source = formals.bindings[0];
+  const RETURN_INFO info = Get_Return_Info(result_type, No_Simulated);
+  const INT words = RETURN_INFO_count(info);
+  const WN *call = WN_next(body);
+  const ST *callee = NULL;
+  if (call != NULL && WN_operator(call) == OPR_CALL) {
+    callee = Direct_Call_Target(call);
+    const WN *parm = WN_kid_count(call) == 1 ? WN_kid0(call) : NULL;
+    if (TY_ret_type(ST_pu_type(callee)) != result_type || WN_rtype(call) != MTYPE_M ||
+        parm == NULL || WN_operator(parm) != OPR_PARM || WN_ty(parm) != source.type ||
+        !Is_U8_Symbol_Read(WN_kid0(parm), source.symbol) ||
+        WN_operator(body) != OPR_STID || WN_desc(body) != MTYPE_I8 ||
+        ST_class(WN_st(body)) != CLASS_PREG || WN_store_offset(body) != source.preg ||
+        !Is_U8_Symbol_Read(WN_kid0(body), source.symbol) ||
+        Current_PU_Stack_Model == SMODEL_DYNAMIC) {
+      Reject_Leaf("RV64 CG requires a typed call forwarding a register aggregate result");
+    }
+    body = WN_next(call);
+    const ST *temporary = NULL;
+    for (INT word = 0; word < words; ++word) {
+      if (body == NULL || WN_operator(body) != OPR_STID || WN_desc(body) != MTYPE_U8 ||
+          WN_store_offset(body) != word * 8 || WN_field_id(body) != 0 ||
+          ST_sclass(WN_st(body)) != SCLASS_AUTO || ST_type(WN_st(body)) != result_type ||
+          (temporary != NULL && WN_st(body) != temporary) ||
+          !Is_Preg_Read(WN_kid0(body), RETURN_INFO_preg(info, word))) {
+        Reject_Leaf("RV64 CG expected a contiguous local copy of the returned aggregate");
+      }
+      temporary = WN_st(body);
+      body = WN_next(body);
+    }
+    for (INT word = 0; word < words; ++word) {
+      const WN *value = Aggregate_Result_Word(body, RETURN_INFO_preg(info, word));
+      if (WN_operator(value) != OPR_LDID || WN_st(value) != temporary ||
+          WN_rtype(value) != MTYPE_U8 || WN_desc(value) != MTYPE_U8 ||
+          WN_load_offset(value) != word * 8 || WN_field_id(value) != 0) {
+        Reject_Leaf("RV64 CG expected to return each unchanged aggregate word");
+      }
+      body = WN_next(body);
+    }
+  } else {
+    for (INT word = 0; word < words; ++word) {
+      const WN *load = Aggregate_Result_Word(body, RETURN_INFO_preg(info, word));
+      if (WN_operator(load) != OPR_ILOAD || WN_rtype(load) != MTYPE_U8 ||
+          WN_desc(load) != MTYPE_U8 || WN_load_offset(load) != word * 8 ||
+          WN_field_id(load) != 0 || !Is_U8_Symbol_Read(WN_kid0(load), source.symbol)) {
+        Reject_Leaf("RV64 CG expected an XLEN load for each aggregate result word");
+      }
+      body = WN_next(body);
+    }
+  }
+  if (body == NULL || WN_operator(body) != OPR_RETURN || WN_next(body) != NULL) {
+    Reject_Leaf("RV64 CG requires a terminal register aggregate return");
+  }
+  if (callee != NULL) {
+    Emit_Aggregate_Forward_Call(callee, zero, return_address);
+  } else {
+    const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+    for (INT word = words - 1; word >= 0; --word) {
+      const char *reg = ABI_PROPERTY_Reg_Name(gpr, RETURN_INFO_preg(info, word) - 1);
+      Emit_Stack_Access(source.reg, zero, TOP_ld, reg, word * 8);
+    }
+  }
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
+}
+
+// Detect a lowered control-flow graph made by the shared optimizer.
+static bool Has_Optimized_Control_Flow(const WN *body)
+{
+  for (const WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
+    const OPERATOR op = WN_operator(stmt);
+    if (op == OPR_LABEL || op == OPR_GOTO || op == OPR_TRUEBR || op == OPR_FALSEBR) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Assign one compiler-owned frame home per mutable virtual PREG. Homes
+// provide values on every incoming edge without assuming the source WHIRL
+// form of a loop or that a temporary survives in a caller-clobbered register.
+typedef std::map<PREG_NUM, ST *> RV64_Preg_Homes;
+
+static void Ensure_Preg_Home(RV64_Preg_Homes &homes, PREG_NUM preg)
+{
+  if (homes.count(preg) == 0) {
+    ST *slot = Gen_Temp_Symbol(MTYPE_To_TY(MTYPE_U8), "rv64_cfg_preg");
+    Allocate_Temp_To_Memory(slot);
+    homes.insert(std::make_pair(preg, slot));
+  }
+}
+
+static bool CFG_Integer_Type(TYPE_ID type)
+{
+  return type == MTYPE_I4 || type == MTYPE_I8 || type == MTYPE_U8;
+}
+
+static TOP CFG_Binary_TOP(OPERATOR op, TYPE_ID type)
+{
+  if (!CFG_Integer_Type(type)) {
+    return TOP_UNDEFINED;
+  }
+  const bool word = type == MTYPE_I4;
+  switch (op) {
+    case OPR_ADD: return word ? TOP_addw : TOP_add;
+    case OPR_SUB: return word ? TOP_subw : TOP_sub;
+    case OPR_MPY: return word ? TOP_mulw : TOP_mul;
+    case OPR_BAND: return TOP_and;
+    case OPR_BIOR: return TOP_or;
+    case OPR_BXOR: return TOP_xor;
+    case OPR_SHL: return word ? TOP_sllw : TOP_sll;
+    case OPR_ASHR: return word ? TOP_sraw : TOP_sra;
+    case OPR_LSHR: return word ? TOP_srlw : TOP_srl;
+    case OPR_DIV: return word ? TOP_divw : (type == MTYPE_U8 ? TOP_divu : TOP_div);
+    case OPR_REM: return word ? TOP_remw : (type == MTYPE_U8 ? TOP_remu : TOP_rem);
+    default: return TOP_UNDEFINED;
+  }
+}
+
+// Emit an integer expression into caller-clobbered scratch registers.
+// The narrow word path retains sign extension when WOPT promotes an I4 value.
+struct RV64_CFG_Expression {
+  const RV64_Preg_Homes &homes;
+  INT64 frame;
+  const char *sp;
+  const char *zero;
+  const char *scratch[6];
+
+  RV64_CFG_Expression(const RV64_Preg_Homes &slots, INT64 size, const char *zero_reg)
+    : homes(slots), frame(size), sp(ABI_PROPERTY_Reg_Name(ISA_REGISTER_CLASS_integer, 2)),
+      zero(zero_reg)
+  {
+    const INT registers[] = {6, 7, 28, 29, 30, 31};
+    for (unsigned index = 0; index < sizeof(registers) / sizeof(registers[0]); ++index) {
+      scratch[index] = ABI_PROPERTY_Reg_Name(ISA_REGISTER_CLASS_integer, registers[index]);
+    }
+  }
+};
+
+static const char *Emit_CFG_Value(const WN *value, const RV64_CFG_Expression &cfg, unsigned depth)
+{
+  if (depth >= sizeof(cfg.scratch) / sizeof(cfg.scratch[0]) || !CFG_Integer_Type(WN_rtype(value))) {
+    Reject_Leaf("RV64 CG cannot materialize this optimized integer expression");
+  }
+  const char *dest = cfg.scratch[depth];
+  const OPERATOR op = WN_operator(value);
+  if (op == OPR_INTCONST) {
+    const INT64 literal = WN_const_val(value);
+    Emit_Constant(dest, cfg.zero, WN_rtype(value) == MTYPE_I4 ? INT32(literal) : literal);
+  } else if (op == OPR_LDID && ST_class(WN_st(value)) == CLASS_PREG &&
+             WN_field_id(value) == 0 && WN_desc(value) == WN_rtype(value)) {
+    const RV64_Preg_Homes::const_iterator home = cfg.homes.find(WN_load_offset(value));
+    if (home == cfg.homes.end()) {
+      Reject_Leaf("RV64 CG optimized expression reads a PREG without a frame home");
+    }
+    Emit_Stack_Access(cfg.sp, cfg.zero, TOP_ld, dest, Stack_Displacement(home->second, 0, cfg.frame));
+  } else {
+    const TOP top = CFG_Binary_TOP(op, WN_rtype(value));
+    if (top == TOP_UNDEFINED) {
+      Reject_Leaf("RV64 CG cannot lower this optimized control-flow operand");
+    }
+    const char *first = Emit_CFG_Value(WN_kid0(value), cfg, depth);
+    const char *second = Emit_CFG_Value(WN_kid1(value), cfg, depth + 1);
+    Emit_Instruction(top, dest, first, second);
+  }
+  return dest;
+}
+
+static TOP CFG_Branch_TOP(const WN *test, bool branch_when_true, bool &swap)
+{
+  swap = false;
+  const bool unsigned_compare = WN_desc(test) == MTYPE_U8;
+  const TOP less = unsigned_compare ? TOP_bltu : TOP_blt;
+  const TOP ge = unsigned_compare ? TOP_bgeu : TOP_bge;
+  switch (WN_operator(test)) {
+    case OPR_EQ: return branch_when_true ? TOP_beq : TOP_bne;
+    case OPR_NE: return branch_when_true ? TOP_bne : TOP_beq;
+    case OPR_GT:
+      swap = true;
+      return branch_when_true ? less : ge;
+    case OPR_LT:
+      return branch_when_true ? less : ge;
+    case OPR_LE:
+      swap = true;
+      return branch_when_true ? ge : less;
+    case OPR_GE:
+      return branch_when_true ? ge : less;
+    default: return TOP_UNDEFINED;
+  }
+}
+
+// Keep the conditional transfer within B-type range by branching over a
+// single JAL. The caller bounds the entire procedure to the JAL range.
+static void Emit_CFG_Branch(const WN *stmt, const char *target, const RV64_CFG_Expression &cfg)
+{
+  const WN *test = WN_kid0(stmt);
+  bool swap = false;
+  const TOP top = CFG_Branch_TOP(test, WN_operator(stmt) == OPR_FALSEBR, swap);
+  if (top == TOP_UNDEFINED || !CFG_Integer_Type(WN_desc(test))) {
+    Reject_Leaf("RV64 CG requires an integer relation for an optimized branch");
+  }
+  const char *first = Emit_CFG_Value(WN_kid0(test), cfg, 0);
+  const char *second = Emit_CFG_Value(WN_kid1(test), cfg, 1);
+  char fallthrough[48];
+  snprintf(fallthrough, sizeof(fallthrough), ".Lrv64_opt_skip_%u", next_local_label++);
+  const char *compare[] = {swap ? second : first, swap ? first : second, fallthrough};
+  Emit_Selected(top, NULL, compare);
+  const char *results[] = {cfg.zero};
+  const char *destination[] = {target};
+  Emit_Selected(TOP_jal, results, destination);
+  fprintf(assembly_stream, "%s:\n", fallthrough);
+}
+
+// Emit a whole optimized scalar CFG. Verify the local branch boundary and
+// reserve all virtual-PREG homes before finalizing the shared stack frame.
+static void Emit_Optimized_Control_Flow(WN *body, const RV64_Formals &formals,
+                                       const char *result, const char *zero,
+                                       const char *return_address)
+{
+  RV64_Preg_Homes homes;
+  for (INT index = 0; index < formals.count; ++index) {
+    const RV64_Formal &formal = formals.bindings[index];
+    if (formal.promoted_preg == 0 || formal.reg == NULL ||
+        !CFG_Integer_Type(TY_mtype(formal.type))) {
+      Reject_Leaf("RV64 CG optimized control flow requires promoted integer register inputs");
+    }
+    Ensure_Preg_Home(homes, formal.promoted_preg);
+  }
+  std::set<LABEL_IDX> labels;
+  std::set<LABEL_IDX> targets;
+  // Each lowered node can emit at most sixteen fixed-width instructions.
+  // This upper bound keeps both forward and backward local jumps encodable.
+  const INT64 bytes_per_node = 16 * RV64_INSTRUCTION_BYTES;
+  INT64 size_bound = 4 * bytes_per_node;
+  OPERATOR last = OPR_COMMENT;
+  for (WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
+    const OPERATOR op = WN_operator(stmt);
+    if (op != OPR_COMMENT) {
+      last = op;
+    }
+    switch (op) {
+      case OPR_STID:
+        if (ST_class(WN_st(stmt)) != CLASS_PREG || WN_field_id(stmt) != 0 ||
+            !CFG_Integer_Type(WN_desc(stmt))) {
+          Reject_Leaf("RV64 CG optimized control flow supports only integer PREG assignments");
+        }
+        if (!Preg_Is_Dedicated(WN_store_offset(stmt))) {
+          Ensure_Preg_Home(homes, WN_store_offset(stmt));
+        } else if (WN_store_offset(stmt) != First_Int_Preg_Return_Offset) {
+          Reject_Leaf("RV64 CG optimized control flow writes a reserved PREG");
+        }
+        break;
+      case OPR_LABEL:
+        if (!labels.insert(WN_label_number(stmt)).second) {
+          Reject_Leaf("RV64 CG optimized control flow has a duplicate label");
+        }
+        break;
+      case OPR_GOTO:
+      case OPR_TRUEBR:
+      case OPR_FALSEBR:
+        targets.insert(WN_label_number(stmt));
+        break;
+      case OPR_COMMENT:
+      case OPR_RETURN:
+        break;
+      default:
+        Reject_Leaf("RV64 CG cannot emit this optimized control-flow statement");
+    }
+    for (WN_ITER *iter = WN_WALK_TreeIter(stmt); iter != NULL; iter = WN_WALK_TreeNext(iter)) {
+      size_bound += bytes_per_node;
+      if (!ISA_LC_Value_In_Class(size_bound, LC_pcrel21)) {
+        WN_WALK_Abort(iter);
+        Reject_Leaf("RV64 CG optimized control flow exceeds the local JAL range");
+      }
+    }
+  }
+  if (last != OPR_RETURN && last != OPR_GOTO) {
+    Reject_Leaf("RV64 CG optimized control flow falls through the procedure boundary");
+  }
+  if (!std::includes(labels.begin(), labels.end(), targets.begin(), targets.end())) {
+    Reject_Leaf("RV64 CG optimized control flow branches outside the procedure");
+  }
+  const INT64 frame = Finalize_Stack_Frame();
+  const RV64_CFG_Expression cfg(homes, frame, zero);
+  Adjust_Stack(cfg.sp, zero, -frame);
+  for (INT index = 0; index < formals.count; ++index) {
+    const RV64_Formal &formal = formals.bindings[index];
+    Emit_Stack_Access(cfg.sp, zero, TOP_sd, formal.reg,
+                      Stack_Displacement(homes.find(formal.promoted_preg)->second, 0, frame));
+  }
+
+  const unsigned label_group = next_local_label++;
+  for (const WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
+    const OPERATOR op = WN_operator(stmt);
+    if (op == OPR_STID) {
+      const char *reg = Emit_CFG_Value(WN_kid0(stmt), cfg, 0);
+      if (WN_desc(stmt) == MTYPE_I4 && WN_rtype(WN_kid0(stmt)) != MTYPE_I4) {
+        Emit_Immediate(TOP_addiw, reg, reg, 0);
+      }
+      const PREG_NUM preg = WN_store_offset(stmt);
+      if (preg == First_Int_Preg_Return_Offset) {
+        Emit_Immediate(TOP_addi, result, reg, 0);
+      } else {
+        Emit_Stack_Access(cfg.sp, zero, TOP_sd, reg,
+                          Stack_Displacement(homes.find(preg)->second, 0, frame));
+      }
+    } else if (op == OPR_RETURN) {
+      Adjust_Stack(cfg.sp, zero, frame);
+      Emit_Immediate(TOP_jalr, zero, return_address, 0);
+    } else if (op != OPR_COMMENT) {
+      char label[48];
+      snprintf(label, sizeof(label), ".Lrv64_opt_%u_%u", label_group, WN_label_number(stmt));
+      if (op == OPR_LABEL) {
+        fprintf(assembly_stream, "%s:\n", label);
+      } else if (op == OPR_GOTO) {
+        const char *results[] = {zero};
+        const char *destination[] = {label};
+        Emit_Selected(TOP_jal, results, destination);
+      } else {
+        Emit_CFG_Branch(stmt, label, cfg);
+      }
+    }
+  }
+}
+
+// Emit one DWARF line entry for the first real source position in the body.
+// The assembler owns the encoding and file numbers are local to this stream.
+static void Emit_Source_Line(const WN *body)
+{
+  if (Debug_Level == 0) {
+    return;
+  }
+  SRCPOS position = 0;
+  for (; body != NULL; body = WN_next(body)) {
+    position = WN_linenum(body);
+    if (SRCPOS_filenum(position) != 0 && Srcpos_To_Line(position) != 0) {
+      break;
+    }
+  }
+  if (body == NULL) {
+    return;
+  }
+  const char *file = NULL;
+  const char *directory = NULL;
+  Get_Srcpos_Filename(position, &file, &directory);
+  if (file == NULL || *file == '\0') {
+    Reject_Leaf("RV64 CG requires a mapped source file for debug line output");
+  }
+  std::string path;
+  if (*file != '/' && directory != NULL && *directory != '\0') {
+    path = std::string(directory) + '/';
+  }
+  path += file;
+  const unsigned number = emitted_source_files.size() + 1;
+  const std::pair<std::map<std::string, unsigned>::iterator, bool> entry =
+      emitted_source_files.insert(std::make_pair(path, number));
+  if (entry.second) {
+    fprintf(assembly_stream, " .file %u \"", number);
+    for (std::string::const_iterator it = path.begin(); it != path.end(); ++it) {
+      if (*it == '\n' || *it == '\r') {
+        Reject_Leaf("RV64 CG source path contains a line break");
+      }
+      if (*it == '\\' || *it == '"') {
+        fputc('\\', assembly_stream);
+      }
+      fputc(*it, assembly_stream);
+    }
+    fputs("\"\n", assembly_stream);
+  }
+  fprintf(assembly_stream, " .loc %u %d 0\n", entry.first->second, Srcpos_To_Line(position));
+}
+
+// Emit admitted scalar and RVV procedures after shared lowering and ABI binding.
+// The front-end preamble marker has no machine effect once the inputs are bound.
+static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
+{
+  if (region || WN_operator(pu) != OPR_FUNC_ENTRY) {
+    Reject_Leaf("RV64 CG requires a whole scalar procedure");
+  }
+  const ST *symbol = WN_st(pu);
+  const char *name = ST_name(symbol);
+  if (ST_level(symbol) != GLOBAL_SYMTAB || ST_is_weak_symbol(symbol) ||
+      ST_export(symbol) != EXPORT_PREEMPTIBLE ||
+      !Plain_Assembler_Name(name)) {
+    Reject_Leaf("RV64 CG requires a global procedure with a plain assembler symbol");
+  }
+
+  const TY_IDX type = ST_pu_type(symbol);
+  const TY_IDX result_type = TY_ret_type(type);
+  const INT aggregate_words = RV64_LP64_Integer_Struct_Words(result_type);
+  if (aggregate_words == 0 && (result_type == 0 || TY_kind(result_type) != KIND_SCALAR ||
+      (TY_mtype(result_type) != MTYPE_I8 && TY_mtype(result_type) != MTYPE_U8 &&
+       !RV64_LP64D_Real(TY_mtype(result_type))))) {
+    Reject_Leaf("RV64 CG requires a supported scalar result");
+  }
+  const TYPE_ID mtype = TY_mtype(result_type);
+  const INT formal_count = WN_num_formals(pu);
+  const bool vector_array = Is_RVV_Array_Signature(type, mtype, formal_count);
+  if (vector_array && ISA_SUBSET_Value != ISA_SUBSET_rv64gcv) {
+    Reject_Leaf("RV64 CG requires -march=rv64gcv for the RVV array-add signature");
+  }
+  if (vector_array && Opt_Level != 0) {
+    Reject_Leaf("RV64GCV array add currently requires -O0");
+  }
+  RV64_Formals formals = {};
+  formals.count = formal_count;
+  WN *body = WN_first(WN_func_body(pu));
+  if (formal_count != 0) {
+    body = Bind_Formals(pu, body, formals, vector_array);
+  }
+  if (Opt_Level >= 2) {
+    body = Skip_Optimizer_Comments(body);
+  }
+  if (body != NULL && WN_operator(body) == OPR_PRAGMA &&
+      WN_pragma(body) == WN_PRAGMA_PREAMBLE_END) {
+    body = Skip_Optimizer_Comments(WN_next(body));
+  }
+  const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
+  const INT result_reg = First_Int_Preg_Return_Offset - 1;
+  FmtAssert(ABI_PROPERTY_Is_func_val(gpr, result_reg) &&
+            ABI_PROPERTY_Is_zero(gpr, 0) && ABI_PROPERTY_Is_ret_addr(gpr, 1),
+            ("invalid RV64 leaf register assignments"));
+  const char *result = ABI_PROPERTY_Reg_Name(gpr, result_reg);
+  const char *zero = ABI_PROPERTY_Reg_Name(gpr, 0);
+  const char *return_address = ABI_PROPERTY_Reg_Name(gpr, 1);
+
+  fprintf(assembly_stream, ".p2align 2\n.globl %s\n.type %s,@function\n%s:\n", name, name, name);
+  Emit_Source_Line(body);
+  const WN *wide_call = Wide_Call_After_Copies(body);
+  const WN *call = Call_After_Copies(body);
+  if (vector_array) {
+    Emit_RVV_Array_Add(body, formals, zero, return_address);
+  } else if (aggregate_words == 3) {
+    Emit_Hidden_Return(body, result_type, formals, zero, return_address);
+  } else if (aggregate_words != 0) {
+    Emit_Register_Aggregate_Return(body, result_type, formals, zero, return_address);
+  } else if (RV64_LP64D_Real(mtype)) {
+    // These paths have no fixed-displacement local branches. GAS can use
+    // C encodings and the linker can relax calls without changing CG layout.
+    fputs(" .option push\n .cfi_startproc\n", assembly_stream);
+    if (rv64_compressed) {
+      fputs(" .option rvc\n", assembly_stream);
+    }
+    if (rv64_link_relax) {
+      fputs(" .option relax\n", assembly_stream);
+    }
+    if (const WN *forward = LP64D_Forwarding_Call(body, formals, mtype)) {
+      Emit_LP64D_Forward(forward, zero, return_address);
+    } else {
+      Emit_Shared_Floating_Return(body, mtype, formals);
+    }
+    fputs(" .cfi_endproc\n .option pop\n", assembly_stream);
+  } else if (wide_call != NULL) {
+    if (mtype != MTYPE_U8) {
+      Reject_Leaf("RV64 CG wide calls require a U8 caller result");
+    }
+    Emit_Wide_Call_Return(wide_call, body, formals, zero, return_address);
+  } else if (call != NULL) {
+    if (mtype != MTYPE_U8) {
+      Reject_Leaf("RV64 CG scalar calls require a U8 caller result");
+    }
+    Emit_Call_Return(call, body, formals, result, zero, return_address);
+  } else if (TY_is_varargs(type)) {
+    Emit_Variadic_Return(body, formals, result, zero, return_address);
+  } else if (body != NULL && WN_operator(body) == OPR_INTRINSIC_CALL) {
+    if (WN_intrinsic(body) == INTRN_SYNCHRONIZE) {
+      Emit_Atomic_Fence(body, mtype, formals);
+    } else {
+      Emit_Atomic_Update(body, mtype, formals);
+    }
+  } else if (Opt_Level >= 2 && Has_Optimized_Control_Flow(body)) {
+    Emit_Optimized_Control_Flow(body, formals, result, zero, return_address);
+  } else if (formal_count > 2 || formals.has_aggregate) {
+    Emit_Stack_Argument_Return(body, mtype, formals, result, zero, return_address);
+  } else if (formal_count != 0 && TY_kind(formals.bindings[0].type) == KIND_POINTER) {
+    if (mtype != MTYPE_U8 || body == NULL ||
+        (formal_count == 2 && WN_operator(body) != OPR_ISTORE)) {
+      Reject_Leaf("RV64 CG requires a typed access leaf with a U8 result");
+    }
+    Emit_Memory_Leaf(body, formals, result, zero, return_address);
+  } else if (body != NULL && (WN_operator(body) == OPR_TRUEBR || WN_operator(body) == OPR_FALSEBR)) {
+    if (mtype != MTYPE_U8) {
+      Reject_Leaf("RV64 CG conditional returns require a U8 result");
+    }
+    Emit_Conditional_Return(body, formals, result, zero, return_address);
+  } else if (mtype == MTYPE_U8 && body != NULL && WN_operator(body) == OPR_STID &&
+             ST_class(WN_st(body)) == CLASS_VAR) {
+    if (TY_kind(ST_type(WN_st(body))) == KIND_ARRAY) {
+      Emit_Stack_Leaf(body, formals, result, zero, return_address);
+    } else {
+      Emit_Counted_Loop(body, formals, result, zero, return_address);
+    }
+  } else {
+    const WN *next;
+    const WN *value = Return_Value(body, mtype, next);
+    if (next != NULL) {
+      Reject_Leaf("RV64 CG requires the return to end the leaf");
+    }
+    if (formal_count == 0 && mtype == MTYPE_U8 && WN_operator(value) == OPR_ILOAD) {
+      Emit_PC_Relative_Return(value, name, result, zero, return_address);
+    } else {
+      Emit_Scalar_Return(value, formals, result, zero, return_address);
+    }
+  }
+  fprintf(assembly_stream, ".size %s,.-%s\n", name, name);
+  emitted_leaf = true;
+  return pu;
+}
+
+// Register the callbacks that the normal backend invokes around each PU.
+struct RV64_CG_PHASE {
+  RV64_CG_PHASE()
+  {
+    CG_Process_Command_Line_p = CG_Process_Command_Line;
+    CG_Init_p = Begin_Assembly;
+    CG_Fini_p = Finish_Assembly;
+    CG_PU_Initialize_p = Begin_PU;
+    CG_PU_Finalize_p = Finish_PU;
+    CG_Generate_Code_p = Generate_Procedure;
+    EH_Generate_Range_List_p = Check_EH;
+  }
+};
+
+static RV64_CG_PHASE rv64_cg_phase;

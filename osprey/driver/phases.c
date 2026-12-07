@@ -3784,6 +3784,8 @@ run_xfa(void)
 	run_phase(ldphase, ldpath, args);
 }
 
+/* Run the selected phase pipeline for one input. Reject unsupported RV64
+ * compiler output modes before checking or launching external tools. */
 void
 run_compiler (int argc, char *argv[])
 {
@@ -3796,6 +3798,16 @@ run_compiler (int argc, char *argv[])
 
 	clear_current_errors();
 	determine_phase_order();
+#ifdef TARG_RISCV64
+    if (!xfa_flag && last_phase >= P_any_as) {
+        for (i = 0; phase_order[i] != P_NONE; ++i) {
+            if (phase_order[i] == P_be || phase_order[i] == P_ipl) {
+                error("RV64 driver does not produce object files from compiler input; use -S");
+                return;
+            }
+        }
+    }
+#endif
 	add_inline_option();
 	if (execute_flag) {
 		check_existence_of_phases();

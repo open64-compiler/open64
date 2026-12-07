@@ -283,6 +283,19 @@ BUILD_VENDOR=
 # Set variables based on the target machine that the compiler will generate
 # code for.
 case "$target" in
+  riscv64-*-linux*)
+    case "$build:$host" in
+      x86_64-*-linux*:x86_64-*-linux*) ;;
+      *) AC_MSG_ERROR([the native RISC-V output target requires an x86-64 Linux build and host]) ;;
+    esac
+    MACHINE_TYPE=riscv64
+    BUILD_TARGET=RISCV64
+    BUILD_MULTILIB=NO
+    BUILD_GNU3=NO
+    BUILD_FORTRAN=NO
+    BUILD_JFE=NO
+    BUILD_SKIP_IPA=YES
+    ;;
 	x86_64*-*-linux*)
 		MACHINE_TYPE=x86_64
 		BUILD_TARGET=X8664
@@ -564,7 +577,7 @@ fi
 # under targdir_lib you need to add it to AC_CONFIG_FILES and add it to
 # LIBLIST.
 
-if test "${BUILD_TARGET}" = "SL"; then
+if test "${BUILD_TARGET}" = "SL" || test "${BUILD_TARGET}" = "RISCV64"; then
   LIBLIST="include"
 elif test "${BUILD_TARGET}" = "IA64"; then
   LIBLIST="include libopenmp libmv"
@@ -587,7 +600,7 @@ if test "${BUILD_TARGET}" = "SL"; then
 AC_CONFIG_FILES([
   osprey/targdir_lib/libinstr/Makefile:osprey/targdir_lib/libinstr2/Makefile.in
 ])
-else
+elif test "${BUILD_TARGET}" != "RISCV64"; then
 AC_CONFIG_FILES([
   osprey/targdir_lib/libopenmp/Makefile
   osprey/targdir_lib/libhugetlbfs/Makefile
@@ -652,8 +665,8 @@ fi
 
 AC_SUBST([LIBLIST])
 
-# Configure cygnus and GCC subdirectories.
-AS_IF([test "x$TORCH2WHIRL_ONLY" != "xYES"], [
+# Configure the legacy toolchain for targets that use it.
+AS_IF([test "x$TORCH2WHIRL_ONLY" != "xYES" && test "$BUILD_TARGET" != "RISCV64"], [
 AC_CONFIG_SUBDIRS(osprey/cygnus)
 # We do not use $GCC_DIR because using AC_CONFIG_SUBDIRS with variables
 # breaks "configure --help=recursive".  See autoconf documentation.
@@ -668,7 +681,7 @@ AC_OUTPUT
 # Starting JFE Checks (only when --enable-jfe or default)
 #
 
-if test "x$enable_torch2whirl_only" != "xyes"; then
+if test "x$TORCH2WHIRL_ONLY" != "xYES" && test "$BUILD_TARGET" != "RISCV64"; then
 
 if @<:@ "x$enable_jfe" != "xno" @:>@; then
 

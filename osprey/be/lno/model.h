@@ -501,6 +501,10 @@ static char *model_rcs_id = "$Source: ../../be/lno/SCCS/s.model.h $ $Revision: 1
 #ifdef TARG_UWASM
 #define Target_INTRs	1024
 #endif
+#ifdef TARG_RISCV64
+// LP64 exposes x5 through x31 to integer allocation without a frame pointer.
+#define Target_INTRs 27
+#endif
 typedef HASH_TABLE<WN*,INT> WN2INT;
 
 // full declarations are in "ti_res_count.h"

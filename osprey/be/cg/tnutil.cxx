@@ -701,7 +701,7 @@ Build_Dedicated_TN (ISA_REGISTER_CLASS rclass, REGISTER reg, INT size)
     if (size == 16)
       return f10_ded_tns[reg];
   }
-#elif defined(TARG_X8664) || defined(TARG_MIPS) || defined(TARG_PPC32)
+#elif defined(TARG_X8664) || defined(TARG_MIPS) || defined(TARG_PPC32) || defined(TARG_RISCV64)
   // check for F4 tns and 16-byte vector tns
   if (rclass == ISA_REGISTER_CLASS_float
       && size != DEFAULT_RCLASS_SIZE(rclass) )
