@@ -1,6 +1,10 @@
 {
   "schema_version": 1,
   "lanes": {
+    "hbt4-offline-closure": {
+      "status": "automated",
+      "command": "python3 -B -m unittest discover -s osprey/be/vho/tests -p 'test_hbt4*.py'"
+    },
     "hbt3-typed-shadow": {
       "status": "environment",
       "command": "rebuild/run dsl_bf16_shadow_contract_test and dsl_bf16_shadow_budget_test with pinned mock profile/SHA; run dsl_bf16_live_handoff_contract_test on frozen pilot and large sources; retain exact work/cost, rank, budget and source-isolation evidence"
@@ -131,6 +135,11 @@
     }
   },
   "rules": [
+    {
+      "name": "hbt4-offline-closure-audit",
+      "patterns": ["osprey/be/vho/tests/hbt4_offline_closure.py", "osprey/be/vho/tests/test_hbt4_offline_closure.py"],
+      "lanes": ["hygiene", "hbt4-offline-closure", "hbt0-baseline", "artifact-audit"]
+    },
     {
       "name": "hbt3-typed-shadow-and-shared-accounting",
       "patterns": [

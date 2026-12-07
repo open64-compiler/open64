@@ -5,7 +5,10 @@ user-authorized reconstructed lineage and declared kernel-checkpoint/caller
 contract scope. [Closure evidence](AI-COMPILER-HBT0-OFFLINE-CLOSURE.md) covers
 admitted recipes, boundary/host checks and noise-qualified compiler cost.
 HBT1 is also complete in its [detached contract/join scope](AI-COMPILER-HBT1-TARGET-AWARE-PRECISION.md).
-HBT2-HBT5 remain open. Historical GPU authentication and timing remain
+HBT2 forced routing and HBT3 typed shadow modeling are complete locally.
+[HBT4 offline integration closure](AI-COMPILER-HBT4-OFFLINE-INTEGRATION-CLOSURE.md)
+certifies the finite reconstructed kernel/caller scope. HBT5 hardware
+qualification remains pending. Historical GPU authentication and timing remain
 unverified. The controlling [integration design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
 extends the [MMA queue](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#mma-compute-realization-queue)
 and [H20 tracker](AI-COMPILER-H20-GEMM-TUNING-TRACKER.md). This queue does not
@@ -53,7 +56,7 @@ checks, compiled caller/epilogue contracts, F32 joint/H4 and finite-budget
 compatibility, pipeline negatives and a predeclared forty-case compiler-cost
 protocol close the local gate. No historical H20 authentication is inferred.
 HBT1 subsequently closes the detached contract/join scope described below;
-HBT2 forced-request routing is next.
+HBT2 forced-request routing was subsequently completed.
 
 Freeze develop e4f50f87c8c26331e730512e98fdafca120935cd and a coverage manifest.
 Locate/import the original PR #282 compiler, selected artifacts and job receipts
@@ -118,7 +121,7 @@ fallback and unchanged default outputs. No new auto/precision option is added.
 
 December 6: [HBT2 implementation and offline gates](AI-COMPILER-HBT2-FORCED-BF16-ROUTING.md)
 describes owned fixed-candidate routing, source/context freshness and explicit
-P9 forced disposition. HBT3 still owns typed shadow costs/ranking; neither
+P9 forced disposition. HBT3 subsequently completed typed shadow costs/ranking; neither
 historical GPU authentication nor timing is promoted by this offline work.
 
 Translate each existing explicit Hopper request into a fixed complete candidate.
@@ -143,6 +146,10 @@ this offline preservation milestone even when estimated to be faster.
 
 ### HBT3: complete typed shadow model
 
+December 6: [typed shadow model and preserved execution](AI-COMPILER-HBT3-TYPED-SHADOW-MODEL.md)
+complete the conditional serialized-service adapter and shared-budget gates.
+Production timing/full allocation remain unknown and ranking stays shadow-only.
+
 Add a versioned BF16/WGMMA adapter to existing cost/occupancy services. Extend
 the older FP32-output, fixed-shape MMA model only through explicit compatible
 contracts. Count actual atom issue/work, persistent fragments, tensor service,
@@ -165,6 +172,11 @@ Historical measured ranking is a held-out observation only where applicable;
 do not tune and certify on the same measurements or report synthetic ns as GPU time.
 
 ### HBT4: offline integration closure
+
+December 6: [offline closure](AI-COMPILER-HBT4-OFFLINE-INTEGRATION-CLOSURE.md)
+checks all 195 protected case/context rows, complete source/tool/library identity,
+native and caller obligations, comparator mutations and the frozen cost window.
+Historical GPU authentication/timing remain unverified; HBT5 is not closed.
 
 Run the complete HBT0 matrix against frozen baseline and integrated compiler.
 Require all mandatory design gates: selection/precision, selected WHIRL and
