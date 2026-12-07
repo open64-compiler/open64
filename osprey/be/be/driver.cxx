@@ -2967,8 +2967,9 @@ BE_has_bf16_matmul(void)
 }
 
 /* Own the single-source CUDA checkpoint. Restore the source context before
- * validating it and give VHO only immutable facts for the fresh device PU.
- * Publication is atomic and a refused request produces no CUDA image. */
+ * validating it; hand off an owned shared fixed plan before fresh-device allocation.
+ * Optional shadow analysis shares one driver-owned accountant; publication
+ * remains atomic and a refused request produces no CUDA image. */
 static BOOL
 Process_DSL_BF16_Gemm(PU_Info *program)
 {
@@ -3017,7 +3018,12 @@ Process_DSL_BF16_Gemm(PU_Info *program)
     return FALSE;
   }
   BOOL wgmma = FALSE;
-  PU_Info *device = VHO_DSL_bf16_gemm_device(facts, &wgmma, stderr);
+  DSL_BF16_FIXED_PLAN plan;
+  if (!VHO_DSL_bf16_gemm_plan(facts, &plan, stderr))
+    return FALSE;
+  DSL_H3_SEARCH shadow_accounting;
+  VHO_DSL_bf16_gemm_shadow(plan, VHO_DSL_H3_Search ? VHO_DSL_H3_Search : &shadow_accounting);
+  PU_Info *device = VHO_DSL_bf16_gemm_selected_device(plan, &wgmma, stderr);
   if (!device || !Publish_DSL_CUDA_Program_Kernels(VHO_DSL_CUDA_Whirl_Output,
                                                  stderr, device, program))
     return FALSE;

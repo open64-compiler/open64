@@ -1,0 +1,31 @@
+{
+  "schema": "open64.hbt0.offline-policy.v1",
+  "status": "HBT0_OFFLINE_COMPLETE",
+  "compiler_source": "e4f50f87c8c26331e730512e98fdafca120935cd",
+  "protected_baselines": [
+    "a7daf6cc9d161f11786a88be96a76278695ec7103b210621485fb1be1c049dd5",
+    "d3a4e0b11988cdc177cfa9a4b91f46e65f772b3ec8de19d78356c4842de12f44"
+  ],
+  "receipt": "artifacts/review/ai-optimization/h20-bf16/hbt0/local/closure/sha256-d3a4e0b11988cdc177cfa9a4b91f46e65f772b3ec8de19d78356c4842de12f44",
+  "closure_sha256": "11835ce5d3623986b123079bde13845f1b79c632dcc61df757f096db8dc19e5f",
+  "mock_profile_sha256": "56c5f617fdf9512e772b426b64678eb1fa679feac3dab02bfd0a3905a80a5a75",
+  "cost_protocol": {
+    "schema": "open64.hbt0.cost.protocol.v3",
+    "warmups": 1,
+    "samples": 7,
+    "order": "rotate A/B per sample",
+    "sample_workload": "40 fixed compiler invocations: 33 BF16 protected cases, four F32 joint/default cases and three F32 H4 normal/budget/legacy cases; sum CPU/elapsed and max RSS",
+    "maximum_relative_mad": 0.05,
+    "maximum_cpu_median_ratio": 1.1,
+    "maximum_elapsed_median_ratio": 1.1,
+    "maximum_peak_rss_median_ratio": 1.05,
+    "affinity": "one fixed Linux logical CPU for runner and descendants",
+    "gpu_timing": "unverified",
+    "reason": "extend the already-passing BF16 corpus to cover newly validated F32 compatibility and finite-budget paths; fixed before measurements, no threshold changes"
+  },
+  "host_scope": "kernel-checkpoint external caller obligations; compiled CUDA-declaration-checked mock with production buffer service, not a generated production host PU",
+  "historical_gpu_authentication": "unverified",
+  "gpu_timing": "unverified",
+  "gpu_execution": "not_run",
+  "automatic_promotion": false
+}

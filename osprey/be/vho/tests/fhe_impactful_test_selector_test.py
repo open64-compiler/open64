@@ -109,6 +109,30 @@ class ImpactfulTestSelectorTest(unittest.TestCase):
                         "backend-link-boundary", "mapped-reopen",
                     })
 
+    def test_hbt0_tooling_is_offline_only(self) -> None:
+        """Exact host-tool paths run receipt/comparator tests, not compiler replay."""
+
+        for name in ("hbt0_baseline.py", "test_hbt0_baseline.py", "hbt0_policy.json",
+                     "hbt0_local_compare.py", "test_hbt0_local_compare.py",
+                     "hbt0_local_baseline_pin.json"):
+            path = "osprey/be/vho/tests/" + name
+            with self.subTest(path=path):
+                self.assertEqual(self.lanes(path), {"hygiene", "hbt0-baseline"})
+                self.assertEqual(SELECTOR.select_lanes(
+                    [path], self.manifest)["unknown_files"], [])
+
+    def test_hbt0_native_contracts_reuse_frozen_producers(self) -> None:
+        """Host-adapter changes require compiled contract replay, not model regeneration."""
+        for name in ("hbt0_offline_contracts.py", "test_hbt0_offline_contracts.py",
+                     "hbt0_host_contract.cxx", "hbt0_epilogue_review.py",
+                     "hbt0_offline_policy.json"):
+            path = "osprey/be/vho/tests/" + name
+            with self.subTest(path=path):
+                self.assertEqual(self.lanes(path), {
+                    "hygiene", "hbt0-baseline", "hbt0-native-contracts"})
+                self.assertEqual(SELECTOR.select_lanes(
+                    [path], self.manifest)["unknown_files"], [])
+
     def test_unknown_production_file_escalates(self) -> None:
         """An unclassified source file can never silently skip certification."""
 

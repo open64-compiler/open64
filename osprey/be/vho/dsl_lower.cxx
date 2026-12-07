@@ -20,7 +20,8 @@
  * doc/AI-COMPILER-OPTIMIZATION-OCCUPANCY.md,
  * doc/AI-COMPILER-OPTIMIZATION-AIO10-FETCH-PIPELINE.md, and
  * doc/AI-COMPILER-HARDWARE-RESOURCE-AND-MEMORY-PLANNING-DESIGN-v0.1.md and
- * doc/AI-COMPILER-H20-GEMM-TUNING-TRACKER.md.
+ * doc/AI-COMPILER-H20-GEMM-TUNING-TRACKER.md and
+ * doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
  */
 
 #include "../com/dsl_gpu_plan.h"
@@ -3646,8 +3647,9 @@ VHO_DSL_bf16_value_matches(WN *value, WN *definition)
 }
 
 /* Match the source ABI after gatekeeper validation. The body must have one
- * matmul and its declared result copy. Copy facts without retaining AST/ST
- * handles or exposing any pending state if the boundary differs. */
+ * matmul and its declared result copy. Resolve its strict source precision
+ * before target planning, copying table IDs but no AST/ST pointers. Rejection
+ * exposes no pending facts or changes to the source PU. */
 BOOL
 VHO_DSL_bf16_gemm_source(PU_Info *source_pu, VHO_DSL_BF16_GEMM_SOURCE *facts,
                         FILE *diagnostic)
@@ -3687,9 +3689,38 @@ VHO_DSL_bf16_gemm_source(PU_Info *source_pu, VHO_DSL_BF16_GEMM_SOURCE *facts,
     const SRCPOS position = WN_Get_Linenum(definition);
     if (!position)
         return FALSE;
-    const VHO_DSL_BF16_GEMM_SOURCE validated = {
-        (UINT32)shape[0][0], (UINT32)shape[1][1], (UINT32)shape[0][1], position
-    };
+    VHO_DSL_BF16_GEMM_SOURCE validated = {};
+    validated.m = (UINT32)shape[0][0];
+    validated.n = (UINT32)shape[1][1];
+    validated.k = (UINT32)shape[0][1];
+    validated.position = position;
+    validated.owner_pu_st = PU_Info_proc_sym(source_pu);
+    DSL_PU_SOURCE_IDENTITY_RECORD identity;
+    if (DSL_Call_Image_Find_PU_Identity(validated.owner_pu_st, &identity))
+        validated.mapped_source_identity = identity.id;
+    const ST_IDX symbols[] = { WN_st_idx(WN_formal(entry, 0)),
+        WN_st_idx(WN_formal(entry, 1)), WN_st_idx(definition) };
+    for (UINT32 index = 0; index < 3; ++index) {
+        DSL_IR_VALUE_RECORD value;
+        if (!DSL_IR_Image_Find_PU_Value(symbols[index], ST_name(symbols[index]),
+                ST_name(validated.owner_pu_st), &value))
+            return FALSE;
+        validated.values[index] = value.id;
+        validated.descriptors[index] = value.ty;
+        if (index == 2) validated.semantic_node_id = value.producer_node_id;
+    }
+    if (!validated.semantic_node_id) return FALSE;
+    // Gatekeeper admission of matmul.v4 fixes BF16 storage/result and FP32
+    // arithmetic. Resolve this source policy before any target is consulted.
+    DSL_NUMERICAL_CONTRACT_RECORD numerical = {};
+    numerical.id = 1;
+    numerical.source_format = numerical.input_format = numerical.output_format = DSL_ACC_FORMAT_BF16;
+    numerical.product_format = numerical.partial_format = numerical.outer_format = DSL_ACC_FORMAT_F32;
+    numerical.maximum_span = validated.k;
+    numerical.evidence_kind = DSL_ACC_EVIDENCE_PUBLISHED;
+    numerical.evidence_id = 4;
+    if (!DSL_precision_contract_resolve(&numerical, 4, 1, &validated.precision, diagnostic))
+        return FALSE;
     *facts = validated;
     return TRUE;
 }
@@ -3726,21 +3757,21 @@ VHO_DSL_bf16_gemm_formal(ST **formal, ST *owner, const char *name, TY_IDX type,
  * typed path remains available. This performs no probing or timing. */
 static BOOL
 VHO_DSL_bf16_wgmma_control(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-                         VHO_DSL_WGMMA_CONTROL *control)
+                         VHO_DSL_WGMMA_CONTROL *control, const char *request)
 {
     const DSL_GPU_DEVICE_CONTEXT *context = VHO_DSL_GPU_Context;
-    if (Opt_Level < 3 || !VHO_DSL_GEMM_Compute ||
-        (strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma") != 0 &&
-         strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_register_accumulators") != 0 &&
-         strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_spatial_locality") != 0 &&
-         strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_prefetch") != 0 &&
-         strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_packed_store") != 0 &&
-         strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_producer_2") != 0 &&
-         strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_producer_3") != 0 &&
-         strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_producer_4") != 0 &&
-         strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_atom_64x128") != 0 &&
-         strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_tile_128x64") != 0 &&
-         strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_tile_128x128") != 0) ||
+    if (Opt_Level < 3 || !request ||
+        (strcmp(request, "hopper_wgmma") != 0 &&
+         strcmp(request, "hopper_wgmma_register_accumulators") != 0 &&
+         strcmp(request, "hopper_wgmma_spatial_locality") != 0 &&
+         strcmp(request, "hopper_wgmma_tma_prefetch") != 0 &&
+         strcmp(request, "hopper_wgmma_tma_packed_store") != 0 &&
+         strcmp(request, "hopper_wgmma_tma_producer_2") != 0 &&
+         strcmp(request, "hopper_wgmma_tma_producer_3") != 0 &&
+         strcmp(request, "hopper_wgmma_tma_producer_4") != 0 &&
+         strcmp(request, "hopper_wgmma_tma_atom_64x128") != 0 &&
+         strcmp(request, "hopper_wgmma_tma_tile_128x64") != 0 &&
+         strcmp(request, "hopper_wgmma_tma_tile_128x128") != 0) ||
         !context || !context->Imported() || context->Device() != "h20_96gb" ||
         context->Architecture() != "sm_90a")
         return FALSE;
@@ -4048,31 +4079,32 @@ VHO_DSL_bf16_wgmma_wide_atom_decide(const VHO_DSL_BF16_GEMM_SOURCE &facts,
 /* Finalize and report all plan decisions before any device symbol or WN
  * allocation. A refused experiment retains its most recent feasible
  * predecessor. Evaluate the independent store request against the final
- * tile and delivery schedule. Static planning evidence leaves timing unknown. */
+ * tile and delivery schedule. Explicit controls permit detached HBT3 proposals
+ * without changing process options. Static evidence leaves timing unknown. */
 static VHO_DSL_WGMMA_DECISION_JOURNAL
 VHO_DSL_bf16_wgmma_decide(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-    const VHO_DSL_WGMMA_CONTROL &control, BOOL use_wgmma, UINT32 execution, FILE *diagnostic)
+    const VHO_DSL_WGMMA_CONTROL &control, BOOL use_wgmma, UINT32 execution, const char *request, BOOL pack_stores, FILE *diagnostic)
 {
     VHO_DSL_WGMMA_DECISION_JOURNAL journal = {};
     journal.candidate = VHO_DSL_bf16_wgmma_register_candidate(facts, use_wgmma);
     VHO_DSL_bf16_wgmma_register_profitability(facts, control, journal);
-    const UINT32 output_n = !VHO_DSL_GEMM_Compute ? 0 :
-        !strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_tile_128x64") ? 64 :
-        !strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_tile_128x128") ? 128 : 0;
-    const BOOL packed_store = VHO_DSL_GEMM_Compute &&
-        !strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_packed_store");
-    const BOOL wide_atom = VHO_DSL_GEMM_Compute &&
-        !strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_atom_64x128");
-    const UINT32 producer_slots = !VHO_DSL_GEMM_Compute ? 0 :
-        !strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_producer_2") ? 2 :
-        !strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_producer_3") ? 3 :
-        !strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_producer_4") ? 4 : 0;
-    const BOOL prefetch = VHO_DSL_GEMM_Compute && (output_n || packed_store || producer_slots || wide_atom ||
-        !strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_tma_prefetch"));
-    const BOOL spatial = VHO_DSL_GEMM_Compute &&
-        (prefetch || !strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_spatial_locality"));
-    const BOOL requested = VHO_DSL_GEMM_Compute && (spatial ||
-        !strcmp(VHO_DSL_GEMM_Compute, "hopper_wgmma_register_accumulators"));
+    const UINT32 output_n = !request ? 0 :
+        !strcmp(request, "hopper_wgmma_tma_tile_128x64") ? 64 :
+        !strcmp(request, "hopper_wgmma_tma_tile_128x128") ? 128 : 0;
+    const BOOL packed_store = request &&
+        !strcmp(request, "hopper_wgmma_tma_packed_store");
+    const BOOL wide_atom = request &&
+        !strcmp(request, "hopper_wgmma_tma_atom_64x128");
+    const UINT32 producer_slots = !request ? 0 :
+        !strcmp(request, "hopper_wgmma_tma_producer_2") ? 2 :
+        !strcmp(request, "hopper_wgmma_tma_producer_3") ? 3 :
+        !strcmp(request, "hopper_wgmma_tma_producer_4") ? 4 : 0;
+    const BOOL prefetch = request && (output_n || packed_store || producer_slots || wide_atom ||
+        !strcmp(request, "hopper_wgmma_tma_prefetch"));
+    const BOOL spatial = request &&
+        (prefetch || !strcmp(request, "hopper_wgmma_spatial_locality"));
+    const BOOL requested = request && (spatial ||
+        !strcmp(request, "hopper_wgmma_register_accumulators"));
     const BOOL feasible = journal.removed_bytes_per_cta && journal.accumulator_registers_per_cta <= journal.registers_per_sm;
     journal.select_registers = requested && journal.candidate && feasible;
     journal.reason = !journal.candidate ? "ineligible_recipe" : !requested ? "baseline_requested" :
@@ -4119,7 +4151,7 @@ VHO_DSL_bf16_wgmma_decide(const VHO_DSL_BF16_GEMM_SOURCE &facts,
     if (output_n) VHO_DSL_bf16_wgmma_output_decide(facts, output_n, journal, diagnostic);
     if (producer_slots) VHO_DSL_bf16_wgmma_producer_decide(facts, control, producer_slots, journal, diagnostic);
     if (wide_atom) VHO_DSL_bf16_wgmma_wide_atom_decide(facts, control, journal, diagnostic);
-    if (packed_store || VHO_DSL_gemm_pack_output_stores)
+    if (packed_store || pack_stores)
         journal.output_store_bits = VHO_DSL_bf16_wgmma_store_decide(facts, journal, diagnostic);
     return journal;
 }
@@ -4206,26 +4238,175 @@ VHO_DSL_bf16_wgmma_registers(VHO_DSL_WGMMA_BINDING &binding,
     }
 }
 
-/* Construct and verify the selected body in the driver's isolated PU. For
- * WGMMA, bracket replacement of the admitted body with optional mapped
- * images. Spatial trials use the K16 register preimage; TMA trials keep
- * the K64 cooperative body as their preimage with unused map formals.
- * Wider tiles, packed stores and a specialized producer use the 64x64
- * two-slot TMA preimage in the same PU. A combined producer/store trial
- * retains the selected store in its cooperative preimage.
- * Restore caller scope and arithmetic controls before returning. Optional
- * TMA advice uses the finalized plan only after the body passes verification. */
-PU_Info *
-VHO_DSL_bf16_gemm_device(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-                       BOOL *selected_wgmma, FILE *diagnostic)
+/* Borrow an immutable admitted spelling for detached requests; NULL denotes
+ * default SIMT or an invalid ordinal. No process option is ever rewritten. */
+static const char *VHO_DSL_bf16_request_name(UINT32 request)
 {
-    if (!selected_wgmma)
+    static const char *const names[] = { "hopper_wgmma", "hopper_wgmma_register_accumulators",
+        "hopper_wgmma_spatial_locality", "hopper_wgmma_tma_prefetch",
+        "hopper_wgmma_tma_packed_store", "hopper_wgmma_tma_producer_2",
+        "hopper_wgmma_tma_producer_3", "hopper_wgmma_tma_producer_4",
+        "hopper_wgmma_tma_atom_64x128", "hopper_wgmma_tma_tile_128x64",
+        "hopper_wgmma_tma_tile_128x128" };
+    return request && request <= 11 ? names[request - 1] : NULL;
+}
+
+/* Preserve the accepted user spelling as an immutable ordinal. Unknown
+ * strings remain a driver diagnostic; zero denotes the default SIMT request. */
+static UINT32 VHO_DSL_bf16_request()
+{
+    if (!VHO_DSL_GEMM_Compute) return 0;
+    for (UINT32 request = 1; request <= 11; ++request)
+        if (!strcmp(VHO_DSL_GEMM_Compute, VHO_DSL_bf16_request_name(request))) return request;
+    return 12;
+}
+
+/* Run existing admission once in the active source PU. Keep all established
+ * fallback decisions and diagnostic bytes, then project the completed recipe
+ * into shared rows. Nothing here constructs a device PU, WN, ST or TY. */
+BOOL VHO_DSL_bf16_gemm_plan_request(const VHO_DSL_BF16_GEMM_SOURCE &facts,
+    UINT32 request, BOOL pack_stores, DSL_BF16_FIXED_PLAN *plan, FILE *diagnostic)
+{
+    if (request > 11) return FALSE;
+    DSL_BF16_FIXED_RECIPE recipe = {};
+    recipe.wgmma = VHO_DSL_bf16_wgmma_control(facts, &recipe.control, VHO_DSL_bf16_request_name(request));
+    recipe.execution = Opt_Level >= 3 ? VHO_DSL_TYPED_SIMT_GRID : VHO_DSL_TYPED_SIMT_SERIAL;
+    const VHO_DSL_WGMMA_DECISION_JOURNAL journal = VHO_DSL_bf16_wgmma_decide(facts,
+        recipe.control, recipe.wgmma, recipe.execution, VHO_DSL_bf16_request_name(request), pack_stores, diagnostic);
+    if (recipe.wgmma) {
+        recipe.register_fragment = journal.select_registers;
+        recipe.control.stage_k = journal.stage_k;
+        recipe.control.tma_slots = journal.tma_slots;
+        recipe.control.tile_m = journal.tile_m;
+        recipe.control.tile_n = journal.tile_n;
+        if (journal.shared_limit) recipe.control.shared_limit_bytes = journal.shared_limit;
+        recipe.control.output_store_bits = journal.output_store_bits;
+        recipe.control.producer_threads = journal.producer_threads;
+        if (journal.native_profile) recipe.control.profile_id = journal.native_profile;
+        recipe.control.atom_n = journal.atom_n;
+    }
+    return DSL_bf16_plan_build(&facts, &recipe, VHO_DSL_GPU_Context,
+        request, pack_stores ? 1 : 0,
+        Opt_Level, plan, diagnostic);
+}
+
+/* Prepare the forced request through exactly the same detached admission as
+ * shadow proposals. Diagnostics and current option semantics are unchanged. */
+BOOL VHO_DSL_bf16_gemm_plan(const VHO_DSL_BF16_GEMM_SOURCE &facts,
+    DSL_BF16_FIXED_PLAN *plan, FILE *diagnostic)
+{
+    return VHO_DSL_bf16_gemm_plan_request(facts, VHO_DSL_bf16_request(),
+        VHO_DSL_gemm_pack_output_stores, plan, diagnostic);
+}
+
+/* Trace O3 fixed-source alternatives only. One driver-owned request accountant
+ * spans every proposal and may also contain physical H3 work. Unknown models
+ * stay unknown; no result, budget failure or estimated winner changes forced
+ * execution. No native or compiler-table allocation occurs in this loop. */
+void VHO_DSL_bf16_gemm_shadow(const DSL_BF16_FIXED_PLAN &forced, DSL_H3_SEARCH *owner)
+{
+    if (Opt_Level < 3 || !VHO_DSL_AI_Opt_Trace || !Get_Trace(TP_WOPT2, AI_OPT_TRACE_FLAG) || !TFile || !owner)
+        return;
+    if (!VHO_DSL_GPU_Context || !VHO_DSL_GPU_Context->Imported() ||
+        VHO_DSL_GPU_Context->Device() != "h20_96gb" || VHO_DSL_GPU_Context->Architecture() != "sm_90a") {
+        fprintf(TFile, "AI_BF16_SHADOW 1 disabled=exact_target_or_import execution=unchanged source_line=%u\n",
+            SRCPOS_linenum(forced.source.position));
+        return;
+    }
+    std::string reason;
+    if (owner->Model().key.empty() && !owner->Configure_shadow_budget(32, 64, 16777216, 1000000, reason)) {
+        fprintf(TFile, "AI_BF16_SHADOW 1 disabled=budget_configuration execution=unchanged source_line=%u\n",
+            SRCPOS_linenum(forced.source.position));
+        return;
+    }
+    const UINT32 requests[] = {1,2,3,4,5,6,7,8,9,10,11,6,7,8};
+    const UINT32 count = forced.wgmma ? 15 : 1;
+    DSL_BF16_SHADOW_RESULT results[15] = {};
+    UINT32 evaluated = 0;
+    // The source already grants the existing experimental acceptance, or the
+    // catalog remains strict SIMT-only. Target capability grants no permission.
+    for (UINT32 index = 0; index < count; ++index) {
+        if (!owner->Working_items(sizeof(DSL_BF16_FIXED_PLAN))) break;
+        DSL_BF16_FIXED_PLAN candidate;
+        if (index == 0) candidate = forced;
+        else if (!VHO_DSL_bf16_gemm_plan_request(forced.source, requests[index - 1],
+                     index >= 12, &candidate, NULL)) break;
+        DSL_BF16_SHADOW_MODEL model;
+        DSL_BF16_SHADOW_ALLOCATION allocation = {};
+        if (!DSL_bf16_shadow_unknown(&candidate, VHO_DSL_GPU_Context,
+                index ? DSL_COMPUTE_WGMMA : DSL_COMPUTE_SIMT, &model)) break;
+        BOOL cache_hit = FALSE;
+        if (!DSL_bf16_shadow_evaluate(&candidate, VHO_DSL_GPU_Context, &model, &allocation,
+                owner, &results[index], &cache_hit, NULL)) break;
+        ++evaluated;
+        DSL_bf16_shadow_print(TFile, index + 1, &results[index]);
+    }
+    UINT32 nominal = 0, bounded = 0;
+    if (evaluated) DSL_bf16_shadow_rank(results, evaluated, DSL_BF16_SHADOW_WARM,
+        evaluated == count, &nominal, &bounded);
+    fprintf(TFile, "AI_BF16_SHADOW 1 SUMMARY catalog=%u evaluated=%u nominal=%u bounded=%u "
+        "forced_profile=%u execution=unchanged timing=unknown proposals=%llu unique=%llu cache_hits=%llu "
+        "stop=%s source_line=%u\n", count, evaluated, nominal, bounded, forced.compute.profile_id,
+        (unsigned long long)owner->Proposals(), (unsigned long long)owner->Unique(),
+        (unsigned long long)owner->Typed_cache_hits(), owner->Stop_reason().empty() ? "catalog_complete" : owner->Stop_reason().c_str(),
+        SRCPOS_linenum(forced.source.position));
+}
+
+/* Compatibility entry point prepares the same shared handoff as the driver;
+ * no independent policy or allocation path survives this wrapper. */
+PU_Info *VHO_DSL_bf16_gemm_device(const VHO_DSL_BF16_GEMM_SOURCE &facts,
+    BOOL *selected_wgmma, FILE *diagnostic)
+{
+    DSL_BF16_FIXED_PLAN plan;
+    return VHO_DSL_bf16_gemm_plan(facts, &plan, diagnostic) ?
+        VHO_DSL_bf16_gemm_selected_device(plan, selected_wgmma, diagnostic) : NULL;
+}
+
+/* Revalidate the active source, complete context/options and shared selection
+ * before allocation. Preserve every existing checkpoint/scratch allocation in
+ * its historical order: unused predecessor bindings are part of exact .B
+ * parity. The existing typed and WGMMA body verifiers still gate publication;
+ * restore caller scope/arithmetic controls on every materialization path. */
+PU_Info *VHO_DSL_bf16_gemm_selected_device(const DSL_BF16_FIXED_PLAN &plan,
+    BOOL *selected_wgmma, FILE *diagnostic)
+{
+    VHO_DSL_BF16_GEMM_SOURCE facts;
+    DSL_BF16_FIXED_RECIPE decoded;
+    if (!selected_wgmma || !VHO_DSL_bf16_gemm_source(Current_PU_Info, &facts, diagnostic) ||
+        !DSL_bf16_plan_decode(&plan, &facts, VHO_DSL_GPU_Context, VHO_DSL_bf16_request(),
+            VHO_DSL_gemm_pack_output_stores ? 1 : 0, Opt_Level, &decoded, diagnostic))
         return NULL;
-    VHO_DSL_WGMMA_CONTROL control = {};
-    const BOOL use_wgmma = VHO_DSL_bf16_wgmma_control(facts, &control);
-    const UINT32 execution = Opt_Level >= 3 ? VHO_DSL_TYPED_SIMT_GRID : VHO_DSL_TYPED_SIMT_SERIAL;
-    const VHO_DSL_WGMMA_DECISION_JOURNAL journal = VHO_DSL_bf16_wgmma_decide(facts, control, use_wgmma,
-        execution, diagnostic);
+    // Recheck historical admission without reporting or constructing anything.
+    // A valid but substituted candidate cannot change the frozen request.
+    DSL_BF16_FIXED_PLAN current;
+    DSL_BF16_FIXED_RECIPE expected;
+    if (!VHO_DSL_bf16_gemm_plan(facts, &current, NULL) ||
+        !DSL_bf16_plan_decode(&current, &facts, VHO_DSL_GPU_Context, VHO_DSL_bf16_request(),
+            VHO_DSL_gemm_pack_output_stores ? 1 : 0, Opt_Level, &expected, diagnostic) ||
+        memcmp(&decoded, &expected, sizeof(decoded)))
+        return NULL;
+    const DSL_PRECISION_CONTRACT_RECORD &source_precision = facts.precision;
+    const BOOL use_wgmma = decoded.wgmma;
+    const UINT32 execution = decoded.execution;
+    VHO_DSL_WGMMA_CONTROL control = decoded.control;
+    VHO_DSL_WGMMA_DECISION_JOURNAL journal = {};
+    journal.select_registers = decoded.register_fragment;
+    journal.stage_k = control.stage_k;
+    journal.tma_slots = control.tma_slots;
+    journal.tile_m = control.tile_m; journal.tile_n = control.tile_n;
+    journal.shared_limit = control.shared_limit_bytes;
+    journal.output_store_bits = control.output_store_bits;
+    journal.producer_threads = control.producer_threads;
+    journal.native_profile = control.atom_n ? control.profile_id : 0;
+    journal.atom_n = control.atom_n;
+    // Checkpoints start with the original narrow control; final shared rows
+    // supply the selected atom/geometry only at the existing commit boundary.
+    if (use_wgmma) {
+        control.profile_id = 2; control.stage_k = control.tma_slots = 0;
+        control.tile_m = control.tile_n = control.output_store_bits = 0;
+        control.producer_threads = control.atom_n = 0;
+        control.shared_limit_bytes = VHO_DSL_GPU_Context->Resource(DSL_GPU_SHARED_BYTES_PER_CTA_DEFAULT)->lower;
+    }
     const SYMTAB_IDX level = CURRENT_SYMTAB;
     const SCOPE saved_scope = Scope_tab[level];
     PU *saved_pu = Current_pu;
@@ -4322,10 +4503,10 @@ VHO_DSL_bf16_gemm_device(const VHO_DSL_BF16_GEMM_SOURCE &facts,
     record.problem_k = facts.k;
     record.threads_per_cta = execution == VHO_DSL_TYPED_SIMT_GRID ? 128 : 1;
     record.disjoint_output = 1;
-    DSL_NUMERICAL_CONTRACT_RECORD numerical = {};
+    DSL_NUMERICAL_CONTRACT_RECORD numerical = source_precision.effective;
     numerical.id = record.numerical_contract_id;
-    numerical.source_format = numerical.input_format = numerical.output_format = DSL_ACC_FORMAT_BF16;
-    numerical.product_format = numerical.partial_format = numerical.outer_format = DSL_ACC_FORMAT_F32;
+    // Preserve the historical explicit experimental request's acceptance.
+    // Target support alone never grants this alternative accumulation order.
     numerical.permissions = use_wgmma ? DSL_ACC_PERMISSION_REASSOCIATE : 0;
     numerical.maximum_span = facts.k;
     numerical.evidence_kind = DSL_ACC_EVIDENCE_PUBLISHED;

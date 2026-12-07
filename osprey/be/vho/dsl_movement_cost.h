@@ -2,7 +2,8 @@
 /* VHO-owned H3 physical-unit costing shared by phase-owned family adapters.
  * Detached H2 facts and explicit work recipes only; no native handles, device
  * probing, materialization or runtime authority. Legacy cycle schemas are not
- * reinterpreted. Design: doc/AI-COMPILER-H3-MOVEMENT-COSTING-v1.0.md. */
+ * reinterpreted. Typed POD estimates share its existing request-wide owner;
+ * design: doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md. Design: doc/AI-COMPILER-H3-MOVEMENT-COSTING-v1.0.md. */
 #ifndef dsl_movement_cost_INCLUDED
 #define dsl_movement_cost_INCLUDED
 #include "../com/dsl_movement_facts.h"
@@ -69,6 +70,21 @@ extern bool VHO_h3_estimate(const DSL_MOVEMENT_FACTS &,const DSL_H3_MODEL &,cons
 /* Additive versioned diagnostics never relabel old cycle totals as ns. */
 extern void VHO_h3_print(FILE *,const DSL_MOVEMENT_FACTS &,const DSL_H3_PLAN &,const DSL_H3_ESTIMATE &);
 
+class DSL_H3_SEARCH;
+
+/* An opaque, owner-bound reservation for one detached POD estimate. It borrows
+ * only the accounting owner, never compiler IR. Copying does not create another
+ * reservation; Finish consumes the matching token once before owner destruction.
+ * Design: doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md. */
+class DSL_H3_TYPED_TICKET {
+    friend class DSL_H3_SEARCH;
+    const DSL_H3_SEARCH *_owner;
+    uint64_t _token;
+public:
+    /* An empty ticket grants no cache commit or compiler allocation authority. */
+    inline DSL_H3_TYPED_TICKET() : _owner(NULL), _token(0) {}
+};
+
 class DSL_H3_SEARCH {
     DSL_H3_MODEL _model;
     struct DSL_H3_SITE {
@@ -79,18 +95,63 @@ class DSL_H3_SEARCH {
     };
     std::map<std::string,DSL_H3_SITE> _sites;
     std::map<std::string,DSL_H3_ESTIMATE> _cache;
+    struct DSL_H3_TYPED_ENTRY {
+        std::vector<unsigned char> _payload;
+        bool _committed;
+        /* A reservation is unreadable until its pure estimator commits. */
+        inline DSL_H3_TYPED_ENTRY() : _committed(false) {}
+    };
+    std::map<std::string,DSL_H3_TYPED_ENTRY> _typed_cache;
+    std::map<std::string,uint64_t> _site_usage;
+    std::map<std::string,DSL_H3_TYPED_ENTRY>::iterator _pending_typed;
+    uint64_t _typed_hits, _ticket_token;
+    bool _physical_model, _typed_pending;
     uint64_t _unique,_proposals,_charged,_start_us;
     std::string _stop;
 public:
     /* One request lifetime spans active PUs, with no per-strategy reset. */
-    inline DSL_H3_SEARCH() : _unique(0),_proposals(0),_charged(0),_start_us(0) {}
+    inline DSL_H3_SEARCH() : _typed_hits(0), _ticket_token(0),
+        _physical_model(false), _typed_pending(false),
+        _unique(0),_proposals(0),_charged(0),_start_us(0) {}
     /* Configure once before source processing. Invalid input preserves owner. */
     bool Configure(const DSL_H3_MODEL &,const DSL_GPU_PLAN_SNAPSHOT &,std::string &);
     /* Shared cache charges new estimates once; each attempted lookup consumes a
      * proposal. Atomic estimates are not preempted; deadline checked at both
      * boundaries. No native/file/device operation is invoked from evaluation. */
     bool Evaluate(const DSL_MOVEMENT_FACTS &,const DSL_H3_PLAN &,DSL_H3_ESTIMATE &,std::string &);
-    /* Borrow complete owned supplement for selected preflight re-estimation. */
+    /* Configure budget-only accounting once when no physical H3 supplement was
+     * supplied. Bounds match H3; no service, capacity or timing is synthesized.
+     * Invalid input/clock leaves the owner unconfigured. */
+    bool Configure_shadow_budget(uint64_t site_limit, uint64_t request_limit,
+        uint64_t memory_limit, uint64_t deadline_us, std::string &reason);
+    /* Charge one proposal before a pure typed estimate. A hit copies an exact
+     * version-keyed POD payload and returns an empty ticket; a miss reserves
+     * unique/cache/transient memory before returning one owner-bound ticket.
+     * Caller supplies an empty ticket (live tickets from any owner reject without
+     * replacement), readable size-sized buffers and complete source/model/
+     * recipe identity. No callback, IR handle or native action is accepted.
+     * Failure preserves payload/hit/ticket outputs; attempts remain charged. */
+    bool Begin_typed(const std::string &site, const std::string &key,
+        uint64_t bytes, void *cached, bool *hit, DSL_H3_TYPED_TICKET *ticket,
+        std::string &reason);
+    /* Consume a pending ticket exactly once. Success copies the caller's POD;
+     * failure caches a refusal, not a partial estimate. Atomic estimates ending
+     * at the deadline remain recorded; subsequent proposals stop. Bad tickets or mismatched payload sizes
+     * do not alter the owner or another pending reservation. */
+    bool Finish_typed(DSL_H3_TYPED_TICKET *ticket, const void *payload, uint64_t bytes,
+        bool success, const std::string &reason);
+    /* Read shared request accounting without resetting any strategy budget. */
+    inline uint64_t Proposals() const { return _proposals; }
+    /* Physical and typed cache misses consume the same unique allowance. */
+    inline uint64_t Unique() const { return _unique; }
+    /* All persistent estimates share this charged memory ledger. */
+    inline uint64_t Charged_bytes() const { return _charged; }
+    /* Hits still consume proposal/deadline budget, never a second estimate. */
+    inline uint64_t Typed_cache_hits() const { return _typed_hits; }
+    /* Borrow the last refusal while this owner remains alive. */
+    inline const std::string &Stop_reason() const { return _stop; }
+    /* Borrow owned configuration; only physical Configure supplies a timing
+     * supplement. Budget-only configuration grants no physical cost inputs. */
     inline const DSL_H3_MODEL &Model() const { return _model; }
     /* Bound an owning estimator's transient work before expansion. Eight MiB
      * is reserved for the existing finite catalog/work graph; no allocation or

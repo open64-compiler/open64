@@ -643,6 +643,14 @@ dsl_tile_candidate_contract_test.o: \
 	$(COMMON_COM_DIR)/tests/dsl_tile_candidate_contract_test.cxx
 	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
 
+dsl_bf16_candidate_contract_test: dsl_compute_realization.o dsl_compute_profile.o dsl_typed_simt.o dsl_bf16_candidate_contract_test.o
+	$(link.c++f) -o $@ $^ $(LDFLAGS)
+
+dsl_bf16_candidate_contract_test.o: $(BE_VHO_DIR)/tests/dsl_bf16_candidate_contract_test.cxx $(BE_VHO_DIR)/dsl_compute_realization.h $(BE_VHO_DIR)/dsl_typed_simt.h $(COMMON_COM_DIR)/tests/dsl_compute_test_fixture.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+LDIRT += dsl_bf16_candidate_contract_test dsl_bf16_candidate_contract_test.o
+
 dsl_compute_realization_contract_test: dsl_compute_realization.o dsl_compute_profile.o dsl_compute_realization_contract_test.o
 	$(link.c++f) -o $@ dsl_compute_realization_contract_test.o dsl_compute_realization.o dsl_compute_profile.o $(LDFLAGS)
 
@@ -738,9 +746,10 @@ dsl_fetch_pipeline_contract_test.o: \
 
 # Standalone lowerer consumers link the same H2/H3/H4 owners as production.
 # Keep these objects test-local; no frontend dependency is added to be.so.
-DSL_GEMM_COST_CONTRACT_OBJS = dsl_movement_gemm_test.o dsl_gemm_hierarchy_test.o \
+DSL_GEMM_COST_CONTRACT_OBJS = dsl_bf16_shadow_model.o dsl_bf16_plan_opt.o dsl_movement_gemm_test.o dsl_gemm_hierarchy_test.o \
         dsl_movement_facts_test.o dsl_movement_cost_test.o fhe_sha256.o \
-        dsl_compute_shadow_opt.o dsl_compute_model.o dsl_compute_realization.o
+        dsl_compute_shadow_opt.o dsl_compute_model.o dsl_compute_realization.o \
+        dsl_typed_simt.o dsl_typed_simt_opt.o dsl_wgmma_opt.o
 
 dsl_physical_plan_contract_test: $(DSL_GEMM_COST_CONTRACT_OBJS)
 
@@ -917,7 +926,7 @@ fhe_semantic_convert_test: $(OBJECTS) controls.o fhe_checkpoint.o \
 		fhe_convert.o fhe_ckks2c_collect.o fhe_ckks2c_emit.o \
 		fhe_ckks2c_lower.o fhe_semantic_runtime_lower.o \
 		fhe_standard_whirl.o \
-		fhe_ckks2c_publish.o fhe_ckks2c_checkpoint.o \
+		fhe_ckks2c_public_join.o fhe_ckks2c_publish.o fhe_ckks2c_checkpoint.o \
 		fhe_ckks_plan_bytes.o fhe_sha256.o \
 		fhe_semantic_convert.o fhe_semantic_convert_test.o
 	$(link.c++f) -o $@ fhe_semantic_convert_test.o controls.o \
@@ -925,7 +934,7 @@ fhe_semantic_convert_test: $(OBJECTS) controls.o fhe_checkpoint.o \
 		fhe_ckks2c_emit.o fhe_ckks2c_lower.o \
 		fhe_semantic_runtime_lower.o fhe_standard_whirl.o \
 		fhe_ckks2c_publish.o \
-		fhe_ckks2c_checkpoint.o fhe_ckks_plan_bytes.o fhe_sha256.o \
+		fhe_ckks2c_public_join.o fhe_ckks2c_checkpoint.o fhe_ckks_plan_bytes.o fhe_sha256.o \
 		fhe_semantic_convert.o \
 		$(OBJECTS) $(LDFLAGS)
 
@@ -1513,3 +1522,85 @@ dsl_h6_test: dsl_h6_test.o $(H6_TEST_OBJS) controls.o $(OBJECTS)
 # Legacy request/host tests require only the normalization half of H6.
 dsl_normalization_request_test: opt_dsl_h6_normalization_test.o
 opt_dsl_normalization_request_test.o opt_dsl_normalization_lower_test.o dsl_normalization_lower_test.o dsl_normalization_request_test.o: $(BE_OPT_DIR)/opt_dsl_normalization_lower.h $(BE_OPT_DIR)/opt_dsl_h6.h
+
+# The detached BF16 fixture consumes the same runtime profile vocabulary.
+dsl_bf16_candidate_contract_test.o: $(BE_VHO_DIR)/dsl_accumulation.h \
+    $(COMMON_TARG_INFO_ACCESS_DIR)/dsl_compute_profile.h \
+    $(COMMON_TARG_INFO_ACCESS_DIR)/dsl_compute_format.h \
+    $(COMMON_TARG_INFO_ACCESS_DIR)/dsl_memory_hierarchy.h
+
+# Fixed BF16 requests use owned shared P7/P8 rows, including in lowerer tests.
+dsl_bf16_plan_opt.o: $(BE_VHO_DIR)/dsl_bf16_plan_opt.cxx \
+    $(BE_VHO_DIR)/dsl_bf16_plan_opt.h $(BE_VHO_DIR)/dsl_tile_candidate.h \
+    $(BE_VHO_DIR)/dsl_fetch_pipeline.h $(BE_VHO_DIR)/dsl_opt_plan.h
+dsl_lower.o dsl_lower_contract_test.o: $(BE_VHO_DIR)/dsl_lower.h \
+    $(BE_VHO_DIR)/dsl_bf16_plan_opt.h
+
+# Production HBT2 detached plan and independent store/join oracle.
+# Detached tests link native diagnostic support but never initialize WHIRL.
+HBT2_PLAN_OBJS = $(OBJECTS) controls.o dsl_bf16_plan_opt.o dsl_compute_realization.o \
+    dsl_gpu_profile_owner_test.o fhe_sha256.o
+dsl_bf16_fixed_plan_contract_test: $(HBT2_PLAN_OBJS) dsl_bf16_fixed_plan_contract_test.o
+	$(link.c++f) -o $@ dsl_bf16_fixed_plan_contract_test.o $(HBT2_PLAN_OBJS) $(LDFLAGS)
+dsl_bf16_fixed_plan_contract_test.o: $(BE_VHO_DIR)/tests/dsl_bf16_fixed_plan_contract_test.cxx \
+    $(BE_VHO_DIR)/dsl_bf16_plan_opt.h $(BE_VHO_DIR)/dsl_opt_plan.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+dsl_bf16_shared_plan_contract_test: $(OBJECTS) controls.o dsl_bf16_shared_plan_contract_test.o
+	$(link.c++f) -o $@ dsl_bf16_shared_plan_contract_test.o controls.o $(OBJECTS) $(LDFLAGS)
+dsl_bf16_shared_plan_contract_test.o: $(BE_VHO_DIR)/tests/dsl_bf16_shared_plan_contract_test.cxx \
+    $(BE_VHO_DIR)/dsl_tile_candidate.h $(BE_VHO_DIR)/dsl_fetch_pipeline.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+LDIRT += dsl_bf16_plan_opt.o dsl_bf16_fixed_plan_contract_test \
+    dsl_bf16_fixed_plan_contract_test.o dsl_bf16_shared_plan_contract_test \
+    dsl_bf16_shared_plan_contract_test.o
+
+# Live driver-owned scope proves rejection before compiler-table allocation.
+dsl_bf16_live_handoff_contract_test: $(OBJECTS) controls.o dsl_lower.o dsl_opt.o \
+    dsl_shape_refine.o $(DSL_GEMM_COST_CONTRACT_OBJS) $(DSL_FACT_CAPTURE_OPT_OBJS) \
+    $(DSL_SELECTION_OPT_OBJS) dsl_distributed_candidate_opt.o dsl_residency_candidate_opt.o \
+    dsl_tile_candidate_opt.o dsl_fetch_pipeline_opt.o dsl_physical_plan_opt.o \
+    dsl_runtime_variant_opt.o dsl_telemetry_feedback_opt.o dsl_gpu_profile_owner_test.o \
+    dsl_bf16_live_handoff_contract_test.o
+	$(link.c++f) -o $@ dsl_bf16_live_handoff_contract_test.o controls.o dsl_lower.o \
+	    dsl_opt.o dsl_shape_refine.o $(OBJECTS) $(LDFLAGS) $(DSL_GEMM_COST_CONTRACT_OBJS) \
+	    $(DSL_FACT_CAPTURE_OPT_OBJS) $(DSL_SELECTION_OPT_OBJS) dsl_distributed_candidate_opt.o \
+	    dsl_residency_candidate_opt.o dsl_tile_candidate_opt.o dsl_fetch_pipeline_opt.o \
+	    dsl_physical_plan_opt.o dsl_runtime_variant_opt.o dsl_telemetry_feedback_opt.o \
+	    dsl_gpu_profile_owner_test.o
+dsl_bf16_live_handoff_contract_test.o: $(BE_VHO_DIR)/tests/dsl_bf16_live_handoff_contract_test.cxx \
+    $(BE_VHO_DIR)/dsl_lower.h $(BE_VHO_DIR)/dsl_bf16_plan_opt.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+LDIRT += dsl_bf16_live_handoff_contract_test dsl_bf16_live_handoff_contract_test.o
+
+# Typed shadow is test-local unless a fixture links the real lowerer.
+dsl_bf16_shadow_model.o: $(BE_VHO_DIR)/dsl_bf16_shadow_model.cxx \
+    $(BE_VHO_DIR)/dsl_bf16_shadow_model.h $(BE_VHO_DIR)/dsl_movement_cost.h
+dsl_lower.o: $(BE_VHO_DIR)/dsl_bf16_shadow_model.h
+LDIRT += dsl_bf16_shadow_model.o
+
+# HBT3 fixtures share production occupancy, joins and request accounting.
+HBT3_SHADOW_OBJS = $(HBT2_PLAN_OBJS) dsl_bf16_shadow_model.o dsl_compute_model.o \
+    dsl_movement_facts_test.o dsl_movement_cost_test.o
+dsl_bf16_shadow_contract_test: $(HBT3_SHADOW_OBJS) dsl_bf16_shadow_contract_test.o
+	$(link.c++f) -o $@ dsl_bf16_shadow_contract_test.o $(HBT3_SHADOW_OBJS) $(LDFLAGS)
+dsl_bf16_shadow_contract_test.o: $(BE_VHO_DIR)/tests/dsl_bf16_shadow_contract_test.cxx \
+    $(BE_VHO_DIR)/dsl_bf16_shadow_model.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+LDIRT += dsl_bf16_shadow_contract_test dsl_bf16_shadow_contract_test.o
+
+# Clock injection exists in this fixture object only, never be.so or options.
+dsl_bf16_shadow_budget_test: $(HBT2_PLAN_OBJS) dsl_movement_facts_test.o \
+    dsl_hbt3_budget_owner_test.o dsl_bf16_shadow_budget_test.o
+	$(link.c++f) -o $@ dsl_bf16_shadow_budget_test.o dsl_hbt3_budget_owner_test.o \
+	    dsl_movement_facts_test.o $(HBT2_PLAN_OBJS) $(LDFLAGS)
+dsl_hbt3_budget_owner_test.o: $(BE_VHO_DIR)/dsl_movement_cost.cxx $(BE_VHO_DIR)/dsl_movement_cost.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) -DDSL_H3_SEARCH_TEST_CLOCK $< -o $@
+dsl_bf16_shadow_budget_test.o: $(BE_VHO_DIR)/tests/dsl_bf16_shadow_budget_test.cxx $(BE_VHO_DIR)/dsl_movement_cost.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+LDIRT += dsl_bf16_shadow_budget_test dsl_bf16_shadow_budget_test.o dsl_hbt3_budget_owner_test.o
+
+# Rebuild typed callers whenever copied plan/model/owner layouts change.
+dsl_bf16_shadow_model.o: $(BE_VHO_DIR)/dsl_bf16_plan_opt.h \
+    $(BE_VHO_DIR)/dsl_compute_model.h $(BE_VHO_DIR)/dsl_gemm_occupancy.h
+dsl_bf16_shadow_contract_test.o dsl_bf16_live_handoff_contract_test.o: \
+    $(BE_VHO_DIR)/dsl_movement_cost.h

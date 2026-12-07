@@ -8,6 +8,8 @@
  * remain in the companion *_opt phase implementation. These records are not
  * mapped-image rows; relocation changes no .B layout, reader/writer or public IDs.
  * Design: doc/AI-COMPILER-OPTIMIZATION-AIO10-FETCH-PIPELINE.md.
+ * HBT2 adds explicitly provisional compute joins, never cost/selection authority.
+ * Design: doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
  * Ownership: doc/DSL-BACKEND-OWNERSHIP-RELOCATION.md.
  */
 
@@ -59,7 +61,10 @@ enum {
     /* A logical demand stage with no physical software-managed buffer. */
     DSL_FETCH_PLAN_FLAG_DIRECT = 0x00000010,
     /* H4 runtime-only selected consumer: scalar B registers across output rows. */
-    DSL_FETCH_PLAN_FLAG_RETAIN_B = 0x00000020
+    DSL_FETCH_PLAN_FLAG_RETAIN_B = 0x00000020,
+    /* Nonbaseline provisional compute movement, never selected/proven. All
+     * plan/operand cost terms stay UNKNOWN together, without sentinel sums. */
+    DSL_FETCH_PLAN_FLAG_COMPUTE_JOIN = 0x00000040
 };
 
 enum {
@@ -190,6 +195,9 @@ extern void DSL_fetch_pipeline_ir_destroy (DSL_FETCH_PIPELINE_IR *ir);
  * selection and tile joins, direct-versus-staged fields, stored cost sums and
  * optional resource ledgers. A version-one ledger must fit its recorded limits
  * for a proven plan; target formulas and semantic legality are not re-proved.
+ * Marked compute joins are unselected UNKNOWN/INCOMPLETE vector/TMA rows with
+ * all plan/operand costs UNKNOWN; those sentinels never enter arithmetic.
+ * Ordinary known costs use checked sums and cannot carry UNKNOWN sentinels.
  * Return FALSE at the first detected defect with optional diagnostics, leaving
  * caller records and the store unchanged. */
 extern BOOL DSL_fetch_pipeline_ir_verify

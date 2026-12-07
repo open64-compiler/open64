@@ -1,0 +1,11 @@
+{
+  "schema": "open64.hbt0.local-baseline-pin.v1",
+  "lineage": "new_offline_reconstruction",
+  "baseline_commit": "e4f50f87c8c26331e730512e98fdafca120935cd",
+  "baseline_sha256": "a7daf6cc9d161f11786a88be96a76278695ec7103b210621485fb1be1c049dd5",
+  "receipt": "artifacts/review/ai-optimization/h20-bf16/hbt0/local/sha256-a7daf6cc9d161f11786a88be96a76278695ec7103b210621485fb1be1c049dd5",
+  "historical_gpu_authentication": "unverified",
+  "gpu_timing": "unverified",
+  "compiler_cost": "inconclusive_noise",
+  "full_hbt0_status": "incomplete"
+}

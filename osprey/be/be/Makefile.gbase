@@ -326,6 +326,8 @@ BE_VHO_CXX_SRCS = \
   dsl_tile_candidate.cxx \
   dsl_fetch_pipeline.cxx \
   dsl_compute_realization.cxx \
+  dsl_bf16_plan_opt.cxx \
+  dsl_bf16_shadow_model.cxx \
   dsl_physical_plan.cxx \
   dsl_runtime_variant.cxx \
   dsl_tensor_analysis.cxx \
@@ -1287,3 +1289,19 @@ dsl_gemm_hierarchy.o dsl_movement_gemm.o dsl_lower.o: $(BUILD_TOT)/be/vho/dsl_ge
 
 # The pipeline model consumes the complete transient WGMMA control layout.
 dsl_lower.o dsl_wgmma_opt.o dsl_wgmma_pipeline_model_opt.o: $(BUILD_TOT)/be/vho/dsl_wgmma_opt.h
+
+# BF16 source capture is a by-value runtime contract shared with the driver.
+driver.o dsl_lower.o: $(BE_VHO_DIR)/dsl_lower.h $(BE_VHO_DIR)/dsl_compute_realization.h
+
+# HBT2 copied handoff changes must rebuild callers even with older seed .d files.
+driver.o dsl_lower.o dsl_bf16_plan_opt.o: $(BE_VHO_DIR)/dsl_bf16_plan_opt.h \
+    $(BE_VHO_DIR)/dsl_tile_candidate.h $(BE_VHO_DIR)/dsl_fetch_pipeline.h \
+    $(BE_VHO_DIR)/dsl_opt_plan.h
+dsl_bf16_plan_opt.o: $(BE_VHO_DIR)/dsl_bf16_plan_opt.cxx
+
+# HBT3 typed model and owner layouts must rebuild all handoff callers.
+driver.o dsl_lower.o dsl_bf16_shadow_model.o: $(BE_VHO_DIR)/dsl_bf16_shadow_model.h \
+    $(BE_VHO_DIR)/dsl_movement_cost.h
+dsl_bf16_shadow_model.o: $(BE_VHO_DIR)/dsl_bf16_shadow_model.cxx \
+    $(BE_VHO_DIR)/dsl_bf16_plan_opt.h $(BE_VHO_DIR)/dsl_compute_model.h \
+    $(BE_VHO_DIR)/dsl_gemm_occupancy.h

@@ -9,13 +9,17 @@
  * Relocation preserves executable behavior and adds no .B rows, sections or
  * reader/writer changes. Policy remains in the companion *_opt implementation.
  * Design: doc/AI-COMPILER-OPTIMIZATION-AIO9-HIERARCHICAL-TILING.md.
+ * HBT2 adds explicitly provisional compute joins, never cost/selection authority.
+ * Design: doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
  * Ownership: doc/DSL-BACKEND-OWNERSHIP-RELOCATION.md.
  */
 
+#include <limits.h>
 #include <string.h>
 #include <vector>
 
 #include "dsl_tile_candidate.h"
+#include "dsl_memory_hierarchy.h"
 
 struct DSL_TILE_PLAN_IR {
     ST_IDX owner_pu_st;
@@ -45,7 +49,7 @@ static const char *DSL_tile_edge_name_table[] = {
 };
 
 static const char *DSL_tile_instruction_name_table[] = {
-    "unknown", "scalar_fma", "vector_fma"
+    "unknown", "scalar_fma", "vector_fma", "wgmma"
 };
 
 /* Return FALSE for the caller's rejected structural check, optionally writing
@@ -108,10 +112,74 @@ DSL_tile_instruction_name (UINT32 instruction)
            DSL_tile_instruction_name_table[instruction] : "unknown";
 }
 
+/* Check only the finite runtime WGMMA topology supplied by the owning phase.
+ * Borrow the row without allocation/mutation; FALSE rejects malformed geometry
+ * or authority flags. Precision, source identity, resources and completion must
+ * still pass the separate compute join and selected materializer. */
+static BOOL
+DSL_tile_compute_join_valid (const DSL_TILE_PLAN_RECORD &plan)
+{
+    const UINT32 allowed = DSL_TILE_PLAN_FLAG_COMPUTE_JOIN |
+        DSL_TILE_PLAN_FLAG_PROVISIONAL | DSL_TILE_PLAN_FLAG_TMA_CANDIDATE |
+        DSL_TILE_PLAN_FLAG_PREFETCH_HINT;
+    if ((plan.flags & ~allowed) != 0 ||
+        (plan.flags & DSL_TILE_PLAN_FLAG_PROVISIONAL) == 0 ||
+        plan.legality != DSL_OPT_LEGALITY_UNKNOWN ||
+        plan.rejection_reason != DSL_OPT_REJECT_INCOMPLETE_ANALYSIS ||
+        plan.target_profile_id != DSL_TARGET_PROFILE_NVIDIA_HOPPER ||
+        (plan.family != DSL_TILE_FAMILY_CUDA_64 &&
+         plan.family != DSL_TILE_FAMILY_CUDA_128) ||
+        plan.instruction_family != DSL_TILE_INSTRUCTION_WGMMA ||
+        plan.instruction_m != 64 || plan.instruction_k != 16 ||
+        (plan.instruction_n != 64 && plan.instruction_n != 128) ||
+        (plan.cta_m != 64 && plan.cta_m != 128) ||
+        (plan.cta_n != 64 && plan.cta_n != 128) ||
+        (plan.cta_k != 16 && plan.cta_k != 64) ||
+        plan.cta_n % plan.instruction_n ||
+        plan.edge_policy != DSL_TILE_EDGE_EXACT ||
+        plan.problem_m >= INT_MAX || plan.problem_n >= INT_MAX ||
+        plan.problem_k >= INT_MAX ||
+        plan.problem_m % plan.cta_m || plan.problem_n % plan.cta_n ||
+        plan.problem_k % plan.cta_k ||
+        plan.a_shared_layout != DSL_TILE_A_LAYOUT_ROW_MAJOR ||
+        plan.b_shared_layout != DSL_TILE_B_LAYOUT_ROW_MAJOR ||
+        plan.a_shared_stride != plan.cta_k ||
+        plan.maximum_buffer_stages < 1 || plan.maximum_buffer_stages > 4)
+        return FALSE;
+
+    /* Slots are live operand panels, not outstanding MMA groups. Only the
+     * single math warpgroup can add a producer warp or a deeper ring. */
+    const UINT32 slots = plan.maximum_buffer_stages;
+    const UINT32 math_threads = (plan.cta_m / 64) *
+        (plan.cta_n / plan.instruction_n) * 128;
+    const BOOL producer = plan.threads_per_cta == math_threads + 32;
+    const BOOL outer = plan.cta_m != 64 || plan.cta_n != plan.instruction_n;
+    if ((plan.threads_per_cta != math_threads && !producer) ||
+        plan.warps_per_cta != plan.threads_per_cta / 32 ||
+        plan.registers_per_thread != plan.instruction_n / 2 ||
+        (slots == 1 && (outer || plan.instruction_n != 64 || producer)) ||
+        (slots > 1 && plan.cta_k != 64) ||
+        (slots > 2 && !producer) ||
+        (producer && (slots < 2 || outer || plan.instruction_n != 64)) ||
+        (outer && (plan.cta_m != 128 || plan.instruction_n != 64)) ||
+        (plan.instruction_n == 128 && plan.cta_m != 64))
+        return FALSE;
+
+    /* Compute rows record A/B allocations across all slots; ordinary rows
+     * retain their historical single-stage bank-accounting convention. */
+    const UINT64 a_bytes = (UINT64)plan.cta_m * plan.cta_k * 2;
+    const UINT64 b_bytes = (UINT64)plan.cta_n * plan.cta_k * 2;
+    return plan.shared_bytes_per_stage == a_bytes + b_bytes &&
+        plan.smem_a_allocation_bytes == a_bytes * slots &&
+        plan.smem_b_allocation_bytes == b_bytes * slots &&
+        (!plan.smem_bank_count || plan.smem_bank_word_bytes != 0);
+}
+
 /* Check copied site/plan/stage topology, required lineage IDs, enum/flag
  * bounds, baseline identity, recorded shared-layout consistency and selection
- * membership without mutation. Interleaved row ownership must use the
- * supported compact geometry. Deferred resources are nonbaseline-only. Return
+ * membership without mutation. Marked compute joins admit bounded WGMMA
+ * topology only when provisional, UNKNOWN/INCOMPLETE and unselected. Interleaved
+ * row ownership must use the supported compact geometry. Deferred resources are nonbaseline-only. Return
  * FALSE on the first structural defect with optional diagnostics; this is not
  * target legality, capacity admission or a proof of evolution-graph semantics. */
 BOOL
@@ -141,13 +209,19 @@ DSL_tile_plan_ir_verify (const DSL_TILE_PLAN_IR *ir, FILE *diagnostic)
                            (diagnostic, "plan range overflow", site.id);
             const DSL_TILE_PLAN_RECORD &plan = ir->plans[expected_plan - 1];
             BOOL baseline = j == 0;
+            const BOOL compute_join =
+                (plan.flags & DSL_TILE_PLAN_FLAG_COMPUTE_JOIN) != 0;
+            if (compute_join && (baseline || site.selected_plan_id != 0 ||
+                                 !DSL_tile_compute_join_valid(plan)))
+                return DSL_Tile_IR_Report(diagnostic, "invalid compute join", plan.id);
             UINT32 known_flags = DSL_TILE_PLAN_FLAG_BASELINE |
                                  DSL_TILE_PLAN_FLAG_PROVISIONAL |
                                  DSL_TILE_PLAN_FLAG_SEMANTICS_PRESERVING |
                                  DSL_TILE_PLAN_FLAG_PREFETCH_HINT |
                                  DSL_TILE_PLAN_FLAG_TMA_CANDIDATE |
                                  DSL_TILE_PLAN_FLAG_DEFERRED_RESOURCES |
-                                 DSL_TILE_PLAN_FLAG_INTERLEAVE_A_ROWS;
+                                 DSL_TILE_PLAN_FLAG_INTERLEAVE_A_ROWS |
+                                 DSL_TILE_PLAN_FLAG_COMPUTE_JOIN;
             if (plan.id != expected_plan || plan.site_id != site.id ||
                 plan.target_profile_id == 0 ||
                 plan.family <= DSL_TILE_FAMILY_UNKNOWN ||
@@ -164,7 +238,7 @@ DSL_tile_plan_ir_verify (const DSL_TILE_PLAN_IR *ir, FILE *diagnostic)
                 (plan.b_shared_layout == DSL_TILE_B_LAYOUT_XOR_COLUMNS &&
                  (plan.cta_n < 32 || plan.cta_n > 1024 ||
                   (plan.cta_n & (plan.cta_n - 1)) != 0)) ||
-                (plan.smem_bank_count != 0 &&
+                (!compute_join && plan.smem_bank_count != 0 &&
                  (plan.smem_bank_word_bytes == 0 ||
                   plan.smem_a_allocation_bytes >
                       ~(UINT64)0 - plan.smem_b_allocation_bytes ||
@@ -176,7 +250,8 @@ DSL_tile_plan_ir_verify (const DSL_TILE_PLAN_IR *ir, FILE *diagnostic)
                           DSL_TILE_A_LAYOUT_TRANSPOSED_PADDED ?
                       plan.cta_m + 1 : plan.cta_k)) ||
                 plan.instruction_family <= DSL_TILE_INSTRUCTION_UNKNOWN ||
-                plan.instruction_family > DSL_TILE_INSTRUCTION_VECTOR_FMA ||
+                plan.instruction_family > (compute_join ?
+                    DSL_TILE_INSTRUCTION_WGMMA : DSL_TILE_INSTRUCTION_VECTOR_FMA) ||
                 plan.legality > DSL_OPT_LEGALITY_REJECTED ||
                 plan.rejection_reason > DSL_OPT_REJECT_PROVIDER_UNAVAILABLE ||
                 plan.candidate_id == 0 || plan.optimization_plan_id == 0 ||

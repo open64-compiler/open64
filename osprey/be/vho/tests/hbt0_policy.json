@@ -1,0 +1,396 @@
+{
+  "schema": "open64.hbt0.policy.v1",
+  "status": "FROZEN_RULES_BASELINE_EVIDENCE_INCOMPLETE",
+  "baseline_commit": "e4f50f87c8c26331e730512e98fdafca120935cd",
+  "baseline_tree": "e16c37abae4d0f67783584469c64747a796cce5d",
+  "pr": {
+    "number": 282,
+    "head": "9c3e3d80845118f0704b161d77f6258b46bfd329",
+    "merge": "e4f50f87c8c26331e730512e98fdafca120935cd",
+    "url": "https://github.com/open64-compiler/open64/pull/282"
+  },
+  "precision": "preserve_source",
+  "protected_requests": [
+    {
+      "shape": [
+        128,
+        128,
+        144
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        128,
+        128,
+        144
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_register_accumulators",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        128,
+        128,
+        144
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_spatial_locality",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        128,
+        128,
+        144
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_prefetch",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        128,
+        128,
+        144
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_packed_store",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        128,
+        128,
+        144
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_producer_2",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        128,
+        128,
+        144
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_producer_3",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        128,
+        128,
+        144
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_producer_4",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        128,
+        128,
+        144
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_atom_64x128",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        128,
+        128,
+        144
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_tile_128x64",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        128,
+        128,
+        144
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_tile_128x128",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_register_accumulators",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_spatial_locality",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_prefetch",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_packed_store",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_producer_2",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_producer_3",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_producer_4",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_atom_64x128",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_tile_128x64",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_tile_128x128",
+      "pack_output_stores": false,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_producer_2",
+      "pack_output_stores": true,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_producer_3",
+      "pack_output_stores": true,
+      "expected_selection": "capture_from_authenticated_baseline"
+    },
+    {
+      "shape": [
+        1024,
+        1024,
+        1024
+      ],
+      "optimization": 3,
+      "gemm_compute": "hopper_wgmma_tma_producer_4",
+      "pack_output_stores": true,
+      "expected_selection": "capture_from_authenticated_baseline"
+    }
+  ],
+  "boundary_requirements": [
+    "both shapes at O0/O1/O2 serial and O3 default typed SIMT",
+    "generic sm_90 versus exact sm_90a and wrong/missing/stale profile",
+    "preserve-source/strict numerical permission and disabled compute requests",
+    "resource, unsupported-input, finite-budget and conflicting-checkpoint refusals",
+    "four-byte and two-byte output alignment with packed-store scalar fallback",
+    "representative F32 joint/H4 cases and no-import/default compatibility"
+  ],
+  "snapshot_roles": [
+    "selection",
+    "whirl_binary",
+    "whirl_trace",
+    "cuda",
+    "ptx",
+    "cubin",
+    "resources",
+    "launch",
+    "host_contract",
+    "inputs",
+    "environment"
+  ],
+  "comparison": {
+    "method": "exact_bytes",
+    "exclusions": [],
+    "missing_or_empty": "incomplete",
+    "changed": "hardware_requalification_required",
+    "equal": "artifact_bytes_equal_not_hardware_acceptance",
+    "native_sections": "whole_cubin; section exclusions require separate reviewed policy revision",
+    "host_contract": "entry/ABI, grid/block/count/order, shared/opt-in, tensor maps, setup/repack/copy, streams/events/completion and alignment dispatch"
+  },
+  "compiler_cost": {
+    "warmups": 1,
+    "samples": 7,
+    "order": "rotate baseline/candidate order",
+    "maximum_relative_mad": 0.05,
+    "maximum_cpu_median_ratio": 1.1,
+    "maximum_elapsed_median_ratio": 1.1,
+    "maximum_peak_rss_median_ratio": 1.05,
+    "noisy": "inconclusive",
+    "budgets": "existing hard request-wide limits remain mandatory",
+    "status": "protocol_frozen_measurements_pending"
+  },
+  "historical_receipts": [
+    {
+      "relative_path": "bf16-h20-baseline/sha256-8f00ecd8ac71e40f494bda3926a80d6731fa64517c9000c11ead6d3fcdb9aeed",
+      "locator_digest": "8f00ecd8ac71e40f494bda3926a80d6731fa64517c9000c11ead6d3fcdb9aeed",
+      "trusted_manifest_sha256": null
+    },
+    {
+      "relative_path": "bf16-matmul-backend/sha256-687ff1f9048ba68c446ec5a2d076b66079e1a26ea494ccea19dd34ec01cd7596",
+      "locator_digest": "687ff1f9048ba68c446ec5a2d076b66079e1a26ea494ccea19dd34ec01cd7596",
+      "trusted_manifest_sha256": null
+    },
+    {
+      "relative_path": "bf16-matmul-frontend/sha256-3bda10c726e2f19c372e4a77815267e1620de314cdd8d478a3f67a521c33c6ca",
+      "locator_digest": "3bda10c726e2f19c372e4a77815267e1620de314cdd8d478a3f67a521c33c6ca",
+      "trusted_manifest_sha256": null
+    },
+    {
+      "relative_path": "bf16-wgmma-output-tile-sweep/sha256-47659c9688e2bc30da15283f8ece1f12d873a8a0e319dc300c92a821c5bb853d",
+      "locator_digest": "47659c9688e2bc30da15283f8ece1f12d873a8a0e319dc300c92a821c5bb853d",
+      "trusted_manifest_sha256": null
+    },
+    {
+      "relative_path": "bf16-wgmma-register-residency/sha256-f973ca1f6652403056af537f6ee1f6ea921df46010d394b9360345f3da926479",
+      "locator_digest": "f973ca1f6652403056af537f6ee1f6ea921df46010d394b9360345f3da926479",
+      "trusted_manifest_sha256": null
+    },
+    {
+      "relative_path": "bf16-wgmma-spatial-locality/sha256-a6aa7947fc07ace716db65840200089b8168f5fad0c9159475ed61cba2957774",
+      "locator_digest": "a6aa7947fc07ace716db65840200089b8168f5fad0c9159475ed61cba2957774",
+      "trusted_manifest_sha256": null
+    },
+    {
+      "relative_path": "bf16-wgmma-tma-prefetch/sha256-5a5517510987d2d6d2bd780e5173b2a097ca123b8a418c5a941929fccc2bbedc",
+      "locator_digest": "5a5517510987d2d6d2bd780e5173b2a097ca123b8a418c5a941929fccc2bbedc",
+      "trusted_manifest_sha256": null
+    },
+    {
+      "relative_path": "openpy-h20-deepgemm-comparison/sha256-54e9b1489792c1eaa68888a68cbec3047622e723ef2b772144197d35c5549553",
+      "locator_digest": "54e9b1489792c1eaa68888a68cbec3047622e723ef2b772144197d35c5549553",
+      "trusted_manifest_sha256": null
+    },
+    {
+      "relative_path": "openpy-h20-gemm-interleaved-a-rows/sha256-dbf9ca9ff4b5c5ff589d366f5177e684dc7bed4593da20f89ddba6d93941ddde",
+      "locator_digest": "dbf9ca9ff4b5c5ff589d366f5177e684dc7bed4593da20f89ddba6d93941ddde",
+      "trusted_manifest_sha256": null
+    },
+    {
+      "relative_path": "openpy-h20-gemm-roofline/sha256-60632a615436f47e9b8d856009c042069e39ecbafef921c072bfba6032fdeb32",
+      "locator_digest": "60632a615436f47e9b8d856009c042069e39ecbafef921c072bfba6032fdeb32",
+      "trusted_manifest_sha256": null
+    },
+    {
+      "relative_path": "openpy-h20-gemm-tma-comparison/sha256-ee99777c55c9600e2be314031548501d7878de4d03b784ab478e1abc04e80c10",
+      "locator_digest": "ee99777c55c9600e2be314031548501d7878de4d03b784ab478e1abc04e80c10",
+      "trusted_manifest_sha256": null
+    }
+  ],
+  "unresolved_historical_bindings": [
+    "job 62 packed-store archive and primary/manifest digests",
+    "jobs 67,68,69 combined producer/store archives and primary/manifest digests",
+    "job 70 five-lane run archive and primary/manifest digests",
+    "final PR282 rebuild, option vectors, launch/host inventories and CUDA13.0.48/PTX9.0 tool bytes"
+  ],
+  "qualification": "No planner change or GPU result; HBT0 remains incomplete until original lineage, full case inventory and native two-build repeatability pass."
+}

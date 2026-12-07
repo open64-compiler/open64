@@ -16,7 +16,10 @@ typedef enum {
      * typed-SIMT verifier accepts their explicit FP32 accumulation contract.
      * doc/AI-COMPILER-MMA-COMPUTE-REALIZATION-DESIGN-v0.1.md. */
     DSL_ACC_FORMAT_F16 = 5,
-    DSL_ACC_FORMAT_BF16 = 6
+    DSL_ACC_FORMAT_BF16 = 6,
+    /* Preserve explicit FP64 source contracts in runtime precision resolution;
+     * no existing materializer or WHIRL type encoding is extended. */
+    DSL_ACC_FORMAT_F64 = 7
 } DSL_ACCUMULATION_FORMAT;
 
 #endif

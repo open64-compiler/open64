@@ -1,5 +1,10 @@
 /*
- * Contract test for native DSL lowering before standard VHO lowering.
+ * VHO lowering fixtures use explicit compiler program lifetime boundaries.
+ * Reset managed image state before constructing a standalone fixture; retain
+ * program-wide gatekeeper counts and all deliberate negative checks. Production
+ * lowering and .B contracts are unchanged.
+ * Design: doc/VHO-DSL-OPTIMIZATION-PLAN.md and
+ * doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
  */
 
 #include <stdio.h>
@@ -337,9 +342,15 @@ Check_Canonical_Boundary_Rejection(void)
            remaining == 2;
 }
 
+/* Exercise duplicate-input and malformed-external negatives in separate fresh
+ * programs so either rejection proves its own contract rather than stale rows. */
 static BOOL
 Check_Value_Source_Gatekeeper_Rejection(void)
 {
+    const BOOL prepared = DSL_Builder_Begin_Program();
+    Is_True(prepared, ("DSL lower fixture: fresh program preparation failed"));
+    if (!prepared)
+        return FALSE;
     DSL_BUILDER_PROGRAM_UNIT duplicate_pu =
         DSL_Builder_Create_Minimal_PU("dsl_duplicate_model_inputs");
     TY_IDX input_ty = Create_Tensor_Type_With_Representation
@@ -357,6 +368,10 @@ Check_Value_Source_Gatekeeper_Rejection(void)
         gatekeeper_result.error_count == 0)
         return FALSE;
 
+    const BOOL external_prepared = DSL_Builder_Begin_Program();
+    Is_True(external_prepared, ("DSL external-reference fixture: fresh program preparation failed"));
+    if (!external_prepared)
+        return FALSE;
     DSL_BUILDER_PROGRAM_UNIT external_pu =
         DSL_Builder_Create_Minimal_PU("dsl_bad_external_reference");
     TY_IDX external_ty = Create_Tensor_Type_With_Representation
@@ -381,9 +396,15 @@ Check_Value_Source_Gatekeeper_Rejection(void)
            gatekeeper_result.error_count != 0;
 }
 
+/* Check one fresh program's model/external inputs, runtime calls and captures.
+ * Preserve malformed-reference negatives and metadata checks before lowering. */
 static BOOL
 Check_Value_Source_Lowering(void)
 {
+    const BOOL prepared = DSL_Builder_Begin_Program();
+    Is_True(prepared, ("DSL lower fixture: fresh program preparation failed"));
+    if (!prepared)
+        return FALSE;
     DSL_BUILDER_PROGRAM_UNIT pu =
         DSL_Builder_Create_Minimal_PU("dsl_value_source_lowering");
     if (pu == NULL)
@@ -484,9 +505,15 @@ Check_Value_Source_Lowering(void)
     return call_count == 2 && capture_count == 2 && comment_count == 2;
 }
 
+/* Reject the residual broadcast mismatch in a fresh standalone program;
+ * prior negative images cannot supply an accidental rejection. */
 static BOOL
 Check_Simple_ResNet_Gatekeeper_Rejection(void)
 {
+    const BOOL prepared = DSL_Builder_Begin_Program();
+    Is_True(prepared, ("DSL lower fixture: fresh program preparation failed"));
+    if (!prepared)
+        return FALSE;
     DSL_BUILDER_PROGRAM_UNIT pu =
         DSL_Builder_Create_Minimal_PU("dsl_bad_residual_add");
     TY_IDX tensor_ty = Create_Tensor_Type_With_Representation
@@ -516,9 +543,15 @@ Check_Simple_ResNet_Gatekeeper_Rejection(void)
            result.error_count != 0;
 }
 
+/* Validate and lower a fresh small CNN program, retaining expected runtime
+ * calls or optional terminal mapped-image evidence owned by this fixture. */
 static BOOL
 Check_Simple_ResNet_Vertical_Slice (BOOL artifact_only)
 {
+    const BOOL prepared = DSL_Builder_Begin_Program();
+    Is_True(prepared, ("DSL lower fixture: fresh program preparation failed"));
+    if (!prepared)
+        return FALSE;
     DSL_BUILDER_PROGRAM_UNIT pu =
         DSL_Builder_Create_Minimal_PU
             (artifact_only ? "dsl_simple_resnet_artifact" :
@@ -729,9 +762,17 @@ Create_ResNet_External_Tensor
                (name, tensor_ty, &reference);
 }
 
+/* Exercise a complete CNN program's shape rejection/repair and lowering.
+ * Fresh image state keeps the full program census meaningful; terminal image
+ * publication seals repaired descriptors only after the shape negatives,
+ * independently of earlier fixtures. */
 static BOOL
 Check_Complete_ResNet_Vertical_Slice (BOOL artifact_only)
 {
+    const BOOL prepared = DSL_Builder_Begin_Program();
+    Is_True(prepared, ("DSL lower fixture: fresh program preparation failed"));
+    if (!prepared)
+        return FALSE;
     DSL_BUILDER_PROGRAM_UNIT pu = DSL_Builder_Create_Minimal_PU
         (artifact_only ? "dsl_complete_resnet_artifact" :
          "dsl_complete_resnet_lowering");
@@ -986,6 +1027,22 @@ Check_Complete_ResNet_Vertical_Slice (BOOL artifact_only)
         return FALSE;
 
     if (artifact_only) {
+        // Mutation-based shape negatives above need unsealed descriptors.
+        // Admission to the mapped boundary requires their repaired canonical form.
+        for (UINT32 i = 0; i < 18; ++i) {
+            const BOOL sealed = TY_tensor_seal(WN_ty(values[i]));
+            Is_True(sealed, ("DSL ResNet publication fixture: descriptor sealing failed"));
+            if (!sealed)
+                return FALSE;
+        }
+        char diagnostic[8192];
+        DSL_BUILDER_VERIFY_RESULT verified = {};
+        verified.diagnostic = diagnostic;
+        verified.diagnostic_capacity = sizeof(diagnostic);
+        if (!DSL_Builder_Verify_Program(&verified)) {
+            fprintf(stderr, "complete ResNet publication preflight: %s\n", diagnostic);
+            return FALSE;
+        }
         const char *retained_artifact =
             getenv("OPEN64_DSL_RESNET_TEST_ARTIFACT");
         DSL_BUILDER_MAPPED_IMAGE_REQUEST request;
@@ -1057,9 +1114,15 @@ Check_Complete_ResNet_Vertical_Slice (BOOL artifact_only)
     return call_count == 18 && capture_count == 18 && comment_count == 18;
 }
 
+/* Validate and lower a fresh prefill expression program with its own source,
+ * layout and numerical contracts; retain all expected runtime checks. */
 static BOOL
 Check_Llama2_Prefill_Expression_Lowering(void)
 {
+    const BOOL prepared = DSL_Builder_Begin_Program();
+    Is_True(prepared, ("DSL lower fixture: fresh program preparation failed"));
+    if (!prepared)
+        return FALSE;
     DSL_BUILDER_PROGRAM_UNIT pu =
         DSL_Builder_Create_Minimal_PU("dsl_llama2_prefill_lowering");
     TY_IDX token_ty = Create_Shaped_Tensor_Type
@@ -1334,9 +1397,15 @@ Check_Llama2_Prefill_Expression_Lowering(void)
     return TRUE;
 }
 
+/* Validate a fresh program's nested REGION before PU-local lowering, keeping
+ * its native census independent of earlier CNN and prefill fixtures. */
 static BOOL
 Check_Managed_Region_Lowering(void)
 {
+    const BOOL prepared = DSL_Builder_Begin_Program();
+    Is_True(prepared, ("DSL lower fixture: fresh program preparation failed"));
+    if (!prepared)
+        return FALSE;
     DSL_BUILDER_PROGRAM_UNIT pu =
         DSL_Builder_Create_Minimal_PU("dsl_managed_region_lowering");
     TY_IDX tensor_ty = Create_Tensor_Type_With_Representation

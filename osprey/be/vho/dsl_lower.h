@@ -5,7 +5,8 @@
 /* VHO lowering contracts for active DSL PUs and driver-owned CUDA entries.
  * These interfaces consume verified WHIRL without changing the mapped
  * format. Designs: doc/WHIRL-DSL-INFRASTRUCTURE.md and
- * doc/AI-COMPILER-NATIVE-SOFTMAX-CONTRACT-v0.1.md. */
+ * doc/AI-COMPILER-NATIVE-SOFTMAX-CONTRACT-v0.1.md and
+ * doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md. */
 
 #ifndef dsl_lower_INCLUDED
 #define dsl_lower_INCLUDED
@@ -15,6 +16,9 @@
 #include "defs.h"
 #include "dsl_physical_plan_opt.h"
 #include "dsl_fetch_pipeline.h"
+#include "dsl_compute_realization.h"
+#include "dsl_bf16_plan_opt.h"
+#include "dsl_bf16_shadow_model.h"
 
 class WN;
 struct pu_info;
@@ -45,22 +49,35 @@ extern BOOL VHO_DSL_CUDA_Take_Program_Kernel
      UINT32 *tile_id, ST_IDX *owner, DSL_FETCH_PLAN_RECORD *fetch,
      FILE *diagnostic);
 
-/* Immutable dimensions and source position owned by the driver's one-PU
- * BF16 CUDA request. No live WN, ST or type handle survives the source scope. */
-typedef struct {
-    UINT32 m;
-    UINT32 n;
-    UINT32 k;
-    SRCPOS position;
-} VHO_DSL_BF16_GEMM_SOURCE;
-
 /* Admit a verified standalone dense BF16 matmul in the active source PU.
- * Borrow the source and copy facts only on success. */
+ * Borrow the source and copy actual value/type/owner IDs and strict source policy only on success;
+ * target capability supplies no source precision or reassociation permission. */
 extern BOOL VHO_DSL_bf16_gemm_source(struct pu_info *source_pu,
     VHO_DSL_BF16_GEMM_SOURCE *facts, FILE *diagnostic);
 
-/* Build the selected serial, typed-SIMT or cooperative WGMMA result in a
- * fresh driver-owned device PU and restore caller scope. Copy selected path
+/* Resolve historical forced admission into an owned shared plan before any
+ * device allocation. Output changes only on success; timing stays unknown. */
+extern BOOL VHO_DSL_bf16_gemm_plan(const VHO_DSL_BF16_GEMM_SOURCE &facts,
+    DSL_BF16_FIXED_PLAN *plan, FILE *diagnostic);
+
+/* Prepare an explicit detached ordinal without rewriting process options.
+ * Reuse forced admission/fallback; no native allocation or execution grant. */
+extern BOOL VHO_DSL_bf16_gemm_plan_request(const VHO_DSL_BF16_GEMM_SOURCE &facts,
+    UINT32 request, BOOL pack_stores, DSL_BF16_FIXED_PLAN *plan, FILE *diagnostic);
+
+/* Optional O3 ai_opt_trace consumer: share driver-owned global budgets and
+ * report unknown/shadow-only alternatives without changing the forced plan. */
+extern void VHO_DSL_bf16_gemm_shadow(const DSL_BF16_FIXED_PLAN &forced,
+    DSL_H3_SEARCH *owner);
+
+/* Revalidate live source/context/options and joined rows, then construct only
+ * the decoded selection in a fresh driver-owned PU. Rejection leaves output
+ * identity unchanged; existing executable verifiers gate publication. */
+extern struct pu_info *VHO_DSL_bf16_gemm_selected_device(
+    const DSL_BF16_FIXED_PLAN &plan, BOOL *selected_wgmma, FILE *diagnostic);
+
+/* Compatibility wrapper prepares the shared serial/SIMT/WGMMA handoff for a
+ * fresh driver-owned device PU and restores caller scope. Copy selected path
  * identity only on success. The driver publishes the verified result. */
 extern struct pu_info *VHO_DSL_bf16_gemm_device(
     const VHO_DSL_BF16_GEMM_SOURCE &facts, BOOL *selected_wgmma,

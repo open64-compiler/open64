@@ -1,5 +1,38 @@
 # AI Compiler Optimization Implementation Plan
 
+## H20 BF16 tiling integration, 2026-12-05
+
+Adopt the [target-aware precision and offline regression design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
+and [HBT0-HBT5 implementation queue](AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md).
+Preserve explicit source precision and current execution/defaults. sm_90/sm_90a
+select capabilities, not arithmetic permission. HBT0 pins either authenticated
+original PR #282 evidence or the expressly authorized new offline lineage,
+freezes coverage/tools/comparison and compiler-cost limits,
+and proves baseline repeatability before planner changes. HBT1/HBT2 join typed
+contracts and existing forced recipes to P7/P8/P9 with unchanged device and
+host/launch behavior. HBT3 adds bounded shadow costs; HBT4 closes offline parity.
+HBT5 requires hardware and separately reviewed MMA6 automatic selection.
+
+HBT0 preparation is now recorded in the [baseline recovery report](AI-COMPILER-HBT0-BASELINE-RECOVERY.md).
+The separately authorized [December 6 local baseline](AI-COMPILER-HBT0-LOCAL-BASELINE.md)
+reproduces 33 cases across two rebuilt compilers with newly pinned CUDA tools.
+The [subsequent HBT0 offline closure](AI-COMPILER-HBT0-OFFLINE-CLOSURE.md)
+completes the admitted-recipe, boundary, external caller-contract and compiler-
+cost gates for the reconstructed lineage. Historical GPU authentication/timing
+remain unverified. The [HBT1 implementation](AI-COMPILER-HBT1-TARGET-AWARE-PRECISION.md)
+adds resolved source precision and detached complete BF16 joins, with unchanged
+SIMT defaults and exact protected execution. HBT2 forced-request routing is next;
+production search/selection and automatic promotion remain unchanged.
+
+HBT0 offline acceptance is complete in its declared local checkpoint/caller
+contract scope; HBT1 is complete in its detached contract/join scope.
+HBT2-HBT5 remain open.
+The historical BF16 tuning archive still needs recovery/authentication as a
+separate evidence axis. Missing required local coverage/tools or changed
+execution blocks offline closure. Earlier completed tuning trials
+and historical tables retain their original scope. This queue does not mark
+MMA6, precision-format lowering or broader H7 hardware acceptance complete.
+
 ## H7 GPU qualification integration, 2026-11-13
 
 [H7 specification](AI-COMPILER-H7-H20-QUALIFICATION-v1.0.md) and [H20 plan v1.8](AI-COMPILER-H20-MEMORY-HIERARCHY-IMPLEMENTATION-PLAN-v1.8.md) define frozen selected-artifact qualification, observed H20 identity/resources, independent correctness/four-sanitizer gates, separate wall/event timing and optional profiling, integrated collection/shared return review and existing GS1/GS2 ownership. Old suites/scripts remain byte-identical. This extends software infrastructure only; actual device results, synthetic-profile calibration, matched native baselines and broader TMA providers remain visible gates. Search/WHIRL/COMMENT/fallback contracts remain; AOT serving selection and OpenCTI stay deferred.

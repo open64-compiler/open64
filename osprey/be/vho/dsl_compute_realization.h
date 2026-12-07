@@ -2,6 +2,8 @@
  * Immutable profiles belong to common/targ_info/access; this phase owns the
  * nonpersistent plan/protocol/resource records and structural joins. No image
  * state, candidate generation, timing, selection or emission is introduced.
+ * HBT1 adds detached precision resolution and complete BF16 joins under
+ * doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
  * Design: doc/AI-COMPILER-MMA-COMPUTE-REALIZATION-DESIGN-v0.1.md, MMA1. */
 #ifndef dsl_compute_realization_INCLUDED
 #define dsl_compute_realization_INCLUDED
@@ -120,5 +122,94 @@ extern BOOL DSL_compute_realization_verify(
 extern BOOL DSL_compute_realization_print(FILE *file,
     const DSL_COMPUTE_REALIZATION_RECORD *record,
     const DSL_COMPUTE_REALIZATION_LINKS *links);
+
+/* Resolved numerical policy copied before search. Declared UNKNOWN fields are
+ * retained for freshness: only those fields receive portable defaults. TF32
+ * describes proposed compute precision, never a storage MTYPE or permission.
+ * Internal bits/evidence remain zero/UNKNOWN until independently established. */
+typedef enum {
+    DSL_COMPUTE_PRECISION_SOURCE = 1,
+    DSL_COMPUTE_PRECISION_TF32 = 2
+} DSL_COMPUTE_PRECISION;
+
+typedef struct {
+    DSL_NUMERICAL_CONTRACT_RECORD declared;
+    DSL_NUMERICAL_CONTRACT_RECORD effective;
+    UINT32 acceptance_id;
+    UINT64 generation;
+    UINT32 operand_precision;
+    UINT32 internal_precision_bits;
+    UINT32 internal_evidence_kind;
+    UINT32 internal_evidence_id;
+} DSL_PRECISION_CONTRACT_RECORD;
+
+/* Resolve only omitted floating fields, without target-dependent inference.
+ * Preserve explicit formats/permissions/evidence; reject malformed policy.
+ * Borrow input and publish a complete caller-owned copy only on success.
+ * No WHIRL/table allocation, mutation, selection or timing occurs. */
+extern BOOL DSL_precision_contract_resolve(
+    const DSL_NUMERICAL_CONTRACT_RECORD *declared, UINT32 acceptance_id,
+    UINT64 generation, DSL_PRECISION_CONTRACT_RECORD *resolved, FILE *diagnostic);
+
+/* Exact semantic freshness comparison, including declared/defaulted state,
+ * acceptance, permissions, evidence and internal-precision claims. Null inputs
+ * compare unequal; no pointer identities or padding bytes participate. */
+extern BOOL DSL_precision_contract_equal(const DSL_PRECISION_CONTRACT_RECORD *left,
+    const DSL_PRECISION_CONTRACT_RECORD *right);
+
+/* Complete HBT1 schedule joins beside existing tile/movement/compute records.
+ * These are provisional requirements, not native resource allocations or an
+ * event-graph/progress proof. HBT2 owns selected-only materialization.
+ * Design: doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md. */
+enum {
+    /* Existing common.matmul.v4 BF16/FP32/BF16 experimental acceptance. */
+    DSL_BF16_MATMUL_V4_ACCEPTANCE = 4
+};
+
+typedef struct {
+    UINT32 register_fragment;
+    UINT32 slots;
+    UINT32 producer_threads;
+    UINT32 store_bits;
+    UINT32 alignment_guard;
+    UINT32 shared_alignment;
+    UINT32 swizzle_bytes;
+    UINT32 release_event;
+    UINT32 profile_revision;
+    UINT32 device_id;
+    UINT32 ptx;
+    UINT32 toolkit;
+    UINT32 optimization_level;
+    UINT64 dynamic_shared_bytes;
+} DSL_BF16_SCHEDULE_RECORD;
+
+typedef struct {
+    const DSL_PRECISION_CONTRACT_RECORD *precision;
+    const DSL_BF16_SCHEDULE_RECORD *schedule;
+    const DSL_FETCH_SITE_RECORD *site;
+    const DSL_FETCH_PLAN_RECORD *movement;
+    /* movement.stage_count rows, one for each live slot. */
+    const DSL_PIPELINE_STAGE_RECORD *stages;
+    /* Exactly two borrowed operand rows, in A/B order. */
+    const DSL_FETCH_RECORD *operands;
+} DSL_BF16_CANDIDATE_LINKS;
+
+/* Verify a version-two BF16 candidate against the finite implemented catalog,
+ * exact target/toolchain, resolved policy and existing structural joins. Borrow
+ * all rows; reject stale/unknown permissions, incomplete movement or unsupported
+ * combinations without allocation, selection or mutation. Native fragment bits,
+ * resource rounding, alias and protocol proof remain materializer obligations. */
+extern BOOL DSL_compute_bf16_realization_verify(
+    const DSL_COMPUTE_REALIZATION_RECORD *record,
+    const DSL_COMPUTE_REALIZATION_LINKS *links,
+    const DSL_BF16_CANDIDATE_LINKS *candidate, FILE *diagnostic);
+
+/* Print a separately versioned planning stream only after full join validation.
+ * Invalid/null inputs emit nothing; I/O errors may leave partial text. Timing,
+ * internal accuracy, native registers and executable fallback remain unproved. */
+extern BOOL DSL_compute_bf16_realization_print(FILE *file,
+    const DSL_COMPUTE_REALIZATION_RECORD *record,
+    const DSL_COMPUTE_REALIZATION_LINKS *links,
+    const DSL_BF16_CANDIDATE_LINKS *candidate);
 
 #endif

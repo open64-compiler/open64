@@ -21,6 +21,22 @@ Receipt paths below are relative to `artifacts/review/ai/h4/` in the checkout ho
 | 2. Accumulator residency and delivery | Verified register residency, K64 spatial locality, and two-slot tensor-map delivery on `1024³`. | Jobs 50, 57 and 59 retained paired correctness, wall-time and CUDA-event results. [Measured delivery trials](#three-step-1024-cubed-tuning) |
 | 3. Architecture-driven tile selection | Three opt-in candidates measured on `1024³` in job 60. | The 64×64 TMA plan has the lowest median time. Compiler trace records resource feasibility and the cost of the alternatives. Automatic selection remains open. |
 
+## Next integration milestone, 2026-12-05
+
+The [target-aware precision design](AI-COMPILER-H20-BF16-TILING-INTEGRATION-DESIGN-v0.1.md)
+and [HBT0-HBT5 implementation queue](AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md)
+extend milestone 3 without changing the measured results above. Preserve explicit
+source precision and existing defaults/experimental options. HBT0 first recovers
+and authenticates the original archives: the documented primary ai/h4 root is
+absent on this development host. No recovered evidence is claimed here.
+
+Integrate fixed recipes into the joint hierarchy with exact device-image and
+host/launch parity, then evaluate new rankings in shadow mode. HBT0-HBT4 remain
+open and require no local H20 execution; missing native tools/evidence blocks
+their applicable gates. HBT5/automatic promotion needs separate H20 qualification
+and MMA6 review. Offline identity never becomes a fresh timing result or a
+performance guarantee outside the protected cases and pinned environment.
+
 ## Milestone 1 BF16 Compiler and Hardware Requirements
 
 ### Starting Point

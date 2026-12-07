@@ -8,6 +8,8 @@
  * remain in the companion *_opt phase implementation. These records are not
  * mapped-image rows; relocation changes no .B layout, reader/writer or public IDs.
  * Design: doc/AI-COMPILER-OPTIMIZATION-AIO9-HIERARCHICAL-TILING.md.
+ * HBT2 adds explicitly provisional compute joins, never cost/selection authority.
+ * Design: doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
  * Ownership: doc/DSL-BACKEND-OWNERSHIP-RELOCATION.md.
  */
 
@@ -90,7 +92,9 @@ typedef enum {
 typedef enum {
     DSL_TILE_INSTRUCTION_UNKNOWN = 0,
     DSL_TILE_INSTRUCTION_SCALAR_FMA = 1,
-    DSL_TILE_INSTRUCTION_VECTOR_FMA = 2
+    DSL_TILE_INSTRUCTION_VECTOR_FMA = 2,
+    /* Runtime planning vocabulary only; no WHIRL opcode/image encoding. */
+    DSL_TILE_INSTRUCTION_WGMMA = 3
 } DSL_TILE_INSTRUCTION_FAMILY;
 
 enum {
@@ -104,7 +108,10 @@ enum {
      * Design: doc/AI-COMPILER-OPTIMIZATION-MOVEMENT-RESOURCES.md. */
     DSL_TILE_PLAN_FLAG_DEFERRED_RESOURCES = 0x00000020,
     /* Runtime-only row ownership for the compact H4 TMA tile. */
-    DSL_TILE_PLAN_FLAG_INTERLEAVE_A_ROWS = 0x00000040
+    DSL_TILE_PLAN_FLAG_INTERLEAVE_A_ROWS = 0x00000040,
+    /* Nonbaseline provisional WGMMA topology; UNKNOWN/INCOMPLETE and no site
+     * selection. Cross-join validation and forced disposition remain separate. */
+    DSL_TILE_PLAN_FLAG_COMPUTE_JOIN = 0x00000080
 };
 
 typedef struct {
@@ -255,7 +262,9 @@ extern DSL_TILE_PLAN_IR *DSL_tile_plan_ir_create
 extern void DSL_tile_plan_ir_destroy (DSL_TILE_PLAN_IR *ir);
 /* Check copied site/plan/stage topology, required lineage IDs, enum/flag
  * bounds, baseline identity, recorded shared-layout consistency and selection
- * membership without mutation. Deferred resources are nonbaseline-only. Return
+ * membership without mutation. Marked compute joins admit bounded WGMMA
+ * topology only when provisional, UNKNOWN/INCOMPLETE and unselected. Deferred
+ * resources are nonbaseline-only. Return
  * FALSE on the first structural defect with optional diagnostics; this is not
  * target legality, capacity admission or a proof of evolution-graph semantics. */
 extern BOOL DSL_tile_plan_ir_verify
