@@ -33,15 +33,16 @@ explicit `-mcmodel=medlow` to the driver. A test with an
 architecture or ABI outside these profiles appears in `excluded.json`
 with its original directives and the reason. The screen passes the final
 scalar alignment switch to both phases under the generic tuning profile.
-A fixture that combines a scalar alignment switch with an explicit
-unsupported CPU or tuning selection remains in the exclusion inventory.
-These exclusions have no compile verdict and contribute to neither pass
-nor failure totals. The screen resolves the simple `target { rv64 }` and
-`target { rv32 }` option selectors for this purpose. Use `--project-targets`
+The exclusion inventory records non-generic CPU and tuning requests, GCC
+RTL input, and fixed RVV vector length requirements. It also records simple
+all-target directives that skip the selected `-O0` run. These entries contribute
+to neither pass nor failure totals. The screen resolves simple XLEN
+selectors in their braced and unbraced forms. Use `--project-targets`
 to reproduce the historical projected compilation and conditional-option
 handling. The frontend maps to WHIRL at `-O0`. The driver
-uses an unconditional upstream `-O0` through `-O3` when specified, with `-O0`
-for scalar and `-O3` for vector cases as defaults. It uses the same
+uses the applicable upstream `-O0` through `-O3` flag, with `-O0` for scalar
+and `-O3` for vector cases as defaults. Bare `-O` maps to `-O1`. Explicit modes
+such as `-Ofast` are recorded in the exclusion inventory. It uses the same
 `-fno-inline` switch as the existing mapped-WHIRL test group. The frontend
 uses the recorded C or C++ language, preprocessor defines and undefines,
 dialect, char signedness, freestanding, and builtin controls when present.

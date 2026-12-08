@@ -41,7 +41,7 @@ using namespace clang;
 // open64 header files
 #include "open64inc.h"
 #ifdef TARG_RISCV64
-#include "erglob.h"
+#include "llvm/Support/ErrorHandling.h"
 #endif
 
 namespace wgen {
@@ -573,13 +573,14 @@ WhirlTypeBuilder::ConvertParenType(const ParenType *type) {
   return ConvertType(type->getInnerType());
 }
 
-// Translate frontend vector types on targets with a corresponding WHIRL type.
+// Translate supported fixed-size vectors. RV64 exits through the frontend
+// diagnostic handler, which discards the staged WHIRL output.
 TY_IDX
 WhirlTypeBuilder::ConvertVectorType(const VectorType *type) {
   TRACE_FUNC();
 #ifdef TARG_RISCV64
-  ErrMsg(EC_Misc_User_Abort, "RISC-V clang2whirl does not support vector types");
-  return MTYPE_To_TY(MTYPE_UNKNOWN);
+  llvm::report_fatal_error("RISC-V clang2whirl does not support fixed-size vector types",
+                           /*gen_crash_diag=*/false);
 #elif defined(TARG_UWASM)
   Fail_Assertion(FALSE, "UWASM not support vector type");
   return MTYPE_To_TY(MTYPE_UNKNOWN);

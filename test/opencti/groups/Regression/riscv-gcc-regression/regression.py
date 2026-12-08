@@ -32,7 +32,9 @@ OBJECT_GATE = "RV64 driver does not produce object files from compiler input; us
 PROJECTED_ARCHES = {"rv64gc", "rv64gcv"}
 ZIHINTNTL_ARCHES = {"rv64gc_zihintntl", "rv64gc_zihintntl1p0"}
 SCREEN_ABI = "lp64d"
-XLEN_SELECTOR = re.compile(r"^\s*\{\s*target\s+\{\s*(rv32|rv64)\s*\}\s*\}\s*\}")
+XLEN_SELECTOR = re.compile(r"^\s*\{\s*target\s+(?:\{\s*(rv32|rv64)\s*\}|(rv32|rv64))\s*\}")
+SKIP_O0 = re.compile(r'\bdg-skip-if\s+"[^"]*"\s*\{\s*\*-\*-\*\s*\}\s*'
+                     r'\{[^}]*"-O0"[^}]*\}\s*(?:\{\s*""\s*\}\s*)?$')
 TOOLS = (
     "CTI_HOME", "OPEN64_RV64_CLANG_FRONTEND", "OPEN64_RV64_DRIVER",
     "OPEN64_RV64_PHASE_DIR", "OPEN64_RV64_IR_TOOLS", "OPEN64_RV64_SYSROOT",
@@ -74,7 +76,7 @@ def import_suite(archive):
 
 
 def describe_source(source, project_targets=False):
-    """Record the options and any explicit target requirements outside this screen.
+    """Record the options and requirements outside this compile screen.
 
     Resolve simple XLEN alternatives for RV64. Preserve the historical handling
     of conditional options for an explicitly projected run.
@@ -108,7 +110,7 @@ def describe_source(source, project_targets=False):
         if re.search(r"\b(?:target|xfail)\b", tail):
             tags.append("conditional-options")
             selector = XLEN_SELECTOR.match(tail)
-            if project_targets or not selector or selector[1] != "rv64":
+            if project_targets or not selector or (selector[1] or selector[2]) != "rv64":
                 omitted.append(options)
                 continue
         try:
@@ -119,6 +121,8 @@ def describe_source(source, project_targets=False):
         for option in words:
             if option in {"-O0", "-O1", "-O2", "-O3"}:
                 optimize = option
+            elif not project_targets and option in {"-O", "-Og", "-Os", "-Oz", "-Ofast"}:
+                optimize = "-O1" if option == "-O" else option
             elif option.startswith("-march="):
                 targets.append(option)
                 requested_march = option.split("=", 1)[1]
@@ -159,11 +163,19 @@ def describe_source(source, project_targets=False):
         exclusions.append(f"{required_march} is outside the supported RV64 compile profiles")
     if required_abi != f"-mabi={abi}":
         exclusions.append(f"{required_abi} is outside the {march} compile profile")
-    if alignment and not project_targets:
+    if not project_targets:
+        if re.search(r"\b__RTL\s*\(", content):
+            exclusions.append("requires GCC RTL input")
+        if optimize == "-O0" and any(SKIP_O0.search(directive) for directive in directives):
+            exclusions.append("upstream unconditionally skips -O0")
+        if optimize in {"-Og", "-Os", "-Oz", "-Ofast"}:
+            exclusions.append(f"{optimize} is outside the supported optimization profiles")
         unsupported_tune = next((flag for flag in tune_options
                                  if not flag.endswith("=generic")), None)
         if unsupported_tune:
-            exclusions.append(f"{alignment} with {unsupported_tune} is outside the generic scalar policy")
+            exclusions.append(f"{unsupported_tune} is outside the generic CPU and tuning profile")
+        if "-mrvv-vector-bits=zvl" in omitted:
+            exclusions.append("-mrvv-vector-bits=zvl requires a fixed RVV vector length")
     return dict(source=str(relative), action=action, directives=directives,
                 original_targets=targets, frontend_options=frontend, omitted_options=omitted,
                 tags=sorted(set(tags)), march=march, abi=abi, code_model=code_model,
