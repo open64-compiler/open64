@@ -949,8 +949,16 @@ static void Emit_LP64_Real_Return(const WN *body, TYPE_ID type, const RV64_Forma
   Emit_Immediate(TOP_jalr, zero, return_address, 0);
 }
 
+// Clear the ABI sign extension after reading or computing a U32 value.
+static void Emit_U32_Zero_Extension(const char *result, const char *input)
+{
+  Emit_Immediate(TOP_slli, result, input, 32);
+  Emit_Immediate(TOP_srli, result, result, 32);
+}
+
 // Emit an admitted expression in the ABI result register. The integer ABI
 // sign-extends a 32-bit result to XLEN for both signed and unsigned types.
+// An explicit U4-to-U8 conversion after a shift instead clears the upper bits.
 static void Emit_Scalar_Return(const WN *value, const RV64_Formals &formals,
                                const char *result, const char *zero, const char *return_address)
 {
@@ -979,8 +987,19 @@ static void Emit_Scalar_Return(const WN *value, const RV64_Formals &formals,
              WN_desc(value) == MTYPE_U4) {
     // LP64 passes U32 with a sign-extended upper half. Recover its U64 value.
     const char *input = Formal_Register(value, formals, MTYPE_U8, MTYPE_U4);
-    Emit_Immediate(TOP_slli, result, input, 32);
-    Emit_Immediate(TOP_srli, result, result, 32);
+    Emit_U32_Zero_Extension(result, input);
+  } else if (formals.count == 1 && op == OPR_CVT && mtype == MTYPE_U8 &&
+             WN_desc(value) == MTYPE_U4 && WN_operator(WN_kid0(value)) == OPR_LSHR) {
+    const WN *shift = WN_kid0(value);
+    const WN *count = WN_kid1(shift);
+    if (WN_rtype(shift) != MTYPE_U4 || WN_operator(count) != OPR_INTCONST ||
+        !ISA_LC_Value_In_Class(WN_const_val(count), LC_uimm5)) {
+      Reject_Leaf("RV64 CG requires a 32-bit logical right shift with a 5-bit count");
+    }
+    const char *input = Formal_Register(WN_kid0(shift), formals, MTYPE_U4, MTYPE_U4);
+    // Shift only the low word, then implement the WHIRL conversion to U8.
+    Emit_Immediate(TOP_srliw, result, input, WN_const_val(count));
+    Emit_U32_Zero_Extension(result, result);
   } else if (formals.count == 0 && op == OPR_INTCONST) {
     INT64 literal = WN_const_val(value);
     if (mtype == MTYPE_I4 || mtype == MTYPE_U4) {
