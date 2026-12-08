@@ -2146,7 +2146,7 @@ RV64_Floating_Mtype(TYPE_ID mtype)
 static const char *
 RV64_ABI_Value_Rejection(TY_IDX type)
 {
-  if (RV64_Floating_Mtype(TY_mtype(type)) && !RV64_LP64D_Real(TY_mtype(type))) {
+  if (RV64_Floating_Mtype(TY_mtype(type)) && !RV64_Real_Registers_Enabled(TY_mtype(type))) {
     return "RV64 CG does not support floating-point or complex values";
   }
   const INT words = RV64_LP64_Integer_Struct_Words(type);
@@ -2198,7 +2198,7 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
 }
 
 // Inspect one mapped node while its original opcode and call type are intact.
-// Admit the supported legacy sync operations on A profiles and real scalars on LP64D.
+// Admit the supported sync operations on A profiles and scalar F/D on RV64GC/V.
 static const char *
 RV64_Node_Rejection(const WN *wn)
 {
@@ -2252,8 +2252,8 @@ RV64_Node_Rejection(const WN *wn)
     default:
       break;
   }
-  if ((RV64_Floating_Mtype(WN_rtype(wn)) && !RV64_LP64D_Real(WN_rtype(wn))) ||
-      (RV64_Floating_Mtype(WN_desc(wn)) && !RV64_LP64D_Real(WN_desc(wn)))) {
+  if ((RV64_Floating_Mtype(WN_rtype(wn)) && !RV64_Real_Registers_Enabled(WN_rtype(wn))) ||
+      (RV64_Floating_Mtype(WN_desc(wn)) && !RV64_Real_Registers_Enabled(WN_desc(wn)))) {
     return "RV64 CG does not support floating-point or complex values";
   }
   return NULL;

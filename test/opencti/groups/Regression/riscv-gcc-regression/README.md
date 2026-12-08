@@ -1,0 +1,127 @@
+# OpenCTI RISC-V GCC regression group
+
+This compile screen uses GCC 14.3.0 sources from `gcc.target/riscv`,
+`g++.target/riscv`, and `gcc.dg/vect/costmodel/riscv`. It also imports the
+RISC-V Fortran group for reference. The Open64 RV64 C/C++ frontend path screens
+`.c` and C++ translation units. The imported source, test directives,
+supporting files, and licenses are available under `upstream/`.
+
+## Compile coverage
+
+The screen evaluates every C and C++ source in the three selected suites and
+enrolls the compatible sources in OpenCTI. Each enrolled case invokes
+Open64's Clang-to-WHIRL frontend. Full compile profiles independently attempt
+native `opencc -c -x whirl` and `opencc -S -x whirl` after WHIRL generation.
+The driver currently issues an explicit diagnostic
+for native RV64 object output. The runner records that specific response as
+`unsupported` and uses Clang's integrated RISC-V assembler to check each
+successful `-S` output.
+An unexpected native `-c` response can fail the case. A full compile pass
+requires a readable mapped WHIRL image, assembly, and a nonempty object.
+
+`-S` emits assembly. Lowercase `-s` is a link-time stripping option. The screen
+ends before linking or execution.
+Use `run --frontend-only` to enroll applicable fixtures through
+`ir_b2a -st -src`. Each receipt records `coverage=frontend-whirl`.
+
+The default profiles are RV64GC/LP64D for scalar cases and RV64GCV/LP64D
+for vector cases. The screen also selects explicit LP64 for RV64GC and
+accepts `rv64gc_zihintntl` or `rv64gc_zihintntl1p0` with either scalar
+ABI through mapped WHIRL inspection. The report records this scope as
+`coverage=frontend-whirl`. For full compile profiles, the screen forwards
+explicit `-mcmodel=medlow` to the driver. A test with an
+architecture or ABI outside these profiles appears in `excluded.json`
+with its original directives and the reason. The screen passes the final
+scalar alignment switch to both phases under the generic tuning profile.
+A fixture that combines a scalar alignment switch with an explicit
+unsupported CPU or tuning selection remains in the exclusion inventory.
+These exclusions have no compile verdict and contribute to neither pass
+nor failure totals. The screen resolves the simple `target { rv64 }` and
+`target { rv32 }` option selectors for this purpose. Use `--project-targets`
+to reproduce the historical projected compilation and conditional-option
+handling. The frontend maps to WHIRL at `-O0`. The driver
+uses an unconditional upstream `-O0` through `-O3` when specified, with `-O0`
+for scalar and `-O3` for vector cases as defaults. It uses the same
+`-fno-inline` switch as the existing mapped-WHIRL test group. The frontend
+uses the recorded C or C++ language, preprocessor defines and undefines,
+dialect, char signedness, freestanding, and builtin controls when present.
+The frontend searches LLVM libc++ for C++ standard headers, then Clang's
+resource directory for compiler-provided headers, and then the target C sysroot.
+The local `stdint-gcc.h` shim forwards to Clang's standard `stdint.h` entry
+point for imported fixtures that spell the private header name. When the
+glibc sysroot lacks the selected ABI, Clang's standalone resource headers
+remain available for fixtures that only need compiler-provided declarations.
+Hosted fixtures require a matching C sysroot. The RVV profile passes `+v` to
+Clang. If the frontend lacks the resource header for RVV intrinsics, the local
+fallback gives a diagnostic before an imported `#include_next` wrapper can
+include itself again.
+
+The results measure whether each enrolled source passes its recorded coverage.
+Each descriptor and CSV row retains the upstream directives and marks target changes,
+GCC prerequisites, omitted options, and expected GCC diagnostics. The screen
+does not evaluate general DejaGnu target predicates, expected diagnostics, optimization
+variants, output scans, links, or executable behavior. In particular, raw
+failures on RV32, GCC-specific intrinsics, or intentional diagnostic cases need
+to be read alongside their upstream directives before attributing a compiler
+regression.
+
+## Frontend triage
+
+Start with the `-O0` frontend failures. Check the [fix log](FIXED-FAILURES.md)
+and [verified case index](fixed-cases.csv) before drawing cases from an older
+run, then replay each draw on the current build. Record the symptom, root
+cause, and fix with the OpenCTI evidence before closing a failure.
+
+## LLVM toolchain transition
+
+Use Clang and LLVM headers and runtimes for the RV64 toolchain. Imported GCC
+sources are regression inputs for local comparison. Keep their licenses with
+the source archive and outside Open64 compiler and SDK packaging.
+
+The compile screen uses libc++ headers and LLVM assembly verification. The
+current Linux compiler build still has host dependencies on `libstdc++` and
+`libgcc_s`. For the compiler and SDK migration, build the host compiler and
+its Clang/LLVM libraries with Clang, LLD, libc++, libc++abi, compiler-rt, and
+LLVM libunwind. Inspect the link maps and recursive ELF `DT_NEEDED` closure of
+the driver, frontend, backend plugins, and WHIRL tools. For hosted RV64
+checks, use an LLVM runtime SDK and verify the equivalent closure on the
+target executable. The C library and its headers are a separate SDK choice.
+
+## Reproduce
+
+Download and import the pinned GNU release archive once. The import command
+checks the pinned SHA-256 and retains the source layout and relevant support
+headers.
+
+```sh
+curl -fLO https://ftp.gnu.org/gnu/gcc/gcc-14.3.0/gcc-14.3.0.tar.xz
+python3 regression.py import gcc-14.3.0.tar.xz
+```
+
+Run the screen from the Linux compiler environment with Python 3.8 or later,
+the OpenCTI Perl script driver, and its existing `collect-riscv.sh` hook under
+`$CTI_HOME/Scripts/utils/`. Set these paths before starting the run.
+
+| Variable | Value |
+| --- | --- |
+| `CTI_HOME` | OpenCTI installation |
+| `OPEN64_RV64_CLANG_FRONTEND` | RV64 `mapclang` executable |
+| `OPEN64_RV64_DRIVER` | RV64 `opencc` executable |
+| `OPEN64_RV64_PHASE_DIR` | Directory with the Open64 phase binaries and shared libraries |
+| `OPEN64_RV64_IR_TOOLS` | Directory containing the matching `ir_b2a` |
+| `OPEN64_RV64_SYSROOT` | RISC-V C sysroot with headers in `usr/riscv64-linux-gnu/include` or `usr/include` |
+| `OPEN64_RV64_LLVM_CLANG` | Clang executable with the RISC-V integrated assembler for full compile coverage |
+| `OPEN64_RV64_LIBCXX_INCLUDE_DIR` | LLVM libc++ `include/c++/v1` directory compatible with `mapclang`, required for C++ cases |
+| `OPEN64_CLANG_RESOURCE_DIR` | Clang resource directory matching `mapclang` |
+
+```sh
+python3 regression.py run /path/to/new/host-mounted/run --jobs 18
+```
+
+Choose a new output directory for each run. Use `--pattern 'adddib*.c'` to
+screen a focused set. The runner partitions cases into OpenCTI units under
+`Regression/riscv-gcc-regression` and reconciles discovery and execution
+receipts against the per-case evidence. Open `results.csv` to filter by source,
+stage, or RV64 profile. Use each row's `evidence` directory to inspect the
+stage commands, diagnostics, mapped `.B`, matching `.T` dump from
+`ir_b2a -st -src`, and any generated `.s` and `.o`.

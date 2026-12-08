@@ -1,0 +1,8 @@
+--- a/lib/Basic/Targets/RISCV.h
++++ b/lib/Basic/Targets/RISCV.h
+@@ -42,4 +42,5 @@
+     SuitableAlign = 128;
+     WCharType = SignedInt;
+     WIntType = UnsignedInt;
++    HasFloat16 = true;
+   }

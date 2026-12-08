@@ -9,6 +9,7 @@ case "${1##*/}" in
     lp64d-scalar.case) exec ./lp64d-scalar-check.sh "$1" ;;
     lp64d-hosted.case) exec ./lp64d-hosted-check.sh "$1" ;;
     lp64d-frontend.case) exec ./lp64d-frontend-check.sh "$1" ;;
+    frontend-accept-lp64d.case|frontend-reject-*.case) exec ./frontend-abi-check.sh "$1" ;;
     asm-rvv-*.case|qemu-rvv-*.case|reject-rvv-*.case) exec ./rvv-array-check.sh "$1" ;;
     opt-rv64-*.case) exec ./optimized-native-check.sh "$1" ;;
     asm-shared-op-allocation.case) exec ./shared-op-allocation-check.sh ;;

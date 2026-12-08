@@ -1,4 +1,4 @@
-// Implement LP64 and LP64D parameter, return, and PREG classification.
+// Classify RV64 LP64 and LP64D arguments, returns, and PREGs.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include <limits.h>
@@ -70,15 +70,16 @@ BOOL Is_Fp_Output_Preg(PREG_NUM preg)
     return preg >= First_Float_Preg_Param_Offset && preg <= Last_Float_Preg_Param_Offset;
 }
 
-// Admit the first-stage XLEN-sized integer and pointer values.
+// Admit scalars that can occupy one GPR word, including LP64 F/D bit values.
 static BOOL Is_RV64_Scalar(TY_IDX type)
 {
     return (TY_kind(type) == KIND_SCALAR || TY_kind(type) == KIND_POINTER) &&
-           MTYPE_is_integral(Fix_TY_mtype(type)) && TY_size(type) <= 8;
+           (MTYPE_is_integral(Fix_TY_mtype(type)) || RV64_Real_Registers_Enabled(TY_mtype(type))) &&
+           TY_size(type) <= 8;
 }
 
-// Return a real scalar in fa0 under LP64D. Integer aggregates use a0/a1
-// by word or a hidden address.
+// Return a real scalar in fa0 under LP64D and a0 under LP64.
+// Integer aggregates use a0/a1 by word or a hidden address.
 RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level)
 {
     RETURN_INFO info = RETURN_INFO();
@@ -103,7 +104,8 @@ RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level)
     } else if (TY_mtype(type) != MTYPE_V) {
         FmtAssert(Is_RV64_Scalar(type), ("RV64 LP64 requires an integer scalar return"));
         info.count = 1;
-        info.mtype[0] = Fix_TY_mtype(type);
+        info.mtype[0] = RV64_Real_Registers_Enabled(TY_mtype(type))
+            ? TY_mtype(type) : Fix_TY_mtype(type);
         info.preg[0] = First_Int_Preg_Return_Offset;
     }
     return info;
@@ -134,7 +136,7 @@ static PLOC Setup_Parameter_Locations(TY_IDX)
 }
 
 // Assign a named scalar real to fa0-fa7. The admitted real signatures fit
-// that bank. Integer words keep their own stream and can split a struct at a7.
+// that bank. LP64 real values use the same word stream as integer values.
 static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
 {
     PLOC location = {};

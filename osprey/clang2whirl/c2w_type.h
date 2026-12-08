@@ -153,6 +153,9 @@ public:
 
   TY_IDX ConvertType(clang::QualType qtype, BOOL incomplete = FALSE);
 
+  // Convert a scalar call boundary value using its target ABI representation.
+  TY_IDX Convert_abi_value_type(clang::QualType type);
+
   FLD_IDX GetFieldIDFromDecl(const clang::Decl *decl);
 
   TYPE_ID GetUIntPtrMType() { return _m_uintptr_ty; }

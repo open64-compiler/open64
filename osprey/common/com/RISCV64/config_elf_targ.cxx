@@ -1,4 +1,4 @@
-// Implement the mapped-WHIRL ELF target identity and ABI hooks for RV64.
+// Implement mapped-WHIRL ELF identity and ABI checks for RV64.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include "rv64_whirl_elf.h"
@@ -7,27 +7,27 @@
 #include "config_elf_targ.h"
 #include "errors.h"
 
-// Resolve the PREG convention from the mapped ABI flag. Within each ABI,
-// keep the phase's explicit ISA selection and use the scalar profile for inspection.
+// Check the mapped ABI flag against the configured register convention.
+// A configured phase owns the ISA. Standalone readers retain the legacy
+// default ISA for the header's ABI because that header contains no ISA.
 void Config_Target_From_ELF(Elf64_Word flags, BOOL *is_64bit, INT *isa)
 {
-  *is_64bit = flags == RV64_WHIRL_FLAGS || flags == RV64_WHIRL_LP64D_FLAGS;
-  if (flags == RV64_WHIRL_LP64D_FLAGS) {
-    *isa = Target_ISA == TARGET_ISA_rv64gcv ? TARGET_ISA_rv64gcv : TARGET_ISA_rv64gc;
-  } else {
-    *isa = Target_ISA == TARGET_ISA_rv64ima ? TARGET_ISA_rv64ima : TARGET_ISA_rv64im;
-  }
+  const TARGET_ABI abi = flags == RV64_WHIRL_FLAGS ? ABI_lp64 :
+      flags == RV64_WHIRL_LP64D_FLAGS ? ABI_lp64d : ABI_UNDEF;
+  *is_64bit = abi != ABI_UNDEF && (Target_ABI == ABI_UNDEF || Target_ABI == abi);
+  *isa = Target_ISA != TARGET_ISA_UNDEF ? Target_ISA :
+      abi == ABI_lp64d ? TARGET_ISA_rv64gc : TARGET_ISA_rv64im;
 }
 
 // The existing mapped-image writer owns EI_CLASS and the section layout.
-// Encode which PREG convention its mapped tables use. RVV uses the scalar LP64D ABI.
+// Encode the register convention independently of the available instructions.
 Elf32_Word Config_ELF_From_Target(BOOL is_64bit, BOOL old_abi, INT isa)
 {
   FmtAssert(is_64bit && !old_abi && (isa == TARGET_ISA_rv64im || isa == TARGET_ISA_rv64ima ||
-                                   isa == TARGET_ISA_rv64gc || isa == TARGET_ISA_rv64gcv),
+                                   isa == TARGET_ISA_rv64gc || isa == TARGET_ISA_rv64gcv) &&
+            (Target_ABI == ABI_lp64 || Target_ABI == ABI_lp64d),
             ("RV64 WHIRL requires a supported LP64 ABI"));
-  return isa == TARGET_ISA_rv64gc || isa == TARGET_ISA_rv64gcv
-      ? RV64_WHIRL_LP64D_FLAGS : RV64_WHIRL_FLAGS;
+  return Target_ABI == ABI_lp64d ? RV64_WHIRL_LP64D_FLAGS : RV64_WHIRL_FLAGS;
 }
 
 // Supply the RISC-V machine identity to the mapped-image writer.

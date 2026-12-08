@@ -27,6 +27,7 @@ else
     case "$mode" in
         accept-ima) isa=rv64ima ;;
         accept-gc) isa=rv64gc; abi=lp64d ;;
+        accept-gc-lp64) isa=rv64gc ;;
         accept-gcv) isa=rv64gcv; abi=lp64d ;;
     esac
     "$driver" -dumpmachine "$@" > driver.out 2> driver.err

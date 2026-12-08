@@ -1,4 +1,4 @@
-// Expose RV64 ABI classification and PREG contracts to lowering and CG.
+// Expose RV64 ABI classification and existing PREG conventions.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #ifndef targ_sim_INCLUDED
@@ -42,6 +42,13 @@
 
 #include "stab.h"
 #include "targ_sim_core.h"
+
+// F/D arithmetic depends on the ISA, independently of the calling convention.
+static inline BOOL RV64_Real_Registers_Enabled(TYPE_ID mtype)
+{
+    return (Target_ISA == TARGET_ISA_rv64gc || Target_ISA == TARGET_ISA_rv64gcv) &&
+           (mtype == MTYPE_F4 || mtype == MTYPE_F8);
+}
 
 // The implemented hard-float scalar widths fit the LP64D ABI_FLEN.
 static inline BOOL RV64_LP64D_Real(TYPE_ID mtype)

@@ -4778,7 +4778,8 @@ static WN
  * WN *lower_return_ldid(WN *block, WN *tree, LOWER_ACTIONS actions)
  *
  * Perform lowering (see WN_Lower description) on 'LDID Return_Val_Preg'
- * nodes returning a lowered 'LDID normal_PREG' node.
+ * nodes returning a lowered 'LDID normal_PREG' node. For RV64 scalar
+ * real results, the ABI decides whether that PREG is a GPR or an FPR.
  *
  * ==================================================================== */
 
@@ -4863,6 +4864,12 @@ static WN *lower_return_ldid(WN *block, WN *tree, LOWER_ACTIONS actions)
 #else
       WN_st_idx(tree) = ST_st_idx(Float_Preg);
       WN_load_offset(tree) = First_Float_Preg_Return_Offset;
+#endif
+#ifdef TARG_RISCV64
+      if (RV64_Real_Registers_Enabled(mtype)) {
+        const RETURN_INFO info = Get_Return_Info(ty_idx, No_Simulated);
+        WN_load_offset(tree) = RETURN_INFO_preg(info, 0);
+      }
 #endif
 #ifdef TARG_X8664 // MTYPE_C4 is returned in one SSE register
       if (Is_Target_64bit() && mtype == MTYPE_C4) {

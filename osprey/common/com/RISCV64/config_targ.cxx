@@ -1,4 +1,4 @@
-// Resolve the RV64 ISA, processor, and scalar ABI for shared compiler phases.
+// Resolve the ISA and ABI for shared RV64 compiler phases.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include <string.h>
@@ -75,14 +75,21 @@ void Preconfigure_Target(void)
   Same_Byte_Sex = Target_Byte_Sex == Host_Byte_Sex;
 }
 
-// Resolve the ABI from the supported ISA. An incompatible mapped image
-// or phase selection leaves the existing tuple intact.
-BOOL Set_Target_ABI(BOOL is_64bit, INT isa)
+// Determine the default ABI for callers that select only an ISA.
+static TARGET_ABI Default_ABI(INT isa)
 {
-  const bool hard_float = isa == TARGET_ISA_rv64gc || isa == TARGET_ISA_rv64gcv;
-  const TARGET_ABI abi = hard_float ? ABI_lp64d : ABI_lp64;
-  if (!is_64bit || (isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima &&
-                   !hard_float) ||
+  return isa == TARGET_ISA_rv64gc || isa == TARGET_ISA_rv64gcv ? ABI_lp64d : ABI_lp64;
+}
+
+// Commit a supported profile atomically. F/D spill types depend on the
+// instruction set, independently of the ABI register convention.
+static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
+{
+  const bool has_fd = isa == TARGET_ISA_rv64gc || isa == TARGET_ISA_rv64gcv;
+  const bool supported = abi == Default_ABI(isa) ||
+                         (isa == TARGET_ISA_rv64gc && abi == ABI_lp64);
+  if (!is_64bit || !supported ||
+      (isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima && !has_fd) ||
       (Target_ABI != ABI_UNDEF && Target_ABI != abi) ||
       (Target_ISA != TARGET_ISA_UNDEF && Target_ISA != isa)) {
     return FALSE;
@@ -92,13 +99,19 @@ BOOL Set_Target_ABI(BOOL is_64bit, INT isa)
   Target = TARGET_generic;
   Preconfigure_Target();
   Pointer_Mtype = Pointer_type = WHIRL_Mtype_A_On ? MTYPE_A8 : MTYPE_U8;
-  Spill_Float_Mtype = abi == ABI_lp64d ? MTYPE_F8 : MTYPE_UNKNOWN;
-  Spill_Float32_Mtype = abi == ABI_lp64d ? MTYPE_F4 : MTYPE_UNKNOWN;
+  Spill_Float_Mtype = has_fd ? MTYPE_F8 : MTYPE_UNKNOWN;
+  Spill_Float32_Mtype = has_fd ? MTYPE_F4 : MTYPE_UNKNOWN;
   return TRUE;
 }
 
-// Validate the phase-owned ISA and ABI tuple before consumers construct
-// or map symbol tables.
+// Preserve the configured ABI when a reader confirms a compatible image.
+BOOL Set_Target_ABI(BOOL is_64bit, INT isa)
+{
+  return Select_Target_Profile(is_64bit, isa,
+      Target_ABI == ABI_UNDEF ? Default_ABI(isa) : Target_ABI);
+}
+
+// Resolve the phase-owned ISA and explicit ABI before mapping symbol tables.
 void Configure_Target(void)
 {
   TARGET_ISA isa = TARGET_ISA_rv64im;
@@ -111,13 +124,21 @@ void Configure_Target(void)
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64im") != 0) {
     ErrMsg(EC_Inv_TARG, "isa", ISA_Name);
   }
-  const TARGET_ABI abi = isa == TARGET_ISA_rv64gc || isa == TARGET_ISA_rv64gcv ? ABI_lp64d : ABI_lp64;
-  if (ABI_Name != NULL && strcmp(ABI_Name, Abi_Name(abi)) != 0)
-    ErrMsg(EC_Inv_TARG, "abi", ABI_Name);
+  TARGET_ABI abi = Default_ABI(isa);
+  if (ABI_Name != NULL) {
+    if (strcmp(ABI_Name, "lp64") == 0) {
+      abi = ABI_lp64;
+    } else if (strcmp(ABI_Name, "lp64d") == 0) {
+      abi = ABI_lp64d;
+    } else {
+      ErrMsg(EC_Inv_TARG, "abi", ABI_Name);
+      return;
+    }
+  }
   if (Processor_Name != NULL && strcmp(Processor_Name, "generic") != 0)
     ErrMsg(EC_Inv_TARG, "processor", Processor_Name);
-  if (!Set_Target_ABI(TRUE, isa)) {
-    ErrMsg(EC_Inv_TARG, "isa", Isa_Name(isa));
+  if (!Select_Target_Profile(TRUE, isa, abi)) {
+    ErrMsg(EC_Inv_TARG, "abi", Abi_Name(abi));
   }
 }
 

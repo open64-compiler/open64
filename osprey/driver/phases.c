@@ -922,12 +922,38 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, "-E");
       else
         add_string(args, "-emit-llvm");
-      // handle -m32/-m64
       add_string(args, "-triple");
+#ifdef TARG_RISCV64
+      add_string(args, "riscv64-unknown-linux-gnu");
+      add_string(args, "-target-abi");
+      add_string(args, RISCV_ABI_Option());
+      add_string(args, "-target-feature");
+      add_string(args, "+m");
+      if (isa != ISA_RV64IM) {
+        add_string(args, "-target-feature");
+        add_string(args, "+a");
+      }
+      if (isa == ISA_RV64GC || isa == ISA_RV64GCV) {
+        add_string(args, "-target-feature");
+        add_string(args, "+f");
+        add_string(args, "-target-feature");
+        add_string(args, "+d");
+        add_string(args, "-target-feature");
+        add_string(args, "+c");
+      }
+      const char *alignment = RISCV_Scalar_Alignment_Flag();
+      if (alignment != NULL) {
+        add_string(args, (char *)alignment);
+      }
+      if (RISCV_Has_Zihintntl()) {
+        add_string(args, "-riscv-zihintntl");
+      }
+#else
       if( abi == ABI_N32 )
         add_string(args, "i386-unknown-linux-gnu");
       else
         add_string(args, "x86_64-unknown-linux-gnu");
+#endif
       //const char *cpu = clang_target_cpu_name(target_cpu);
       //if (cpu) {
       //  add_string(args, "-target-cpu");
@@ -954,8 +980,10 @@ add_file_args_first (string_list_t *args, phases_t index)
       add_string(args, "-internal-isystem");
       add_string(args, "/usr/local/include");
       add_string(args, "-internal-externc-isystem");
+#ifndef TARG_RISCV64
       add_string(args, "/usr/include/x86_64-linux-gnu");
       add_string(args, "-internal-externc-isystem");
+#endif
       add_string(args, "/include");
       add_string(args, "-internal-externc-isystem");
       add_string(args, "/usr/include");

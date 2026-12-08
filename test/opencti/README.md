@@ -3,6 +3,16 @@
 Select `Regression/Open64` to discover `Regression/Open64/RISCV64`.
 Milestone 1 has separate cases for configure, driver options, and target tables.
 
+Use the [GCC RISC-V regression screen](groups/Regression/riscv-gcc-regression/README.md)
+to import the pinned upstream fixtures, enroll them in OpenCTI, and retain
+compiler-stage evidence. Its fix log links the focused binary16, LP64,
+scalar-alignment, and frontend asm checks.
+
+The LP64 and scalar-alignment reference checks use GCC 14.3 via
+`OPEN64_RV64_GCC14`. For those units, set `OPEN64_RV64_CROSS_PREFIX` to
+RISC-V binutils that accept the versioned ISA attributes emitted by that
+compiler, including `zicsr` and `zifencei`.
+
 The [Milestone 2 coverage inventory](rv64-m2-coverage.csv) maps each planned
 scalar check to its stable case ID.
 
@@ -17,7 +27,7 @@ scalar check to its stable case ID.
 | `target-options-rv64ima.case` | `-march=rv64ima -mabi=lp64` forwards the RV64IMA/LP64 tuple and preserves an unrelated optimizer option. |
 | `target-options-rv64ima-targ-group.case` | `-TARG:isa=rv64ima:abi=lp64` selects the same ISA and ABI through the standard target option group. |
 | `target-options-rv64gc.case` | `-march=rv64gc -mabi=lp64d` selects the hosted profile and preserves an unrelated optimizer option. |
-| `target-options-rv64gc-lp64-rejected.case` | The driver diagnoses an incompatible soft-float ABI selection with RV64GC. |
+| `target-options-rv64gc-lp64.case` | The driver forwards RV64GC with the explicitly selected LP64 integer calling convention and preserves an unrelated optimizer option. |
 | `target-options-rv64gcv.case` | The driver forwards the explicit RV64GCV/LP64D tuple and preserves an unrelated optimizer option. |
 | `target-options-rv64gcv-lp64-rejected.case` | The driver diagnoses an incompatible soft-float ABI selection with RV64GCV. |
 | `target-options-rv32-rejected.case` | The driver rejects `-march=rv32im`. |
@@ -31,6 +41,8 @@ scalar check to its stable case ID.
 | `lp64d-scalar.case` | An independent GCC caller checks F8 addition and F4 division, including signed zero, dynamic rounding, and exception flags, under QEMU at all four Open64 optimization levels. It checks the mapped ABI flag and the LP64/LP64D mismatch diagnostic. |
 | `lp64d-hosted.case` | A GCC Linux process loads the Open64 DSO and checks mixed calls, a preempted GOT symbol, two TLS instances, concurrent fetch-and-add, fetch-and-XOR, the full barrier, and unwind across Open64. The ELF evidence checks C encoding, call relaxation, PLT, GOT and TLS relocations, and DWARF line and frame records. |
 | `lp64d-frontend.case` | Native RISC-V Clang produces an LP64D mapped WHIRL image from C. The test retains the source AST, inspection listing, and native code-generation trace, then uses GNU tools to assemble and link a hosted test that executes in QEMU. |
+| `frontend-reject-lp64.case`, `frontend-reject-lp64f.case`, `frontend-reject-ilp32d.case` | At `-O0`, the RISC-V Clang-to-WHIRL frontend reports the requested target and ABI, exits with status 1, and creates no mapped output. |
+| `frontend-accept-lp64d.case` | At `-O0`, the same source produces a mapped image whose `ir_b2a -st -src` trace shows the original addition and `F8ADD`. |
 | `asm-rvv-add-u32.case` | The source frontend feeds a scalar counted loop to native CG. The assembly and disassembly show hardware VL, unmasked vector loads/add/store, and VL-based address increments. RV64GC diagnoses the same vector leaf before publishing assembly. |
 | `qemu-rvv-add-u32.case` | The GNU-linked RVV 1.0 executable runs at confirmed VLEN 128 and VLEN 256. A scalar GCC oracle checks zero length, uneven tails, unsigned lane wraparound, aliasing of the two inputs, and all guard elements. |
 | `reject-rvv-unqualified-destination.case` | Native CG diagnoses a missing `restrict` destination before publishing assembly. |

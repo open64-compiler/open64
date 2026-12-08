@@ -282,6 +282,8 @@ WhirlDeclBuilder::ConvertName(const GlobalDecl gd, const ThunkInfo &ti) {
   return _builder->EnterString(GetMangledName(gd, ti));
 }
 
+// Materialize a constant initializer as WHIRL INITVs, preserving the object
+// representation for RV64 binary16 globals admitted as U2 storage.
 INITV_IDX
 WhirlDeclBuilder::ConvertAPValue(QualType type, const APValue *value, INT repeat) {
   INITV_IDX inv = INITV_IDX_ZERO;
@@ -299,6 +301,15 @@ WhirlDeclBuilder::ConvertAPValue(QualType type, const APValue *value, INT repeat
     }
   case APValue::ValueKind::Float:
     {
+#ifdef TARG_RISCV64
+      if (type->isFloat16Type()) {
+        const llvm::APInt bits = value->getFloat().bitcastToAPInt();
+        FmtAssert(bits.getBitWidth() == 16, ("invalid binary16 initializer"));
+        inv = New_INITV();
+        INITV_Init_Integer(inv, MTYPE_U2, bits.getZExtValue(), repeat);
+        break;
+      }
+#endif
       TY_IDX ty = _builder->TB().ConvertType(type);
       Is_True(MTYPE_is_float(TY_mtype(ty)), ("bad ty"));
       TCON_IDX tcon = Convert_float_to_tcon(ty, value->getFloat());
@@ -1550,6 +1561,8 @@ WhirlDeclBuilder::IsStaticInitialized(const Expr *init_expr, bool &no_need_initi
   return TRUE;
 }
 
+// Emit the symbol and initializer. An admitted RV64 binary16 global always
+// uses Clang's evaluated constant, including in C++ translation units.
 void
 WhirlDeclBuilder::ConvertVar(const VarDecl *decl) {
   TRACE_FUNC();
@@ -1609,7 +1622,11 @@ WhirlDeclBuilder::ConvertVar(const VarDecl *decl) {
 
   const APValue *eva_val = decl->evaluateValue();
   bool no_need_initialize = FALSE;
-  if (_builder->Lang_CPP()) {
+  bool check_dynamic_init = _builder->Lang_CPP();
+#ifdef TARG_RISCV64
+  check_dynamic_init = check_dynamic_init && !type->isFloat16Type();
+#endif
+  if (check_dynamic_init) {
     if (eva_val == NULL || !IsStaticInitialized(init_expr, no_need_initialize)) {
       // do dynamic initialization for CPP
       if (!decl->isStaticLocal())

@@ -31,6 +31,8 @@
 #include "clang/CodeGen/CodeGenAction.h"
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/Basic/Diagnostic.h"
+#include "clang/Basic/TargetInfo.h"
 #include "clang/CodeGen/BackendUtil.h"
 #include "clang/Frontend/CompilerInstance.h"
 #include "llvm/IR/LLVMContext.h"
@@ -79,10 +81,26 @@ CodeGenAction::takeLLVMContext() {
   return VMContext;
 }
 
+// Create the WHIRL consumer for an admitted source target. Report a rejected
+// target through Clang and return null before initializing the WHIRL writer.
 std::unique_ptr<ASTConsumer>
 CodeGenAction::CreateASTConsumer(CompilerInstance &CI,
                                  StringRef InFile) {
   TRACE_FUNC();
+#ifdef TARG_RISCV64
+  const TargetInfo &target = CI.getTarget();
+  const bool lp64_fd = target.getABI() == "lp64" &&
+                      target.hasFeature("f") && target.hasFeature("d");
+  if (target.getTriple().getArch() != llvm::Triple::riscv64 ||
+      target.getPointerWidth(0) != 64 || (target.getABI() != "lp64d" && !lp64_fd)) {
+    DiagnosticsEngine &diags = CI.getDiagnostics();
+    const unsigned diag_id = diags.getCustomDiagID(
+        DiagnosticsEngine::Error,
+        "RISC-V clang2whirl requires a riscv64 LP64D target or LP64 with F and D (got '%0', ABI '%1')");
+    diags.Report(diag_id) << target.getTriple().str() << target.getABI();
+    return nullptr;
+  }
+#endif
   std::string OutFile = CI.getFrontendOpts().OutputFile;
   if (OutFile.empty())
     OutFile = InFile.substr(0, InFile.rfind('.')).str() + ".B";

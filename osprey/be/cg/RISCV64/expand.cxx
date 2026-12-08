@@ -1,6 +1,7 @@
-// Lower admitted scalar RV64 expressions and returns into native OPs.
+// Expand admitted RV64 WHIRL operations through shared CG.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
+// Build real RV64 OPs for shared scalar expansion and leaf returns.
 #include "defs.h"
 #include "errors.h"
 #include "cgexp.h"
@@ -8,6 +9,7 @@
 #include "targ_isa_lits.h"
 #include "tn.h"
 #include "tracing.h"
+#include "fp_opcode.h"
 
 extern BOOL Trace_Exp;
 
@@ -45,17 +47,8 @@ void Expand_Add(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
 // owns the operand TNs and the result receives the architectural FP value.
 void Expand_Flop(OPCODE opcode, TN *result, TN *first, TN *second, TN *, OPS *ops)
 {
-  const TYPE_ID type = OPCODE_rtype(opcode);
-  FmtAssert(type == MTYPE_F4 || type == MTYPE_F8, ("RV64 FP requires a scalar real result"));
-  const bool single = type == MTYPE_F4;
-  TOP top = TOP_UNDEFINED;
-  switch (OPCODE_operator(opcode)) {
-    case OPR_ADD: top = single ? TOP_fadd_s : TOP_fadd_d; break;
-    case OPR_SUB: top = single ? TOP_fsub_s : TOP_fsub_d; break;
-    case OPR_MPY: top = single ? TOP_fmul_s : TOP_fmul_d; break;
-    case OPR_DIV: top = single ? TOP_fdiv_s : TOP_fdiv_d; break;
-    default: FmtAssert(FALSE, ("unsupported RV64 floating-point operation"));
-  }
+  const TOP top = RV64_Floating_Binary_TOP(opcode);
+  FmtAssert(top != TOP_UNDEFINED, ("unsupported RV64 floating-point operation"));
   Build_OP(top, result, first, second, ops);
 }
 

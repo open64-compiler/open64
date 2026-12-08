@@ -1,0 +1,96 @@
+#!/bin/sh
+# Dispatch RV64 binary16 checks and verify the frontend visitor on a C++ template.
+set -eu
+export LC_ALL=C
+ulimit -c 0
+
+case_name=${1##*/}
+case "$case_name" in
+    asm-globals.case|qemu-globals.case) exec ./globals-check.sh "$case_name" ;;
+    asm-abi.case|asm-abi-cxx.case|qemu-abi.case) exec ./abi-check.sh "$case_name" ;;
+esac
+stem=${case_name%.case}
+frontend=${OPEN64_RV64_CLANG_FRONTEND:-mapclang}
+inspector=${OPEN64_RV64_IR_TOOLS:-/opt/open64-rv64/bin}/ir_b2a
+language=c
+source=storage.c
+set --
+case "$stem" in
+    storage-c) ;;
+    storage-cxx) language=c++ ;;
+    dependent-initializer) source=dependent-initializer.C; language=c++ ;;
+    reject-abi) source=rejected.c; set -- -DTEST_ABI ;;
+    reject-abi-pressure) source=rejected.c; set -- -DTEST_ABI_PRESSURE ;;
+    reject-expression) source=rejected.c; set -- -DTEST_EXPRESSION ;;
+    reject-aggregate) source=rejected.c; set -- -DTEST_AGGREGATE ;;
+    reject-dynamic) source=rejected.c; language=c++; set -- -DTEST_DYNAMIC ;;
+    *) exit 1 ;;
+esac
+source=$(readlink -f "$source")
+mkdir "$stem.artifacts"
+cd "$stem.artifacts"
+set -- "$frontend" -cc1 -emit-llvm -O0 -triple riscv64-unknown-linux-gnu -target-abi lp64d \
+    -target-feature +m -target-feature +a -target-feature +f -target-feature +d \
+    -target-feature +c -x "$language" "$@" "$source" -o "$stem.B"
+
+case "$stem" in
+    dependent-initializer)
+        "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
+        "$inspector" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1 ||
+            { cat inspect.log >&2; exit 1; }
+        grep -Fq 'return 42;' "$stem.T"
+        grep -Fq 'I4INTCONST 42' "$stem.T"
+        ;;
+    storage-*)
+        "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
+        "$inspector" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1 ||
+            { cat inspect.log >&2; exit 1; }
+        grep -Eq 'predef_U2.*size 2 U2: SCALAR' "$stem.T"
+        grep -Fq 'return 23;' "$stem.T"
+        awk '
+            BEGIN {
+                expected["half_one_and_half"] = 15872
+                expected["half_minus_zero"] = 32768
+                expected["half_min_subnormal"] = 1
+                expected["half_round_even"] = 15360
+            }
+            /^Types:/ { symbols_done = 1 }
+            !symbols_done && ($2 in expected || $2 == "half_zero_initialized") { symbol = $2 }
+            !symbols_done && /Variable of type .predef_U2/ { if (symbol) storage[symbol] = 1 }
+            !symbols_done && /Alignment: 2 bytes/ && (symbol in storage) {
+                aligned[symbol] = 1
+                symbol = ""
+            }
+            /^INITOs:/ { initializers = 1 }
+            initializers && ($2 in expected) { init = $2 }
+            initializers && / VAL:/ && init {
+                if ($2 == expected[init]) verified[init] = 1
+                init = ""
+            }
+            END {
+                for (name in expected)
+                    if (!(name in verified) || !(name in aligned)) exit 1
+                if (!("half_zero_initialized" in aligned)) exit 1
+            }
+        ' "$stem.T"
+        ;;
+    reject-*)
+        status=0
+        "$@" > frontend.log 2>&1 || status=$?
+        printf 'Exit status: %s\n' "$status" >> frontend.log
+        if [ "$status" -ne 1 ] || [ -e "$stem.B" ] ||
+            ! grep -Fq -- '-O0 LP64D register arguments and returns in scalar leaf or forwarding functions' frontend.log; then
+            cat frontend.log >&2
+            exit 1
+        fi
+        # Seed the requested destination to verify atomic failure handling.
+        printf '%s\n' 'existing output' > expected
+        cp expected "$stem.B"
+        status=0
+        "$@" > existing-output.log 2>&1 || status=$?
+        cmp expected "$stem.B"
+        mv "$stem.B" preserved-output.txt
+        test "$status" -eq 1
+        test -z "$(find . -name "$stem.B.*" -print)"
+        ;;
+esac
