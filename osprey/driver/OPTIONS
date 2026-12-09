@@ -2097,6 +2097,10 @@ I-u%s		;		Cc	ld	"-u %s"
 	""
 -fprefix-function-name	;		Cc	NONE	""
 	"Add a prefix to all function names"
+#ifdef TARG_RISCV64
+-fcommon        ;               Cc      cfe     self
+        "Place eligible C tentative definitions in common storage"
+#endif
 -fno-common	;		Cc	cfe	self
 	"use strict ref/def initialization model"
 -fno-ident	;		Cc	cfe	self

@@ -58,7 +58,6 @@ extern void (*EH_Generate_Range_List_p)(WN *);
 
 static char *assembly_path;
 static FILE *assembly_stream;
-static bool emitted_leaf;
 static unsigned next_local_label;
 static std::vector<ST_IDX> emitted_data_symbols;
 static std::map<std::string, unsigned> emitted_source_files;
@@ -234,7 +233,9 @@ static bool Emit_Global_Integer(const ST *symbol)
   const bool initialized = ST_is_initialized(symbol);
   const char *name = ST_name(symbol);
   if (storage == SCLASS_COMMON) {
-    if (local || read_only || initialized) {
+    // ELF COMMON can be overridden by a strong definition, including for
+    // a read-only C tentative declaration. It has no assigned section yet.
+    if (local || initialized) {
       return false;
     }
     fprintf(assembly_stream, ".comm %s,%u,%u\n", name, width, align);
@@ -308,12 +309,10 @@ static void Begin_Assembly()
   }
 }
 
-// Publish the staged assembly after a procedure or global definition is emitted.
+// Publish assembly for the completed translation unit. A unit with only
+// declarations still has the target attributes written by Begin_Assembly.
 static void Finish_Assembly()
 {
-  if (!emitted_leaf && emitted_data_symbols.empty()) {
-    Reject_Leaf("RV64 CG requires a procedure or a supported global definition");
-  }
   if (fflush(assembly_stream) != 0 || fseek(assembly_stream, 0, SEEK_SET) != 0) {
     Reject_Leaf("RV64 CG could not flush staged assembly");
   }
@@ -3421,7 +3420,6 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
     }
   }
   fprintf(assembly_stream, ".size %s,.-%s\n", name, name);
-  emitted_leaf = true;
   return pu;
 }
 

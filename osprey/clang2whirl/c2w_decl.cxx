@@ -1584,8 +1584,17 @@ WhirlDeclBuilder::ConvertVar(const VarDecl *decl) {
 
   ST *st = ST_ptr(st_idx);
   // reset st_idx's sclass & eclass after redecllaration
-  if (ST_sclass(st) == SCLASS_EXTERN && !decl->hasExternalStorage())
-    Set_ST_sclass(st, SCLASS_COMMON);
+  if (ST_sclass(st) == SCLASS_EXTERN && !decl->hasExternalStorage()) {
+#ifdef TARG_RISCV64
+    // Keep tentative C declarations eligible for a later definition. The
+    // consumer chooses COMMON after Clang completes the tentative definitions.
+    if (_builder->Lang_C() &&
+        decl->isThisDeclarationADefinition() == VarDecl::TentativeDefinition)
+      Set_ST_sclass(st, SCLASS_UGLOBAL);
+    else
+#endif
+      Set_ST_sclass(st, SCLASS_COMMON);
+  }
 
   if (decl->hasAttrs())
     HandleAttrs(decl, st_idx);

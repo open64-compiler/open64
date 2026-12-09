@@ -21,3 +21,4 @@ release,case_id,source,optimization,march,abi,scalar_alignment,status,evidence
 14.3.0,01341-vfwcvt-itof-run,gcc.target/riscv/rvv/autovec/conversions/vfwcvt-itof-run.c,-O0,rv64gcv,lp64d,,frontend-pass,artifacts/riscv-cg-m1-whirl/gcc-regression/o0-frontend-triage-round4/final-draw/cases/00006-vfwcvt-itof-run/result.json
 14.3.0,01206-cond_fmin_run-4,gcc.target/riscv/rvv/autovec/cond/cond_fmin_run-4.c,-O0,rv64gcv,lp64d,,frontend-pass,artifacts/riscv-cg-m1-whirl/gcc-regression/o0-frontend-triage-round4/final-draw/cases/00008-cond_fmin_run-4/result.json
 14.3.0,04104-zero-extend-1,gcc.target/riscv/zero-extend-1.c,-O0,rv64gc,lp64,,compile-pass,artifacts/riscv-cg-m1-whirl/gcc-regression/o0-regression-resume/word-shift-original/cases/00001-zero-extend-1/result.json
+14.3.0,00921-pr115554,gcc.target/riscv/pr115554.c,-O0,rv64gc,lp64d,,compile-pass,artifacts/riscv-cg-m1-whirl/gcc-regression/o0-regression-resume/round3/declarations-only/cases/00001-pr115554/result.json

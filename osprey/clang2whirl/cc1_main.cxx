@@ -245,7 +245,7 @@ Add_RV64_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihi
 #endif
 
 // Parse Clang cc1 arguments and run the frontend. RV64 first translates
-// frontend-owned GCC options and supplies compatible builtin spellings.
+// frontend-owned GCC options and supplies compatible builtin spellings and defaults.
 int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   ensureSufficientStack();
   
@@ -279,13 +279,18 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   DiagnosticsEngine Diags(DiagID, &*DiagOpts, DiagsBuffer);
 #ifdef TARG_RISCV64
   llvm::SmallVector<const char *, 32> clang_args;
+  // Reserve a slot for the final common flag before any "--" separator.
+  clang_args.push_back("-fno-common");
+  bool allow_common = false;
   RV64_SCALAR_ALIGNMENT alignment = RV64_SCALAR_ALIGN_DEFAULT;
   llvm::StringRef isa_spec;
   bool zihintntl = false;
   bool options = true;
   for (const char *arg : Argv) {
     llvm::StringRef option(arg);
-    if (options && option == "-mstrict-align") {
+    if (options && (option == "-fcommon" || option == "-fno-common")) {
+      allow_common = option == "-fcommon";
+    } else if (options && option == "-mstrict-align") {
       alignment = RV64_SCALAR_ALIGN_STRICT;
     } else if (options && option == "-mno-strict-align") {
       alignment = RV64_SCALAR_ALIGN_RELAXED;
@@ -309,6 +314,8 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
       options = false;
     }
   }
+  // Clang 11 tests for the presence of -fcommon regardless of option order.
+  clang_args[0] = allow_common ? "-fcommon" : "-fno-common";
   Argv = clang_args;
 #endif
 #if LLVM_VERSION_MAJOR >= 11

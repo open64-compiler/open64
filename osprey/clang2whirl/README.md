@@ -206,3 +206,14 @@ phase, GNU RISC-V binutils, and QEMU user mode. They check ELF symbol
 sizes and sections, exact binary16 bytes, and zero-filled writable storage.
 The ABI cases inspect the generated code and use a separate RISC-V assembly
 caller and callee under QEMU to verify the argument and return register bits.
+
+RV64 C tentative definitions
+----------------------------
+
+RV64 C uses ordinary definitions by default. `-fcommon` selects common
+storage for eligible external tentative definitions, and `-fno-common`
+restores the default. The last option applies. Explicit `common` and
+`nocommon` attributes select the declaration's policy where applicable.
+Clang completes tentative definitions after parsing the translation unit.
+The mapper then selects the WHIRL storage class and retains initialized
+definitions, local bindings, thread-local storage and named sections.

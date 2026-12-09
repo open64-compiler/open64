@@ -45,7 +45,8 @@ and `-O3` for vector cases as defaults. Bare `-O` maps to `-O1`. Explicit modes
 such as `-Ofast` are recorded in the exclusion inventory. It uses the same
 `-fno-inline` switch as the existing mapped-WHIRL test group. The frontend
 uses the recorded C or C++ language, preprocessor defines and undefines,
-dialect, char signedness, freestanding, and builtin controls when present.
+dialect, char signedness, freestanding, builtin, and `-fcommon` or
+`-fno-common` controls when present.
 The frontend searches LLVM libc++ for C++ standard headers, then Clang's
 resource directory for compiler-provided headers, and then the target C sysroot.
 The local `stdint-gcc.h` shim forwards to Clang's standard `stdint.h` entry

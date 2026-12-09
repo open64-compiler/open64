@@ -448,9 +448,34 @@ WhirlGenConsumer::HandleDependentLibrary(llvm::StringRef Lib) {
   TRACE_FUNC();
 }
 
+// Finalize the storage of a C tentative definition once Clang knows that
+// there is no initialized definition in the translation unit.
 void
 WhirlGenConsumer::CompleteTentativeDefinition(VarDecl *D) {
   TRACE_FUNC();
+#ifdef TARG_RISCV64
+  if (LangOpts.CPlusPlus || Builder.DiagEngine().hasErrorOccurred() ||
+      !D->hasExternalFormalLinkage())
+    return;
+
+  Builder.DeclBuilder().ConvertVar(D);
+  const ST_IDX st_idx = Builder.SB().GetST(D);
+  Is_True(st_idx != ST_IDX_ZERO, ("missing RV64 tentative definition symbol"));
+  ST *symbol = ST_ptr(st_idx);
+  if (ST_sclass(symbol) != SCLASS_UGLOBAL || ST_is_initialized(symbol))
+    return;
+
+  // Sema can complete an incomplete array bound when it makes the definition.
+  const TY_IDX type = ST_type(symbol);
+  if (TY_is_incomplete(type) && !D->getType()->isIncompleteType())
+    Set_ST_type(symbol, Builder.TB().ConvertType(D->getType()));
+
+  const bool common = D->hasAttr<CommonAttr>() ||
+                      (!CodeGenOpts.NoCommon && !D->hasAttr<NoCommonAttr>());
+  if (common && D->getTLSKind() == VarDecl::TLS_None && !D->hasAttr<SectionAttr>() &&
+      !D->hasAttr<WeakAttr>() && !ST_is_weak_symbol(symbol) && !ST_has_named_section(symbol))
+    Set_ST_sclass(symbol, SCLASS_COMMON);
+#endif
 }
 
 void

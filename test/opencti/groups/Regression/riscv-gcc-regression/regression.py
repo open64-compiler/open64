@@ -141,7 +141,8 @@ def describe_source(source, project_targets=False):
                 omitted.append(option)
             elif (option.startswith(("-D", "-U", "-std=")) and len(option) > 2
                   or option in {"-ansi", "-ffreestanding", "-fno-builtin",
-                                "-fsigned-char", "-funsigned-char"}):
+                                "-fsigned-char", "-funsigned-char",
+                                "-fcommon", "-fno-common"}):
                 frontend.append(option)
             elif not project_targets and option in {"-fpic", "-fPIC", "-fno-pic", "-fno-PIC",
                                                      "-misa-spec=2.2", "-misa-spec=20191213"}:
