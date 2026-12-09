@@ -1011,6 +1011,7 @@ RV64_Widen_Half_Store_Value(WhirlExprBuilder &builder, const Expr *expr, SRCPOS 
   const auto *binary = dyn_cast<BinaryOperator>(source);
   if (!binary) {
     WN *payload = builder.ConvertToNode(expr);
+    Is_True(WN_rtype(payload) == MTYPE_U4, ("expected an unsigned halfword load"));
     WN *bits = WN_Cvt(WN_rtype(payload), MTYPE_U8, payload);
     WN *box = WN_Bior(MTYPE_U8, bits, WN_Intconst(MTYPE_U8, -65536));
     return RV64_Emit_Binary16_Conversion(WN_Tas(MTYPE_F8, MTYPE_To_TY(MTYPE_F8), box), true, position);
@@ -4741,8 +4742,8 @@ WhirlExprBuilder::ConvertLambdaExpr(const LambdaExpr *expr, Result dest) {
   return Result::nwSym(lambda_st, ty_idx);
 }
 
-// Load an lvalue as a WHIRL rvalue. RV64 binary16 runtime lvalues are admitted
-// only for named formals, whose full-width register bits must survive the load.
+// Load an lvalue as a WHIRL rvalue. RV64 binary16 indexed objects use their
+// two-byte storage type. Named register formals keep the full ABI carrier.
 Result
 WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
   Result r = ConvertExpr(expr);
@@ -4752,6 +4753,11 @@ WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
     r.ResetLVToRV(); // reset this flag because this is a explicit lv-to-rv conversion
     return r;
   }
+#ifdef TARG_RISCV64
+  if (expr->getType()->isFloat16Type() && r.IsArray()) {
+    return r.ConvertToRValue(_builder->TB().ConvertType(expr->getType()));
+  }
+#endif
   TY_IDX rty = _builder->TB().Convert_abi_value_type(expr->getType());
   return r.ConvertToRValue(rty);
 }

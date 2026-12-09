@@ -181,7 +181,9 @@ use the compiler runtime helper `__extendhfsf2` and, for a binary16 result,
 call signatures. Executable coverage still requires CG lowering and a
 runtime that provides these entry points with the LP64D calling convention.
 Fixed-prototype C procedures at `-O0` can also store through an indexed
-binary16 pointer parameter. For arithmetic on indexed half inputs, widen
+binary16 pointer parameter. Indexed inputs are loaded as two-byte payloads.
+A direct copy stores those bits without a floating-point conversion. For
+arithmetic on indexed half inputs, widen
 the operands with `__extendhfsf2`, compute in F4, and narrow once before
 the two-byte store. An indexed store can also narrow an integer of up to
 16 bits after exact conversion to F4.

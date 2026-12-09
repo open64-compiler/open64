@@ -17,6 +17,7 @@ source=storage.c
 set --
 case "$stem" in
     storage-c) ;;
+    indexed-storage) source=indexed-storage.c ;;
     storage-cxx) language=c++ ;;
     dependent-initializer) source=dependent-initializer.C; language=c++ ;;
     reject-abi) source=rejected.c; set -- -DTEST_ABI ;;
@@ -40,6 +41,19 @@ case "$stem" in
             { cat inspect.log >&2; exit 1; }
         grep -Fq 'return 42;' "$stem.T"
         grep -Fq 'I4INTCONST 42' "$stem.T"
+        ;;
+    indexed-storage)
+        "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
+        "$inspector" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1 ||
+            { cat inspect.log >&2; exit 1; }
+        grep -Fq 'out[i] = left[i] + right[i];' "$stem.T"
+        grep -Fq 'out[i] = in[i];' "$stem.T"
+        test "$(grep -Ec 'U(4|8)U2ILOAD' "$stem.T")" -eq 3
+        test "$(grep -c 'U2ISTORE' "$stem.T")" -eq 2
+        test "$(grep -c 'F4CALL.*__extendhfsf2' "$stem.T")" -eq 2
+        test "$(grep -c 'F8CALL.*__truncsfhf2' "$stem.T")" -eq 1
+        grep -Fq 'F4ADD' "$stem.T"
+        if grep -q 'F8F8ILOAD' "$stem.T"; then exit 1; fi
         ;;
     storage-*)
         "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
