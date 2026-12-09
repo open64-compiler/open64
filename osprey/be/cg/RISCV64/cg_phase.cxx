@@ -206,17 +206,27 @@ static bool Read_Global_Initializer(const ST *symbol, TYPE_ID mtype, UINT64 &val
   return true;
 }
 
-// Emit a standalone U2 definition with its mapped storage class and alignment.
-// This includes binary16 object representations carried by the frontend.
-static bool Emit_Global_Halfword(const ST *symbol)
+// Emit an independent integer object, including a U2-carried binary16 object.
+// Require natural storage alignment and preserve its symbol binding and section.
+static bool Emit_Global_Integer(const ST *symbol)
 {
   const TY_IDX type = ST_type(symbol);
+  const TYPE_ID mtype = TY_mtype(type);
+  const UINT width = MTYPE_byte_size(mtype);
   const UINT align = TY_align(type);
   const bool local = ST_is_export_local(symbol);
   if (!Plain_Global_Data(symbol) || TY_kind(type) != KIND_SCALAR ||
-      TY_size(type) != 2 || align < 2 ||
+      TY_size(type) != width || align < width ||
       (!local && ST_export(symbol) != EXPORT_PREEMPTIBLE)) {
     return false;
+  }
+  const char *directive;
+  switch (mtype) {
+    case MTYPE_I1: case MTYPE_U1: directive = ".byte"; break;
+    case MTYPE_I2: case MTYPE_U2: directive = ".2byte"; break;
+    case MTYPE_I4: case MTYPE_U4: directive = ".4byte"; break;
+    case MTYPE_I8: case MTYPE_U8: directive = ".dword"; break;
+    default: return false;
   }
 
   const ST_SCLASS storage = ST_sclass(symbol);
@@ -227,7 +237,7 @@ static bool Emit_Global_Halfword(const ST *symbol)
     if (local || read_only || initialized) {
       return false;
     }
-    fprintf(assembly_stream, ".comm %s,2,%u\n", name, align);
+    fprintf(assembly_stream, ".comm %s,%u,%u\n", name, width, align);
     return true;
   }
   if (storage != SCLASS_UGLOBAL && storage != SCLASS_DGLOBAL &&
@@ -238,7 +248,7 @@ static bool Emit_Global_Halfword(const ST *symbol)
     return false;
   }
   UINT64 value = 0;
-  if (initialized && !Read_Global_Initializer(symbol, MTYPE_U2, value)) {
+  if (initialized && !Read_Global_Initializer(symbol, mtype, value)) {
     return false;
   }
 
@@ -250,11 +260,16 @@ static bool Emit_Global_Halfword(const ST *symbol)
   }
   fprintf(assembly_stream, ".type %s,@object\n%s:\n", name, name);
   if (bss) {
-    fputs(" .zero 2\n", assembly_stream);
+    fprintf(assembly_stream, " .zero %u\n", width);
   } else {
-    fprintf(assembly_stream, " .2byte 0x%04x\n", static_cast<unsigned>(value));
+    // Targ_To_Host may sign-extend a narrow initializer. Emit only its bits.
+    if (width < 8) {
+      value &= (UINT64(1) << (width * 8)) - 1;
+    }
+    fprintf(assembly_stream, " %s 0x%0*llx\n", directive, INT(width * 2),
+            static_cast<unsigned long long>(value));
   }
-  fprintf(assembly_stream, ".size %s,2\n.popsection\n", name);
+  fprintf(assembly_stream, ".size %s,%u\n.popsection\n", name, width);
   return true;
 }
 
@@ -265,27 +280,10 @@ struct RV64_Emit_Global_Data {
     if (!RV64_Allocated_Data()(index, symbol)) {
       return FALSE;
     }
-    const TY_IDX type = ST_type(symbol);
-    if (TY_mtype(type) == MTYPE_U2) {
-      if (!Emit_Global_Halfword(symbol)) {
-        return TRUE;
-      }
-      emitted_data_symbols.push_back(ST_st_idx(symbol));
-      return FALSE;
-    }
-    UINT64 value;
-    if (ST_sclass(symbol) != SCLASS_DGLOBAL || ST_export(symbol) != EXPORT_PREEMPTIBLE ||
-        !ST_is_initialized(symbol) || ST_is_const_var(symbol) || !Plain_Global_Data(symbol) ||
-        TY_kind(type) != KIND_SCALAR || TY_mtype(type) != MTYPE_U8 ||
-        TY_size(type) != 8 || TY_align(type) != 8 || TY_is_volatile(type) ||
-        !Read_Global_Initializer(symbol, MTYPE_U8, value)) {
+    if (!Emit_Global_Integer(symbol)) {
       return TRUE;
     }
     emitted_data_symbols.push_back(ST_st_idx(symbol));
-    const char *name = ST_name(symbol);
-    fprintf(assembly_stream, ".pushsection .data\n.p2align 3\n.globl %s\n"
-            ".type %s,@object\n%s:\n .dword 0x%016llx\n.size %s,8\n.popsection\n",
-            name, name, name, static_cast<unsigned long long>(value), name);
     return FALSE;
   }
 };
@@ -306,7 +304,7 @@ static void Begin_Assembly()
           ".option norvc\n.option norelax\n.text\n",
           ISA_SUBSET_Name(ISA_SUBSET_Value), rv64_strict_scalar_alignment ? 0 : 1);
   if (For_all_until(St_Table, GLOBAL_SYMTAB, RV64_Emit_Global_Data()) != 0) {
-    Reject_Leaf("RV64 CG global data requires a supported standalone U2 or initialized U8 object");
+    Reject_Leaf("RV64 CG global data requires a supported standalone integer object");
   }
 }
 

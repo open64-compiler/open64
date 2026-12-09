@@ -44,6 +44,7 @@ from acceptance of the original program.
 | The RV64 mapper crashed in `Find_Error_Desc` while translating a GNU fixed-size vector in `pr103302.c` and `pr109508.c`. | `ConvertVectorType` used Open64's error table before that table was available to the standalone Clang frontend. | Report the unsupported type through Clang's fatal diagnostic handler. OpenCTI `reject-fixed-vector.case` verifies exit 1, removal of the pending image and preservation of an existing output. GCC 14.3 compiles the reduced vector declaration. The original vector programs still require their own lowering. [OpenCTI fixture](../RISCV64FrontendVector/Src/fixed-vector.c) |
 | `zero-extend-1.c` reached mapped WHIRL, then RV64 CG rejected its `-O0` return expression. | The leaf emitter recognized an unsigned word loaded directly from a formal, but lacked the `U8U4CVT(U4LSHR(...))` shape produced when the shift precedes widening. | Emit the existing `srliw` and the shared U32 zero-extension sequence. The original LP64 input passes the compile screen. OpenCTI checks 1- and 31-bit shifts and direct widening with sign-extended inputs under QEMU for LP64 and LP64D. [Word-shift checks](../RISCV64WordShift/Src/check.sh) |
 | Two `ternop_nofm` fixtures reopened as mapped WHIRL, but the indexed half arithmetic read eight bytes from each two-byte object. | Lvalue conversion applied the boxed `F8` call carrier to indexed memory. | Load indexed binary16 storage through its existing `U2` type and form the box only when passing the loaded payload to the conversion helper. OpenCTI checks the original WHIRL and the reduced copy and addition against GCC's halfword access widths. [Indexed storage fixture](../RISCV64Float16/Src/indexed-storage.c) |
+| Ordinary `char`, `short`, and `int` globals stopped RV64 CG before it reached the functions that used them. | Global emission handled U2 storage and one initialized U8 shape, with no general standalone integer path. | Emit 1-, 2-, 4-, and 8-byte integer objects through the existing section and initializer logic. OpenCTI verifies the ELF metadata and values under QEMU and checks aggregate rejection. `inline-atomics-1.c`, `-2.c`, and `-5.c` through `-8.c` now reach the atomic intrinsic diagnostic. [Integer storage checks](../RISCV64IntegerGlobals/Src/check.sh) |
 
 ## Compile-screen fixes
 
@@ -77,3 +78,10 @@ profiles. Use `--project-targets` to reproduce the recorded compile checks.
   mode. An empty alignment field means the profile default.
 - `frontend-pass` means the original fixture produced a valid mapped WHIRL
   image. Evidence records whether the later stage was deferred or rejected.
+
+## Open frontend feature boundaries
+
+| Symptom | Root cause | Required support |
+| --- | --- | --- |
+| `pr111935.c`, `scalar_move-10.c`, and `vlmul_ext-2.c` fail before producing WHIRL. | The baseline Clang 11 resource directory lacks the RVV intrinsic header. The Clang 19 mapper can parse the intrinsics with LLVM headers, then rejects scalable vector lowering. | Define a compatible scalable-vector WHIRL representation for the existing RVV load, lane extraction, LMUL extension, vector signatures and gather requirements before connecting the newer frontend to CG. |
+| Standalone C tentatives still map to `UGLOBAL` with `mapclang -cc1 -fcommon`. | Symbol construction assigns the ordinary uninitialized storage class and does not select common storage from that option. | Route an explicit common-storage choice to symbol construction and verify the resulting `COMMON` object and its linker semantics. The integer-global tests cover the verified `-fno-common` path. |
