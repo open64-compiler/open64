@@ -86,6 +86,25 @@ forms match LLVM's order suffixes for each admitted constant order.
 OpenCTI decodes the five instruction window and runs mixed-compiler
 shared-memory updates under QEMU. [Reservation checks](../test/opencti/groups/Regression/RISCV64AtomicRMW/Src/verify-reservations.py)
 
+### Completed word and doubleword compare-exchange increment
+
+Ordered CAS reuses the existing five-operand value-returning WHIRL and
+its conditional failure writeback. The scalar CFG emitter binds formals
+and temporary PREGs to their fixed-frame homes and emits the compare and
+failure-only store without an optimization pass. The RV64 pseudo has
+early-clobber outputs for the observed value and reservation status.
+The late four-instruction loop bypasses SC on mismatch and retries when
+SC fails. The weak form may use this same strong sequence.
+
+Use the LLVM RISC-V A6S mapping for the combined success and failure
+order requirements, including release on success and acquire on failure.
+OpenCTI verifies the encoded branches, register interactions, word and
+XLEN values, and GNU by-address and discarded-result forms. Open64 and
+Clang pass the same freestanding QEMU caller. Fourteen upstream
+compare-exchange inputs pass the RV64GC compile screen, including cases
+named Ztso screened for baseline RV64GC. The `pr114130.c` case still
+requires scalar automatic variables in this CFG path. [Native CAS checks](../test/opencti/groups/Regression/RISCV64NativeCompareExchange/Src/check.sh) · [LLVM RISC-V atomics](https://github.com/llvm/llvm-project/blob/main/llvm/docs/RISCVUsage.md#atomics-abis)
+
 ### Completed implicit C11 increment
 
 On RV64, Clang-to-WHIRL preserves sequential consistency for implicit

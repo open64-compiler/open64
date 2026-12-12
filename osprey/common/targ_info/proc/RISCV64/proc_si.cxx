@@ -24,7 +24,7 @@ int main()
   Any_Result_Available_Time(1);
   Resource_Requirement(issue, 0);
 
-  // One successful NAND attempt expands to five instructions. A retry
+  // A reservation attempt expands to at most five instructions. A retry
   // stays inside the pseudo and has no scheduling boundary.
   Instruction_Group("reservation loop", RV64_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
   Any_Operand_Access_Time(0);

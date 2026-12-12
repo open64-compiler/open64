@@ -32,17 +32,10 @@ open64()
 mkdir "$stem.artifacts"
 cd "$stem.artifacts"
 case "$stem" in
-    reject-cas|reject-dynamic)
-        case "$stem" in
-            reject-cas) flag=-DCAS ;;
-            reject-dynamic) flag=-DDYNAMIC_ORDER ;;
-        esac
-        expected='does not support this atomic intrinsic'
-        if test "$stem" = reject-dynamic; then
-            expected='atomic accesses currently require a constant memory order'
-        fi
+    reject-dynamic)
+        expected='atomic accesses currently require a constant memory order'
         status=0
-        open64 "$flag" "$reject" -o "$stem.s" > compile.log 2>&1 || status=$?
+        open64 "$reject" -o "$stem.s" > compile.log 2>&1 || status=$?
         printf '%s\n' "$status" > open64.exit
         test "$status" -ne 0
         test ! -e "$stem.s"

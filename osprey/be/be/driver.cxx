@@ -2232,7 +2232,11 @@ RV64_Node_Rejection(const WN *wn)
         ATOMIC_RMW_FORM form;
         const bool native_rmw = WN_operator(wn) == OPR_INTRINSIC_CALL && WN_kid_count(wn) == 3 &&
                                 ATOMIC_Decode_RMW(intrinsic, form);
-        if (!load && !call && !native_rmw) {
+        const bool compare_exchange = WN_operator(wn) == OPR_INTRINSIC_CALL &&
+                                      WN_kid_count(wn) == 5 &&
+                                      (intrinsic == INTRN_COMPARE_AND_SWAP_I4 ||
+                                       intrinsic == INTRN_COMPARE_AND_SWAP_I8);
+        if (!load && !call && !native_rmw && !compare_exchange) {
           return "RV64 CG does not support this atomic intrinsic";
         }
       }

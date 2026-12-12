@@ -762,6 +762,25 @@ static bool Atomic_Has_Release(RV64_ATOMIC_ORDER order)
          order == RV64_ATOMIC_SEQ_CST;
 }
 
+// Select LLVM A6S ordering for a load reserved. Sequential consistency
+// carries both bits on LR. Other acquiring operations use only aq.
+static TOP Reservation_Load_TOP(bool word, RV64_ATOMIC_ORDER order)
+{
+  if (order == RV64_ATOMIC_SEQ_CST)
+    return word ? TOP_lr_w_aqrl : TOP_lr_d_aqrl;
+  if (Atomic_Has_Acquire(order))
+    return word ? TOP_lr_w_aq : TOP_lr_d_aq;
+  return word ? TOP_lr_w : TOP_lr_d;
+}
+
+// Select the SC release bit independently of the acquiring LR.
+static TOP Reservation_Store_TOP(bool word, RV64_ATOMIC_ORDER order)
+{
+  if (Atomic_Has_Release(order))
+    return word ? TOP_sc_w_rl : TOP_sc_d_rl;
+  return word ? TOP_sc_w : TOP_sc_d;
+}
+
 // Emit a fully allocated constrained NAND retry loop. Between LR and SC
 // there are only integer ALU instructions, and the final branch retries
 // only a failed SC. The two early-clobber results have no input aliases.
@@ -788,14 +807,8 @@ static void Emit_Allocated_Nand_Reservation(const OP *op)
   const char *zero = Allocated_Register(Zero_TN);
   const bool word = OP_code(op) == TOP_nand_rmw_w;
   const RV64_ATOMIC_ORDER order = static_cast<RV64_ATOMIC_ORDER>(TN_value(OP_opnd(op, 2)));
-  TOP load = word ? TOP_lr_w : TOP_lr_d;
-  if (order == RV64_ATOMIC_SEQ_CST) {
-    load = word ? TOP_lr_w_aqrl : TOP_lr_d_aqrl;
-  } else if (Atomic_Has_Acquire(order)) {
-    load = word ? TOP_lr_w_aq : TOP_lr_d_aq;
-  }
-  const TOP store = Atomic_Has_Release(order) ? (word ? TOP_sc_w_rl : TOP_sc_d_rl)
-                                              : (word ? TOP_sc_w : TOP_sc_d);
+  const TOP load = Reservation_Load_TOP(word, order);
+  const TOP store = Reservation_Store_TOP(word, order);
   char retry[48];
   snprintf(retry, sizeof(retry), ".Lrv64_atomic_retry_%u", next_local_label++);
   fprintf(assembly_stream, "%s:\n", retry);
@@ -809,6 +822,63 @@ static void Emit_Allocated_Nand_Reservation(const OP *op)
   Emit_Selected(TOP_bne, NULL, branch);
 }
 
+// Match LLVM's RISC-V lowering by combining the order requirements on both
+// outcomes before choosing the ordering suffixes of the reservation.
+static RV64_ATOMIC_ORDER Merge_CAS_Orders(RV64_ATOMIC_ORDER success, RV64_ATOMIC_ORDER failure)
+{
+  if (success == RV64_ATOMIC_SEQ_CST || failure == RV64_ATOMIC_SEQ_CST)
+    return RV64_ATOMIC_SEQ_CST;
+  if (Atomic_Has_Acquire(success) || Atomic_Has_Acquire(failure))
+    return Atomic_Has_Release(success) ? RV64_ATOMIC_ACQ_REL : RV64_ATOMIC_ACQUIRE;
+  return success;
+}
+
+// Expand the compare-exchange pseudo after allocation. The mismatch branch
+// skips the SC, while a failed SC retries before returning an observed value.
+static void Emit_Allocated_Compare_Exchange(const OP *op)
+{
+  FmtAssert(OP_results(op) == 2 && OP_opnds(op) == 5 &&
+            TN_has_value(OP_opnd(op, 3)) && TN_has_value(OP_opnd(op, 4)),
+            ("invalid RV64 allocated compare-exchange operands"));
+  TN *old_tn = OP_result(op, 0);
+  TN *status_tn = OP_result(op, 1);
+  const REGISTER old_register = TN_register(old_tn);
+  const REGISTER status_register = TN_register(status_tn);
+  FmtAssert(old_register != status_register && old_register != TN_register(Zero_TN) &&
+            status_register != TN_register(Zero_TN),
+            ("invalid RV64 compare-exchange result registers"));
+  for (INT input = 0; input < 3; ++input) {
+    const REGISTER reg = TN_register(OP_opnd(op, input));
+    FmtAssert(reg != old_register && reg != status_register,
+              ("RV64 compare-exchange results overlap a live input"));
+  }
+
+  const char *old = Allocated_Register(old_tn);
+  const char *status = Allocated_Register(status_tn);
+  const char *expected = Allocated_Register(OP_opnd(op, 0));
+  const char *desired = Allocated_Register(OP_opnd(op, 1));
+  const char *address = Allocated_Register(OP_opnd(op, 2));
+  const bool word = OP_code(op) == TOP_cmpxchg_rmw_w;
+  const RV64_ATOMIC_ORDER success = static_cast<RV64_ATOMIC_ORDER>(TN_value(OP_opnd(op, 3)));
+  const RV64_ATOMIC_ORDER failure = static_cast<RV64_ATOMIC_ORDER>(TN_value(OP_opnd(op, 4)));
+  const RV64_ATOMIC_ORDER order = Merge_CAS_Orders(success, failure);
+
+  char retry[48], done[48];
+  const unsigned label = next_local_label++;
+  snprintf(retry, sizeof(retry), ".Lrv64_cas_retry_%u", label);
+  snprintf(done, sizeof(done), ".Lrv64_cas_done_%u", label);
+  fprintf(assembly_stream, "%s:\n", retry);
+  const char *load_results[] = {old};
+  const char *load_operands[] = {address};
+  Emit_Selected(Reservation_Load_TOP(word, order), load_results, load_operands);
+  const char *mismatch[] = {old, expected, done};
+  Emit_Selected(TOP_bne, NULL, mismatch);
+  Emit_Instruction(Reservation_Store_TOP(word, order), status, desired, address);
+  const char *repeat[] = {status, Allocated_Register(Zero_TN), retry};
+  Emit_Selected(TOP_bne, NULL, repeat);
+  fprintf(assembly_stream, "%s:\n", done);
+}
+
 // Print allocated scalar and vector operands through generated formats.
 // Compiler-only barriers have no encoding. Reservation loops expand here
 // so allocation and scheduling cannot change their internal instructions.
@@ -818,6 +888,10 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
   const TOP top = OP_code(op);
   if (top == TOP_nand_rmw_w || top == TOP_nand_rmw_d) {
     Emit_Allocated_Nand_Reservation(op);
+    return;
+  }
+  if (top == TOP_cmpxchg_rmw_w || top == TOP_cmpxchg_rmw_d) {
+    Emit_Allocated_Compare_Exchange(op);
     return;
   }
   if (top == TOP_fwd_bar) {
@@ -3882,17 +3956,20 @@ static void Ensure_Preg_Home(RV64_Preg_Homes &homes, PREG_NUM preg)
   }
 }
 
+// Identify integer CFG carriers, including promoted subword PREG descriptors.
 static bool CFG_Integer_Type(TYPE_ID type)
 {
-  return type == MTYPE_I4 || type == MTYPE_I8 || type == MTYPE_U8;
+  return Is_Narrow_Integer(type) || type == MTYPE_I4 || type == MTYPE_U4 ||
+         type == MTYPE_I8 || type == MTYPE_U8;
 }
 
+// Select width and signedness for the existing integral CFG operations.
 static TOP CFG_Binary_TOP(OPERATOR op, TYPE_ID type)
 {
   if (!CFG_Integer_Type(type)) {
     return TOP_UNDEFINED;
   }
-  const bool word = type == MTYPE_I4;
+  const bool word = MTYPE_byte_size(type) <= 4;
   switch (op) {
     case OPR_ADD: return word ? TOP_addw : TOP_add;
     case OPR_SUB: return word ? TOP_subw : TOP_sub;
@@ -3903,8 +3980,10 @@ static TOP CFG_Binary_TOP(OPERATOR op, TYPE_ID type)
     case OPR_SHL: return word ? TOP_sllw : TOP_sll;
     case OPR_ASHR: return word ? TOP_sraw : TOP_sra;
     case OPR_LSHR: return word ? TOP_srlw : TOP_srl;
-    case OPR_DIV: return word ? TOP_divw : (type == MTYPE_U8 ? TOP_divu : TOP_div);
-    case OPR_REM: return word ? TOP_remw : (type == MTYPE_U8 ? TOP_remu : TOP_rem);
+    case OPR_DIV: return word ? (MTYPE_signed(type) ? TOP_divw : TOP_divuw)
+                              : (MTYPE_signed(type) ? TOP_div : TOP_divu);
+    case OPR_REM: return word ? (MTYPE_signed(type) ? TOP_remw : TOP_remuw)
+                              : (MTYPE_signed(type) ? TOP_rem : TOP_remu);
     default: return TOP_UNDEFINED;
   }
 }
@@ -3913,41 +3992,89 @@ static TOP CFG_Binary_TOP(OPERATOR op, TYPE_ID type)
 // The narrow word path retains sign extension when WOPT promotes an I4 value.
 struct RV64_CFG_Expression {
   const RV64_Preg_Homes &homes;
+  const RV64_ATOMIC_HOME_OFFSETS &formal_homes;
   INT64 frame;
   const char *sp;
   const char *zero;
   const char *scratch[6];
+  INT machine_scratch[6];
 
-  RV64_CFG_Expression(const RV64_Preg_Homes &slots, INT64 size, const char *zero_reg)
-    : homes(slots), frame(size), sp(ABI_PROPERTY_Reg_Name(ISA_REGISTER_CLASS_integer, 2)),
-      zero(zero_reg)
+  RV64_CFG_Expression(const RV64_Preg_Homes &slots, const RV64_ATOMIC_HOME_OFFSETS &inputs,
+                      INT64 size, const char *zero_reg)
+    : homes(slots), formal_homes(inputs), frame(size),
+      sp(ABI_PROPERTY_Reg_Name(ISA_REGISTER_CLASS_integer, 2)), zero(zero_reg)
   {
     const INT registers[] = {6, 7, 28, 29, 30, 31};
     for (unsigned index = 0; index < sizeof(registers) / sizeof(registers[0]); ++index) {
+      machine_scratch[index] = registers[index];
       scratch[index] = ABI_PROPERTY_Reg_Name(ISA_REGISTER_CLASS_integer, registers[index]);
     }
   }
 };
 
+// Emit a lowered scalar expression with temporary registers local to the
+// statement. Mutable PREGs and formal values are read from their frame homes.
 static const char *Emit_CFG_Value(const WN *value, const RV64_CFG_Expression &cfg, unsigned depth)
 {
   if (depth >= sizeof(cfg.scratch) / sizeof(cfg.scratch[0]) || !CFG_Integer_Type(WN_rtype(value))) {
     Reject_Leaf("RV64 CG cannot materialize this optimized integer expression");
   }
   const char *dest = cfg.scratch[depth];
+  const TYPE_ID type = WN_rtype(value);
   const OPERATOR op = WN_operator(value);
   if (op == OPR_INTCONST) {
     const INT64 literal = WN_const_val(value);
-    Emit_Constant(dest, cfg.zero, WN_rtype(value) == MTYPE_I4 ? INT32(literal) : literal);
-  } else if (op == OPR_LDID && ST_class(WN_st(value)) == CLASS_PREG &&
-             WN_field_id(value) == 0 && WN_desc(value) == WN_rtype(value)) {
-    const RV64_Preg_Homes::const_iterator home = cfg.homes.find(WN_load_offset(value));
-    if (home == cfg.homes.end()) {
-      Reject_Leaf("RV64 CG optimized expression reads a PREG without a frame home");
+    const bool word = type == MTYPE_I4 || type == MTYPE_U4;
+    Emit_Constant(dest, cfg.zero, word ? INT32(literal) : literal);
+  } else if (op == OPR_LDA && type == Pointer_type && WN_field_id(value) == 0 &&
+             WN_lda_offset(value) == 0) {
+    const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = cfg.formal_homes.find(WN_st_idx(value));
+    if (home == cfg.formal_homes.end()) {
+      Reject_Leaf("RV64 CG CFG address requires a fixed scalar formal home");
     }
-    Emit_Stack_Access(cfg.sp, cfg.zero, TOP_ld, dest, Stack_Displacement(home->second, 0, cfg.frame));
+    Emit_Immediate(TOP_addi, dest, cfg.sp, home->second);
+  } else if (op == OPR_LDID && WN_field_id(value) == 0 &&
+             CFG_Integer_Type(WN_desc(value)) &&
+             Mtype_comparison(WN_desc(value)) == WN_rtype(value)) {
+    if (ST_class(WN_st(value)) == CLASS_PREG) {
+      const WN_OFFSET preg = WN_load_offset(value);
+      if (preg == First_Int_Preg_Return_Offset) {
+        const char *source = ABI_PROPERTY_Reg_Name(ISA_REGISTER_CLASS_integer, preg - Int_Preg_Min_Offset);
+        Emit_Immediate(TOP_addi, dest, source, 0);
+      } else {
+        const RV64_Preg_Homes::const_iterator home = cfg.homes.find(preg);
+        if (home == cfg.homes.end()) {
+          Reject_Leaf("RV64 CG CFG expression reads a PREG without a frame home");
+        }
+        Emit_Stack_Access(cfg.sp, cfg.zero, Atomic_Load_TOP(WN_desc(value)), dest,
+                          Stack_Displacement(home->second, 0, cfg.frame));
+      }
+    } else {
+      const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = cfg.formal_homes.find(WN_st_idx(value));
+      if (home == cfg.formal_homes.end() || WN_load_offset(value) != 0) {
+        Reject_Leaf("RV64 CG CFG expression requires a direct formal value");
+      }
+      Emit_Stack_Access(cfg.sp, cfg.zero, Atomic_Load_TOP(WN_desc(value)), dest, home->second);
+    }
+  } else if (op == OPR_ILOAD && CFG_Integer_Type(WN_desc(value)) &&
+             WN_rtype(WN_kid0(value)) == Pointer_type && WN_field_id(value) == 0) {
+    const TY_IDX address_type = WN_load_addr_ty(value);
+    const TYPE_ID desc = WN_desc(value);
+    Check_Aligned_Scalar_Access(address_type, desc, WN_load_offset(value));
+    const char *base = Emit_CFG_Value(WN_kid0(value), cfg, depth);
+    const INT displacement = Legalize_Displacement(base, WN_load_offset(value),
+                                                  MTYPE_byte_size(desc), cfg.zero);
+    Emit_Immediate(Atomic_Load_TOP(desc), dest, base, displacement);
+  } else if ((op == OPR_EQ || op == OPR_NE) && CFG_Integer_Type(WN_desc(value))) {
+    const char *first = Emit_CFG_Value(WN_kid0(value), cfg, depth);
+    const char *second = Emit_CFG_Value(WN_kid1(value), cfg, depth + 1);
+    Emit_Instruction(TOP_xor, dest, first, second);
+    if (op == OPR_EQ)
+      Emit_Immediate(TOP_sltiu, dest, dest, 1);
+    else
+      Emit_Instruction(TOP_sltu, dest, cfg.zero, dest);
   } else {
-    const TOP top = CFG_Binary_TOP(op, WN_rtype(value));
+    const TOP top = CFG_Binary_TOP(op, type);
     if (top == TOP_UNDEFINED) {
       Reject_Leaf("RV64 CG cannot lower this optimized control-flow operand");
     }
@@ -3958,10 +4085,11 @@ static const char *Emit_CFG_Value(const WN *value, const RV64_CFG_Expression &cf
   return dest;
 }
 
+// Select the relation at the WHIRL comparison width and signedness.
 static TOP CFG_Branch_TOP(const WN *test, bool branch_when_true, bool &swap)
 {
   swap = false;
-  const bool unsigned_compare = WN_desc(test) == MTYPE_U8;
+  const bool unsigned_compare = !MTYPE_signed(WN_desc(test));
   const TOP less = unsigned_compare ? TOP_bltu : TOP_blt;
   const TOP ge = unsigned_compare ? TOP_bgeu : TOP_bge;
   switch (WN_operator(test)) {
@@ -4003,20 +4131,113 @@ static void Emit_CFG_Branch(const WN *stmt, const char *target, const RV64_CFG_E
   fprintf(assembly_stream, "%s:\n", fallthrough);
 }
 
-// Emit a whole optimized scalar CFG. Verify the local branch boundary and
-// reserve all virtual-PREG homes before finalizing the shared stack frame.
-static void Emit_Optimized_Control_Flow(WN *body, const RV64_Formals &formals,
-                                       const char *result, const char *zero,
-                                       const char *return_address)
+// Decode value-returning CAS by width and its five-operand ordered contract.
+static INT Ordered_CAS_Width(const WN *stmt)
+{
+  if (stmt == NULL || WN_operator(stmt) != OPR_INTRINSIC_CALL || WN_kid_count(stmt) != 5) {
+    return 0;
+  }
+  switch (WN_intrinsic(stmt)) {
+    case INTRN_COMPARE_AND_SWAP_I4: return 4;
+    case INTRN_COMPARE_AND_SWAP_I8: return 8;
+    default: return 0;
+  }
+}
+
+// Detect the lowered intrinsic without depending on a source statement shape.
+static bool Has_Ordered_CAS(const WN *body)
+{
+  for (const WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
+    if (Ordered_CAS_Width(stmt) != 0)
+      return true;
+  }
+  return false;
+}
+
+// A failed compare-exchange performs a load only. LLVM permits a failure
+// load to impose an acquire or sequentially consistent requirement that
+// does not occur on success.
+static void Validate_CAS_Failure_Order(RV64_ATOMIC_ORDER failure)
+{
+  if (failure == RV64_ATOMIC_RELEASE || failure == RV64_ATOMIC_ACQ_REL) {
+    Reject_Leaf("RV64 CG compare-exchange has an invalid failure memory order");
+  }
+}
+
+// Check and emit one compare-exchange call into the existing ABI result
+// register. The surrounding WHIRL computes the Boolean and failure store.
+static void Emit_CFG_Compare_Exchange(const WN *stmt, const RV64_CFG_Expression &cfg)
+{
+  const INT width = Ordered_CAS_Width(stmt);
+  Check_Atomic_Parms(stmt, 5);
+  const RV64_ATOMIC_ORDER success = Bind_Atomic_Order(WN_kid(stmt, 3));
+  const RV64_ATOMIC_ORDER failure = Bind_Atomic_Order(WN_kid(stmt, 4));
+  Validate_CAS_Failure_Order(failure);
+
+  const TYPE_ID memory_type = Atomic_Pointee_Type(WN_kid0(stmt));
+  const TYPE_ID machine_type = Mtype_comparison(memory_type);
+  const TY_IDX pointer = WN_ty(WN_kid0(stmt));
+  const TY_IDX object = TY_pointed(pointer);
+  if (WN_rtype(stmt) != machine_type || MTYPE_byte_size(memory_type) != width ||
+      TY_size(object) != width || TY_align(object) < width || TY_is_const(object) ||
+      WN_rtype(WN_kid0(stmt)) != Pointer_type ||
+      WN_rtype(WN_kid1(stmt)) != machine_type || WN_rtype(WN_kid2(stmt)) != machine_type) {
+    Reject_Leaf("RV64 CG requires naturally aligned compare-exchange operands of the same integer width");
+  }
+  const WN *address = WN_kid0(WN_kid0(stmt));
+  const WN *expected = WN_kid0(WN_kid1(stmt));
+  const WN *desired = WN_kid0(WN_kid2(stmt));
+  if (WN_rtype(address) != Pointer_type || WN_rtype(expected) != machine_type ||
+      WN_rtype(desired) != machine_type) {
+    Reject_Leaf("RV64 CG compare-exchange operands disagree with their WHIRL parameters");
+  }
+  // At this statement boundary the fixed input registers are free. Use
+  // separate scratch origins for the three operands, then allocate the
+  // late pseudo with both defined early clobbers.
+  Emit_CFG_Value(address, cfg, 0);
+  Emit_CFG_Value(expected, cfg, 1);
+  Emit_CFG_Value(desired, cfg, 2);
+  BB *bb = Begin_Leaf_Block();
+  OPS ops = OPS_EMPTY;
+  TN *base_tn = Bound_Preg_TN(Int_Preg_Min_Offset + cfg.machine_scratch[0]);
+  TN *expected_tn = Bound_Preg_TN(Int_Preg_Min_Offset + cfg.machine_scratch[1], width);
+  TN *desired_tn = Bound_Preg_TN(Int_Preg_Min_Offset + cfg.machine_scratch[2], width);
+  TN *old = Build_TN_Of_Mtype(machine_type);
+  TN *status = Build_TN_Of_Mtype(MTYPE_I4);
+  const TOP opcode = width == 4 ? TOP_cmpxchg_rmw_w : TOP_cmpxchg_rmw_d;
+  Build_OP(opcode, old, status, expected_tn, desired_tn, base_tn,
+           Gen_Literal_TN(success, 4), Gen_Literal_TN(failure, 4), &ops);
+  Set_OP_volatile(OPS_last(&ops));
+  if (Get_Trace(TP_CGEXP, 2)) {
+    fprintf(TFile, "RV64 atomic compare-exchange: %s -> %s\n",
+            get_intrinsic_name(WN_intrinsic(stmt)), TOP_Name(opcode));
+  }
+  Build_OP(TOP_addi, Bound_Preg_TN(First_Int_Preg_Return_Offset),
+           old, Gen_Literal_TN(0, 4), &ops);
+  Emit_Leaf_Block(bb, &ops, false);
+}
+
+// Emit the lowered scalar CFG. Reserve register homes and verify all
+// branch targets before emission. At O0, ordinary CFG statements around
+// an ordered compare-exchange preserve its existing failure writeback.
+static void Emit_Lowered_Control_Flow(WN *body, const RV64_Formals &formals,
+                                     const char *result, const char *zero,
+                                     const char *return_address, bool compare_exchange)
 {
   RV64_Preg_Homes homes;
+  RV64_ATOMIC_HOME_OFFSETS formal_homes;
   for (INT index = 0; index < formals.count; ++index) {
     const RV64_Formal &formal = formals.bindings[index];
-    if (formal.promoted_preg == 0 || formal.reg == NULL ||
-        !CFG_Integer_Type(TY_mtype(formal.type))) {
-      Reject_Leaf("RV64 CG optimized control flow requires promoted integer register inputs");
+    if (formal.reg == NULL || !CFG_Integer_Type(TY_mtype(formal.type))) {
+      Reject_Leaf("RV64 CG control flow requires integer or pointer register inputs");
     }
-    Ensure_Preg_Home(homes, formal.promoted_preg);
+    if (compare_exchange) {
+      formal_homes[formal.symbol] = 0;
+    } else {
+      if (formal.promoted_preg == 0)
+        Reject_Leaf("RV64 CG optimized control flow requires promoted integer register inputs");
+      Ensure_Preg_Home(homes, formal.promoted_preg);
+    }
   }
   std::set<LABEL_IDX> labels;
   std::set<LABEL_IDX> targets;
@@ -4034,17 +4255,17 @@ static void Emit_Optimized_Control_Flow(WN *body, const RV64_Formals &formals,
       case OPR_STID:
         if (ST_class(WN_st(stmt)) != CLASS_PREG || WN_field_id(stmt) != 0 ||
             !CFG_Integer_Type(WN_desc(stmt))) {
-          Reject_Leaf("RV64 CG optimized control flow supports only integer PREG assignments");
+          Reject_Leaf("RV64 CG control flow supports only integer PREG assignments");
         }
         if (!Preg_Is_Dedicated(WN_store_offset(stmt))) {
           Ensure_Preg_Home(homes, WN_store_offset(stmt));
         } else if (WN_store_offset(stmt) != First_Int_Preg_Return_Offset) {
-          Reject_Leaf("RV64 CG optimized control flow writes a reserved PREG");
+          Reject_Leaf("RV64 CG control flow writes a reserved PREG");
         }
         break;
       case OPR_LABEL:
         if (!labels.insert(WN_label_number(stmt)).second) {
-          Reject_Leaf("RV64 CG optimized control flow has a duplicate label");
+          Reject_Leaf("RV64 CG control flow has a duplicate label");
         }
         break;
       case OPR_GOTO:
@@ -4055,30 +4276,43 @@ static void Emit_Optimized_Control_Flow(WN *body, const RV64_Formals &formals,
       case OPR_COMMENT:
       case OPR_RETURN:
         break;
+      case OPR_ISTORE:
+      case OPR_EVAL:
+      case OPR_INTRINSIC_CALL:
+        if (!compare_exchange || (op == OPR_INTRINSIC_CALL && Ordered_CAS_Width(stmt) == 0))
+          Reject_Leaf("RV64 CG cannot emit this control-flow statement");
+        break;
       default:
-        Reject_Leaf("RV64 CG cannot emit this optimized control-flow statement");
+        Reject_Leaf("RV64 CG cannot emit this control-flow statement");
     }
     for (WN_ITER *iter = WN_WALK_TreeIter(stmt); iter != NULL; iter = WN_WALK_TreeNext(iter)) {
       size_bound += bytes_per_node;
       if (!ISA_LC_Value_In_Class(size_bound, LC_pcrel21)) {
         WN_WALK_Abort(iter);
-        Reject_Leaf("RV64 CG optimized control flow exceeds the local JAL range");
+        Reject_Leaf("RV64 CG control flow exceeds the local JAL range");
       }
     }
   }
   if (last != OPR_RETURN && last != OPR_GOTO) {
-    Reject_Leaf("RV64 CG optimized control flow falls through the procedure boundary");
+    Reject_Leaf("RV64 CG control flow falls through the procedure boundary");
   }
   if (!std::includes(labels.begin(), labels.end(), targets.begin(), targets.end())) {
-    Reject_Leaf("RV64 CG optimized control flow branches outside the procedure");
+    Reject_Leaf("RV64 CG control flow branches outside the procedure");
   }
-  const INT64 frame = Finalize_Stack_Frame();
-  const RV64_CFG_Expression cfg(homes, frame, zero);
+  const INT64 frame = formal_homes.empty() ? Finalize_Stack_Frame() : Allocate_Atomic_Homes(formal_homes);
+  const RV64_CFG_Expression cfg(homes, formal_homes, frame, zero);
   Adjust_Stack(cfg.sp, zero, -frame);
   for (INT index = 0; index < formals.count; ++index) {
     const RV64_Formal &formal = formals.bindings[index];
-    Emit_Stack_Access(cfg.sp, zero, TOP_sd, formal.reg,
-                      Stack_Displacement(homes.find(formal.promoted_preg)->second, 0, frame));
+    if (compare_exchange) {
+      const INT width = TY_size(formal.type);
+      const char *base = cfg.sp;
+      const INT offset = Legalize_Displacement(base, formal_homes.find(formal.symbol)->second, width, zero);
+      Emit_Store(Atomic_Store_TOP(width), formal.reg, base, offset);
+    } else {
+      Emit_Stack_Access(cfg.sp, zero, TOP_sd, formal.reg,
+                        Stack_Displacement(homes.find(formal.promoted_preg)->second, 0, frame));
+    }
   }
 
   const unsigned label_group = next_local_label++;
@@ -4096,6 +4330,22 @@ static void Emit_Optimized_Control_Flow(WN *body, const RV64_Formals &formals,
         Emit_Stack_Access(cfg.sp, zero, TOP_sd, reg,
                           Stack_Displacement(homes.find(preg)->second, 0, frame));
       }
+    } else if (op == OPR_INTRINSIC_CALL) {
+      Emit_CFG_Compare_Exchange(stmt, cfg);
+    } else if (op == OPR_ISTORE) {
+      const TYPE_ID type = WN_desc(stmt);
+      if (!CFG_Integer_Type(type) || WN_rtype(WN_kid1(stmt)) != Pointer_type ||
+          WN_field_id(stmt) != 0) {
+        Reject_Leaf("RV64 CG control flow requires a typed integer store");
+      }
+      Check_Aligned_Scalar_Access(WN_ty(stmt), type, WN_store_offset(stmt));
+      const char *value = Emit_CFG_Value(WN_kid0(stmt), cfg, 0);
+      const char *base = Emit_CFG_Value(WN_kid1(stmt), cfg, 1);
+      const INT width = MTYPE_byte_size(type);
+      const INT offset = Legalize_Displacement(base, WN_store_offset(stmt), width, zero);
+      Emit_Store(Atomic_Store_TOP(width), value, base, offset);
+    } else if (op == OPR_EVAL) {
+      Emit_CFG_Value(WN_kid0(stmt), cfg, 0);
     } else if (op == OPR_RETURN) {
       Adjust_Stack(cfg.sp, zero, frame);
       Emit_Immediate(TOP_jalr, zero, return_address, 0);
@@ -4163,7 +4413,7 @@ static void Emit_Source_Line(const WN *body)
 }
 
 // Emit admitted scalar and RVV procedures after shared lowering and ABI binding.
-// At -O0, ordered accesses and native RMW leaves use the typed ABI entry and return bindings.
+// At -O0, ordered atomics, including CAS with failure writeback, use typed ABI bindings.
 // An admitted C fallthrough leaf also emits a terminal return.
 // Pointer leaf results and 32-bit literal results use the integer ABI.
 // The front-end preamble marker has no machine effect once the inputs are bound.
@@ -4207,8 +4457,12 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   RV64_Formals formals = {};
   formals.count = formal_count;
   WN *body = WN_first(WN_func_body(pu));
+  const bool ordered_cas = Has_Ordered_CAS(body);
+  if (ordered_cas && Opt_Level != 0) {
+    Reject_Leaf("RV64 CG ordered compare-exchange lowering currently requires -O0");
+  }
   if (formal_count != 0) {
-    body = Bind_Formals(pu, body, formals, vector_array, scalar_stores || pointer_result);
+    body = Bind_Formals(pu, body, formals, vector_array, scalar_stores || pointer_result || ordered_cas);
   }
   if (Opt_Level >= 2) {
     body = Skip_Optimizer_Comments(body);
@@ -4218,10 +4472,10 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
     body = Skip_Optimizer_Comments(WN_next(body));
   }
   const bool atomic_access = Is_Atomic_Leaf_Entry(body);
-  if (formals.has_narrow_integer && !atomic_access) {
+  if (formals.has_narrow_integer && !atomic_access && !ordered_cas) {
     Reject_Leaf("RV64 CG requires supported LP64 value parameters");
   }
-  if (narrow_result && !atomic_access) {
+  if (narrow_result && !atomic_access && !ordered_cas) {
     Reject_Leaf("RV64 CG requires a supported scalar result");
   }
   const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
@@ -4248,7 +4502,11 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   ATOMIC_RMW_FORM atomic_form;
   const bool native_rmw = body != NULL && WN_operator(body) == OPR_INTRINSIC_CALL &&
                           WN_kid_count(body) == 3 && ATOMIC_Decode_RMW(WN_intrinsic(body), atomic_form);
-  if (native_rmw && !pointer_result && (void_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
+  if (ordered_cas && !pointer_result &&
+      (void_result || narrow_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
+       mtype == MTYPE_I8 || mtype == MTYPE_U8)) {
+    Emit_Lowered_Control_Flow(body, formals, result, zero, return_address, true);
+  } else if (native_rmw && !pointer_result && (void_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
                                        mtype == MTYPE_I8 || mtype == MTYPE_U8)) {
     Emit_Ordered_RMW(body, mtype, formals);
   } else if (scalar_stores && body != NULL && WN_operator(body) == OPR_ISTORE &&
@@ -4317,7 +4575,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
       Emit_Atomic_Update(body, mtype, formals);
     }
   } else if (Opt_Level >= 2 && Has_Optimized_Control_Flow(body)) {
-    Emit_Optimized_Control_Flow(body, formals, result, zero, return_address);
+    Emit_Lowered_Control_Flow(body, formals, result, zero, return_address, false);
   } else if (formal_count > 2 || formals.has_aggregate) {
     Emit_Stack_Argument_Return(body, mtype, formals, result, zero, return_address);
   } else if (formal_count != 0 && TY_kind(formals.bindings[0].type) == KIND_POINTER) {
