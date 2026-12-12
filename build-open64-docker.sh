@@ -503,6 +503,11 @@ if ! [ "$frontend" -ef /opt/open64/bin/mapclang ]; then
     ln -f "$frontend" /opt/open64/bin/mapclang
 fi
 /opt/open64/bin/mapclang --version | grep -F "clang version $OPEN64_CLANG_VERSION"
+if [ "$OPEN64_CLANG_VERSION" = 23.1.7 ]; then
+    test -x /opt/open64/bin/w2ll
+    ldd "$(readlink -f /opt/open64/bin/w2ll)" > /tmp/w2ll-libraries.txt
+    if grep -F "not found" /tmp/w2ll-libraries.txt; then exit 1; fi
+fi
 rm -rf /var/lib/apt/lists/* /tmp/*
 
 echo ""
@@ -543,6 +548,9 @@ chmod +x "$HOST_BIN_DIR/open64-docker"
 ln -sf open64-docker "$HOST_BIN_DIR/opencc"
 ln -sf open64-docker "$HOST_BIN_DIR/openCC"
 ln -sf open64-docker "$HOST_BIN_DIR/openf90"
+if [[ "$CLANG_VERSION" == 23.1.7 ]]; then
+    ln -sf open64-docker "$HOST_BIN_DIR/w2ll"
+fi
 
 echo "    Host wrapper commands created in $HOST_BIN_DIR"
 
@@ -566,6 +574,9 @@ echo "  Host wrapper commands:"
 echo "    $HOST_BIN_DIR/opencc"
 echo "    $HOST_BIN_DIR/openCC"
 echo "    $HOST_BIN_DIR/openf90"
+if [[ "$CLANG_VERSION" == 23.1.7 ]]; then
+    echo "    $HOST_BIN_DIR/w2ll"
+fi
 echo ""
 echo "  Run the x86_64 compiler from macOS through Docker/Rosetta:"
 echo "    docker run --rm --platform linux/amd64 -v \"$HOST_INSTALL_DIR:/opt/open64:ro\" -v \"\$PWD:/work\" $IMAGE_NAME opencc -v"
