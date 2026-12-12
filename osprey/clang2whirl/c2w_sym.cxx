@@ -28,14 +28,13 @@
 
 */
 
+#include "clanginc.h"
 #include "c2w_sym.h"
 #include "c2w_builder.h"
 #include "c2w_tracer.h"
 #include "c2w_target.h"
 #include <stdio.h>
 
-// clang header files
-#include "clanginc.h"
 #include <clang/AST/VTableBuilder.h>
 
 using namespace clang;
@@ -165,7 +164,7 @@ WhirlSymBuilder::ConvertFunction(const FunctionDecl *decl,
     str_idx = mangled_name;
   } else {
     llvm::StringRef name = getDeclName(decl);
-    if (decl->getBuiltinID() && name.startswith("__builtin_"))
+    if (decl->getBuiltinID() && name.take_front(sizeof("__builtin_") - 1) == "__builtin_")
       name = name.slice(sizeof("__builtin_") - 1, StringRef::npos);
     str_idx = _builder->DeclBuilder().ConvertName(decl, name);
   }
@@ -181,7 +180,7 @@ WhirlSymBuilder::ConvertFunction(const FunctionDecl *decl,
   // C++ Method decl has implicit this, which should always be args[0].
   if (isa<CXXMethodDecl>(decl) &&
       !(cast<CXXMethodDecl>(decl)->isStatic())) {
-    const clang::Type *record_type = cast<CXXMethodDecl>(decl)->getParent()->getTypeForDecl();
+    const clang::Type *record_type = getTagTypeForDecl(cast<CXXMethodDecl>(decl)->getParent());
     pu_ty_idx = _builder->TB().ConvertType(decl->getType().getTypePtr(), FALSE, record_type);
   } else {
     pu_ty_idx = _builder->TB().ConvertType(decl->getType());
@@ -397,7 +396,7 @@ WhirlSymBuilder::ConvertCXXRecord(const CXXRecordDecl *decl) {
           ("invalid scope for function param"));
   ST *st = New_ST(symtab);
   STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, getDeclName(decl));
-  TY_IDX ty_idx = _builder->TB().ConvertType(decl->getTypeForDecl());
+  TY_IDX ty_idx = _builder->TB().ConvertType(getTagTypeForDecl(decl));
   ST_Init(st, str_idx, CLASS_VAR, SCLASS_FORMAL, EXPORT_LOCAL, ty_idx);
   Set_ST_is_value_parm(st);
   return ST_st_idx(st);

@@ -281,7 +281,13 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
 #ifdef TARG_RISCV64
   TARGET_64BIT = TRUE;
 #else
-  if (Context()->getTargetInfo().getPointerWidth(0) == 32) {
+  // The default address space determines the ordinary source pointer ABI.
+#if LLVM_VERSION_MAJOR >= 23
+  const auto pointer_width = Context()->getTargetInfo().getPointerWidth(clang::LangAS::Default);
+#else
+  const auto pointer_width = Context()->getTargetInfo().getPointerWidth(0);
+#endif
+  if (pointer_width == 32) {
     TARGET_64BIT = FALSE;
     ABI_Name = "n32";
   }
@@ -350,7 +356,6 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
   WhirlExprBuilder::InitializeBuiltinTable();
 }
 
-#ifdef TARG_RISCV64
 // End the current reader/writer session without finalizing an invalid image.
 // The caller discards the staging file.
 void
@@ -364,9 +369,8 @@ WhirlBuilder::Abort() {
   Set_Error_Phase(_saved_error_phase);
   IR_reader_finish();
 }
-#endif
 
-// Commit the successfully built WHIRL tables to their mapped image.
+// Finalize the mapped image and release the writer. The consumer publishes it.
 void
 WhirlBuilder::Finalize() {
   TRACE_FUNC();
@@ -385,10 +389,8 @@ WhirlBuilder::Finalize() {
   Set_Error_Phase(_saved_error_phase);
   Write_Global_Info(_pu_root);
   Close_Output_Info();
-#ifdef TARG_RISCV64
   Irb_Output_File = NULL;
   Irb_File_Name = NULL;
-#endif
   IR_reader_finish();
 //    MEM_POOL_Pop(&_phase_pool);
 
@@ -858,7 +860,9 @@ WhirlBuilder::EmitVariablyModifiedType(QualType type) {
     case Type::ExtVector:
     case Type::Record:
     case Type::Enum:
+#if LLVM_VERSION_MAJOR < 23
     case Type::Elaborated:
+#endif
     case Type::TemplateSpecialization:
     case Type::ObjCTypeParam:
     case Type::ObjCObject:

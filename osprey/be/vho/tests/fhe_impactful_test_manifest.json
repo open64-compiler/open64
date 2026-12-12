@@ -1,6 +1,14 @@
 {
   "schema_version": 1,
   "lanes": {
+    "hbt-shared-retirement": {
+      "status": "environment",
+      "command": "Rebuild production be/be.so and linked BF16 catalog/live/shadow tests; authenticate and replay both frozen33-case BF16 corpora plus resource/default/fallback boundaries; require exact B/T/native and host contracts using the unchanged HBT4 comparator. Retain source/table mutation negatives and compiler cost; no GPU qualification."
+    },
+    "hbt5-qualification-contracts": {
+      "status": "automated",
+      "command": "python3 -B -m unittest discover -s osprey/be/vho/tests -p 'hbt5*_test.py'"
+    },
     "hbt4-offline-closure": {
       "status": "automated",
       "command": "python3 -B -m unittest discover -s osprey/be/vho/tests -p 'test_hbt4*.py'"
@@ -135,6 +143,16 @@
     }
   },
   "rules": [
+    {
+      "name": "hbt-source-derived-candidate-retirement",
+      "patterns": ["osprey/be/vho/dsl_bf16_plan_opt.*", "osprey/be/vho/tests/dsl_bf16_fixed_plan_contract_test.cxx"],
+      "lanes": ["hygiene", "hbt-shared-retirement", "backend-link-boundary", "mapped-reopen"]
+    },
+    {
+      "name": "hbt5-offline-qualification-adapter",
+      "patterns": ["osprey/be/vho/tests/hbt5_*"],
+      "lanes": ["hygiene", "hbt5-qualification-contracts"]
+    },
     {
       "name": "hbt4-offline-closure-audit",
       "patterns": ["osprey/be/vho/tests/hbt4_offline_closure.py", "osprey/be/vho/tests/test_hbt4_offline_closure.py"],

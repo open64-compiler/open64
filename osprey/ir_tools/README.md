@@ -13,13 +13,9 @@ git checkout develop
 # create a temporary build directory
 mkdir build && cd build
 
-# set $CLANG_HOME to be the path to the LLVM library
-# for example: export CLANG_HOME=/usr/lib/llvm-15/
-export CLANG_HOME=/PATH/TO/YOUR/LLVM/DIRECTORY
-export PATH=$CLANG_HOME/bin/:$PATH
-
-# make sure that you have llvm-config in the PATH
-llvm-config --version
+# Use the same LLVM/Clang 23.1.7 SDK for the frontend and w2ll.
+export CLANG_HOME=/path/to/llvm-23.1.7
+"$CLANG_HOME/bin/llvm-config" --version
 
 ../open64/configure --host=x86_64-linux-gnu --target=x86_64-linux-gnu --disable-fortran --with-build-product=OPEN64 --with-build-optimize=DEBUG --disable-multilib --prefix=/usr/local/open64
 make && make install
@@ -44,62 +40,36 @@ lrwxr-xr-x 1 root root         6 Nov  4 15:19 ir_sel -> ir_b2a
 ```
 
 ## WHIRL2LLVM
-WHIRL2LLVM(w2ll) converts the WHIRL IR file(.B/.I/O) to the LLVM IR(.ll/.bc). This tool is still under developing and more modern language features of C++ will be supported soon!
+`w2ll` translates mapped WHIRL (`.B`, `.I`, `.N`, and `.O`) to
+textual LLVM IR. The x86-64 package builds it from the same LLVM 23.1.7
+SDK as mapclang and exposes it as `bin/w2ll`. The packaged translator
+locates the Open64 backend beside its executable. Set `LLVM_HOME` to
+choose a separate SDK for the translator.
 
-Usage:
+Run `make w2ll` to build the translator explicitly, including for RV64.
+The RV64 translator uses the default RV64GC/LP64D profile.
 
-Use the following C source code as input:
-```c
-// hello.c
-#include <stdio.h>
-int main() {
-    printf("hello world\n");
-    return 0;
-}
+For example, given a C file with a `main` function:
+
+```sh
+opencc -clang -keep -O0 -S hello.c
+w2ll hello.B -all -o hello.ll
+"$CLANG_HOME/bin/opt" -passes=verify -disable-output hello.ll
+"$CLANG_HOME/bin/clang" -x ir hello.ll -o hello
+./hello
 ```
 
-First, use open64 to generate .B/.I/.O files:
-```shell
-/usr/local/open64/bin/openCC -clang -emit-llvm -fno-exceptions -O3 -OPT:malloc_alg=off -PHASE:c=off -c -sw -kp hello.c
-```
-
-Next, use `w2ll` to generate the LLVM IR file.
-```shell
-w2ll hello.O -all
-```
-Then you can get the following output:
-
-```llvm
-; ModuleID = 'a.O'
-source_filename = "a.O"
-
-@str = private unnamed_addr constant [12 x i8] c"hello world\00", align 1
-
-; Function Attrs: nounwind
-declare signext i32 @printf(ptr, ...) #0
-
-; Function Attrs: nounwind
-define signext i32 @main() #0 {
-entry:
-  %puts = call i32 @puts(ptr nonnull @str)
-  ret i32 0
-}
-
-; Function Attrs: nofree nounwind
-declare noundef i32 @puts(ptr nocapture noundef readonly) #1
-
-attributes #0 = { nounwind "target-features"="+a,+c,+d,+f,+m,+relax" }
-attributes #1 = { nofree nounwind }
-```
+Omit `-o` to write `hello.B.ll`, or use `-o -` to write LLVM IR to
+standard output. Diagnostics enter the trace or standard error streams.
 
 ## IR_B2A
 ir_b2a can convert the WHIRL IR from the bytecode form to the ASCII form.
 
 Usage:
 
-Still use the `hello.O` as input:
+Use the mapped WHIRL file as input:
 ```shell
-ir_b2a a.O
+ir_b2a hello.B
 ```
 
 Then we can get the following dump:

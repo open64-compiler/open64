@@ -28,13 +28,12 @@
 
 */
 
+#include "clanginc.h"
 #include <unordered_map>
 #include <clang/AST/VTableBuilder.h>
 #include "c2w_type.h"
 #include "c2w_builder.h"
 #include "c2w_tracer.h"
-
-#include "clanginc.h"
 
 using namespace clang;
 
@@ -316,11 +315,13 @@ WhirlTypeBuilder::ConvertConstantArrayType(const ConstantArrayType *type) {
   return (TY_IDX) ty_idx;
 }
 
+#if LLVM_VERSION_MAJOR < 23
 TY_IDX
 WhirlTypeBuilder::ConvertElaboratedType(const ElaboratedType *type) {
   TRACE_FUNC();
   return ConvertType(type->getNamedType());
 }
+#endif
 
 TY_IDX
 WhirlTypeBuilder::ConvertEnumType(const EnumType *type) {
@@ -816,7 +817,7 @@ WhirlTypeBuilder::ConvertRecordType(const RecordType *type, BOOL incomplete, TY_
   if (incomplete == FALSE &&
       type->isIncompleteType() &&
       decl->getDefinition())
-    type = cast<RecordType>(decl->getDefinition()->getTypeForDecl());
+    type = cast<RecordType>(getTagTypeForDecl(decl->getDefinition()));
 
   if (type->isIncompleteType())
     return ty_idx;
@@ -933,7 +934,11 @@ WhirlTypeBuilder::ConvertRecordType(const RecordType *type, BOOL incomplete, TY_
       if (fld_decl->isBitField()) {
         Set_FLD_is_bit_field(fld);
         Set_FLD_bofst(fld, ofst%8);
+#if LLVM_VERSION_MAJOR >= 23
+        UINT bsize = fld_decl->getBitWidthValue();
+#else
         UINT bsize = fld_decl->getBitWidthValue(*ast_c);
+#endif
         if (bsize > MTYPE_bit_size(TY_mtype(ty)))
           bsize = MTYPE_bit_size(TY_mtype(ty));
         Set_FLD_bsize(fld, bsize);
@@ -1975,7 +1980,7 @@ static bool Contains_incomplete_class_type(QualType qtype) {
   if (const MemberPointerType *member_ptr_ty=
       dyn_cast<MemberPointerType>(qtype)) {
     // Check if the class type is incomplete.
-    const RecordType *class_type= cast<RecordType>(member_ptr_ty->getClass());
+    const RecordType *class_type= cast<RecordType>(getMemberPointerClass(member_ptr_ty));
     if (!class_type->getDecl()->isCompleteDefinition())
       return true;
 
@@ -2028,7 +2033,7 @@ WhirlTypeBuilder::EmitRTTIForMemberPointerType(const MemberPointerType *ty, INIT
   // __flags is a flag word describing the cv-qualification and other
   // attributes of the type pointed to.
   unsigned flags = Extract_pbase_flags(_builder->Context(), pointee_ty);
-  const RecordType *ClassType = cast<RecordType>(ty->getClass());
+  const RecordType *ClassType = cast<RecordType>(getMemberPointerClass(ty));
   if (!ClassType->getDecl()->isCompleteDefinition())
     flags |= PTI_ContainingClassIncomplete;
 
@@ -2062,8 +2067,10 @@ ST_IDX
 WhirlTypeBuilder::ConvertRTTIForType(QualType qtype) {
 
   // check if we've already emitted an RTTI descriptor for this type
+#if LLVM_VERSION_MAJOR < 23
   if (qtype->getTypeClass() == Type::Elaborated)
     qtype = cast<ElaboratedType>(qtype)->getNamedType();
+#endif
 
   if (qtype->isLValueReferenceType())
     qtype = qtype.getNonReferenceType();
@@ -2318,9 +2325,11 @@ WhirlTypeBuilder::ConvertType(const Type *type, BOOL incomplete, const Type *rec
     case Type::ConstantArray:
       ty_idx = ConvertConstantArrayType(cast<ConstantArrayType>(type));
       break;
+#if LLVM_VERSION_MAJOR < 23
     case Type::Elaborated:
       ty_idx = ConvertElaboratedType(cast<ElaboratedType>(type));
       break;
+#endif
     case Type::Enum:
       ty_idx = ConvertEnumType(cast<EnumType>(type));
       break;

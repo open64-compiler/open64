@@ -17,6 +17,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "clanginc.h"
 #include "llvm/Option/Arg.h"
 
 #ifndef CLANG_2_WHIRL
@@ -26,7 +27,12 @@
 #include "clang/Config/config.h"
 #include "clang/Basic/Stack.h"
 #include "clang/Driver/DriverDiagnostic.h"
+#if LLVM_VERSION_MAJOR >= 23
+#include "clang/Options/Options.h"
+#include "clang/Options/OptionUtils.h"
+#else
 #include "clang/Driver/Options.h"
+#endif
 #include "clang/Frontend/CompilerInstance.h"
 #include "clang/Frontend/CompilerInvocation.h"
 #include "clang/Frontend/FrontendDiagnostic.h"
@@ -68,8 +74,8 @@
 
 #endif
 
-#if LLVM_VERSION_MAJOR >= 11
-// a hack to unknown LLVM optioon 'pgo-warn-misexpect'
+#if LLVM_VERSION_MAJOR >= 11 && LLVM_VERSION_MAJOR < 19
+// Older LLVM links may need a placeholder for the driver's LLVM option.
 namespace llvm {
 static cl::opt<bool> PGOWarnMisExpect(
     "pgo-warn-misexpect", cl::init(false), cl::Hidden,
@@ -245,7 +251,8 @@ Add_RV64_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihi
 #endif
 
 // Parse Clang cc1 arguments and run the frontend. RV64 first translates
-// frontend-owned GCC options and supplies compatible builtin spellings and defaults.
+// frontend-owned GCC options and supplies compatible builtin defaults,
+// including the RV64 scalar alignment predefine.
 int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   ensureSufficientStack();
   
@@ -274,9 +281,14 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   
   // Buffer diagnostics from argument parsing so that we can output them using a
   // well formed diagnostic object.
-  IntrusiveRefCntPtr<DiagnosticOptions> DiagOpts = new DiagnosticOptions();
   TextDiagnosticBuffer *DiagsBuffer = new TextDiagnosticBuffer;
+#if LLVM_VERSION_MAJOR >= 23
+  DiagnosticOptions DiagOpts;
+  DiagnosticsEngine Diags(DiagID, DiagOpts, DiagsBuffer);
+#else
+  IntrusiveRefCntPtr<DiagnosticOptions> DiagOpts = new DiagnosticOptions();
   DiagnosticsEngine Diags(DiagID, &*DiagOpts, DiagsBuffer);
+#endif
 #ifdef TARG_RISCV64
   llvm::SmallVector<const char *, 32> clang_args;
   // Reserve a slot for the final common flag before any "--" separator.
@@ -296,7 +308,7 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
       alignment = RV64_SCALAR_ALIGN_RELAXED;
     } else if (options && option == "-riscv-zihintntl") {
       zihintntl = true;
-    } else if (options && option.startswith("-misa-spec=")) {
+    } else if (options && option.find("-misa-spec=") == 0) {
       isa_spec = option.drop_front(sizeof("-misa-spec=") - 1);
       if (isa_spec != "2.2" && isa_spec != "20191213") {
         const unsigned id = Diags.getCustomDiagID(DiagnosticsEngine::Error,
@@ -329,9 +341,18 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   Success = Success && !Diags.hasErrorOccurred();
   const llvm::Triple triple(Clang->getTargetOpts().Triple);
   if (Success && triple.getArch() == llvm::Triple::riscv64) {
-    // Place the target default before user -D and -U operations.
+    // Replace Clang's alignment predefines before applying user -D and -U.
     auto &macros = Clang->getPreprocessorOpts().Macros;
+#if LLVM_VERSION_MAJOR >= 23
+    macros.insert(macros.begin(), {
+      {"__riscv_misaligned_avoid", true},
+      {"__riscv_misaligned_fast", true},
+      {"__riscv_misaligned_slow", true},
+      {RV64_Scalar_Alignment_Macro(alignment), false}
+    });
+#else
     macros.insert(macros.begin(), std::make_pair(RV64_Scalar_Alignment_Macro(alignment), false));
+#endif
     // GCC's IEC 60559 spellings use the same RV64 formats as float and
     // double. Let Clang type-check the calls using its existing builtins.
     static const char *const aliases[] = {
@@ -355,7 +376,11 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   if (Clang->getHeaderSearchOpts().UseBuiltinIncludes &&
       Clang->getHeaderSearchOpts().ResourceDir.empty())
     Clang->getHeaderSearchOpts().ResourceDir =
+#if LLVM_VERSION_MAJOR >= 23
+      clang::GetResourcesPath(Argv0, MainAddr);
+#else
       CompilerInvocation::GetResourcesPath(Argv0, MainAddr);
+#endif
   
   // Create the actual diagnostics engine.
   Clang->createDiagnostics();

@@ -28,6 +28,7 @@
 
 */
 
+#include "clanginc.h"
 #include "clang/CodeGen/CodeGenAction.h"
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
@@ -57,6 +58,14 @@ CodeGenAction::~CodeGenAction() {
   if (OwnsVMContext)
     delete VMContext;
 }
+
+#if LLVM_VERSION_MAJOR >= 19
+// Start Clang's source action without creating an LLVM backend consumer.
+// Clang owns the invocation and propagates a failure from the base hook.
+bool CodeGenAction::BeginSourceFileAction(CompilerInstance &CI) {
+  return ASTFrontendAction::BeginSourceFileAction(CI);
+}
+#endif
 
 bool CodeGenAction::hasIRSupport() const {
   TRACE_FUNC();
@@ -91,8 +100,13 @@ CodeGenAction::CreateASTConsumer(CompilerInstance &CI,
   const TargetInfo &target = CI.getTarget();
   const bool lp64_fd = target.getABI() == "lp64" &&
                       target.hasFeature("f") && target.hasFeature("d");
+#if LLVM_VERSION_MAJOR >= 19
+  const auto pointer_width = target.getPointerWidth(LangAS::Default);
+#else
+  const auto pointer_width = target.getPointerWidth(0);
+#endif
   if (target.getTriple().getArch() != llvm::Triple::riscv64 ||
-      target.getPointerWidth(0) != 64 || (target.getABI() != "lp64d" && !lp64_fd)) {
+      pointer_width != 64 || (target.getABI() != "lp64d" && !lp64_fd)) {
     DiagnosticsEngine &diags = CI.getDiagnostics();
     const unsigned diag_id = diags.getCustomDiagID(
         DiagnosticsEngine::Error,

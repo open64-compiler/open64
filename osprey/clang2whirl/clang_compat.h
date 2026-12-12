@@ -163,16 +163,58 @@ mangleCXXName(clang::MangleContext *mc, const clang::CXXDestructorDecl *dtor,
 #endif
 }
 
-//
-// API to get Array Size
-//
+// Get the bound of an array new-expression. The caller supplies an array new.
 static inline const clang::Expr *
 getArraySize(const clang::CXXNewExpr *expr) {
-#if LLVM_VERSION_MAJOR >= 11
+#if LLVM_VERSION_MAJOR >= 19
+  return expr->getArraySize().value();
+#elif LLVM_VERSION_MAJOR >= 11
   return expr->getArraySize().getValue();
 #else
   return expr->getArraySize();
 #endif
+}
+
+// Look up the type represented by a record or enum declaration.
+static inline const clang::Type *
+getTagTypeForDecl(const clang::TagDecl *decl) {
+#if LLVM_VERSION_MAJOR >= 23
+  return decl->getASTContext().getCanonicalTagType(decl).getTypePtr();
+#else
+  return decl->getTypeForDecl();
+#endif
+}
+
+// Return the class type for a concrete C++ member pointer.
+static inline const clang::Type *
+getMemberPointerClass(const clang::MemberPointerType *type) {
+#if LLVM_VERSION_MAJOR >= 23
+  return type->getQualifier().getAsType();
+#else
+  return type->getClass();
+#endif
+}
+
+// Identify an unnamed bit-field used only to control record layout.
+static inline bool
+isUnnamedBitField(const clang::FieldDecl *field) {
+#if LLVM_VERSION_MAJOR >= 19
+  return field->isUnnamedBitField();
+#else
+  return field->isUnnamedBitfield();
+#endif
+}
+
+// Return the spelling retained by the source manager for this input buffer.
+// File names borrow storage from the source manager.
+static inline llvm::StringRef
+getSourceFileName(const clang::SourceManager &source_manager, clang::FileID id) {
+#if LLVM_VERSION_MAJOR >= 19
+  const auto file = source_manager.getFileEntryRefForID(id);
+#else
+  const auto file = source_manager.getFileEntryForID(id);
+#endif
+  return file ? file->getName() : llvm::StringRef();
 }
 
 //

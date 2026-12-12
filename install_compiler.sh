@@ -196,6 +196,8 @@ INSTALL_DATA_SUB () {
     return 0
 }
 
+# Install the Xcalcc launchers and any built translator in the compiler phase
+# directory. Expose w2ll from bin while retaining its phase-relative libraries.
 INSTALL_XCALCC () {
     echo "TARG_HOST: $TARG_HOST"
     if [ "$TARG_HOST" = "x8664" ]; then
@@ -212,7 +214,10 @@ INSTALL_XCALCC () {
 
     INSTALL_EXEC_SUB ${AREA}/driver/xcalcc  ${BIN_DIR}/xcalcc
     INSTALL_EXEC_SUB ${AREA}/driver/xcalc++ ${BIN_DIR}/xcalc++
-    INSTALL_EXEC_SUB ${AREA}/ir_tools/w2ll  ${PHASEPATH}/w2ll
+    if [ -x "${AREA}/ir_tools/w2ll" ]; then
+        INSTALL_EXEC_SUB ${AREA}/ir_tools/w2ll ${PHASEPATH}/w2ll
+        ln -sf "../lib/gcc-lib/${PHASE_DIR_PREFIX}-open64-linux/${VERSION}/w2ll" "${BIN_DIR}/w2ll"
+    fi
     INSTALL_EXEC_SUB ${CLANG_HOME}/bin/llc  ${PHASEPATH}/llc
 }
 

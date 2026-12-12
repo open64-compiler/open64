@@ -3752,410 +3752,6 @@ VHO_DSL_bf16_gemm_formal(ST **formal, ST *owner, const char *name, TY_IDX type,
     return binding.formal_value_id && DSL_PU_Interface_Image_Add_Formal(&binding);
 }
 
-/* Admit the opt-in WGMMA atom from exact architecture/toolchain and queried
- * limits on the allocated H20. Refusal leaves controls unchanged and the
- * typed path remains available. This performs no probing or timing. */
-static BOOL
-VHO_DSL_bf16_wgmma_control(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-                         VHO_DSL_WGMMA_CONTROL *control, const char *request)
-{
-    const DSL_GPU_DEVICE_CONTEXT *context = VHO_DSL_GPU_Context;
-    if (Opt_Level < 3 || !request ||
-        (strcmp(request, "hopper_wgmma") != 0 &&
-         strcmp(request, "hopper_wgmma_register_accumulators") != 0 &&
-         strcmp(request, "hopper_wgmma_spatial_locality") != 0 &&
-         strcmp(request, "hopper_wgmma_tma_prefetch") != 0 &&
-         strcmp(request, "hopper_wgmma_tma_packed_store") != 0 &&
-         strcmp(request, "hopper_wgmma_tma_producer_2") != 0 &&
-         strcmp(request, "hopper_wgmma_tma_producer_3") != 0 &&
-         strcmp(request, "hopper_wgmma_tma_producer_4") != 0 &&
-         strcmp(request, "hopper_wgmma_tma_atom_64x128") != 0 &&
-         strcmp(request, "hopper_wgmma_tma_tile_128x64") != 0 &&
-         strcmp(request, "hopper_wgmma_tma_tile_128x128") != 0) ||
-        !context || !context->Imported() || context->Device() != "h20_96gb" ||
-        context->Architecture() != "sm_90a")
-        return FALSE;
-    DSL_COMPUTE_PROFILE_RECORD profile;
-    if (!DSL_compute_profile_find("sm_90a", "wgmma_m64n64k16_bf16_ss", &profile) ||
-        facts.m % profile.instruction_m || facts.n % profile.instruction_n ||
-        facts.k % profile.instruction_k)
-        return FALSE;
-    unsigned major, minor, patch, ptx_major, ptx_minor;
-    char suffix;
-    if (sscanf(context->Toolchain().c_str(), "cuda-%u.%u.%u-ptx%u.%u%c",
-               &major, &minor, &patch, &ptx_major, &ptx_minor, &suffix) != 5 ||
-        major > 99 || minor > 9 || patch > 99 || ptx_major > 99 || ptx_minor > 9)
-        return FALSE;
-    const unsigned toolkit = major * 1000 + minor * 100 + patch;
-    const unsigned ptx = ptx_major * 100 + ptx_minor;
-    if (toolkit < profile.minimum_toolkit || ptx < profile.minimum_ptx)
-        return FALSE;
-
-    const DSL_GPU_RESOURCE_FIELD fields[] = { DSL_GPU_VISIBLE_SMS, DSL_GPU_WARP_LANES,
-        DSL_GPU_MAX_THREADS_PER_CTA, DSL_GPU_REGISTERS_PER_SM,
-        DSL_GPU_SHARED_BYTES_PER_CTA_DEFAULT };
-    const UINT64 minimum[] = { 1, 32, profile.threads_per_cta,
-        UINT64(profile.threads_per_cta) * profile.accumulator_registers_per_thread,
-        UINT64(profile.instruction_m + profile.instruction_n) * profile.instruction_k * 2 };
-    for (UINT32 i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
-        const DSL_GPU_RESOURCE_FACT *fact = context->Resource(fields[i]);
-        if (!fact->known || fact->provenance != DSL_GPU_FACT_QUERIED || fact->lower < minimum[i])
-            return FALSE;
-    }
-    if (context->Resource(DSL_GPU_WARP_LANES)->value != 32)
-        return FALSE;
-    const UINT64 shared_limit = context->Resource(DSL_GPU_SHARED_BYTES_PER_CTA_DEFAULT)->lower;
-    if (shared_limit > UINT_MAX)
-        return FALSE;
-    const VHO_DSL_WGMMA_CONTROL validated = {
-        1, profile.id, profile.arch_id, ptx, toolkit, VHO_DSL_WGMMA_ACCEPT_ISA,
-        (UINT32)shared_limit, 0, 0, 0, 0, 0, 0, 0, 0
-    };
-    *control = validated;
-    return TRUE;
-}
-
-/* Request-local record of the completed read-only selection. Only the
- * caller's fresh device PU may consume it. No journal rows enter WHIRL. */
-typedef struct {
-    BOOL candidate;
-    UINT64 removed_bytes_per_cta;
-    UINT64 accumulator_registers_per_cta;
-    UINT64 registers_per_sm;
-    BOOL select_registers;
-    UINT32 stage_k;
-    UINT32 tma_slots;
-    UINT32 tile_m, tile_n;
-    UINT32 shared_limit;
-    UINT32 output_store_bits;
-    UINT32 producer_threads;
-    DSL_COMPUTE_PROFILE_ID native_profile;
-    UINT32 atom_n;
-    const char *reason;
-} VHO_DSL_WGMMA_DECISION_JOURNAL;
-
-/* LNO-style tile comparison for the verified dense canonical M/N/K access
- * functions. The C footprint stays in registers; size A and B at the
- * explicitly managed shared-memory level. Count exact stage boundaries and
- * use queried capacities; the resulting floor cannot predict residency. */
-static UINT32
-VHO_DSL_bf16_wgmma_spatial_profitability(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-    const VHO_DSL_WGMMA_CONTROL &control, FILE *diagnostic)
-{
-    DSL_COMPUTE_PROFILE_RECORD profile;
-    if (!DSL_compute_profile_get(control.profile_id, &profile)) return 0;
-    const DSL_GPU_RESOURCE_FACT *sm_shared = VHO_DSL_GPU_Context->Resource(DSL_GPU_SHARED_BYTES_PER_SM);
-    const UINT32 stage_k = 4 * profile.instruction_k;
-    const UINT64 bytes_per_k = UINT64(profile.instruction_m + profile.instruction_n) *
-        MTYPE_byte_size(MTYPE_U2);
-    const UINT64 shared_bytes = bytes_per_k * stage_k;
-    const BOOL fits = sm_shared->known && sm_shared->provenance == DSL_GPU_FACT_QUERIED &&
-        shared_bytes <= sm_shared->lower && shared_bytes <= control.shared_limit_bytes;
-    if (diagnostic)
-        fprintf(diagnostic, "AI_WGMMA_LOCALITY 1 PROFITABILITY baseline_k=%u trial_k=%u "
-            "baseline_stages=%u trial_stages=%u baseline_shared_bytes=%llu trial_shared_bytes=%llu "
-            "operand_payload_per_cta=%llu shared_limit_per_cta=%u fits=%u timing=unknown\n",
-            profile.instruction_k, stage_k, facts.k / profile.instruction_k, facts.k / stage_k,
-            (unsigned long long)(bytes_per_k * profile.instruction_k), (unsigned long long)shared_bytes,
-            (unsigned long long)(bytes_per_k * facts.k), control.shared_limit_bytes, unsigned(fits));
-    return fits ? stage_k : 0;
-}
-
-/* Qualify the fixed comparison case from the already admitted WGMMA plan.
- * The shape bounds the experiment without predicting a profitability crossover. */
-static BOOL
-VHO_DSL_bf16_wgmma_register_candidate(const VHO_DSL_BF16_GEMM_SOURCE &facts, BOOL use_wgmma)
-{
-    return use_wgmma && facts.m == 1024 && facts.n == 1024 && facts.k == 1024;
-}
-
-/* Estimate eliminated fragment requests and the accumulator register floor.
- * The caller already qualified the exact profile. Total register allocation,
- * occupancy and latency remain unknown until target assembly and execution. */
-static void
-VHO_DSL_bf16_wgmma_register_profitability(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-    const VHO_DSL_WGMMA_CONTROL &control, VHO_DSL_WGMMA_DECISION_JOURNAL &journal)
-{
-    DSL_COMPUTE_PROFILE_RECORD profile;
-    if (!journal.candidate || !DSL_compute_profile_get(control.profile_id, &profile)) return;
-    journal.accumulator_registers_per_cta =
-        UINT64(profile.accumulator_registers_per_thread) * profile.threads_per_cta;
-    journal.removed_bytes_per_cta = 2 * MTYPE_byte_size(MTYPE_F4) *
-        journal.accumulator_registers_per_cta * (facts.k / profile.instruction_k);
-    journal.registers_per_sm = VHO_DSL_GPU_Context->Resource(DSL_GPU_REGISTERS_PER_SM)->lower;
-}
-
-/* Compare cooperative and overlapped delivery at the selected panel size.
- * Like the LNO prefetch model, a lead is charged live storage. Only steady
- * state earns overlap opportunities. The compiler has no measured service
- * times, so the journal supports an explicit experiment, not auto tuning. */
-static UINT32
-VHO_DSL_bf16_wgmma_prefetch_profitability(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-    const VHO_DSL_WGMMA_CONTROL &control, FILE *diagnostic)
-{
-    const UINT32 stage_k = 64;
-    const UINT32 stages = facts.k / stage_k;
-    const UINT32 live_bytes = 2 * (64 + 64) * stage_k * MTYPE_byte_size(MTYPE_U2) + 2 * MTYPE_byte_size(MTYPE_U8);
-    const DSL_GPU_RESOURCE_FACT *sm_shared = VHO_DSL_GPU_Context->Resource(DSL_GPU_SHARED_BYTES_PER_SM);
-    const BOOL fits = sm_shared->known && sm_shared->provenance == DSL_GPU_FACT_QUERIED &&
-        live_bytes <= sm_shared->lower && live_bytes <= control.shared_limit_bytes;
-    if (diagnostic)
-        fprintf(diagnostic, "AI_WGMMA_PREFETCH 1 PROFITABILITY stages=%u first_load_exposed=1 "
-            "overlap_opportunities=%u live_bytes=%u shared_limit_per_cta=%u fits=%u timing=unknown\n",
-            stages, stages - 1, live_bytes, control.shared_limit_bytes, unsigned(fits));
-    return fits ? 2 : 0;
-}
-
-/* Enumerate output strips after the earlier phases have chosen K and delivery.
- * Reprice both operand reuse and write footprint in the combined schedule.
- * Capacity and CTA counts admit explicit experiments; a measured winner is
- * required before any default selection policy changes. No WNs are allocated. */
-static void
-VHO_DSL_bf16_wgmma_output_decide(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-    UINT32 requested_n, VHO_DSL_WGMMA_DECISION_JOURNAL &journal, FILE *diagnostic)
-{
-    if (journal.tma_slots) {
-        const DSL_GPU_DEVICE_CONTEXT &gpu = *VHO_DSL_GPU_Context;
-        const DSL_GPU_RESOURCE_FACT &cta_threads = *gpu.Resource(DSL_GPU_MAX_THREADS_PER_CTA);
-        const DSL_GPU_RESOURCE_FACT &shared = *gpu.Resource(DSL_GPU_SHARED_BYTES_PER_CTA_OPTIN);
-        const DSL_GPU_RESOURCE_FACT &sm_shared = *gpu.Resource(DSL_GPU_SHARED_BYTES_PER_SM);
-        const UINT32 sm_count = gpu.Resource(DSL_GPU_VISIBLE_SMS)->lower;
-        const UINT32 tile_m[] = {64, 128, 128};
-        const UINT32 tile_n[] = {64, 64, 128};
-        BOOL eligible[3] = {};
-        for (UINT32 index = 0; index < 3; ++index) {
-            const UINT32 m = tile_m[index], n = tile_n[index];
-            const UINT32 threads = (m / 64) * (n / 64) * 128;
-            // The dynamic base is 1024-byte aligned; charge padding after
-            // the static ready barriers before admitting a wide tile.
-            const UINT32 bytes = (m + n) * journal.stage_k * MTYPE_byte_size(MTYPE_U2) *
-                journal.tma_slots + (m == 64 ? 16 : 1024);
-            eligible[index] = facts.m % m == 0 && facts.n % n == 0 &&
-                cta_threads.known && cta_threads.provenance == DSL_GPU_FACT_QUERIED && threads <= cta_threads.lower &&
-                threads * 32 <= journal.registers_per_sm &&
-                shared.known && shared.provenance == DSL_GPU_FACT_QUERIED && shared.lower <= UINT_MAX &&
-                sm_shared.known && sm_shared.provenance == DSL_GPU_FACT_QUERIED &&
-                bytes <= shared.lower && bytes <= sm_shared.lower;
-            if (diagnostic)
-                fprintf(diagnostic, "AI_WGMMA_OUTPUT_TILE 1 CANDIDATE tile_m=%u tile_n=%u threads=%u eligible=%u\n",
-                    m, n, threads, unsigned(eligible[index]));
-        }
-        for (UINT32 index = 0; index < 3; ++index) {
-            const UINT32 m = tile_m[index], n = tile_n[index];
-            const UINT32 ctas = (facts.m / m) * (facts.n / n);
-            const UINT32 bytes = (m + n) * journal.stage_k * MTYPE_byte_size(MTYPE_U2) *
-                journal.tma_slots + (m == 64 ? 16 : 1024);
-            if (diagnostic)
-                fprintf(diagnostic, "AI_WGMMA_OUTPUT_TILE 1 PROFITABILITY tile_m=%u tile_n=%u ctas=%u "
-                    "visible_sms=%u shared_bytes_per_cta=%u logical_read_bytes=%llu logical_write_bytes=%llu timing=unknown\n",
-                    m, n, ctas, sm_count, bytes,
-                    (unsigned long long)ctas * (m + n) * facts.k * MTYPE_byte_size(MTYPE_U2),
-                    (unsigned long long)facts.m * facts.n * MTYPE_byte_size(MTYPE_U2));
-        }
-        const UINT32 trial = requested_n == 128 ? 2 : 1;
-        if (eligible[trial]) {
-            journal.tile_m = tile_m[trial];
-            journal.tile_n = tile_n[trial];
-            journal.shared_limit = (UINT32)shared.lower;
-        }
-    }
-    if (diagnostic)
-        fprintf(diagnostic, "AI_WGMMA_OUTPUT_TILE 1 DECISION tile_m=%u tile_n=%u selection=%s\n",
-            journal.tile_m ? journal.tile_m : 64, journal.tile_n ? journal.tile_n : 64,
-            journal.tile_m ? "explicit_trial" : "previous_recipe");
-}
-
-/* Offer packed stores for the admitted 64x64 BF16 register/TMA recipe
- * with either cooperative or dedicated operand delivery. An
- * aligned C base and even row stride make each thread's consecutive pair
- * safe to coalesce. A runtime alignment guard retains the scalar epilogue. */
-static UINT32
-VHO_DSL_bf16_wgmma_store_decide(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-    const VHO_DSL_WGMMA_DECISION_JOURNAL &journal, FILE *diagnostic)
-{
-    const UINT32 element_bits = MTYPE_byte_size(MTYPE_U2) * 8;
-    const UINT32 store_bits = MTYPE_byte_size(MTYPE_U4) * 8;
-    const UINT32 values_per_store = store_bits / element_bits;
-    const BOOL eligible = journal.tma_slots && !journal.tile_m && journal.select_registers &&
-        facts.n % values_per_store == 0;
-    if (diagnostic) {
-        fprintf(diagnostic, "AI_WGMMA_STORE 1 CANDIDATE eligible=%u element_bits=%u "
-            "store_bits=%u values_per_store=%u output_alignment_guard=%u\n",
-            unsigned(eligible), element_bits, store_bits, values_per_store, store_bits / 8);
-        fprintf(diagnostic, "AI_WGMMA_STORE 1 PROFITABILITY scalar_stores_per_thread=%u "
-            "packed_stores_per_thread=%u timing=unknown\n",
-            eligible ? VHO_DSL_WGMMA_FRAGMENT_SIZE : 0,
-            eligible ? VHO_DSL_WGMMA_FRAGMENT_SIZE / values_per_store : 0);
-        fprintf(diagnostic, "AI_WGMMA_STORE 1 DECISION selection=%s\n",
-            eligible ? "guarded_bf16_pair" : "scalar");
-    }
-    return eligible ? store_bits : 0;
-}
-
-/* Compare a warp-specialized delivery plan at the requested ring depth.
- * Charge the producer warp and all live panels, with independent ready and
- * release generations. The queried limits admit an explicit experiment;
- * the previous cooperative recipe stays available if resources are missing. */
-static void
-VHO_DSL_bf16_wgmma_producer_decide(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-    const VHO_DSL_WGMMA_CONTROL &control, UINT32 slots, VHO_DSL_WGMMA_DECISION_JOURNAL &journal,
-    FILE *diagnostic)
-{
-    const UINT32 threads = 128 + 32;
-    const UINT32 bytes = slots * 16384 + (slots == 2 ? slots * 16 : 1024);
-    BOOL eligible = FALSE;
-    UINT64 shared_limit = control.shared_limit_bytes;
-    if (journal.tma_slots) {
-        const DSL_GPU_DEVICE_CONTEXT &gpu = *VHO_DSL_GPU_Context;
-        const DSL_GPU_RESOURCE_FACT &cta = *gpu.Resource(DSL_GPU_MAX_THREADS_PER_CTA);
-        const DSL_GPU_RESOURCE_FACT &sm = *gpu.Resource(DSL_GPU_SHARED_BYTES_PER_SM);
-        const DSL_GPU_RESOURCE_FACT &optin = *gpu.Resource(DSL_GPU_SHARED_BYTES_PER_CTA_OPTIN);
-        if (slots > 2) shared_limit = optin.known && optin.provenance == DSL_GPU_FACT_QUERIED ? optin.lower : 0;
-        eligible = cta.known && cta.provenance == DSL_GPU_FACT_QUERIED && threads <= cta.lower &&
-            sm.known && sm.provenance == DSL_GPU_FACT_QUERIED && bytes <= sm.lower &&
-            bytes <= shared_limit && shared_limit <= UINT_MAX;
-    }
-    if (diagnostic) {
-        fprintf(diagnostic, "AI_WGMMA_PRODUCER 1 CANDIDATE slots=%u threads=%u eligible=%u\n",
-            slots, threads, unsigned(eligible));
-        fprintf(diagnostic, "AI_WGMMA_PRODUCER 1 PROFITABILITY reserved_shared_bytes=%u "
-            "per_panel_cta_joins_removed=%u release_votes_per_panel=4 timing=unknown\n",
-            bytes, eligible ? facts.k / 64 : 0);
-        fprintf(diagnostic, "AI_WGMMA_PRODUCER 1 DECISION selection=%s\n",
-            eligible ? "dedicated_tma_warp" : "previous_recipe");
-    }
-    if (eligible) {
-        journal.producer_threads = 32;
-        journal.tma_slots = slots;
-        journal.shared_limit = (UINT32)shared_limit;
-    }
-}
-
-/* Price the native wide atom against the admitted two-slot predecessor.
- * The immutable instruction profile supplies the tile and register floor.
- * Queried opt-in and per-SM memory bounds gate this PU-local trial before
- * any allocation. A refused request keeps the previous selected schedule. */
-static void
-VHO_DSL_bf16_wgmma_wide_atom_decide(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-    const VHO_DSL_WGMMA_CONTROL &control, VHO_DSL_WGMMA_DECISION_JOURNAL &journal,
-    FILE *diagnostic)
-{
-    DSL_COMPUTE_PROFILE_RECORD profile = {};
-    const BOOL supported = DSL_compute_profile_find("sm_90a", "wgmma_m64n128k16_bf16_ss", &profile);
-    const UINT32 bytes = (profile.instruction_m + profile.instruction_n) *
-        journal.stage_k * 2 * journal.tma_slots;
-    const UINT32 registers = profile.threads_per_cta * profile.accumulator_registers_per_thread;
-    BOOL eligible = FALSE;
-    if (supported && journal.tma_slots && control.ptx >= profile.minimum_ptx &&
-        control.toolkit >= profile.minimum_toolkit) {
-        const DSL_GPU_DEVICE_CONTEXT &gpu = *VHO_DSL_GPU_Context;
-        const DSL_GPU_RESOURCE_FACT &shared = *gpu.Resource(DSL_GPU_SHARED_BYTES_PER_CTA_OPTIN);
-        const DSL_GPU_RESOURCE_FACT &sm = *gpu.Resource(DSL_GPU_SHARED_BYTES_PER_SM);
-        eligible = facts.m % profile.instruction_m == 0 && facts.n % profile.instruction_n == 0 &&
-            registers <= journal.registers_per_sm && shared.known && shared.provenance == DSL_GPU_FACT_QUERIED &&
-            sm.known && sm.provenance == DSL_GPU_FACT_QUERIED && shared.lower <= UINT_MAX &&
-            bytes + 1024 <= shared.lower && bytes + 1024 <= sm.lower;
-        if (eligible) {
-            journal.native_profile = profile.id;
-            journal.atom_n = profile.instruction_n;
-            journal.tile_m = profile.instruction_m;
-            journal.tile_n = profile.instruction_n;
-            journal.shared_limit = (UINT32)shared.lower;
-        }
-    }
-    if (diagnostic) {
-        fprintf(diagnostic, "AI_WGMMA_WIDE_ATOM 1 CANDIDATE profile=%u atom=m64n128k16 eligible=%u\n",
-            profile.id, unsigned(eligible));
-        const UINT32 ctas = supported ? (facts.m / profile.instruction_m) * (facts.n / profile.instruction_n) : 0;
-        fprintf(diagnostic, "AI_WGMMA_WIDE_ATOM 1 PROFITABILITY ctas=%u accumulator_register_floor_per_cta=%u "
-            "shared_bytes_per_cta=%u logical_read_bytes=%llu timing=unknown\n", ctas, registers,
-            bytes ? bytes + 1024 : 0, (unsigned long long)ctas *
-            (profile.instruction_m + profile.instruction_n) * 2 * facts.k);
-        fprintf(diagnostic, "AI_WGMMA_WIDE_ATOM 1 DECISION selection=%s\n",
-            eligible ? "native_wide_atom" : "previous_recipe");
-    }
-}
-
-/* Finalize and report all plan decisions before any device symbol or WN
- * allocation. A refused experiment retains its most recent feasible
- * predecessor. Evaluate the independent store request against the final
- * tile and delivery schedule. Explicit controls permit detached HBT3 proposals
- * without changing process options. Static evidence leaves timing unknown. */
-static VHO_DSL_WGMMA_DECISION_JOURNAL
-VHO_DSL_bf16_wgmma_decide(const VHO_DSL_BF16_GEMM_SOURCE &facts,
-    const VHO_DSL_WGMMA_CONTROL &control, BOOL use_wgmma, UINT32 execution, const char *request, BOOL pack_stores, FILE *diagnostic)
-{
-    VHO_DSL_WGMMA_DECISION_JOURNAL journal = {};
-    journal.candidate = VHO_DSL_bf16_wgmma_register_candidate(facts, use_wgmma);
-    VHO_DSL_bf16_wgmma_register_profitability(facts, control, journal);
-    const UINT32 output_n = !request ? 0 :
-        !strcmp(request, "hopper_wgmma_tma_tile_128x64") ? 64 :
-        !strcmp(request, "hopper_wgmma_tma_tile_128x128") ? 128 : 0;
-    const BOOL packed_store = request &&
-        !strcmp(request, "hopper_wgmma_tma_packed_store");
-    const BOOL wide_atom = request &&
-        !strcmp(request, "hopper_wgmma_tma_atom_64x128");
-    const UINT32 producer_slots = !request ? 0 :
-        !strcmp(request, "hopper_wgmma_tma_producer_2") ? 2 :
-        !strcmp(request, "hopper_wgmma_tma_producer_3") ? 3 :
-        !strcmp(request, "hopper_wgmma_tma_producer_4") ? 4 : 0;
-    const BOOL prefetch = request && (output_n || packed_store || producer_slots || wide_atom ||
-        !strcmp(request, "hopper_wgmma_tma_prefetch"));
-    const BOOL spatial = request &&
-        (prefetch || !strcmp(request, "hopper_wgmma_spatial_locality"));
-    const BOOL requested = request && (spatial ||
-        !strcmp(request, "hopper_wgmma_register_accumulators"));
-    const BOOL feasible = journal.removed_bytes_per_cta && journal.accumulator_registers_per_cta <= journal.registers_per_sm;
-    journal.select_registers = requested && journal.candidate && feasible;
-    journal.reason = !journal.candidate ? "ineligible_recipe" : !requested ? "baseline_requested" :
-                     !feasible ? "missing_resource_or_traffic_evidence" : "explicit_trial";
-    if (diagnostic) {
-        fprintf(diagnostic, "AI_WGMMA_DECISION 1 CANDIDATE M=%u N=%u K=%u eligible=%u profile=%u\n",
-            facts.m, facts.n, facts.k, unsigned(journal.candidate), control.profile_id);
-        fprintf(diagnostic, "AI_WGMMA_DECISION 1 PROFITABILITY removed_fragment_bytes_per_cta=%llu "
-            "accumulator_register_floor_per_cta=%llu queried_registers_per_sm=%llu timing=unknown\n",
-            (unsigned long long)journal.removed_bytes_per_cta,
-            (unsigned long long)journal.accumulator_registers_per_cta, (unsigned long long)journal.registers_per_sm);
-        fprintf(diagnostic, "AI_WGMMA_DECISION 1 DECISION selection=%s reason=%s\n",
-            journal.select_registers ? "register_fragment" : use_wgmma ? "array_fragment" :
-            execution == VHO_DSL_TYPED_SIMT_GRID ? "typed_simt" : "serial", journal.reason);
-    }
-    if (spatial) {
-        if (diagnostic)
-            fprintf(diagnostic, "AI_WGMMA_LOCALITY 1 CANDIDATE M=%u N=%u K=%u eligible=%u profile=%u\n",
-                facts.m, facts.n, facts.k, unsigned(journal.select_registers), control.profile_id);
-        if (journal.select_registers)
-            journal.stage_k = VHO_DSL_bf16_wgmma_spatial_profitability(facts, control, diagnostic);
-        else if (diagnostic)
-            fprintf(diagnostic, "AI_WGMMA_LOCALITY 1 PROFITABILITY status=ineligible timing=unknown\n");
-        if (diagnostic)
-            fprintf(diagnostic, "AI_WGMMA_LOCALITY 1 DECISION selection=%s reason=%s\n",
-                journal.stage_k ? "spatial_locality" : "baseline",
-                journal.stage_k ? "explicit_trial" : journal.select_registers ?
-                "missing_resource_evidence" : "ineligible_recipe");
-    }
-    if (prefetch) {
-        const BOOL eligible = journal.stage_k == 64 && control.ptx >= 806 && control.toolkit >= 12080;
-        if (diagnostic)
-            fprintf(diagnostic, "AI_WGMMA_PREFETCH 1 CANDIDATE stage_k=%u eligible=%u lead=1\n",
-                journal.stage_k, unsigned(eligible));
-        if (eligible)
-            journal.tma_slots = VHO_DSL_bf16_wgmma_prefetch_profitability(facts, control, diagnostic);
-        else if (diagnostic)
-            fprintf(diagnostic, "AI_WGMMA_PREFETCH 1 PROFITABILITY status=ineligible timing=unknown\n");
-        if (diagnostic)
-            fprintf(diagnostic, "AI_WGMMA_PREFETCH 1 DECISION selection=%s reason=%s\n",
-                journal.tma_slots ? "tma_prefetch" : "baseline",
-                journal.tma_slots ? "explicit_trial" : eligible ? "missing_resource_evidence" : "ineligible_recipe");
-    }
-    if (output_n) VHO_DSL_bf16_wgmma_output_decide(facts, output_n, journal, diagnostic);
-    if (producer_slots) VHO_DSL_bf16_wgmma_producer_decide(facts, control, producer_slots, journal, diagnostic);
-    if (wide_atom) VHO_DSL_bf16_wgmma_wide_atom_decide(facts, control, journal, diagnostic);
-    if (packed_store || pack_stores)
-        journal.output_store_bits = VHO_DSL_bf16_wgmma_store_decide(facts, journal, diagnostic);
-    return journal;
-}
-
 /* Bind aligned packed panels from the selected K strip size in the current
  * device PU. A checkpoint may bind both allocations to the same PU. Only
  * the pair referenced in the published body participates in execution.
@@ -4261,33 +3857,17 @@ static UINT32 VHO_DSL_bf16_request()
     return 12;
 }
 
-/* Run existing admission once in the active source PU. Keep all established
- * fallback decisions and diagnostic bytes, then project the completed recipe
- * into shared rows. Nothing here constructs a device PU, WN, ST or TY. */
+/* Construct the selected complete P7/P8/compute/P9 tuple from actual source
+ * and queried target contracts. The explicit request filters the implemented
+ * catalog; diagnostic compatibility is rendered only after selection. No old
+ * decision journal or physical compiler allocation participates in planning. */
 BOOL VHO_DSL_bf16_gemm_plan_request(const VHO_DSL_BF16_GEMM_SOURCE &facts,
     UINT32 request, BOOL pack_stores, DSL_BF16_FIXED_PLAN *plan, FILE *diagnostic)
 {
-    if (request > 11) return FALSE;
-    DSL_BF16_FIXED_RECIPE recipe = {};
-    recipe.wgmma = VHO_DSL_bf16_wgmma_control(facts, &recipe.control, VHO_DSL_bf16_request_name(request));
-    recipe.execution = Opt_Level >= 3 ? VHO_DSL_TYPED_SIMT_GRID : VHO_DSL_TYPED_SIMT_SERIAL;
-    const VHO_DSL_WGMMA_DECISION_JOURNAL journal = VHO_DSL_bf16_wgmma_decide(facts,
-        recipe.control, recipe.wgmma, recipe.execution, VHO_DSL_bf16_request_name(request), pack_stores, diagnostic);
-    if (recipe.wgmma) {
-        recipe.register_fragment = journal.select_registers;
-        recipe.control.stage_k = journal.stage_k;
-        recipe.control.tma_slots = journal.tma_slots;
-        recipe.control.tile_m = journal.tile_m;
-        recipe.control.tile_n = journal.tile_n;
-        if (journal.shared_limit) recipe.control.shared_limit_bytes = journal.shared_limit;
-        recipe.control.output_store_bits = journal.output_store_bits;
-        recipe.control.producer_threads = journal.producer_threads;
-        if (journal.native_profile) recipe.control.profile_id = journal.native_profile;
-        recipe.control.atom_n = journal.atom_n;
-    }
-    return DSL_bf16_plan_build(&facts, &recipe, VHO_DSL_GPU_Context,
-        request, pack_stores ? 1 : 0,
-        Opt_Level, plan, diagnostic);
+    if (!DSL_bf16_candidate_select(&facts, VHO_DSL_GPU_Context, request,
+            pack_stores ? 1 : 0, Opt_Level, plan, diagnostic)) return FALSE;
+    DSL_bf16_candidate_print(plan, VHO_DSL_GPU_Context, diagnostic);
+    return TRUE;
 }
 
 /* Prepare the forced request through exactly the same detached admission as
@@ -4362,8 +3942,8 @@ PU_Info *VHO_DSL_bf16_gemm_device(const VHO_DSL_BF16_GEMM_SOURCE &facts,
         VHO_DSL_bf16_gemm_selected_device(plan, selected_wgmma, diagnostic) : NULL;
 }
 
-/* Revalidate the active source, complete context/options and shared selection
- * before allocation. Preserve every existing checkpoint/scratch allocation in
+/* Revalidate the active source, context/options and selected shared tuple
+ * before allocation, without replaying any legacy selector or rebuilding plans. Preserve every existing checkpoint/scratch allocation in
  * its historical order: unused predecessor bindings are part of exact .B
  * parity. The existing typed and WGMMA body verifiers still gate publication;
  * restore caller scope/arithmetic controls on every materialization path. */
@@ -4373,32 +3953,15 @@ PU_Info *VHO_DSL_bf16_gemm_selected_device(const DSL_BF16_FIXED_PLAN &plan,
     VHO_DSL_BF16_GEMM_SOURCE facts;
     DSL_BF16_FIXED_RECIPE decoded;
     if (!selected_wgmma || !VHO_DSL_bf16_gemm_source(Current_PU_Info, &facts, diagnostic) ||
-        !DSL_bf16_plan_decode(&plan, &facts, VHO_DSL_GPU_Context, VHO_DSL_bf16_request(),
-            VHO_DSL_gemm_pack_output_stores ? 1 : 0, Opt_Level, &decoded, diagnostic))
-        return NULL;
-    // Recheck historical admission without reporting or constructing anything.
-    // A valid but substituted candidate cannot change the frozen request.
-    DSL_BF16_FIXED_PLAN current;
-    DSL_BF16_FIXED_RECIPE expected;
-    if (!VHO_DSL_bf16_gemm_plan(facts, &current, NULL) ||
-        !DSL_bf16_plan_decode(&current, &facts, VHO_DSL_GPU_Context, VHO_DSL_bf16_request(),
-            VHO_DSL_gemm_pack_output_stores ? 1 : 0, Opt_Level, &expected, diagnostic) ||
-        memcmp(&decoded, &expected, sizeof(decoded)))
-        return NULL;
+        !DSL_bf16_candidate_selected_verify(&plan, &facts, VHO_DSL_GPU_Context,
+            VHO_DSL_bf16_request(), VHO_DSL_gemm_pack_output_stores ? 1 : 0,
+            Opt_Level, &decoded, diagnostic)) return NULL;
     const DSL_PRECISION_CONTRACT_RECORD &source_precision = facts.precision;
     const BOOL use_wgmma = decoded.wgmma;
     const UINT32 execution = decoded.execution;
     VHO_DSL_WGMMA_CONTROL control = decoded.control;
-    VHO_DSL_WGMMA_DECISION_JOURNAL journal = {};
-    journal.select_registers = decoded.register_fragment;
-    journal.stage_k = control.stage_k;
-    journal.tma_slots = control.tma_slots;
-    journal.tile_m = control.tile_m; journal.tile_n = control.tile_n;
-    journal.shared_limit = control.shared_limit_bytes;
-    journal.output_store_bits = control.output_store_bits;
-    journal.producer_threads = control.producer_threads;
-    journal.native_profile = control.atom_n ? control.profile_id : 0;
-    journal.atom_n = control.atom_n;
+    const VHO_DSL_WGMMA_CONTROL selected = decoded.control;
+    const BOOL register_fragment = decoded.register_fragment;
     // Checkpoints start with the original narrow control; final shared rows
     // supply the selected atom/geometry only at the existing commit boundary.
     if (use_wgmma) {
@@ -4419,8 +3982,8 @@ PU_Info *VHO_DSL_bf16_gemm_selected_device(const DSL_BF16_FIXED_PLAN &plan,
     Set_TY_align(type, 1);
     Set_TY_has_prototype(type);
     const TY_IDX pointer = Make_Pointer_Type(MTYPE_To_TY(MTYPE_U2));
-    const TY_IDX map_pointer = journal.tma_slots ? Make_Pointer_Type(MTYPE_To_TY(MTYPE_U1)) : TY_IDX_ZERO;
-    const UINT32 formal_count = journal.tma_slots ? 5 : 3;
+    const TY_IDX map_pointer = selected.tma_slots ? Make_Pointer_Type(MTYPE_To_TY(MTYPE_U1)) : TY_IDX_ZERO;
+    const UINT32 formal_count = selected.tma_slots ? 5 : 3;
     TYLIST_IDX parameter;
     Set_TYLIST_type(New_TYLIST(parameter), MTYPE_To_TY(MTYPE_V));
     Set_TY_tylist(signature, parameter);
@@ -4536,22 +4099,22 @@ PU_Info *VHO_DSL_bf16_gemm_selected_device(const DSL_BF16_FIXED_PLAN &plan,
     if (valid && use_wgmma) {
         const std::string prefix = VHO_DSL_GEMM_Compute_Checkpoint ?
                                    VHO_DSL_GEMM_Compute_Checkpoint : "";
-        const BOOL spatial = journal.stage_k != 0;
-        const BOOL wide = journal.tile_m != 0;
-        const BOOL producer = journal.producer_threads != 0;
+        const BOOL spatial = selected.stage_k != 0;
+        const BOOL wide = selected.tile_m != 0;
+        const BOOL producer = selected.producer_threads != 0;
         VHO_DSL_WGMMA_BINDING mma = VHO_DSL_bf16_wgmma_binding(binding,
-            !journal.select_registers || (!prefix.empty() && !spatial),
-            spatial && (prefix.empty() || journal.tma_slots) ? journal.stage_k : 16,
-            prefix.empty() && !producer ? journal.tma_slots : 0);
+            !register_fragment || (!prefix.empty() && !spatial),
+            spatial && (prefix.empty() || selected.tma_slots) ? selected.stage_k : 16,
+            prefix.empty() && !producer ? selected.tma_slots : 0);
         if (spatial) VHO_DSL_bf16_wgmma_registers(mma);
         // Reopen the preceding configuration from the same source, options
         // and kernel scope before replacing its verified body.
-        if (journal.select_registers && !prefix.empty()) {
-            if (journal.tma_slots) control.stage_k = journal.stage_k;
-            if (wide || journal.output_store_bits || producer) {
+        if (register_fragment && !prefix.empty()) {
+            if (selected.tma_slots) control.stage_k = selected.stage_k;
+            if (wide || selected.output_store_bits || producer) {
                 control.tma_slots = 2;
-                if (producer) control.output_store_bits = journal.output_store_bits;
-                VHO_DSL_bf16_wgmma_shared(mma, journal.stage_k, control.tma_slots);
+                if (producer) control.output_store_bits = selected.output_store_bits;
+                VHO_DSL_bf16_wgmma_shared(mma, selected.stage_k, control.tma_slots);
                 mma.tma_a = tma_a;
                 mma.tma_b = tma_b;
             }
@@ -4562,26 +4125,26 @@ PU_Info *VHO_DSL_bf16_gemm_selected_device(const DSL_BF16_FIXED_PLAN &plan,
         Set_PU_Info_symtab_ptr(info, NULL);
         Save_Local_Symtab(CURRENT_SYMTAB, info);
         valid = valid && (prefix.empty() || VHO_DSL_cuda_h4_checkpoint(info, prefix + ".before.B"));
-        if (valid && journal.select_registers && !spatial) VHO_DSL_bf16_wgmma_registers(mma);
+        if (valid && register_fragment && !spatial) VHO_DSL_bf16_wgmma_registers(mma);
         if (valid && spatial) {
-            control.stage_k = journal.stage_k;
-            control.tma_slots = journal.tma_slots;
-            control.output_store_bits = journal.output_store_bits;
-            control.producer_threads = journal.producer_threads;
+            control.stage_k = selected.stage_k;
+            control.tma_slots = selected.tma_slots;
+            control.output_store_bits = selected.output_store_bits;
+            control.producer_threads = selected.producer_threads;
             if (wide) {
-                control.tile_m = journal.tile_m;
-                control.tile_n = journal.tile_n;
-                control.shared_limit_bytes = journal.shared_limit;
+                control.tile_m = selected.tile_m;
+                control.tile_n = selected.tile_n;
+                control.shared_limit_bytes = selected.shared_limit_bytes;
             }
-            if (journal.native_profile) {
-                control.profile_id = journal.native_profile;
-                control.atom_n = journal.atom_n;
-                VHO_DSL_bf16_wgmma_registers(mma, journal.atom_n / 2);
+            if (selected.atom_n) {
+                control.profile_id = selected.profile_id;
+                control.atom_n = selected.atom_n;
+                VHO_DSL_bf16_wgmma_registers(mma, selected.atom_n / 2);
             }
-            if (producer) control.shared_limit_bytes = journal.shared_limit;
+            if (producer) control.shared_limit_bytes = selected.shared_limit_bytes;
             if (!prefix.empty() || wide || producer)
-                VHO_DSL_bf16_wgmma_shared(mma, journal.stage_k, journal.tma_slots,
-                    wide || journal.tma_slots > 2, producer);
+                VHO_DSL_bf16_wgmma_shared(mma, selected.stage_k, selected.tma_slots,
+                    wide || selected.tma_slots > 2, producer);
             mma.tma_a = tma_a;
             mma.tma_b = tma_b;
         }
@@ -4599,33 +4162,33 @@ PU_Info *VHO_DSL_bf16_gemm_selected_device(const DSL_BF16_FIXED_PLAN &plan,
     }
     if (valid) {
         char explanation[880];
-        if (journal.producer_threads) {
+        if (selected.producer_threads) {
             snprintf(explanation, sizeof(explanation),
                 "BF16 GEMM M=%u N=%u K=%u. Each CTA has one math warpgroup for a 64x64 tile and one producer warp. An elected producer issues K64 tensor-map copies into %u slots. The math warpgroup waits for the current slot, completes four ordered WGMMA atoms, and releases it for reuse. Thirty-two FP32 accumulators per math thread round once at the BF16 store.",
-                facts.m, facts.n, facts.k, journal.tma_slots);
-        } else if (journal.native_profile) {
+                facts.m, facts.n, facts.k, selected.tma_slots);
+        } else if (selected.atom_n) {
             snprintf(explanation, sizeof(explanation),
                 "BF16 GEMM M=%u N=%u K=%u. Each 128-thread CTA owns a 64x128 tile. The elected thread fills two alternating K64 slots. Each slot holds one K-major A strip and two adjacent N-major B strips. The math warpgroup acquires the ready slot and runs four m64n128k16 atoms before joining for slot reuse. Each thread holds 64 FP32 results across K, then rounds once to BF16 at its unique output positions.",
                 facts.m, facts.n, facts.k);
-        } else if (journal.tile_m) {
+        } else if (selected.tile_m) {
             snprintf(explanation, sizeof(explanation),
                 "BF16 GEMM M=%u N=%u K=%u. Each CTA owns a %ux%u output tile and gives a separate 64x64 region to each warpgroup. One thread pipelines two K64 tensor-map buffers in dynamic shared memory. Warpgroups in the same tile row share A; those in the same tile column share B. Each warpgroup waits for panel readiness, executes four ordered WGMMA atoms, and joins before panel reuse. Threads keep 32 FP32 accumulators across K, then round once to BF16 at their unique C coordinates.",
-                facts.m, facts.n, facts.k, journal.tile_m, journal.tile_n);
+                facts.m, facts.n, facts.k, selected.tile_m, selected.tile_n);
         } else snprintf(explanation, sizeof(explanation),
             "BF16 GEMM M=%u N=%u K=%u. Dense row-major BF16 A/B and separate C use U2 storage. "
             "%s%s The FP32 result rounds once to BF16 at the unique output store.",
-            facts.m, facts.n, facts.k, journal.tma_slots ?
+            facts.m, facts.n, facts.k, selected.tma_slots ?
                 "Each 128-thread CTA owns one 64x64 output tile. An elected thread fills two alternating K64 shared panels directly via tensor-map TMA. Startup issues panel 0; in steady state the next transfer overlaps four ordered WGMMA atoms on the ready panel. A completed wait and CTA join release each panel. A is K-major in shared memory; B is N-major. Both use 128-byte swizzle and preserve row-major global inputs." :
-                journal.stage_k ?
+                selected.stage_k ?
                 "Each 128-thread CTA owns one 64x64 output tile. Load contiguous BF16 rows from A and B into a shared K64 panel packed as four disjoint K16 slices. After publication and a CTA join, issue four ordered WGMMA atoms and wait once before the CTA reuses the panel." :
                 use_wgmma ?
                 "Each 128-thread CTA owns a 64x64 tile. Cooperatively pack A and B in shared memory for each 16-wide K step. Publish and join, then issue WGMMA and wait before reusing the tile." :
                 execution == VHO_DSL_TYPED_SIMT_GRID ?
                 "Each guarded thread owns one output and accumulates products in ascending K order." :
                 "One thread walks the output rows and columns and accumulates products in ascending K order.",
-            journal.select_registers ? " Each thread carries 32 FP32 register accumulators across all K steps." :
+            register_fragment ? " Each thread carries 32 FP32 register accumulators across all K steps." :
             use_wgmma ? " A private FP32 array carries the fragment between steps." : "");
-        if (journal.output_store_bits) {
+        if (selected.output_store_bits) {
             const char packed[] = " Adjacent BF16 outputs share one 32-bit store when C is four-byte aligned; the scalar stores handle two-byte alignment.";
             const size_t used = strlen(explanation);
             snprintf(explanation + used, sizeof(explanation) - used, "%s", packed);
@@ -4646,7 +4209,7 @@ PU_Info *VHO_DSL_bf16_gemm_selected_device(const DSL_BF16_FIXED_PLAN &plan,
     Current_pu = saved_pu;
     Current_PU_Info = saved_info;
     Current_Map_Tab = saved_map;
-    if (valid && journal.tma_slots && VHO_DSL_gemm_tma_advice && diagnostic)
+    if (valid && selected.tma_slots && VHO_DSL_gemm_tma_advice && diagnostic)
         fputs("Open64 TMA advisory for ai_matmul_bf16\n"
               "  Launch as (a, b, c, tma_a, tma_b). The last two arguments are device pointers\n"
               "  to CUDA tensor maps for the actual row-major BF16 A and B buffers.\n"

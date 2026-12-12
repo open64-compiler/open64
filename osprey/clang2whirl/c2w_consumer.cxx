@@ -35,6 +35,10 @@
 #ifdef TARG_RISCV64
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/Basic/TargetInfo.h"
+#if LLVM_VERSION_MAJOR >= 19
+#include "clang/Basic/TargetBuiltins.h"
+#include "c2w_rvv_check.h"
+#endif
 #endif
 
 namespace wgen {
@@ -292,6 +296,69 @@ public:
 };
 #endif
 
+#if defined(TARG_RISCV64) && LLVM_VERSION_MAJOR >= 19
+// Recognize canonical RVV value types without rejecting imported typedefs.
+static bool
+Is_RVV_Value_Type(QualType type)
+{
+  if (type.isNull())
+    return false;
+  type = type.getCanonicalType();
+  while (type->isPointerType() || type->isReferenceType())
+    type = type->getPointeeType().getCanonicalType();
+  return type->isRVVSizelessBuiltinType();
+}
+
+bool
+RV64_RVV_CHECKER::Reject(SourceLocation location)
+{
+  const unsigned id = _diags.getCustomDiagID(
+      DiagnosticsEngine::Error,
+      "RISC-V clang2whirl cannot lower RVV intrinsics or scalable vector values to WHIRL");
+  _diags.Report(location, id);
+  return false;
+}
+
+bool
+RV64_RVV_CHECKER::VisitValueDecl(ValueDecl *decl)
+{
+  if (Is_RVV_Value_Type(decl->getType()))
+    return Reject(decl->getLocation());
+  return true;
+}
+
+bool
+RV64_RVV_CHECKER::VisitFunctionDecl(FunctionDecl *decl)
+{
+  if (Is_RVV_Value_Type(decl->getReturnType()))
+    return Reject(decl->getLocation());
+  return true;
+}
+
+bool
+RV64_RVV_CHECKER::VisitExpr(Expr *expr)
+{
+  if (Is_RVV_Value_Type(expr->getType()))
+    return Reject(expr->getExprLoc());
+  if (const auto *call = dyn_cast<CallExpr>(expr)) {
+    if (const FunctionDecl *callee = call->getDirectCallee()) {
+      const unsigned id = callee->getBuiltinID();
+      if (id >= RISCV::FirstRVVBuiltin && id <= RISCV::LastRVVBuiltin)
+        return Reject(expr->getExprLoc());
+    }
+  }
+  return true;
+}
+
+// Run the gate for V and for vector integer subsets admitted by Clang.
+static bool
+Has_RV64_RVV(const ASTContext &ctx)
+{
+  const TargetInfo &target = ctx.getTargetInfo();
+  return target.hasFeature("v") || target.hasFeature("zve32x");
+}
+#endif
+
 WhirlGenConsumer::WhirlGenConsumer(DiagnosticsEngine &_Diags,
                                    const CodeGenOptions &compopts,
                                    const clang::TargetOptions &targetopts,
@@ -310,24 +377,21 @@ WhirlGenConsumer::WhirlGenConsumer(DiagnosticsEngine &_Diags,
   Dumper = createASTDumper();
 }
 
-// Release the Clang dumper and any unpublished RV64 WHIRL staging file.
+// Release the Clang dumper and discard any unpublished WHIRL staging file.
 WhirlGenConsumer::~WhirlGenConsumer() {
   TRACE_FUNC();
-#ifdef TARG_RISCV64
   if (_pending_output) {
     Builder.Abort();
     llvm::consumeError(_pending_output->discard());
   }
-#endif
   delete Dumper;
 }
 
-// Open the WHIRL stream. RV64 publishes it only after translation succeeds.
+// Open the WHIRL stream beside the destination so publication is atomic.
 void
 WhirlGenConsumer::Initialize(ASTContext &Context) {
   TRACE_FUNC();
   Builder.SetContext(&Context);
-#ifdef TARG_RISCV64
   auto pending = llvm::sys::fs::TempFile::create(OutFile + ".%%%%%%");
   if (!pending) {
     DiagnosticsEngine &diags = Builder.DiagEngine();
@@ -338,19 +402,25 @@ WhirlGenConsumer::Initialize(ASTContext &Context) {
   }
   _pending_output.reset(new llvm::sys::fs::TempFile(std::move(*pending)));
   Builder.Initialize(InFile.c_str(), _pending_output->TmpName.c_str());
-#else
-  Builder.Initialize(InFile.c_str(), OutFile.c_str());
-#endif
 }
 
-// Validate RV64 declarations before building WHIRL. Binary16 register values
-// require the admitted LP64D path, while standalone globals use storage rules.
+// Skip emission after errors. Validate RVV and binary16 uses on RV64 before
+// lowering declarations into WHIRL.
 bool
 WhirlGenConsumer::HandleTopLevelDecl(DeclGroupRef D) {
   TRACE_FUNC();
-#ifdef TARG_RISCV64
-  if (Builder.DiagEngine().hasErrorOccurred())
+  if (!_pending_output || Builder.DiagEngine().hasErrorOccurred())
     return true;
+#ifdef TARG_RISCV64
+#if LLVM_VERSION_MAJOR >= 19
+  if (Has_RV64_RVV(*Builder.Context())) {
+    RV64_RVV_CHECKER checker(Builder.DiagEngine());
+    for (Decl *decl : D) {
+      if (!checker.TraverseDecl(decl))
+        return true;
+    }
+  }
+#endif
   if (Builder.Context()->getTargetInfo().hasFloat16Type()) {
     RV64_FLOAT16_CHECKER checker(Builder.DiagEngine(), CodeGenOpts.OptimizationLevel == 0 &&
                                Builder.Context()->getTargetInfo().getABI() == "lp64d");
@@ -375,12 +445,11 @@ WhirlGenConsumer::HandleInterestingDecl(DeclGroupRef D) {
   TRACE_FUNC();
 }
 
-// Finalize the translation unit and publish the RV64 image on success.
-// Leave failed output in the staging file for the consumer to discard.
+// Validate late RV64 instantiations, then publish the successfully lowered
+// WHIRL image. The consumer discards staging output on failure.
 void
 WhirlGenConsumer::HandleTranslationUnit(ASTContext &Ctx) {
   TRACE_FUNC();
-#ifdef TARG_RISCV64
   if (!_pending_output)
     return;
   DiagnosticsEngine &diags = Builder.DiagEngine();
@@ -388,24 +457,26 @@ WhirlGenConsumer::HandleTranslationUnit(ASTContext &Ctx) {
     Builder.Abort();
     return;
   }
-#endif
-  //Dumper->HandleTranslationUnit(Ctx);
-  Builder.HandleTranslationUnit(Ctx);
-#ifdef TARG_RISCV64
-  if (diags.hasErrorOccurred()) {
+#if defined(TARG_RISCV64) && LLVM_VERSION_MAJOR >= 19
+  if (Has_RV64_RVV(Ctx) &&
+      !RV64_RVV_CHECKER(diags).TraverseDecl(Ctx.getTranslationUnitDecl())) {
     Builder.Abort();
     return;
   }
 #endif
+  //Dumper->HandleTranslationUnit(Ctx);
+  Builder.HandleTranslationUnit(Ctx);
+  if (diags.hasErrorOccurred()) {
+    Builder.Abort();
+    return;
+  }
   Builder.Finalize();
-#ifdef TARG_RISCV64
   if (llvm::Error error = _pending_output->keep(OutFile)) {
     const unsigned id = diags.getCustomDiagID(DiagnosticsEngine::Error,
                                               "cannot publish WHIRL output '%0': %1");
     diags.Report(id) << OutFile << llvm::toString(std::move(error));
   }
   _pending_output.reset();
-#endif
 }
 
 void
@@ -483,7 +554,8 @@ WhirlGenConsumer::AssignInheritanceModel(CXXRecordDecl *RD) {
   TRACE_FUNC();
 }
 
-// Emit an eligible static member definition after RV64 type admission.
+// Emit an eligible static member while the writer is active. Check for
+// unsupported RV64 types before emitting the instantiation.
 void
 WhirlGenConsumer::HandleCXXStaticMemberVarInstantiation(VarDecl *D) {
   TRACE_FUNC();
@@ -498,9 +570,14 @@ WhirlGenConsumer::HandleCXXStaticMemberVarInstantiation(VarDecl *D) {
     //TODO: should return constant here;
     return;
 
-#ifdef TARG_RISCV64
-  if (Builder.DiagEngine().hasErrorOccurred())
+  if (!_pending_output || Builder.DiagEngine().hasErrorOccurred())
     return;
+#ifdef TARG_RISCV64
+#if LLVM_VERSION_MAJOR >= 19
+  if (Has_RV64_RVV(*Builder.Context()) &&
+      !RV64_RVV_CHECKER(Builder.DiagEngine()).TraverseDecl(D))
+    return;
+#endif
   if (Builder.Context()->getTargetInfo().hasFloat16Type() &&
       !RV64_FLOAT16_CHECKER(Builder.DiagEngine(), false).TraverseDecl(D))
     return;

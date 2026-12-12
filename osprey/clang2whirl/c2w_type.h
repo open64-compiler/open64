@@ -95,7 +95,9 @@ private:
   
   TY_IDX ConvertConstantArrayType(const clang::ConstantArrayType *type);
 
+#if LLVM_VERSION_MAJOR < 23
   TY_IDX ConvertElaboratedType(const clang::ElaboratedType *type);
+#endif
   
   TY_IDX ConvertEnumType(const clang::EnumType *type);
   
