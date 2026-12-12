@@ -37,8 +37,8 @@ tools. [LLVM atomic code generation](https://llvm.org/docs/Atomics.html) ·
 
 ### Completed access increment
 
-RV64GC/LP64D has straight-line `-O0` support for aligned word and doubleword
-loads and stores with constant legal orders. The existing C11 value and
+RV64GC/LP64D has straight-line `-O0` support for aligned byte, halfword,
+word and doubleword loads and stores with constant legal orders. The existing C11 value and
 GNU by-address forms share one access expansion. A discarded atomic load
 still performs the memory access. Preserve the source access order and the
 logical mapping of formal homes into the fixed frame. The smallest
@@ -46,10 +46,10 @@ unprivileged profile continues to diagnose mapped atomic operations.
 
 | Access | A6S sequence |
 | --- | --- |
-| Relaxed load | `lw` or `ld` |
+| Relaxed load | `lb`/`lbu`, `lh`/`lhu`, `lw`, or `ld` |
 | Consume or acquire load | Load followed by `fence r,rw` |
 | Sequentially consistent load | `fence rw,rw`, load, `fence r,rw` |
-| Relaxed store | `sw` or `sd` |
+| Relaxed store | `sb`, `sh`, `sw`, or `sd` |
 | Release store | `fence rw,w` followed by the store |
 | Sequentially consistent store | `fence rw,w`, store, `fence rw,rw` |
 | Acquire, release, acquire-release, sequentially consistent thread fence | `fence r,rw`, `fence rw,w`, `fence.tso`, and `fence rw,rw`, respectively |

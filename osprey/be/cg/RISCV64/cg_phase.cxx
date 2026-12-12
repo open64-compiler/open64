@@ -434,6 +434,12 @@ static INT Emit_Constant(const char *result, const char *zero, INT64 value, bool
   return count;
 }
 
+// Identify C integer types promoted to a word in the LP64 register ABI.
+static bool Is_Narrow_Integer(TYPE_ID type)
+{
+  return type == MTYPE_I1 || type == MTYPE_U1 || type == MTYPE_I2 || type == MTYPE_U2;
+}
+
 // A validated incoming formal. Its first slot identifies the register or
 // incoming stack location of a scalar or the first word of an aggregate.
 struct RV64_Formal {
@@ -448,6 +454,7 @@ struct RV64_Formal {
 struct RV64_Formals {
   INT count;
   bool has_aggregate;
+  bool has_narrow_integer;
   std::vector<RV64_Formal> bindings;
 };
 
@@ -533,6 +540,7 @@ static WN *Skip_Optimizer_Comments(WN *stmt)
 // Bind ordered inputs through shared LP64 or LP64D classification, including
 // an implicit result address when shared lowering creates one. Admit pointer
 // arguments for supported pointer-result, scalar store and RVV leaves.
+// Record narrow integer formals for the specialized atomic access path.
 // Consume and verify register copies. Stack inputs already occupy their ABI slots.
 static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_array,
                         bool allow_pointer_formals)
@@ -557,8 +565,11 @@ static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_arr
     const ST *symbol = WN_st(formal);
     const TY_IDX arg_type = ST_type(symbol);
     const TYPE_ID mtype = TY_mtype(arg_type);
+    const bool narrow_integer = TY_kind(arg_type) == KIND_SCALAR && Is_Narrow_Integer(mtype);
     const bool integer = TY_kind(arg_type) == KIND_SCALAR &&
-                         (mtype == MTYPE_I4 || mtype == MTYPE_U4 || mtype == MTYPE_U8 || mtype == MTYPE_I8);
+                         (mtype == MTYPE_I4 || mtype == MTYPE_U4 || mtype == MTYPE_U8 ||
+                          mtype == MTYPE_I8 || narrow_integer);
+    formals.has_narrow_integer |= narrow_integer;
     const bool real = TY_kind(arg_type) == KIND_SCALAR && RV64_Real_Registers_Enabled(mtype);
     const bool float_preg = real && RV64_LP64D_Real(mtype);
     const bool hidden = has_hidden_result && index == 0;
@@ -624,8 +635,14 @@ static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_arr
       Reject_Leaf("RV64 CG expected an entry copy into the formal");
     }
     const WN *input = WN_kid0(copy);
-    if (WN_operator(input) != OPR_LDID || WN_rtype(input) != mtype ||
-        WN_desc(input) != mtype || ST_class(WN_st(input)) != CLASS_PREG ||
+    const TYPE_ID register_type = Mtype_comparison(mtype);
+    if (narrow_integer && WN_operator(input) == OPR_CVTL &&
+        WN_rtype(input) == register_type && WN_cvtl_bits(input) == MTYPE_bit_size(mtype)) {
+      // The incoming ABI value already has the required sign or zero extension.
+      input = WN_kid0(input);
+    }
+    if (WN_operator(input) != OPR_LDID || WN_rtype(input) != register_type ||
+        WN_desc(input) != register_type || ST_class(WN_st(input)) != CLASS_PREG ||
         WN_load_offset(input) != PLOC_reg(location) || WN_field_id(input) != 0) {
       Reject_Leaf("RV64 CG expected the LP64 input PREG in the entry copy");
     }
@@ -638,9 +655,11 @@ static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_arr
   return copy;
 }
 
-// Read a lowered scalar return from its ABI register and expose its successor. Mainopt may
-// change a literal's width or signedness while preserving the result bits.
-static const WN *Return_Value(const WN *assignment, TYPE_ID mtype, const WN *&next)
+// Read a lowered scalar return from its ABI register and expose its successor.
+// Mainopt may change a literal's width or signedness. Atomic loads may use a
+// promoted word of either signedness when the caller validates the load type.
+static const WN *Return_Value(const WN *assignment, TYPE_ID mtype, const WN *&next,
+                               bool permit_word_signedness = false)
 {
   const WN *ret = assignment == NULL ? NULL : WN_next(assignment);
   const PREG_NUM preg = RV64_LP64D_Real(mtype)
@@ -656,17 +675,22 @@ static const WN *Return_Value(const WN *assignment, TYPE_ID mtype, const WN *&ne
   const TYPE_ID type = WN_rtype(value);
   const bool optimized_integer_literal = Opt_Level >= 2 && WN_operator(value) == OPR_INTCONST &&
       (type == MTYPE_I4 || type == MTYPE_U4 || type == MTYPE_I8 || type == MTYPE_U8);
-  if (type != mtype && !optimized_integer_literal) {
+  const bool word_signedness = permit_word_signedness &&
+                               (type == MTYPE_I4 || type == MTYPE_U4) &&
+                               (mtype == MTYPE_I4 || mtype == MTYPE_U4);
+  if (type != mtype && !optimized_integer_literal && !word_signedness) {
     Reject_Leaf("RV64 CG return expression does not match the declared type");
   }
   return value;
 }
 
-// Read the ABI result of a terminal scalar return and check the body ends there.
-static const WN *Terminal_Return_Value(const WN *body, TYPE_ID mtype)
+// Read a terminal ABI result. For an atomic word result, the intrinsic's
+// promoted signedness may differ from the C result's word signedness.
+static const WN *Terminal_Return_Value(const WN *body, TYPE_ID mtype,
+                                       bool permit_word_signedness = false)
 {
   const WN *next;
-  const WN *value = Return_Value(body, mtype, next);
+  const WN *value = Return_Value(body, mtype, next, permit_word_signedness);
   if (next != NULL) {
     Reject_Leaf("RV64 CG requires the return to end the leaf");
   }
@@ -731,14 +755,15 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
     Emit_Selected(top, NULL, NULL);
     return;
   }
-  if (top == TOP_sw || top == TOP_sd) {
+  if (top == TOP_sb || top == TOP_sh || top == TOP_sw || top == TOP_sd) {
     FmtAssert(OP_results(op) == 0 && OP_opnds(op) == 3 && TN_has_value(OP_opnd(op, 2)),
               ("unexpected RV64 allocated scalar store"));
     Emit_Store(top, Allocated_Register(OP_opnd(op, 0)), Allocated_Register(OP_opnd(op, 1)),
                static_cast<INT>(TN_value(OP_opnd(op, 2))));
     return;
   }
-  if (top == TOP_lw || top == TOP_ld) {
+  if (top == TOP_lb || top == TOP_lbu || top == TOP_lh || top == TOP_lhu ||
+      top == TOP_lw || top == TOP_ld) {
     FmtAssert(OP_results(op) == 1 && OP_opnds(op) == 2 && TN_has_value(OP_opnd(op, 1)),
               ("unexpected RV64 allocated scalar load"));
     Emit_Immediate(top, Allocated_Register(OP_result(op, 0)), Allocated_Register(OP_opnd(op, 0)),
@@ -1972,6 +1997,10 @@ static INT Atomic_Store_Width(const WN *stmt)
 {
   if (stmt != NULL && WN_operator(stmt) == OPR_INTRINSIC_CALL) {
     switch (WN_intrinsic(stmt)) {
+      case INTRN_ATOM_STORE_1:
+      case INTRN_ATOM_STORE_N_1: return 1;
+      case INTRN_ATOM_STORE_2:
+      case INTRN_ATOM_STORE_N_2: return 2;
       case INTRN_ATOM_STORE_4:
       case INTRN_ATOM_STORE_N_4: return 4;
       case INTRN_ATOM_STORE_8:
@@ -2037,6 +2066,7 @@ struct RV64_ATOMIC_ACCESS {
   RV64_ATOMIC_ADDRESS value_address;
   RV64_ATOMIC_VALUE value;
   RV64_ATOMIC_ORDER order;
+  TYPE_ID memory_type;
   INT width;
 };
 
@@ -2069,6 +2099,23 @@ static RV64_ATOMIC_ORDER Bind_Atomic_Order(const WN *parm)
   return static_cast<RV64_ATOMIC_ORDER>(value);
 }
 
+// Require an integer pointee with a native access width.
+static TYPE_ID Atomic_Pointee_Type(const WN *parm)
+{
+  const TY_IDX pointer_type = WN_ty(parm);
+  const TY_IDX object = pointer_type != 0 && TY_kind(pointer_type) == KIND_POINTER
+                         ? TY_pointed(pointer_type) : 0;
+  if (!object || TY_kind(object) != KIND_SCALAR) {
+    Reject_Leaf("RV64 CG requires a typed integer atomic address");
+  }
+  const TYPE_ID type = TY_mtype(object);
+  if (!Is_Narrow_Integer(type) && type != MTYPE_I4 && type != MTYPE_U4 &&
+      type != MTYPE_I8 && type != MTYPE_U8) {
+    Reject_Leaf("RV64 CG requires a byte, halfword, word or doubleword integer atomic");
+  }
+  return type;
+}
+
 // Resolve an aligned atomic address to an incoming pointer or integer home.
 // Alignment comes from the pointee type, independently of the order operand.
 static RV64_ATOMIC_ADDRESS Bind_Atomic_Address(const WN *parm, INT width, bool store,
@@ -2081,10 +2128,8 @@ static RV64_ATOMIC_ADDRESS Bind_Atomic_Address(const WN *parm, INT width, bool s
     Reject_Leaf("RV64 CG requires a typed atomic destination or source");
   }
   const TY_IDX object = TY_pointed(address_type);
-  const TYPE_ID signed_type = width == 4 ? MTYPE_I4 : MTYPE_I8;
-  const TYPE_ID unsigned_type = width == 4 ? MTYPE_U4 : MTYPE_U8;
-  if (TY_kind(object) != KIND_SCALAR || (store && TY_is_const(object)) ||
-      (TY_mtype(object) != signed_type && TY_mtype(object) != unsigned_type) ||
+  const TYPE_ID type = Atomic_Pointee_Type(parm);
+  if ((store && TY_is_const(object)) || MTYPE_byte_size(type) != width ||
       TY_size(object) != width || TY_align(object) < width) {
     Reject_Leaf("RV64 CG requires a naturally aligned integer atomic address");
   }
@@ -2116,15 +2161,19 @@ static RV64_ATOMIC_VALUE Bind_Atomic_Value(const WN *value, INT width, const RV6
 {
   RV64_ATOMIC_VALUE result = {};
   const TYPE_ID type = WN_rtype(value);
-  const TYPE_ID signed_type = width == 4 ? MTYPE_I4 : MTYPE_I8;
-  const TYPE_ID unsigned_type = width == 4 ? MTYPE_U4 : MTYPE_U8;
+  const TYPE_ID signed_type = width <= 4 ? MTYPE_I4 : MTYPE_I8;
+  const TYPE_ID unsigned_type = width <= 4 ? MTYPE_U4 : MTYPE_U8;
   if (type != signed_type && type != unsigned_type) {
     Reject_Leaf("RV64 CG atomic value must match the requested width");
   }
   if (WN_operator(value) == OPR_INTCONST && ISA_LC_Value_In_Class(WN_const_val(value), LC_simm12)) {
     result.literal = WN_const_val(value);
   } else if (WN_operator(value) == OPR_LDID) {
-    const RV64_Formal &source = formals.bindings[Formal_Index(value, formals, type, type)];
+    const TYPE_ID desc = WN_desc(value);
+    if (MTYPE_byte_size(desc) != width || Mtype_comparison(desc) != type) {
+      Reject_Leaf("RV64 CG atomic value formal must have the requested width");
+    }
+    const RV64_Formal &source = formals.bindings[Formal_Index(value, formals, type, desc)];
     if (source.reg == NULL || TY_kind(source.type) != KIND_SCALAR) {
       Reject_Leaf("RV64 CG atomic access requires an integer register value");
     }
@@ -2152,27 +2201,19 @@ static RV64_ATOMIC_ACCESS Bind_Atomic_Access(const WN *node, const RV64_Formals 
   const INT order_index = load_value ? 1 : 2;
   Check_Atomic_Parms(node, order_index + 1);
   access.order = Bind_Atomic_Order(WN_kid(node, order_index));
+  access.memory_type = Atomic_Pointee_Type(WN_kid0(node));
+  access.width = MTYPE_byte_size(access.memory_type);
   if (load) {
     if (access.order == RV64_ATOMIC_RELEASE || access.order == RV64_ATOMIC_ACQ_REL) {
       Reject_Leaf("RV64 CG release ordering is invalid for an atomic load");
     }
     if (load_address) {
-      const TY_IDX pointer = WN_ty(WN_kid0(node));
-      if (WN_rtype(node) != MTYPE_V || pointer == 0 || TY_kind(pointer) != KIND_POINTER) {
+      if (WN_rtype(node) != MTYPE_V) {
         Reject_Leaf("RV64 CG requires a void atomic load with typed addresses");
       }
-      const UINT64 width = TY_size(TY_pointed(pointer));
-      if (width != 4 && width != 8) {
-        Reject_Leaf("RV64 CG requires a 32- or 64-bit atomic load");
-      }
-      access.width = width;
       access.value_address = Bind_Atomic_Address(WN_kid1(node), access.width, true, formals);
-    } else {
-      const TYPE_ID type = WN_rtype(node);
-      if (type != MTYPE_I4 && type != MTYPE_U4 && type != MTYPE_I8 && type != MTYPE_U8) {
-        Reject_Leaf("RV64 CG requires a 32- or 64-bit atomic load");
-      }
-      access.width = MTYPE_byte_size(type);
+    } else if (WN_rtype(node) != Mtype_comparison(access.memory_type)) {
+      Reject_Leaf("RV64 CG atomic load result disagrees with the pointee type");
     }
   } else {
     if (WN_rtype(node) != MTYPE_V) {
@@ -2182,8 +2223,10 @@ static RV64_ATOMIC_ACCESS Bind_Atomic_Access(const WN *node, const RV64_Formals 
         access.order != RV64_ATOMIC_SEQ_CST) {
       Reject_Leaf("RV64 CG acquire ordering is invalid for an atomic store");
     }
-    access.width = Atomic_Store_Width(node);
-    if (access.intrinsic == INTRN_ATOM_STORE_4 || access.intrinsic == INTRN_ATOM_STORE_8) {
+    if (Atomic_Store_Width(node) != access.width) {
+      Reject_Leaf("RV64 CG atomic store width disagrees with the pointee type");
+    }
+    if (access.intrinsic >= INTRN_ATOM_STORE_1 && access.intrinsic <= INTRN_ATOM_STORE_8) {
       access.value_address = Bind_Atomic_Address(WN_kid1(node), access.width, false, formals);
     } else {
       const WN *value = WN_kid0(WN_kid1(node));
@@ -2235,12 +2278,37 @@ static INT64 Allocate_Atomic_Homes(RV64_ATOMIC_HOME_OFFSETS &homes)
   return frame_size;
 }
 
+// Choose the encoding and XLEN extension from the scalar memory type.
+static TOP Atomic_Load_TOP(TYPE_ID type)
+{
+  switch (type) {
+    case MTYPE_I1: return TOP_lb;
+    case MTYPE_U1: return TOP_lbu;
+    case MTYPE_I2: return TOP_lh;
+    case MTYPE_U2: return TOP_lhu;
+    case MTYPE_I4:
+    case MTYPE_U4: return TOP_lw;
+    default: return TOP_ld;
+  }
+}
+
+// Choose the store encoding independently of integer signedness.
+static TOP Atomic_Store_TOP(INT width)
+{
+  switch (width) {
+    case 1: return TOP_sb;
+    case 2: return TOP_sh;
+    case 4: return TOP_sw;
+    default: return TOP_sd;
+  }
+}
+
 // Materialize a constant or read the live value of a formal from its home
 // when allocated. A home is authoritative after an atomic write to it.
 static TN *Expand_Atomic_Value(const RV64_ATOMIC_VALUE &value, INT width,
                                 const RV64_ATOMIC_HOME_OFFSETS &homes, OPS *ops)
 {
-  const TYPE_ID type = width == 4 ? MTYPE_I4 : MTYPE_I8;
+  const TYPE_ID type = width <= 4 ? MTYPE_I4 : MTYPE_I8;
   if (value.formal == NULL) {
     TN *result = Build_TN_Of_Mtype(type);
     Build_OP(TOP_addi, result, Zero_TN, Gen_Literal_TN(value.literal, 4), ops);
@@ -2248,10 +2316,11 @@ static TN *Expand_Atomic_Value(const RV64_ATOMIC_VALUE &value, INT width,
   }
   const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = homes.find(value.formal->symbol);
   if (home == homes.end()) {
-    return Bound_Preg_TN(value.formal->preg, width);
+    return Bound_Preg_TN(value.formal->preg, MTYPE_byte_size(type));
   }
   TN *result = Build_TN_Of_Mtype(type);
-  Build_OP(width == 4 ? TOP_lw : TOP_ld, result, SP_TN, Gen_Literal_TN(home->second, 4), ops);
+  Build_OP(Atomic_Load_TOP(TY_mtype(value.formal->type)), result, SP_TN,
+           Gen_Literal_TN(home->second, 4), ops);
   return result;
 }
 
@@ -2299,8 +2368,9 @@ static void Expand_Atomic_Access(const RV64_ATOMIC_ACCESS &access, TN *result,
 
   TN *displacement;
   TN *base = Atomic_Memory_Base(access.address, homes, &displacement);
-  const bool word = access.width == 4;
-  const TYPE_ID type = word ? MTYPE_I4 : MTYPE_I8;
+  const TYPE_ID type = Mtype_comparison(access.memory_type);
+  const TOP load_opcode = Atomic_Load_TOP(access.memory_type);
+  const TOP store_opcode = Atomic_Store_TOP(access.width);
   const bool by_address = access.value_address.formal != NULL;
   const char *name = get_intrinsic_name(access.intrinsic);
   if (access.intrinsic == INTRN_ATOM_LOAD_N || access.intrinsic == INTRN_ATOM_LOAD) {
@@ -2310,7 +2380,7 @@ static void Expand_Atomic_Access(const RV64_ATOMIC_ACCESS &access, TN *result,
     if (order == RV64_ATOMIC_SEQ_CST) {
       Expand_Atomic_Fence(TOP_fence_rw_rw, ops);
     }
-    Build_OP(word ? TOP_lw : TOP_ld, result, base, displacement, ops);
+    Build_OP(load_opcode, result, base, displacement, ops);
     Set_OP_volatile(OPS_last(ops));
     if (Get_Trace(TP_CGEXP, 2)) {
       fprintf(TFile, "RV64 atomic load: %s -> %s\n", name, TOP_Name(OP_code(OPS_last(ops))));
@@ -2321,7 +2391,7 @@ static void Expand_Atomic_Access(const RV64_ATOMIC_ACCESS &access, TN *result,
     if (by_address) {
       TN *value_displacement;
       TN *value_base = Atomic_Memory_Base(access.value_address, homes, &value_displacement);
-      Build_OP(word ? TOP_sw : TOP_sd, result, value_base, value_displacement, ops);
+      Build_OP(store_opcode, result, value_base, value_displacement, ops);
       Set_OP_volatile(OPS_last(ops));
     }
   } else {
@@ -2330,7 +2400,7 @@ static void Expand_Atomic_Access(const RV64_ATOMIC_ACCESS &access, TN *result,
       TN *value_displacement;
       TN *value_base = Atomic_Memory_Base(access.value_address, homes, &value_displacement);
       value = Build_TN_Of_Mtype(type);
-      Build_OP(word ? TOP_lw : TOP_ld, value, value_base, value_displacement, ops);
+      Build_OP(load_opcode, value, value_base, value_displacement, ops);
       Set_OP_volatile(OPS_last(ops));
     } else {
       value = Expand_Atomic_Value(access.value, access.width, homes, ops);
@@ -2338,7 +2408,7 @@ static void Expand_Atomic_Access(const RV64_ATOMIC_ACCESS &access, TN *result,
     if (order != RV64_ATOMIC_RELAXED) {
       Expand_Atomic_Fence(TOP_fence_rw_w, ops);
     }
-    Build_OP(word ? TOP_sw : TOP_sd, value, base, displacement, ops);
+    Build_OP(store_opcode, value, base, displacement, ops);
     Set_OP_volatile(OPS_last(ops));
     if (Get_Trace(TP_CGEXP, 2)) {
       fprintf(TFile, "RV64 atomic store: %s -> %s\n", name, TOP_Name(OP_code(OPS_last(ops))));
@@ -2371,8 +2441,8 @@ static void Expand_Atomic_Frame_Entry(const RV64_Formals &formals,
       const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = homes.find(formal.symbol);
       if (home != homes.end()) {
         const INT width = TY_size(formal.type);
-        Build_OP(width == 4 ? TOP_sw : TOP_sd, Bound_Preg_TN(formal.preg, width), SP_TN,
-                 Gen_Literal_TN(home->second, 4), ops);
+        Build_OP(Atomic_Store_TOP(width), Bound_Preg_TN(formal.preg, width < 4 ? 4 : width),
+                 SP_TN, Gen_Literal_TN(home->second, 4), ops);
       }
     }
   }
@@ -2412,12 +2482,23 @@ static void Emit_Ordered_Atomic_Leaf(const WN *stmt, TYPE_ID result_type, const 
       Reject_Leaf("RV64 CG atomic leaf requires a terminal void return");
     }
   } else {
-    const WN *value = Terminal_Return_Value(stmt, result_type);
+    const TYPE_ID promoted = Mtype_comparison(result_type);
+    // The ABI STID is word-sized for a narrow integer. A narrow atomic load
+    // already supplies the language extension through its selected load TOP.
+    const WN *value = Terminal_Return_Value(stmt, promoted, true);
     return_load = Is_Atomic_Load(value);
     if (return_load) {
       accesses.push_back(Bind_Atomic_Access(value, formals));
+      const TYPE_ID loaded_type = accesses.back().memory_type;
+      if ((Is_Narrow_Integer(result_type) && loaded_type != result_type) ||
+          MTYPE_byte_size(loaded_type) > MTYPE_byte_size(result_type)) {
+        Reject_Leaf("RV64 CG atomic return requires a compatible loaded value");
+      }
       Record_Atomic_Homes(accesses.back(), homes);
     } else {
+      if (Is_Narrow_Integer(result_type)) {
+        Reject_Leaf("RV64 CG narrow atomic leaf requires a direct load result");
+      }
       return_value = Bind_Atomic_Value(value, MTYPE_byte_size(result_type), formals);
     }
   }
@@ -4028,8 +4109,10 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   const TYPE_ID mtype = TY_mtype(result_type);
   const bool pointer_result = result_type != 0 && TY_kind(result_type) == KIND_POINTER &&
                               mtype == Pointer_type && mtype == MTYPE_U8;
+  const bool narrow_result = result_type != 0 && TY_kind(result_type) == KIND_SCALAR &&
+                             Is_Narrow_Integer(mtype);
   const INT aggregate_words = RV64_LP64_Integer_Struct_Words(result_type);
-  if (!void_result && !pointer_result && aggregate_words == 0 &&
+  if (!void_result && !pointer_result && !narrow_result && aggregate_words == 0 &&
       (result_type == 0 || TY_kind(result_type) != KIND_SCALAR ||
        (mtype != MTYPE_I8 && mtype != MTYPE_U8 && mtype != MTYPE_I4 && mtype != MTYPE_U4 &&
         !RV64_Real_Registers_Enabled(mtype)))) {
@@ -4056,6 +4139,13 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   if (body != NULL && WN_operator(body) == OPR_PRAGMA &&
       WN_pragma(body) == WN_PRAGMA_PREAMBLE_END) {
     body = Skip_Optimizer_Comments(WN_next(body));
+  }
+  const bool atomic_access = Is_Atomic_Leaf_Entry(body);
+  if (formals.has_narrow_integer && !atomic_access) {
+    Reject_Leaf("RV64 CG requires supported LP64 value parameters");
+  }
+  if (narrow_result && !atomic_access) {
+    Reject_Leaf("RV64 CG requires a supported scalar result");
   }
   const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
   const INT result_reg = First_Int_Preg_Return_Offset - 1;
@@ -4087,9 +4177,8 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   } else if (scalar_stores && body != NULL && WN_operator(body) == OPR_ISTORE &&
       Find_Store_Address_Formal(body, formals) != NULL) {
     Emit_Word_Store_Leaf(body, formals);
-  } else if ((void_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
-              mtype == MTYPE_I8 || mtype == MTYPE_U8) && !pointer_result &&
-             Is_Atomic_Leaf_Entry(body)) {
+  } else if ((void_result || narrow_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
+              mtype == MTYPE_I8 || mtype == MTYPE_U8) && !pointer_result && atomic_access) {
     Emit_Ordered_Atomic_Leaf(body, mtype, formals);
   } else if (void_result || c_fallthrough) {
     if (!terminal_return) {

@@ -204,6 +204,12 @@ procedure's memory instruction sequence must match the reference after
 excluding frame traffic. The same Clang caller runs both linked objects
 under QEMU.
 
+The [subword-access unit](../RISCV64SubwordAtomics/Src/check.sh) covers byte
+and halfword natural alignment, guard bytes, by-address copies, and signed
+or unsigned values returned in the full LP64 register. It compares widths
+and fence sequences with Clang and checks the returned register bits in
+QEMU.
+
 ## RV64 native atomic read-modify-write
 
 The [RMW OpenCTI unit](../RISCV64AtomicRMW/Src/check.sh) compares the native

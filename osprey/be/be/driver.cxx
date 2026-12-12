@@ -2226,8 +2226,7 @@ RV64_Node_Rejection(const WN *wn)
         const bool call = WN_operator(wn) == OPR_INTRINSIC_CALL &&
                           (intrinsic == INTRN_FETCH_AND_ADD_I8 || intrinsic == INTRN_FETCH_AND_XOR_I8 ||
                            intrinsic == INTRN_SYNCHRONIZE || intrinsic == INTRN_ATOM_LOAD ||
-                           intrinsic == INTRN_ATOM_STORE_4 || intrinsic == INTRN_ATOM_STORE_8 ||
-                           intrinsic == INTRN_ATOM_STORE_N_4 || intrinsic == INTRN_ATOM_STORE_N_8 ||
+                           (intrinsic >= INTRN_ATOM_STORE_1 && intrinsic <= INTRN_ATOM_STORE_N_8) ||
                            intrinsic == INTRN_ATOM_THREAD_FENCE ||
                            intrinsic == INTRN_ATOM_SIGNAL_FENCE);
         ATOMIC_RMW_FORM form;
