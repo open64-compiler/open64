@@ -25,3 +25,4 @@ release,case_id,source,optimization,march,abi,scalar_alignment,status,evidence
 14.3.0,00001-pr109092,gcc.target/riscv/rvv/base/pr109092.c,-O0,rv64imafdc,lp64d,,compile-pass,artifacts/review/riscv/retargeting/o0-rv64imafdc-void/current/gcc-screen/cases/00001-pr109092/result.json
 14.3.0,00001-pr102957-2,gcc.target/riscv/pr102957-2.c,-O0,rv64gzk,lp64,,compile-pass,artifacts/review/riscv/retargeting/o0-rv64gzk-fallthrough/current/gcc-screen/cases/00001-pr102957-2/result.json
 14.3.0,00001-divmod-1,gcc.target/riscv/divmod-1.c,-O0,rv64gc,lp64d,,compile-pass,artifacts/review/riscv/retargeting/p1-o0-divmod/current/gcc-screen/cases/00001-divmod-1/result.json
+14.3.0,00001-read-thread-pointer,gcc.target/riscv/read-thread-pointer.c,-O0,rv64gc,lp64d,,compile-pass,artifacts/review/riscv/retargeting/p1-o0-read-thread-pointer/current/gcc-screen/cases/00001-read-thread-pointer/result.json

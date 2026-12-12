@@ -33,6 +33,8 @@
 #define Last_Float_Preg_Param_Offset (Target_ABI == ABI_lp64d ? RV64_LAST_FP_PARAM_PREG : 0)
 #define Stack_Pointer_Preg_Offset 3
 #define Frame_Pointer_Preg_Offset 9
+// The ABI reserves x4 for the current thread's TLS pointer.
+#define Thread_Pointer_Preg_Offset (Int_Preg_Min_Offset + 4)
 #define Static_Link_Preg_Offset 0
 
 #define MAX_NUMBER_OF_REGISTERS_FOR_RETURN 2

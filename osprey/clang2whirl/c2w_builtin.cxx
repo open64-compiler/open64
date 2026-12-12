@@ -340,6 +340,7 @@ WhirlExprBuilder::EvaluateBuiltinNaN(QualType type, const Expr *arg0, bool snan)
   return Result::nwNode(WN_CreateConst(OPR_CONST, TY_mtype(ty), MTYPE_V, st), ty);
 }
 
+// Translate admitted Clang builtins into typed WHIRL expressions or calls.
 Result
 WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *decl,
                                      unsigned builtin_id, BOOL retv) {
@@ -604,8 +605,14 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     return Result::nwNone();
 
   case Builtin::BI__builtin_thread_pointer:
+#ifdef TARG_RISCV64
+    // Read the ABI's dedicated TLS pointer without calling an external symbol.
+    return Result::nwNode(WN_Ldid(ret_mtype, Thread_Pointer_Preg_Offset,
+                                 MTYPE_To_PREG(ret_mtype), ty), ty);
+#else
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();
+#endif
 
   case Builtin::BI__builtin_eh_return:
   case Builtin::BI__builtin_frob_return_addr:

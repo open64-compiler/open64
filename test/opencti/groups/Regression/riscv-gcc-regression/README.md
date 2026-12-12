@@ -158,6 +158,21 @@ covers signed results, guard words around both destinations, and matching
 output pointers. A separate case verifies clean rejection when a void leaf
 contains an additional unsupported store.
 
+## RV64 thread pointer and pointer returns
+
+Replay the unchanged `read-thread-pointer.c` at `-O0` under RV64GC/LP64D.
+
+```sh
+python3 regression.py run /path/to/new/read-thread-pointer --pattern gcc.target/riscv/read-thread-pointer.c
+```
+
+The [focused OpenCTI unit](../RISCV64ThreadPointer/Src/check.sh) checks the
+dedicated register read in WHIRL and in the assembled object. It uses Clang
+as the reference and tests the result for two values of `tp` under QEMU.
+Independent functions exercise pointer arguments in different ABI registers
+and reading `tp` as an integer. This covers the builtin register read and
+pointer leaf ABI. Native TLS symbol access has its own coverage.
+
 ## LLVM toolchain transition
 
 Use Clang and LLVM headers and runtimes for the RV64 toolchain. Imported GCC
