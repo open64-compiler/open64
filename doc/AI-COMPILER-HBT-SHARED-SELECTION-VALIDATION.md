@@ -53,6 +53,62 @@ Compiler-cost acceptance remains open; obtain a stable complete window under
 the same protocol before marking the PR ready. The original mixed-branch cost
 PASS is not substituted for this develop-based comparison.
 
+## Compiler-cost noise investigation, December 12
+
+Two additional complete windows used the same compiler binaries, forty command
+vectors, input bytes, one warmup pair, seven rotating measured pairs, timer
+scope and acceptance limits. Only the runner's output-directory name changed.
+Both backends and the measured outputs were placed on Linux storage; the
+baseline previously came from a macOS shared mount. Profiles were copied
+byte-for-byte to the same absolute paths, without changing compiler options.
+The runner and descendants remained pinned to Linux CPU 0, with AC power and
+idle-sleep inhibition. No unrelated job was stopped or modified.
+
+| Complete develop-based window | CPU / elapsed / peak-RSS median B/A | Maximum relative MAD | Disposition |
+| --- | --- | --- | --- |
+| Original CPU 0 | 1.007071 / 0.985519 / 1.003842 | 7.96% | INCONCLUSIVE_NOISE |
+| Original CPU 7 repeat | 0.777977 / 0.746270 / 1.004058 | 27.00% | INCONCLUSIVE_NOISE |
+| Linux-storage control, concurrent builds | 0.974035 / 1.003786 / 0.997688 | 19.68% | INCONCLUSIVE_NOISE |
+| Linux-storage repeat after quiet admission | 0.999179 / 0.976561 / 0.997688 | 19.55% | INCONCLUSIVE_NOISE |
+
+The last repeat waited until all visible containers had stayed below 2% CPU
+for 69 seconds. New work started afterward: a small source-generation job was
+visible in its preflight snapshot, and a separate build was active during the
+measured window. This admission condition did not reserve a quiet full window.
+Concurrent `make -j12` activity was directly observed during the first new
+attempt. Docker CPU counts, load/pressure, cgroup throttling counters, mount
+layout and exact backend/tool identities are retained alongside the samples.
+Guest CPU affinity does not establish an exclusive physical host core.
+In the last window, guest CPU pressure's ten-second average rose from 2.97%
+to 19.49%; memory and I/O pressure remained negligible. Its cgroup had no CPU
+quota and recorded no throttled periods. This supports contention as a
+contributor without attributing all CPU-time variation to one mechanism.
+
+Independent analysis of the two original windows found broad batch slowdowns,
+fluctuating unchanged F32 controls and opposite apparent order effects. Pure
+off-CPU waiting cannot explain the CPU-time movement. The evidence supports a
+nonstationary environment; it does not uniquely identify the cause of the old
+windows or exclude a smaller compiler effect. Shared-mount activity and changing
+host/VM throughput remain possible contributors. Host thermal/performance
+readings were unavailable, so no thermal diagnosis is claimed.
+
+The existing `cost_gate()` recomputed both new results. The unchanged
+`audit_cost()` verified all commands, observations, rotation, aggregates and
+1,056 exact paired images per window before refusing cost qualification for
+noise. Each window retains all 640 invocations, including warmups. Across the
+four develop-based windows all 4,224 paired images match. No samples were
+discarded, no threshold was relaxed, and none of the ratios above is an
+accepted speedup or regression measurement. The 195 compatibility rows and
+final-path reader evidence remain authenticated inherited evidence for the
+unchanged production source; they were not rerun or relabeled.
+
+The remaining action is to reserve a quiet full measurement interval and rerun
+the complete unchanged protocol. PR #286 stays draft until a complete window
+meets relative MAD <= 5%, CPU/elapsed median ratios <= 1.10 and peak-RSS ratio
+<= 1.05. Automatic selection stays disabled; GPU qualification is unaffected.
+The separate `shared-selection/pr-cost-investigation/` receipt retains this
+investigation without modifying any previous receipt.
+
 ## Retained evidence
 
 All raw artifacts remain Git-ignored under the primary
