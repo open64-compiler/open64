@@ -341,9 +341,8 @@ WhirlExprBuilder::EvaluateBuiltinNaN(QualType type, const Expr *arg0, bool snan)
   return Result::nwNode(WN_CreateConst(OPR_CONST, TY_mtype(ty), MTYPE_V, st), ty);
 }
 
-// Translate admitted Clang builtins into typed WHIRL expressions or calls.
-// Convert supported Clang builtin calls to WHIRL without truncating
-// the source width of RV64 legacy atomic operands.
+// Lower supported builtins to typed WHIRL and leave unknown builtins for
+// ordinary call lowering. Preserve the source width of RV64 legacy atomics.
 Result
 WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *decl,
                                      unsigned builtin_id, BOOL retv) {
@@ -401,6 +400,13 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
   // Lower known intrinsics first. Newer Clang releases reorder builtin IDs,
   // so Clang 19 uses named cases and library metadata for the generic cases.
   switch (builtin_id) {
+  case Builtin::BI__builtin_complex: {
+    // The source operands are the components, including any signed zeros.
+    WN *real = ConvertToNode(expr->getArg(0));
+    WN *imag = ConvertToNode(expr->getArg(1));
+    return Result::nwNode(WN_Complex(ret_mtype, real, imag), ty);
+  }
+
 #if LLVM_VERSION_MAJOR >= 19
   case Builtin::BI__builtin_huge_val:
   case Builtin::BI__builtin_huge_valf:

@@ -119,17 +119,28 @@ static BOOL Separate_FP_Expansion = TRUE;
  * ====================================================================
  */
 
+// Expand an opcode whose target needs more information than OPCODE_To_TOP.
+// RV64 leaf memory operations arrive with a checked register base and offset.
 static void
 Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant, OPS *ops)
 {
 #ifdef TARG_RISCV64
   const OPERATOR oper = OPCODE_operator(opcode);
+  if (oper == OPR_ILOAD) {
+    FmtAssert(OPCODE_desc(opcode) == MTYPE_U2 && OPCODE_rtype(opcode) == MTYPE_U4 &&
+              variant == V_NONE && TN_is_register(op1) && TN_has_value(op2) &&
+              ISA_LC_Value_In_Class(TN_value(op2), LC_simm12),
+              ("RV64 shared load requires an unsigned halfword and a signed 12-bit offset"));
+    Build_OP(TOP_lhu, result, op1, op2, ops);
+    return;
+  }
   if (oper == OPR_ISTORE) {
-    FmtAssert(OPCODE_desc(opcode) == MTYPE_I4 && variant == V_NONE &&
+    const TYPE_ID desc = OPCODE_desc(opcode);
+    FmtAssert((desc == MTYPE_I4 || desc == MTYPE_U2) && variant == V_NONE &&
               TN_is_register(op1) && TN_is_register(op2) && TN_has_value(op3) &&
               ISA_LC_Value_In_Class(TN_value(op3), LC_simm12),
-              ("RV64 shared store requires a plain word access with a signed 12-bit offset"));
-    Build_OP(TOP_sw, op1, op2, op3, ops);
+              ("RV64 shared store requires a word or halfword and a signed 12-bit offset"));
+    Build_OP(desc == MTYPE_U2 ? TOP_sh : TOP_sw, op1, op2, op3, ops);
     return;
   }
 

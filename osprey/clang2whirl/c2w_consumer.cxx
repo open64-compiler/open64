@@ -44,8 +44,8 @@
 namespace wgen {
 
 #ifdef TARG_RISCV64
-// Admit two-byte binary16 globals and the validated LP64D register subset
-// before WHIRL construction. ABI values use an opaque F8 register carrier.
+// Admit supported complex component types and the validated binary16 subset
+// before constructing WHIRL. Scalar binary16 uses U2 storage and F8 ABI carriers.
 class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   DiagnosticsEngine &_diags;
   bool _allow_abi;
@@ -57,6 +57,27 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
         DiagnosticsEngine::Error,
         "RISC-V clang2whirl supports _Float16 only for standalone globals and "
         "-O0 LP64D register arguments and returns in scalar leaf or forwarding functions");
+    _diags.Report(location, id);
+    return false;
+  }
+
+  // Only binary32 and binary64 complex values have a mapped RV64 layout.
+  // Wait until instantiation to check a dependent component type.
+  bool
+  Check_Complex_Component(QualType type, SourceLocation location)
+  {
+    if (type.isNull() || type->isDependentType())
+      return true;
+    const auto *complex = type->getAs<ComplexType>();
+    if (!complex)
+      return true;
+    const QualType component = complex->getElementType();
+    if (component->isSpecificBuiltinType(BuiltinType::Float) ||
+        component->isSpecificBuiltinType(BuiltinType::Double))
+      return true;
+    const unsigned id = _diags.getCustomDiagID(
+        DiagnosticsEngine::Error,
+        "RISC-V clang2whirl supports complex values with float or double components");
     _diags.Report(location, id);
     return false;
   }
@@ -281,17 +302,20 @@ public:
     return true;
   }
 
-  // Reject binary16 types outside the explicitly validated declarations above.
+  // Check canonical complex component types even through a typedef.
+  // Scalar binary16 declarations must enter through a validated path.
   bool VisitTypeLoc(TypeLoc location) {
-    return !location.getType()->isFloat16Type() || Reject(location.getBeginLoc());
+    const QualType type = location.getType();
+    return Check_Complex_Component(type, location.getBeginLoc()) &&
+           (!type->isFloat16Type() || Reject(location.getBeginLoc()));
   }
 
-  // Reject typed binary16 expressions outside the admitted paths. Clang's
-  // dependent parenthesized initializer lists can be untyped; the visitor
-  // still checks their child expressions.
+  // Check both floating representations on typed expressions. Clang's
+  // dependent parenthesized initializer lists can be untyped.
   bool VisitExpr(Expr *expr) {
     const QualType type = expr->getType();
-    return type.isNull() || !type->isFloat16Type() || Reject(expr->getExprLoc());
+    return Check_Complex_Component(type, expr->getExprLoc()) &&
+           (type.isNull() || !type->isFloat16Type() || Reject(expr->getExprLoc()));
   }
 };
 #endif
@@ -404,8 +428,8 @@ WhirlGenConsumer::Initialize(ASTContext &Context) {
   Builder.Initialize(InFile.c_str(), _pending_output->TmpName.c_str());
 }
 
-// Skip emission after errors. Validate RVV and binary16 uses on RV64 before
-// lowering declarations into WHIRL.
+// Skip emission after errors. Validate RVV, complex and binary16 uses on
+// RV64 before lowering declarations into WHIRL.
 bool
 WhirlGenConsumer::HandleTopLevelDecl(DeclGroupRef D) {
   TRACE_FUNC();
@@ -421,13 +445,11 @@ WhirlGenConsumer::HandleTopLevelDecl(DeclGroupRef D) {
     }
   }
 #endif
-  if (Builder.Context()->getTargetInfo().hasFloat16Type()) {
-    RV64_FLOAT16_CHECKER checker(Builder.DiagEngine(), CodeGenOpts.OptimizationLevel == 0 &&
-                               Builder.Context()->getTargetInfo().getABI() == "lp64d");
-    for (Decl *decl : D) {
-      if (!checker.TraverseDecl(decl))
-        return true;
-    }
+  RV64_FLOAT16_CHECKER checker(Builder.DiagEngine(), CodeGenOpts.OptimizationLevel == 0 &&
+                             Builder.Context()->getTargetInfo().getABI() == "lp64d");
+  for (Decl *decl : D) {
+    if (!checker.TraverseDecl(decl))
+      return true;
   }
 #endif
   //Dumper->HandleTopLevelDecl(D);
@@ -578,8 +600,7 @@ WhirlGenConsumer::HandleCXXStaticMemberVarInstantiation(VarDecl *D) {
       !RV64_RVV_CHECKER(Builder.DiagEngine()).TraverseDecl(D))
     return;
 #endif
-  if (Builder.Context()->getTargetInfo().hasFloat16Type() &&
-      !RV64_FLOAT16_CHECKER(Builder.DiagEngine(), false).TraverseDecl(D))
+  if (!RV64_FLOAT16_CHECKER(Builder.DiagEngine(), false).TraverseDecl(D))
     return;
 #endif
   Builder.EmitTopLevelDecl(D);

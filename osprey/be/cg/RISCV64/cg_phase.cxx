@@ -181,9 +181,9 @@ struct RV64_Allocated_Data {
   }
 };
 
-// Read a single scalar initializer of the requested machine type. Return its
-// exact bits to the emitter and reject initializer chains and relocations.
-static bool Read_Global_Initializer(const ST *symbol, TYPE_ID mtype, UINT64 &value)
+// Extract one scalar initializer. Complex TCONs contribute two lanes in
+// real/imaginary order. Reject initializer chains and relocations.
+static bool Read_Global_Initializer(const ST *symbol, TYPE_ID mtype, UINT64 (&values)[2])
 {
   const INITO_IDX object = Find_INITO_For_Symbol(symbol);
   if (object == 0 || INITO_val(object) == 0) {
@@ -196,32 +196,49 @@ static bool Read_Global_Initializer(const ST *symbol, TYPE_ID mtype, UINT64 &val
       INITV_repeat2(initializer) != 1) {
     return false;
   }
+  const bool complex = mtype == MTYPE_C4 || mtype == MTYPE_C8;
   if (kind == INITVKIND_VAL) {
     const TCON &constant = INITV_tc_val(initializer);
     if (TCON_ty(constant) != mtype) {
       return false;
     }
-    value = static_cast<UINT64>(Targ_To_Host(constant));
+    if (complex) {
+      const TCON real = Extract_Complex_Real(constant);
+      const TCON imag = Extract_Complex_Imag(constant);
+      values[0] = mtype == MTYPE_C4 ? TCON_uval(real) : TCON_k0(real);
+      values[1] = mtype == MTYPE_C4 ? TCON_uval(imag) : TCON_k0(imag);
+    } else {
+      values[0] = static_cast<UINT64>(Targ_To_Host(constant));
+    }
   } else {
     if (initializer.Mtype() != mtype) {
       return false;
     }
-    value = kind == INITVKIND_ONE ? 1 : 0;
+    if (kind == INITVKIND_ONE) {
+      if (complex) {
+        const TCON one = Host_To_Targ_Float(Mtype_complex_to_real(mtype), 1.0);
+        values[0] = mtype == MTYPE_C4 ? TCON_uval(one) : TCON_k0(one);
+      } else {
+        values[0] = 1;
+      }
+    }
   }
   return true;
 }
 
-// Emit an independent integer object, including a U2-carried binary16 object.
-// Require natural storage alignment and preserve its symbol binding and section.
-static bool Emit_Global_Integer(const ST *symbol)
+// Emit an independent integer or complex object. Check the alignment of each
+// component and preserve the binding and section of the full object.
+static bool Emit_Global_Scalar(const ST *symbol)
 {
   const TY_IDX type = ST_type(symbol);
   const TYPE_ID mtype = TY_mtype(type);
   const UINT width = MTYPE_byte_size(mtype);
   const UINT align = TY_align(type);
+  const UINT lanes = mtype == MTYPE_C4 || mtype == MTYPE_C8 ? 2 : 1;
+  const UINT lane_width = width / lanes;
   const bool local = ST_is_export_local(symbol);
   if (!Plain_Global_Data(symbol) || TY_kind(type) != KIND_SCALAR ||
-      TY_size(type) != width || align < width ||
+      TY_size(type) != width || align < lane_width ||
       (!local && ST_export(symbol) != EXPORT_PREEMPTIBLE)) {
     return false;
   }
@@ -229,8 +246,8 @@ static bool Emit_Global_Integer(const ST *symbol)
   switch (mtype) {
     case MTYPE_I1: case MTYPE_U1: directive = ".byte"; break;
     case MTYPE_I2: case MTYPE_U2: directive = ".2byte"; break;
-    case MTYPE_I4: case MTYPE_U4: directive = ".4byte"; break;
-    case MTYPE_I8: case MTYPE_U8: directive = ".dword"; break;
+    case MTYPE_I4: case MTYPE_U4: case MTYPE_C4: directive = ".4byte"; break;
+    case MTYPE_I8: case MTYPE_U8: case MTYPE_C8: directive = ".dword"; break;
     default: return false;
   }
 
@@ -254,8 +271,8 @@ static bool Emit_Global_Integer(const ST *symbol)
   if (storage == SCLASS_DGLOBAL && !initialized) {
     return false;
   }
-  UINT64 value = 0;
-  if (initialized && !Read_Global_Initializer(symbol, mtype, value)) {
+  UINT64 values[2] = {};
+  if (initialized && !Read_Global_Initializer(symbol, mtype, values)) {
     return false;
   }
 
@@ -270,11 +287,14 @@ static bool Emit_Global_Integer(const ST *symbol)
     fprintf(assembly_stream, " .zero %u\n", width);
   } else {
     // Targ_To_Host may sign-extend a narrow initializer. Emit only its bits.
-    if (width < 8) {
-      value &= (UINT64(1) << (width * 8)) - 1;
+    for (UINT lane = 0; lane < lanes; ++lane) {
+      UINT64 value = values[lane];
+      if (lane_width < 8) {
+        value &= (UINT64(1) << (lane_width * 8)) - 1;
+      }
+      fprintf(assembly_stream, " %s 0x%0*llx\n", directive, INT(lane_width * 2),
+              static_cast<unsigned long long>(value));
     }
-    fprintf(assembly_stream, " %s 0x%0*llx\n", directive, INT(width * 2),
-            static_cast<unsigned long long>(value));
   }
   fprintf(assembly_stream, ".size %s,%u\n.popsection\n", name, width);
   return true;
@@ -287,7 +307,7 @@ struct RV64_Emit_Global_Data {
     if (!RV64_Allocated_Data()(index, symbol)) {
       return FALSE;
     }
-    if (!Emit_Global_Integer(symbol)) {
+    if (!Emit_Global_Scalar(symbol)) {
       return TRUE;
     }
     emitted_data_symbols.push_back(ST_st_idx(symbol));
@@ -312,7 +332,7 @@ static void Begin_Assembly()
           ".option norvc\n.option norelax\n.text\n",
           Isa_Name(Target_ISA), rv64_strict_scalar_alignment ? 0 : 1);
   if (For_all_until(St_Table, GLOBAL_SYMTAB, RV64_Emit_Global_Data()) != 0) {
-    Reject_Leaf("RV64 CG global data requires a supported standalone integer object");
+    Reject_Leaf("RV64 CG global data requires a supported standalone integer object or complex scalar");
   }
 }
 
@@ -1063,15 +1083,35 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
   }
 }
 
+// Check_Aligned_Scalar_Access validates the pointed object and displacement.
+static void Check_Aligned_Scalar_Access(TY_IDX address_type, TYPE_ID desc, WN_OFFSET offset);
+
 // Recursively expand admitted scalar operations into region-owned TNs.
-// Loads can read a register-bound formal or the ABI's fixed thread pointer.
+// Loads may read a register-bound formal, the fixed thread pointer, or a
+// naturally aligned unsigned halfword through a scalar address expression.
 static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
                                   unsigned depth, OPS *ops)
 {
   const TYPE_ID type = WN_rtype(value);
   const bool real = RV64_LP64D_Real(type);
   const bool word = type == MTYPE_I4;
-  if (depth > 6 || (!real && !word && type != MTYPE_I8 && type != MTYPE_U8)) {
+  if (depth > 6) {
+    Reject_Leaf("RV64 CG cannot allocate this scalar expression in a leaf block");
+  }
+  if (WN_operator(value) == OPR_ILOAD && type == MTYPE_U4 && WN_desc(value) == MTYPE_U2) {
+    const TY_IDX address_type = WN_load_addr_ty(value);
+    const WN_OFFSET offset = WN_load_offset(value);
+    const WN *address = WN_kid0(value);
+    if (TY_kind(address_type) != KIND_POINTER || WN_rtype(address) != Pointer_type ||
+        WN_field_id(value) != 0 || WN_Is_Volatile_Mem(value) ||
+        !ISA_LC_Value_In_Class(offset, LC_simm12)) {
+      Reject_Leaf("RV64 CG requires a nonvolatile halfword load with an encodable offset");
+    }
+    Check_Aligned_Scalar_Access(address_type, MTYPE_U2, offset);
+    TN *base = Expand_Leaf_Expression(address, formals, depth + 1, ops);
+    return Convert_WHIRL_Binary_To_OPs(value, base, Gen_Literal_TN(offset, 4), NULL, ops);
+  }
+  if (!real && !word && type != MTYPE_I8 && type != MTYPE_U8) {
     Reject_Leaf("RV64 CG cannot allocate this scalar expression in a leaf block");
   }
   if (WN_operator(value) == OPR_LDID) {
@@ -1535,10 +1575,9 @@ static const RV64_Formal *Find_Store_Address_Formal(const WN *store, const RV64_
   return NULL;
 }
 
-// Expand word stores through their register address formals in WHIRL order.
-// The destinations may alias. Reject any other effect or control flow before
-// local allocation and publication of the procedure's assembly.
-static void Emit_Word_Store_Leaf(const WN *stmt, const RV64_Formals &formals)
+// Expand word stores through register formals and halfword stores through
+// scalar addresses. Preserve the WHIRL order for potentially aliased accesses.
+static void Emit_Scalar_Store_Leaf(const WN *stmt, const RV64_Formals &formals)
 {
   BB *bb = Begin_Leaf_Block();
   OPS ops = OPS_EMPTY;
@@ -1546,27 +1585,33 @@ static void Emit_Word_Store_Leaf(const WN *stmt, const RV64_Formals &formals)
     const WN *value = WN_kid0(stmt);
     const TY_IDX address_type = WN_ty(stmt);
     const WN_OFFSET offset = WN_store_offset(stmt);
-    if (WN_desc(stmt) != MTYPE_I4 || WN_rtype(value) != MTYPE_I4 ||
+    const TYPE_ID desc = WN_desc(stmt);
+    const bool halfword = desc == MTYPE_U2;
+    if ((!halfword && desc != MTYPE_I4) || WN_rtype(value) != Mtype_comparison(desc) ||
         WN_field_id(stmt) != 0 || !ISA_LC_Value_In_Class(offset, LC_simm12)) {
-      Reject_Leaf("RV64 CG requires a signed word store with an encodable offset");
+      Reject_Leaf("RV64 CG requires a signed word or unsigned halfword store with an encodable offset");
     }
-    const RV64_Formal *address_formal = Find_Store_Address_Formal(stmt, formals);
-    if (address_formal == NULL) {
+    const WN *base = WN_kid1(stmt);
+    const RV64_Formal *address_formal = halfword ? NULL : Find_Store_Address_Formal(stmt, formals);
+    if ((!halfword && address_formal == NULL) || TY_kind(address_type) != KIND_POINTER ||
+        WN_rtype(base) != Pointer_type) {
       Reject_Leaf("RV64 CG requires a direct typed address in a register formal");
     }
     if (TY_is_const(TY_pointed(address_type)) || WN_Is_Volatile_Mem(stmt)) {
       Reject_Leaf("RV64 CG requires a writable nonvolatile scalar store destination");
     }
-    Check_Aligned_Scalar_Access(address_type, MTYPE_I4, offset);
+    Check_Aligned_Scalar_Access(address_type, desc, offset);
     TN *source = Expand_Leaf_Expression(value, formals, 0, &ops);
-    TN *address = Bound_Preg_TN(address_formal->preg);
+    TN *address = halfword ? Expand_Leaf_Expression(base, formals, 0, &ops)
+                           : Bound_Preg_TN(address_formal->preg);
     Exp_OP3(WN_opcode(stmt), NULL, source, address, Gen_Literal_TN(offset, 4), &ops);
     if (Get_Trace(TP_CGEXP, 2)) {
-      fprintf(TFile, "RV64 shared word store: ISTORE -> %s\n", TOP_Name(OP_code(OPS_last(&ops))));
+      fprintf(TFile, "RV64 shared %s store: ISTORE -> %s\n",
+              halfword ? "halfword" : "word", TOP_Name(OP_code(OPS_last(&ops))));
     }
   }
   if (stmt == NULL || WN_operator(stmt) != OPR_RETURN || WN_next(stmt) != NULL) {
-    Reject_Leaf("RV64 CG word stores require a terminal void return");
+    Reject_Leaf("RV64 CG scalar stores require a terminal void return");
   }
   Exp_Return(RA_TN, &ops);
   Emit_Leaf_Block(bb, &ops, false);
@@ -4887,8 +4932,8 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
                                        mtype == MTYPE_I8 || mtype == MTYPE_U8)) {
     Emit_Ordered_RMW(body, mtype, formals);
   } else if (scalar_stores && body != NULL && WN_operator(body) == OPR_ISTORE &&
-      Find_Store_Address_Formal(body, formals) != NULL) {
-    Emit_Word_Store_Leaf(body, formals);
+      (WN_desc(body) == MTYPE_U2 || Find_Store_Address_Formal(body, formals) != NULL)) {
+    Emit_Scalar_Store_Leaf(body, formals);
   } else if ((void_result || narrow_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
               mtype == MTYPE_I8 || mtype == MTYPE_U8) && !pointer_result && atomic_access) {
     Emit_Ordered_Atomic_Leaf(body, mtype, formals);
