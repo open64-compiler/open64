@@ -158,6 +158,20 @@ covers signed results, guard words around both destinations, and matching
 output pointers. A separate case verifies clean rejection when a void leaf
 contains an additional unsupported store.
 
+## Conditional word stores at `-O0`
+
+The pinned `gcse-const.c` requests `-Os` and a single materialization of the
+store constant. The strict screen keeps that directive in its `-Os` exclusion.
+The P1 campaign replay uses the unchanged source with explicit RV64GC/LP64D
+and `-O0`.
+
+Run the [focused OpenCTI unit](../RISCV64ConditionalStore/Src/check.sh),
+`Regression/RISCV64ConditionalStore`, with the same environment as the
+RV64IMAFDC unit. It inspects the two store arms in WHIRL, compares ELF metadata
+and behavior with Clang `-O0`, and checks offsets 0 and 4, outer guard words,
+and the result under QEMU. Its rejection fixture adds a volatile store to
+one arm and requires a diagnostic before assembly is published.
+
 ## LLVM toolchain transition
 
 Use Clang and LLVM headers and runtimes for the RV64 toolchain. Imported GCC

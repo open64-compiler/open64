@@ -7,7 +7,7 @@ Before selecting a failure for triage, check the symptom and affected
 configuration below, then check the source and effective options against
 [`fixed-cases.csv`](fixed-cases.csv). The index matches the GCC release,
 source path, optimization level, architecture, and ABI used by the
-compile screen. Check the current screen eligibility before replaying
+verified replay. Check the current screen eligibility before replaying
 selected cases with the current compiler. Keep cases excluded by explicit
 target requirements in the exclusion inventory. Retain the
 OpenCTI case ID, actual options, failing stage, and first actionable
@@ -51,6 +51,7 @@ from acceptance of the original program.
 | `pr109092.c` at `-O0` failed at ISA selection. A replay with RV64GC then stopped on the void result. | The driver had no distinct RV64IMAFDC profile, and RV64 CG admitted only supported scalar or aggregate results. | Carry RV64IMAFDC through the driver and assembly, use the LP64D integer argument binding for `int`, and expand a terminal WHIRL `RETURN` through the existing OP return and allocator. The original passes the compile screen. Clang and Open64 produce matching ELF ISA and ABI metadata and return to the same caller under QEMU. [OpenCTI checks](../RISCV64IMAFDC/Src/check.sh) |
 | `pr102957-2.c` at `-O0` failed at ISA selection. A replay with RV64GC then reported a missing lowered scalar return value. | The driver had no RV64GZK profile. The frontend emitted a bare `RETURN` for the empty C `int` function, and CG expected a store to the ABI result register. | Preserve RV64GZK/LP64 and use shared return expansion for the terminal C leaf. The original passes the compile screen. Clang and Open64 produce matching ELF attributes and return under QEMU with the result discarded. The focused unit checks clean diagnostics for an effectful fallthrough and for requested C encoding on RV64GZK. [OpenCTI checks](../RISCV64GZK/Src/check.sh) |
 | `divmod-1.c` failed at RV64GC/LP64D `-O0`. The saved campaign rejected the void result, and the current replay failed at the two output pointer formals. | Void-return admission had been added, while the scalar ABI binder still limited pointer positions. Shared CG also lacked signed word division, remainder, and ordered stores for a void leaf. | Bind the output addresses through the existing LP64D classifier and lower `I4DIV`, `I4REM`, and `I4ISTORE` through shared expansion and allocation. The original emits `divw`, `sw`, `remw`, `sw` in order. Open64 and Clang pass the same QEMU checks for signed values, exact store width, and aliased outputs. [OpenCTI checks](../RISCV64Divmod/Src/check.sh) |
+| `gcse-const.c` failed at RV64GC/LP64D `-O0` with `RV64 CG requires supported LP64 value parameters`. | The signed-result leaf rejected the pointer in the second argument position. Shared lowering already produced the two word stores and common return, while RV64 CG lacked a path for that shape. | Bind the address through the existing ABI classifier, preserve both store arms through shared word-store expansion and allocation, and emit the I4 literal return at the join. OpenCTI verifies offsets 0 and 4, guard words, and return value 3 under QEMU against Clang at `-O0`. The upstream `-Os` scan retains its own profile. [OpenCTI checks](../RISCV64ConditionalStore/Src/check.sh) |
 
 ## Verified diagnostic coverage
 
@@ -90,6 +91,9 @@ profiles. Use `--project-targets` to reproduce the recorded compile checks.
   mode. An empty alignment field means the profile default.
 - `frontend-pass` means the original fixture produced a valid mapped WHIRL
   image. Evidence records whether the later stage was deferred or rejected.
+- `o0-replay-pass` means the unchanged fixture passed a focused OpenCTI
+  replay at the campaign's explicit `-O0`. The strict screen retains the
+  upstream optimization directive.
 
 ## Open frontend feature boundaries
 
