@@ -259,6 +259,11 @@ private:
 
   Result ConvertOffsetOfExpr(const clang::OffsetOfExpr *expr);
 
+  // Build the ordered integer CAS and its conditional writeback in the current
+  // PU. Return a block, or an expression that yields the source Boolean.
+  Result Convert_Ordered_Compare_Exchange(const clang::AtomicExpr *expr, TY_IDX ptr_ty,
+                                          INTRINSIC intrinsic, BOOL retv);
+
   Result ConvertAtomicExpr(const clang::AtomicExpr *expr, BOOL retv);
 
   Result ConvertSizeOfPackExpr(const clang::SizeOfPackExpr *expr);

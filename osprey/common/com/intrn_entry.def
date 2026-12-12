@@ -1998,7 +1998,12 @@ DEF_INTRN_ENTRY(INTRN_LOCK_RELEASE_I4, "LOCK_RELEASE_I4", BYVAL, NOT_PURE, SIDEE
 DEF_INTRN_ENTRY(INTRN_LOCK_RELEASE_I8, "LOCK_RELEASE_I8", BYVAL, NOT_PURE, SIDEEFFECTS, 
                 DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE, 
                 IRETURN_V, "__lock_release", "LOCK_RELEASE_I8", NULL)
-/* COMPARE_AND_SWAP_I1 */
+/* Value-returning CAS, with the access width encoded by I1/I2/I4/I8.
+ * The legacy form takes (address, expected, desired) with full ordering.
+ * The staged ordered form adds (success_order, failure_order) to those
+ * operands. It returns the observed value even on mismatch. The producer
+ * of the ordered form owns the source Boolean and expected writeback.
+ */
 DEF_INTRN_ENTRY(INTRN_COMPARE_AND_SWAP_I1, "COMPARE_AND_SWAP_I1", BYVAL, NOT_PURE, SIDEEFFECTS, 
                 DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE, 
                 IRETURN_DA1, "__compare_and_swap", "COMPARE_AND_SWAP_I1", NULL)

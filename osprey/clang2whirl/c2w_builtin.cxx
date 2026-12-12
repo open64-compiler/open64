@@ -975,6 +975,92 @@ WhirlExprBuilder::ConvertTargetBuiltinExpr(const CallExpr *expr, const FunctionD
   return Result::nwNone();
 }
 
+// Capture the arguments before dereferencing them. The value-returning CAS
+// implements a strong comparison, so equality with the saved expected value
+// determines success. The failure store uses the value from that same CAS.
+Result
+WhirlExprBuilder::Convert_Ordered_Compare_Exchange(const AtomicExpr *expr, TY_IDX ptr_ty,
+                                                  INTRINSIC intrinsic, BOOL retv)
+{
+  const auto op = expr->getOp();
+  const bool desired_by_address = op == AtomicExpr::AO__atomic_compare_exchange;
+  const TY_IDX expected_ptr_ty = _builder->TB().ConvertType(expr->getVal1()->getType());
+  const TY_IDX value_ty = TY_pointed(expected_ptr_ty);
+  const TYPE_ID mtype = TY_mtype(value_ty);
+  const TYPE_ID register_type = Mtype_comparison(mtype);
+  const TY_IDX bool_ty = _builder->TB().ConvertType(expr->getType());
+  const SRCPOS position = GetSrcPos();
+  WN *block = WhirlBlockUtil::nwBlock();
+
+  // Keep every reused operand in a PREG, including an LDID whose source
+  // can change as a later argument is evaluated.
+  auto save = [&](WN *value, TY_IDX type, const char *name) {
+    WN *store = WGEN_StidTemp(type, value, name);
+    WN_Set_Linenum(store, position);
+    WN_INSERT_BlockLast(block, store);
+    return WN_Ldid(TY_mtype(type), WN_offset(store), WN_st(store), type);
+  };
+  auto capture = [&](const Expr *operand, TY_IDX type, const char *name) {
+    WN *value = ConvertToNode(operand);
+    return WN_operator(value) == OPR_INTCONST ? value : save(value, type, name);
+  };
+
+  WN *address = capture(expr->getPtr(), ptr_ty, ".cas.address");
+  WN *expected_address = capture(expr->getVal1(), expected_ptr_ty, ".cas.expected.address");
+  const TY_IDX desired_ty = _builder->TB().ConvertType(expr->getVal2()->getType());
+  WN *desired = capture(expr->getVal2(), desired_ty, ".cas.desired");
+  if (desired_by_address || op == AtomicExpr::AO__atomic_compare_exchange_n) {
+    WN *weak = ConvertToNode(expr->getWeak());
+    if (WN_operator(weak) != OPR_INTCONST) {
+      WN *effect = WN_CreateEval(weak);
+      WN_Set_Linenum(effect, position);
+      WN_INSERT_BlockLast(block, effect);
+    }
+  }
+  const TY_IDX success_order_ty = _builder->TB().ConvertType(expr->getOrder()->getType());
+  WN *success_order = capture(expr->getOrder(), success_order_ty, ".cas.success.order");
+  const TY_IDX failure_order_ty = _builder->TB().ConvertType(expr->getOrderFail()->getType());
+  WN *failure_order = capture(expr->getOrderFail(), failure_order_ty, ".cas.failure.order");
+
+  WN *expected = save(WN_Iload(mtype, 0, value_ty, WN_COPY_Tree(expected_address)),
+                      value_ty, ".cas.expected");
+  if (desired_by_address) {
+    const TY_IDX pointed_ty = TY_pointed(desired_ty);
+    desired = WN_Iload(TY_mtype(pointed_ty), 0, pointed_ty, desired);
+  }
+  WN *parms[] = {
+    WGEN_CreateParm(WN_rtype(address), address, ptr_ty),
+    WGEN_CreateParm(register_type, WN_COPY_Tree(expected), value_ty),
+    WGEN_CreateParm(register_type, desired, value_ty),
+    WGEN_CreateParm(WN_rtype(success_order), success_order, success_order_ty),
+    WGEN_CreateParm(WN_rtype(failure_order), failure_order, failure_order_ty)
+  };
+  WN *call = WN_Create_Intrinsic(OPR_INTRINSIC_CALL, register_type, MTYPE_V,
+                                 intrinsic, sizeof(parms) / sizeof(parms[0]), parms);
+  WN_Set_Linenum(call, position);
+  WN_INSERT_BlockLast(block, call);
+
+  WN *observed = save(WN_Ldid(mtype, -1, Return_Val_Preg, value_ty),
+                      value_ty, ".cas.observed");
+  WN *success = WN_EQ(register_type, expected, WN_COPY_Tree(observed));
+  if (retv)
+    success = save(success, bool_ty, ".cas.success");
+  WN *failure = WN_CreateBlock();
+  WN *writeback = WN_Istore(mtype, 0, expected_ptr_ty, expected_address, observed);
+  WN_Set_Linenum(writeback, position);
+  WN_INSERT_BlockLast(failure, writeback);
+  WN *condition = retv ? WN_COPY_Tree(success) : success;
+  WN *branch = WN_CreateIf(Handle_cond_wn(condition), WN_CreateBlock(), failure);
+  WN_Set_Linenum(branch, position);
+  WN_INSERT_BlockLast(block, branch);
+  WhirlBlockUtil::popCurrentBlock();
+  if (!retv)
+    return Result::nwNode(block, bool_ty);
+  return Result::nwNode(WGEN_CreateComma(WN_rtype(success), block, success), bool_ty);
+}
+
+// Translate Clang atomic expressions into their WHIRL forms. The RV64 mapper
+// stages ordered integer compare-exchange for mapped-WHIRL inspection.
 Result
 WhirlExprBuilder::ConvertAtomicExpr(const AtomicExpr *expr, BOOL retv) {
   TRACE_FUNC();
@@ -992,6 +1078,28 @@ WhirlExprBuilder::ConvertAtomicExpr(const AtomicExpr *expr, BOOL retv) {
   TY_IDX ptr_ty = _builder->TB().ConvertType(expr->getPtr()->getType());
   Is_True(TY_kind(ptr_ty) == KIND_POINTER, ("not ptr type"));
   TY_IDX elm_ty = TY_pointed(ptr_ty);
+
+#ifdef TARG_RISCV64
+  // RV64 can inspect the ordered form and diagnoses it at CG admission.
+  // Enable it on another build target when its CG handles the ordered form.
+  switch (expr->getOp()) {
+  case AtomicExpr::AO__c11_atomic_compare_exchange_strong:
+  case AtomicExpr::AO__c11_atomic_compare_exchange_weak:
+  case AtomicExpr::AO__atomic_compare_exchange:
+  case AtomicExpr::AO__atomic_compare_exchange_n:
+    if (mem_ty->isIntegralOrEnumerationType()) {
+      switch (TY_size(elm_ty)) {
+      case 1: return Convert_Ordered_Compare_Exchange(expr, ptr_ty, INTRN_COMPARE_AND_SWAP_I1, retv);
+      case 2: return Convert_Ordered_Compare_Exchange(expr, ptr_ty, INTRN_COMPARE_AND_SWAP_I2, retv);
+      case 4: return Convert_Ordered_Compare_Exchange(expr, ptr_ty, INTRN_COMPARE_AND_SWAP_I4, retv);
+      case 8: return Convert_Ordered_Compare_Exchange(expr, ptr_ty, INTRN_COMPARE_AND_SWAP_I8, retv);
+      }
+    }
+    break;
+  default:
+    break;
+  }
+#endif
 
   if (expr->getOp() == AtomicExpr::AO__c11_atomic_init ||
       expr->getOp() == AtomicExpr::AO__opencl_atomic_init) {

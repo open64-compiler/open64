@@ -8,6 +8,14 @@ to import the pinned upstream fixtures, enroll them in OpenCTI, and retain
 compiler-stage evidence. Its fix log links the focused binary16, LP64,
 scalar-alignment, and frontend asm checks.
 
+Select `Regression/RISCV64AtomicCompareExchange` to check ordered integer
+compare-exchange at `-O0` through mapped WHIRL. Set `OPEN64_RV64_CLANG_FRONTEND`
+to the RV64 mapper and `OPEN64_RV64_IR_TOOLS` to the matching tools directory.
+The four cases use `ir_b2a -st -src` to check GNU scalar and indirect operands,
+C11 weak and strong forms, and the legacy three-operand `__sync` control.
+These checks certify the mapped WHIRL boundary. RV64 CAS assembly and
+execution require the target lowering.
+
 The LP64 and scalar-alignment reference checks use GCC 14.3 via
 `OPEN64_RV64_GCC14`. For those units, set `OPEN64_RV64_CROSS_PREFIX` to
 RISC-V binutils that accept the versioned ISA attributes emitted by that
