@@ -2259,6 +2259,15 @@ static bool Is_Atomic_Load(const WN *value)
   return WN_operator(value) == OPR_INTRINSIC_OP && WN_intrinsic(value) == INTRN_ATOM_LOAD_N;
 }
 
+// Recognize the C11 size-only lock-free query in a lowered return statement.
+static bool Is_Atomic_Lock_Free_Return(const WN *stmt)
+{
+  if (stmt == NULL || WN_operator(stmt) != OPR_STID)
+    return false;
+  const WN *value = WN_kid0(stmt);
+  return WN_operator(value) == OPR_INTRINSIC_OP && WN_intrinsic(value) == INTRN_ATOM_LOCK_FREE;
+}
+
 // Recognize the GNU atomic load with a caller-provided result address.
 static bool Is_Atomic_Load_To_Address(const WN *stmt)
 {
@@ -2285,6 +2294,7 @@ static bool Is_Atomic_Leaf_Entry(const WN *stmt)
 
 struct RV64_ATOMIC_ADDRESS {
   const RV64_Formal *formal;
+  INT64 displacement;
   bool stack_home;
 };
 
@@ -2315,6 +2325,28 @@ static void Check_Atomic_Parms(const WN *node, INT count)
       Reject_Leaf("RV64 CG requires by-value atomic operands");
     }
   }
+}
+
+// Answer target-known C11 widths. Other sizes and runtime lock-free
+// queries need a separate lowering with the LLVM runtime contract.
+static void Emit_C11_Lock_Free_Return(const WN *stmt, TYPE_ID result_type,
+                                     const char *result, const char *zero,
+                                     const char *return_address)
+{
+  const WN *query = Terminal_Return_Value(stmt, Mtype_comparison(result_type), true);
+  Check_Atomic_Parms(query, 1);
+  const WN *size = WN_kid0(WN_kid0(query));
+  if (WN_operator(size) != OPR_INTCONST || WN_rtype(size) != MTYPE_U8) {
+    Reject_Leaf("RV64 CG C11 lock-free query requires a constant byte size");
+  }
+  const INT64 width = WN_const_val(size);
+  if (width != 1 && width != 2 && width != 4 && width != 8) {
+    Reject_Leaf("RV64 CG C11 lock-free query requires a native atomic width");
+  }
+  FmtAssert(ISA_SUBSET_Member(ISA_SUBSET_Value, TOP_amoadd_w),
+            ("RV64 lock-free query reached an ISA without native atomics"));
+  Emit_Immediate(TOP_addi, result, zero, 1);
+  Emit_Immediate(TOP_jalr, zero, return_address, 0);
 }
 
 // Decode Clang's constant order from mapped WHIRL. Dynamic dispatch is a
@@ -2350,7 +2382,8 @@ static TYPE_ID Atomic_Pointee_Type(const WN *parm)
 }
 
 // Resolve an aligned atomic address to an incoming pointer or integer home.
-// Alignment comes from the pointee type, independently of the order operand.
+// Shared lowering expresses a member as its enclosing pointer and a byte
+// displacement. Both the base alignment and that displacement must fit the access.
 static RV64_ATOMIC_ADDRESS Bind_Atomic_Address(const WN *parm, INT width, bool store,
                                                 const RV64_Formals &formals)
 {
@@ -2367,14 +2400,27 @@ static RV64_ATOMIC_ADDRESS Bind_Atomic_Address(const WN *parm, INT width, bool s
     Reject_Leaf("RV64 CG requires a naturally aligned integer atomic address");
   }
 
+  const WN *base = address;
+  INT64 offset = 0;
+  if (WN_operator(address) == OPR_ADD && WN_rtype(WN_kid0(address)) == Pointer_type &&
+      WN_operator(WN_kid1(address)) == OPR_INTCONST) {
+    base = WN_kid0(address);
+    offset = WN_const_val(WN_kid1(address));
+  }
+  const TY_IDX base_type = WN_operator(base) == OPR_LDID ? WN_ty(base) : 0;
+  const TY_IDX base_object = base_type != 0 && TY_kind(base_type) == KIND_POINTER
+    ? TY_pointed(base_type) : 0;
+  const bool aligned_base = base_object != 0 && TY_align(base_object) >= width &&
+                            offset % width == 0 && ISA_LC_Value_In_Class(offset, LC_simm12);
   RV64_ATOMIC_ADDRESS result = {};
   for (INT index = 0; index < formals.count; ++index) {
     const RV64_Formal &formal = formals.bindings[index];
     if (formal.reg == NULL) {
       continue;
     }
-    if (Matches_Address_Formal(address, address_type, formal)) {
+    if (aligned_base && Matches_Address_Formal(base, base_type, formal)) {
       result.formal = &formal;
+      result.displacement = offset;
       return result;
     }
     if (WN_operator(address) == OPR_LDA && WN_offset(address) == 0 &&
@@ -2568,7 +2614,8 @@ static void Expand_Atomic_Fence(TOP top, OPS *ops)
 static TN *Atomic_Memory_Base(const RV64_ATOMIC_ADDRESS &address,
                               const RV64_ATOMIC_HOME_OFFSETS &homes, TN **displacement)
 {
-  const INT64 offset = address.stack_home ? homes.find(address.formal->symbol)->second : 0;
+  const INT64 offset = address.stack_home ? homes.find(address.formal->symbol)->second
+                                          : address.displacement;
   *displacement = Gen_Literal_TN(offset, 4);
   return address.stack_home ? SP_TN : Bound_Preg_TN(address.formal->preg);
 }
@@ -4620,6 +4667,7 @@ static void Emit_Source_Line(const WN *body)
 
 // Emit admitted scalar and RVV procedures after shared lowering and ABI binding.
 // At -O0, ordered atomics, including CAS with failure writeback, use typed ABI bindings.
+// The C11 constant lock-free query uses the selected atomic ISA.
 // An admitted C fallthrough leaf also emits a terminal return.
 // Pointer leaf results and 32-bit literal results use the integer ABI.
 // The front-end preamble marker has no machine effect once the inputs are bound.
@@ -4678,13 +4726,14 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
     body = Skip_Optimizer_Comments(WN_next(body));
   }
   const bool atomic_access = Is_Atomic_Leaf_Entry(body);
+  const bool lock_free_query = Is_Atomic_Lock_Free_Return(body);
   ATOMIC_RMW_FORM atomic_form;
   const bool native_rmw = body != NULL && WN_operator(body) == OPR_INTRINSIC_CALL &&
                           WN_kid_count(body) == 3 && ATOMIC_Decode_RMW(WN_intrinsic(body), atomic_form);
   if (formals.has_narrow_integer && !atomic_access && !ordered_cas && !native_rmw) {
     Reject_Leaf("RV64 CG requires supported LP64 value parameters");
   }
-  if (narrow_result && !atomic_access && !ordered_cas && !native_rmw) {
+  if (narrow_result && !atomic_access && !ordered_cas && !native_rmw && !lock_free_query) {
     Reject_Leaf("RV64 CG requires a supported scalar result");
   }
   const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
@@ -4708,7 +4757,9 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   const bool c_fallthrough = terminal_return && Opt_Level == 0 && mtype == MTYPE_I4 &&
                             formal_count == 0 && PU_c_lang(procedure) &&
                             !PU_is_mainpu(procedure) && !PU_has_attr_noreturn(procedure);
-  if (ordered_cas && !pointer_result &&
+  if (lock_free_query && Opt_Level == 0 && !void_result && !pointer_result) {
+    Emit_C11_Lock_Free_Return(body, mtype, result, zero, return_address);
+  } else if (ordered_cas && !pointer_result &&
       (void_result || narrow_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
        mtype == MTYPE_I8 || mtype == MTYPE_U8)) {
     Emit_Lowered_Control_Flow(body, formals, result, zero, return_address, true);

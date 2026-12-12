@@ -2222,7 +2222,9 @@ RV64_Node_Rejection(const WN *wn)
           return "RV64 CG does not support atomic operations under RV64IM";
         }
         const INTRINSIC intrinsic = WN_intrinsic(wn);
-        const bool load = WN_operator(wn) == OPR_INTRINSIC_OP && intrinsic == INTRN_ATOM_LOAD_N;
+        const bool read = WN_operator(wn) == OPR_INTRINSIC_OP &&
+                          (intrinsic == INTRN_ATOM_LOAD_N ||
+                           (intrinsic == INTRN_ATOM_LOCK_FREE && WN_kid_count(wn) == 1));
         const bool call = WN_operator(wn) == OPR_INTRINSIC_CALL &&
                           (intrinsic == INTRN_FETCH_AND_ADD_I8 || intrinsic == INTRN_FETCH_AND_XOR_I8 ||
                            intrinsic == INTRN_SYNCHRONIZE || intrinsic == INTRN_ATOM_LOAD ||
@@ -2234,7 +2236,7 @@ RV64_Node_Rejection(const WN *wn)
                                 ATOMIC_Decode_RMW(intrinsic, form);
         const bool compare_exchange = WN_operator(wn) == OPR_INTRINSIC_CALL &&
                                       ATOMIC_Ordered_CAS_Width(intrinsic, WN_kid_count(wn)) != 0;
-        if (!load && !call && !native_rmw && !compare_exchange) {
+        if (!read && !call && !native_rmw && !compare_exchange) {
           return "RV64 CG does not support this atomic intrinsic";
         }
       }

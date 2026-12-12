@@ -153,6 +153,22 @@ until that lowering is available. The C11 forms share the native access
 and RMW routes described above. The assignment value currently has a
 mapped-WHIRL check. [Implicit atomic checks](../test/opencti/groups/Regression/RISCV64ImplicitAtomics/Src/check.sh)
 
+### C11 atomic flag and lock-free queries
+
+Clang's `<stdatomic.h>` implements flags as an atomic scalar member.
+After shared lowering, a direct field reference carries a record
+pointer and, where present, a constant byte displacement. The atomic
+binder checks alignment of the effective address and uses the existing
+masked exchange and byte-store paths. OpenCTI compares LLVM order
+selection and verifies standalone flags, flags at a nonzero record
+offset and untouched neighboring storage under QEMU.
+
+Size-only `atomic_is_lock_free` queries for 1, 2, 4 and 8 bytes use the
+same target result as Clang on RV64GC. The direct `-O0` query returns
+true and needs no runtime helper. Dynamic sizes and other query
+contracts remain outside this increment.
+[OpenCTI stdatomic checks](../test/opencti/groups/Regression/RISCV64StdAtomics/Src/check.sh)
+
 ### Wide atomic diagnostic
 
 The RV64 mapper checks source storage width before scalar WHIRL type
