@@ -1234,41 +1234,35 @@ static const RV64_Formal *Find_Store_Address_Formal(const WN *store, const RV64_
   return NULL;
 }
 
-// Validate a direct, nonvolatile I4 store and append its OPs to the caller's
-// block. The destination is an entry address register and may alias others.
-static void Expand_Word_Store(const WN *stmt, const RV64_Formals &formals, OPS *ops)
-{
-  const WN *value = WN_kid0(stmt);
-  const TY_IDX address_type = WN_ty(stmt);
-  const WN_OFFSET offset = WN_store_offset(stmt);
-  if (WN_desc(stmt) != MTYPE_I4 || WN_rtype(value) != MTYPE_I4 ||
-      WN_field_id(stmt) != 0 || !ISA_LC_Value_In_Class(offset, LC_simm12)) {
-    Reject_Leaf("RV64 CG requires a signed word store with an encodable offset");
-  }
-  const RV64_Formal *address_formal = Find_Store_Address_Formal(stmt, formals);
-  if (address_formal == NULL) {
-    Reject_Leaf("RV64 CG requires a direct typed address in a register formal");
-  }
-  if (TY_is_const(TY_pointed(address_type)) || WN_Is_Volatile_Mem(stmt)) {
-    Reject_Leaf("RV64 CG requires a writable nonvolatile scalar store destination");
-  }
-  Check_Aligned_Scalar_Access(address_type, MTYPE_I4, offset);
-  TN *source = Expand_Leaf_Expression(value, formals, 0, ops);
-  TN *address = Bound_Preg_TN(address_formal->preg);
-  Exp_OP3(WN_opcode(stmt), NULL, source, address, Gen_Literal_TN(offset, 4), ops);
-  if (Get_Trace(TP_CGEXP, 2)) {
-    fprintf(TFile, "RV64 shared word store: ISTORE -> %s\n", TOP_Name(OP_code(OPS_last(ops))));
-  }
-}
-
-// Emit consecutive word stores in WHIRL order and a terminal void return.
-// Reject other effects before publishing assembly for this procedure.
+// Expand word stores through their register address formals in WHIRL order.
+// The destinations may alias. Reject any other effect or control flow before
+// local allocation and publication of the procedure's assembly.
 static void Emit_Word_Store_Leaf(const WN *stmt, const RV64_Formals &formals)
 {
   BB *bb = Begin_Leaf_Block();
   OPS ops = OPS_EMPTY;
   for (; stmt != NULL && WN_operator(stmt) == OPR_ISTORE; stmt = WN_next(stmt)) {
-    Expand_Word_Store(stmt, formals, &ops);
+    const WN *value = WN_kid0(stmt);
+    const TY_IDX address_type = WN_ty(stmt);
+    const WN_OFFSET offset = WN_store_offset(stmt);
+    if (WN_desc(stmt) != MTYPE_I4 || WN_rtype(value) != MTYPE_I4 ||
+        WN_field_id(stmt) != 0 || !ISA_LC_Value_In_Class(offset, LC_simm12)) {
+      Reject_Leaf("RV64 CG requires a signed word store with an encodable offset");
+    }
+    const RV64_Formal *address_formal = Find_Store_Address_Formal(stmt, formals);
+    if (address_formal == NULL) {
+      Reject_Leaf("RV64 CG requires a direct typed address in a register formal");
+    }
+    if (TY_is_const(TY_pointed(address_type)) || WN_Is_Volatile_Mem(stmt)) {
+      Reject_Leaf("RV64 CG requires a writable nonvolatile scalar store destination");
+    }
+    Check_Aligned_Scalar_Access(address_type, MTYPE_I4, offset);
+    TN *source = Expand_Leaf_Expression(value, formals, 0, &ops);
+    TN *address = Bound_Preg_TN(address_formal->preg);
+    Exp_OP3(WN_opcode(stmt), NULL, source, address, Gen_Literal_TN(offset, 4), &ops);
+    if (Get_Trace(TP_CGEXP, 2)) {
+      fprintf(TFile, "RV64 shared word store: ISTORE -> %s\n", TOP_Name(OP_code(OPS_last(&ops))));
+    }
   }
   if (stmt == NULL || WN_operator(stmt) != OPR_RETURN || WN_next(stmt) != NULL) {
     Reject_Leaf("RV64 CG word stores require a terminal void return");
@@ -3193,96 +3187,6 @@ static TOP CFG_Branch_TOP(const WN *test, bool branch_when_true, bool &swap)
   }
 }
 
-// Read a sign-extended I4 register formal or materialize a signed I4 literal
-// in the caller's scratch register for a word comparison.
-static const char *Emit_Word_Test_Operand(const WN *value, const RV64_Formals &formals,
-                                        INT scratch, const char *zero)
-{
-  if (WN_operator(value) == OPR_INTCONST && WN_rtype(value) == MTYPE_I4) {
-    const char *reg = Leaf_Temporary_Register(scratch);
-    Emit_Constant(reg, zero, static_cast<INT32>(WN_const_val(value)));
-    return reg;
-  }
-  return Formal_Register(value, formals, MTYPE_I4, MTYPE_I4);
-}
-
-// Allocate and emit one conditional arm. Only entry registers are live at
-// its start and no expression result is live at the shared return.
-static void Emit_Word_Store_Block(const WN *store, const RV64_Formals &formals)
-{
-  BB *bb = Begin_Leaf_Block();
-  OPS ops = OPS_EMPTY;
-  Expand_Word_Store(store, formals, &ops);
-  Emit_Leaf_Block(bb, &ops, false);
-}
-
-// Emit a lowered two-arm conditional at -O0. Each arm writes one signed word
-// and the join returns an I4 literal. Keep both stores in their original arms.
-static void Emit_Conditional_Word_Stores(const WN *branch, const RV64_Formals &formals,
-                                        const char *result, const char *zero,
-                                        const char *return_address)
-{
-  const OPERATOR shape[] = {OPR_ISTORE, OPR_GOTO, OPR_LABEL, OPR_ISTORE, OPR_LABEL};
-  const WN *nodes[sizeof(shape) / sizeof(shape[0])];
-  const WN *stmt = WN_next(branch);
-  for (unsigned index = 0; index < sizeof(shape) / sizeof(shape[0]); ++index) {
-    if (stmt == NULL || WN_operator(stmt) != shape[index]) {
-      Reject_Leaf("RV64 CG requires one word store per conditional arm and a shared exit");
-    }
-    nodes[index] = stmt;
-    stmt = WN_next(stmt);
-  }
-  const WN *fallthrough_store = nodes[0];
-  const WN *taken_store = nodes[3];
-  if (WN_label_number(branch) != WN_label_number(nodes[2]) ||
-      WN_label_number(nodes[1]) != WN_label_number(nodes[4]) ||
-      WN_label_number(nodes[2]) == WN_label_number(nodes[4])) {
-    Reject_Leaf("RV64 CG conditional word stores require distinct, matching local targets");
-  }
-  const WN *stores[] = {fallthrough_store, taken_store};
-  // Each arm has at most an ADDI and a store. The conditional transfer
-  // crosses only the fallthrough arm and its JAL, well within B-type range.
-  for (unsigned index = 0; index < sizeof(stores) / sizeof(stores[0]); ++index) {
-    const WN *value = WN_kid0(stores[index]);
-    if (WN_operator(value) != OPR_INTCONST || WN_rtype(value) != MTYPE_I4 ||
-        !ISA_LC_Value_In_Class(WN_const_val(value), LC_simm12)) {
-      Reject_Leaf("RV64 CG conditional word stores require signed 12-bit values");
-    }
-  }
-  const WN *next;
-  const WN *word_result = Return_Value(stmt, MTYPE_I4, next);
-  if (next != NULL || WN_operator(word_result) != OPR_INTCONST) {
-    Reject_Leaf("RV64 CG conditional word stores require a terminal I4 literal return");
-  }
-  const WN *test = WN_kid0(branch);
-  bool swap = false;
-  const TOP top = CFG_Branch_TOP(test, WN_operator(branch) == OPR_TRUEBR, swap);
-  if (top == TOP_UNDEFINED || WN_rtype(test) != MTYPE_I4 || WN_desc(test) != MTYPE_I4) {
-    Reject_Leaf("RV64 CG conditional word stores require a signed word relation");
-  }
-  const char *first = Emit_Word_Test_Operand(WN_kid0(test), formals, 5, zero);
-  const char *second = Emit_Word_Test_Operand(WN_kid1(test), formals, 6, zero);
-  char taken[40];
-  char join[40];
-  const unsigned labels = next_local_label++;
-  snprintf(taken, sizeof(taken), ".Lrv64_word_taken_%u", labels);
-  snprintf(join, sizeof(join), ".Lrv64_word_join_%u", labels);
-  const char *compare[] = {swap ? second : first, swap ? first : second, taken};
-  Emit_Selected(top, NULL, compare);
-  if (Get_Trace(TP_CGEXP, 2)) {
-    fprintf(TFile, "RV64 -O0 conditional word stores: %s -> %s\n",
-            OPCODE_name(WN_opcode(branch)), TOP_Name(top));
-  }
-  Emit_Word_Store_Block(fallthrough_store, formals);
-  const char *jump[] = {join};
-  Emit_Selected(TOP_jal, &zero, jump);
-  fprintf(assembly_stream, "%s:\n", taken);
-  Emit_Word_Store_Block(taken_store, formals);
-  fprintf(assembly_stream, "%s:\n", join);
-  Emit_Constant(result, zero, static_cast<INT32>(WN_const_val(word_result)));
-  Emit_Immediate(TOP_jalr, zero, return_address, 0);
-}
-
 // Keep the conditional transfer within B-type range by branching over a
 // single JAL. The caller bounds the entire procedure to the JAL range.
 static void Emit_CFG_Branch(const WN *stmt, const char *target, const RV64_CFG_Expression &cfg)
@@ -3467,7 +3371,7 @@ static void Emit_Source_Line(const WN *body)
 // Emit admitted scalar and RVV procedures after shared lowering and ABI binding.
 // Void leaves emit a terminal return after any admitted -O0 word stores.
 // An admitted C fallthrough leaf also emits a terminal return.
-// At -O0 an admitted two-arm word-store leaf can precede an I4 literal return.
+// A 32-bit literal leaf uses the existing integer return register.
 // The front-end preamble marker has no machine effect once the inputs are bound.
 static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
 {
@@ -3495,7 +3399,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   const TYPE_ID mtype = TY_mtype(result_type);
   const INT formal_count = WN_num_formals(pu);
   const bool vector_array = Is_RVV_Array_Signature(type, mtype, formal_count);
-  const bool scalar_stores = Opt_Level == 0 && (void_result || mtype == MTYPE_I4);
+  const bool scalar_stores = void_result && Opt_Level == 0;
   if (vector_array && ISA_SUBSET_Value != ISA_SUBSET_rv64gcv) {
     Reject_Leaf("RV64 CG requires -march=rv64gcv for the RVV array-add signature");
   }
@@ -3536,7 +3440,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   const bool c_fallthrough = terminal_return && Opt_Level == 0 && mtype == MTYPE_I4 &&
                             formal_count == 0 && PU_c_lang(procedure) &&
                             !PU_is_mainpu(procedure) && !PU_has_attr_noreturn(procedure);
-  if (scalar_stores && void_result && body != NULL && WN_operator(body) == OPR_ISTORE &&
+  if (scalar_stores && body != NULL && WN_operator(body) == OPR_ISTORE &&
       Find_Store_Address_Formal(body, formals) != NULL) {
     Emit_Word_Store_Leaf(body, formals);
   } else if (void_result || c_fallthrough) {
@@ -3544,9 +3448,6 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
       Reject_Leaf("RV64 CG requires a terminal void return without other statements");
     }
     Emit_Shared_Leaf_Return(void_result ? "void return" : "C fallthrough");
-  } else if (scalar_stores && mtype == MTYPE_I4 && body != NULL &&
-             (WN_operator(body) == OPR_TRUEBR || WN_operator(body) == OPR_FALSEBR)) {
-    Emit_Conditional_Word_Stores(body, formals, result, zero, return_address);
   } else if (mtype == MTYPE_I4 || mtype == MTYPE_U4) {
     const WN *next;
     const WN *value = Return_Value(body, mtype, next);
