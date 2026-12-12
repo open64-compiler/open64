@@ -2200,8 +2200,40 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
   return NULL;
 }
 
+// Admit local C4/C8 memory expressions for mandatory shared lowering.
+// The prototype gate still owns complex parameters, calls, and results.
+static bool
+RV64_Complex_Object_Node(const WN *wn)
+{
+  if (Opt_Level != 0 || Target_ABI != ABI_lp64d || !RV64_Has_FD(Target_ISA)) {
+    return false;
+  }
+  const TYPE_ID mtype = MTYPE_is_complex(WN_rtype(wn)) ? WN_rtype(wn) : WN_desc(wn);
+  if (mtype != MTYPE_C4 && mtype != MTYPE_C8) {
+    return false;
+  }
+  switch (WN_operator(wn)) {
+    case OPR_ADD:
+    case OPR_SUB:
+      // An implicit promotion can construct a PAIR with a zero lane.
+      // This mapped form cannot distinguish it from a source complex value.
+      return WN_rtype(WN_kid0(wn)) == mtype && WN_rtype(WN_kid1(wn)) == mtype &&
+             WN_operator(WN_kid0(wn)) != OPR_PAIR && WN_operator(WN_kid1(wn)) != OPR_PAIR;
+    case OPR_ILOAD:
+    case OPR_ISTORE:
+      return !WN_Is_Volatile_Mem(wn);
+    case OPR_PAIR:
+    case OPR_REALPART:
+    case OPR_IMAGPART:
+      return true;
+    default:
+      return false;
+  }
+}
+
 // Inspect one mapped node while its original opcode and call type are intact.
-// Admit supported atomic intrinsic IDs on A profiles and scalar F/D on RV64GC/V.
+// Admit supported atomics on A profiles, scalar F/D, and the complex memory
+// subset on RV64GC/V.
 // CG validates each atomic intrinsic's operands, ordering and lowering scope.
 static const char *
 RV64_Node_Rejection(const WN *wn)
@@ -2270,8 +2302,9 @@ RV64_Node_Rejection(const WN *wn)
     default:
       break;
   }
-  if ((RV64_Floating_Mtype(WN_rtype(wn)) && !RV64_Real_Registers_Enabled(WN_rtype(wn))) ||
-      (RV64_Floating_Mtype(WN_desc(wn)) && !RV64_Real_Registers_Enabled(WN_desc(wn)))) {
+  if (!RV64_Complex_Object_Node(wn) &&
+      ((RV64_Floating_Mtype(WN_rtype(wn)) && !RV64_Real_Registers_Enabled(WN_rtype(wn))) ||
+       (RV64_Floating_Mtype(WN_desc(wn)) && !RV64_Real_Registers_Enabled(WN_desc(wn))))) {
     return "RV64 CG does not support floating-point or complex values";
   }
   return NULL;

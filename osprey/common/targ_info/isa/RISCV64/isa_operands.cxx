@@ -82,6 +82,18 @@ int main()
   Operand(2, simm12, offset);
   Relocatable(2);
 
+  Instruction_Group("floating-point load", RV64_FP_LOAD(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, gpr, base);
+  Operand(1, simm12, offset);
+  Relocatable(1);
+
+  Instruction_Group("floating-point store", RV64_FP_STORE(RV64_TOP) TOP_UNDEFINED);
+  Operand(0, fpr, storeval);
+  Operand(1, gpr, base);
+  Operand(2, simm12, offset);
+  Relocatable(2);
+
   Instruction_Group("atomic read-modify-write or store conditional",
                     RV64_ATOMIC(RV64_TOP) RV64_SC(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);

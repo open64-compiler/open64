@@ -559,7 +559,7 @@ static WN *Skip_Optimizer_Comments(WN *stmt)
 
 // Bind ordered inputs through shared LP64 or LP64D classification, including
 // an implicit result address when shared lowering creates one. Admit pointer
-// arguments for supported pointer-result, scalar store and RVV leaves.
+// arguments for supported pointer-result, FP-result, scalar store and RVV leaves.
 // Record narrow integer formals for the specialized atomic access path.
 // Consume and verify register copies. Stack inputs already occupy their ABI slots.
 static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_array,
@@ -982,8 +982,8 @@ static void Emit_Allocated_Compare_Exchange(const OP *op)
 // Print allocated scalar and vector operands through generated formats.
 // Compiler-only barriers have no encoding. Reservation loops expand here
 // so allocation and scheduling cannot change their internal instructions.
-// Generated operand metadata distinguishes scalar registers from immediates.
-// Emit the compressed spelling for an eligible return and suppress identity copies.
+// Use generated operand metadata for scalar and FP address forms.
+// Emit compressed eligible returns and suppress redundant register copies.
 static void Emit_Allocated_OP(OP *op, bool compressed)
 {
   const TOP top = OP_code(op);
@@ -1007,7 +1007,8 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
     Emit_Selected(top, NULL, NULL);
     return;
   }
-  if (top == TOP_sb || top == TOP_sh || top == TOP_sw || top == TOP_sd) {
+  if (top == TOP_sb || top == TOP_sh || top == TOP_sw || top == TOP_sd ||
+      top == TOP_fsw || top == TOP_fsd) {
     FmtAssert(OP_results(op) == 0 && OP_opnds(op) == 3 && TN_has_value(OP_opnd(op, 2)),
               ("unexpected RV64 allocated scalar store"));
     Emit_Store(top, Allocated_Register(OP_opnd(op, 0)), Allocated_Register(OP_opnd(op, 1)),
@@ -1015,7 +1016,7 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
     return;
   }
   if (top == TOP_lb || top == TOP_lbu || top == TOP_lh || top == TOP_lhu ||
-      top == TOP_lw || top == TOP_ld) {
+      top == TOP_lw || top == TOP_ld || top == TOP_flw || top == TOP_fld) {
     FmtAssert(OP_results(op) == 1 && OP_opnds(op) == 2 && TN_has_value(OP_opnd(op, 1)),
               ("unexpected RV64 allocated scalar load"));
     Emit_Immediate(top, Allocated_Register(OP_result(op, 0)), Allocated_Register(OP_opnd(op, 0)),
@@ -1086,11 +1087,15 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
 // Check_Aligned_Scalar_Access validates the pointed object and displacement.
 static void Check_Aligned_Scalar_Access(TY_IDX address_type, TYPE_ID desc, WN_OFFSET offset);
 
+typedef std::map<PREG_NUM, TN *> RV64_Leaf_Values;
+
 // Recursively expand admitted scalar operations into region-owned TNs.
 // Loads may read a register-bound formal, the fixed thread pointer, or a
-// naturally aligned unsigned halfword through a scalar address expression.
+// naturally aligned halfword or FP value through a scalar address expression.
+// Values defined earlier in the same leaf block are supplied by its emitter.
 static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
-                                  unsigned depth, OPS *ops)
+                                  unsigned depth, OPS *ops,
+                                  const RV64_Leaf_Values *values = NULL)
 {
   const TYPE_ID type = WN_rtype(value);
   const bool real = RV64_LP64D_Real(type);
@@ -1098,23 +1103,35 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
   if (depth > 6) {
     Reject_Leaf("RV64 CG cannot allocate this scalar expression in a leaf block");
   }
-  if (WN_operator(value) == OPR_ILOAD && type == MTYPE_U4 && WN_desc(value) == MTYPE_U2) {
+  const TYPE_ID desc = WN_desc(value);
+  if (WN_operator(value) == OPR_ILOAD &&
+      ((type == MTYPE_U4 && desc == MTYPE_U2) || (real && desc == type))) {
     const TY_IDX address_type = WN_load_addr_ty(value);
     const WN_OFFSET offset = WN_load_offset(value);
     const WN *address = WN_kid0(value);
     if (TY_kind(address_type) != KIND_POINTER || WN_rtype(address) != Pointer_type ||
         WN_field_id(value) != 0 || WN_Is_Volatile_Mem(value) ||
         !ISA_LC_Value_In_Class(offset, LC_simm12)) {
-      Reject_Leaf("RV64 CG requires a nonvolatile halfword load with an encodable offset");
+      Reject_Leaf("RV64 CG requires a nonvolatile scalar load with an encodable offset");
     }
-    Check_Aligned_Scalar_Access(address_type, MTYPE_U2, offset);
-    TN *base = Expand_Leaf_Expression(address, formals, depth + 1, ops);
+    Check_Aligned_Scalar_Access(address_type, desc, offset);
+    TN *base = Expand_Leaf_Expression(address, formals, depth + 1, ops, values);
     return Convert_WHIRL_Binary_To_OPs(value, base, Gen_Literal_TN(offset, 4), NULL, ops);
   }
   if (!real && !word && type != MTYPE_I8 && type != MTYPE_U8) {
     Reject_Leaf("RV64 CG cannot allocate this scalar expression in a leaf block");
   }
   if (WN_operator(value) == OPR_LDID) {
+    if (values != NULL && ST_class(WN_st(value)) == CLASS_PREG &&
+        !Preg_Is_Dedicated(WN_load_offset(value))) {
+      const RV64_Leaf_Values::const_iterator found = values->find(WN_load_offset(value));
+      if (found == values->end() || WN_desc(value) != type || WN_field_id(value) != 0 ||
+          TN_size(found->second) != MTYPE_byte_size(type) ||
+          (TN_register_class(found->second) == ISA_REGISTER_CLASS_float) != real) {
+        Reject_Leaf("RV64 CG requires a defined scalar temporary of the lowered type");
+      }
+      return found->second;
+    }
     if (type == Pointer_type && WN_desc(value) == type && WN_field_id(value) == 0 &&
         ST_class(WN_st(value)) == CLASS_PREG &&
         WN_load_offset(value) == Thread_Pointer_Preg_Offset) {
@@ -1142,8 +1159,8 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
   if ((real || word) && (WN_rtype(WN_kid0(value)) != type || WN_rtype(WN_kid1(value)) != type)) {
     Reject_Leaf("RV64 CG requires equal-width arithmetic operands");
   }
-  TN *first = Expand_Leaf_Expression(WN_kid0(value), formals, depth + 1, ops);
-  TN *second = Expand_Leaf_Expression(WN_kid1(value), formals, depth + 1, ops);
+  TN *first = Expand_Leaf_Expression(WN_kid0(value), formals, depth + 1, ops, values);
+  TN *second = Expand_Leaf_Expression(WN_kid1(value), formals, depth + 1, ops, values);
   return Convert_WHIRL_Binary_To_OPs(value, first, second, NULL, ops);
 }
 
@@ -1575,25 +1592,56 @@ static const RV64_Formal *Find_Store_Address_Formal(const WN *store, const RV64_
   return NULL;
 }
 
-// Expand word stores through register formals and halfword stores through
-// scalar addresses. Preserve the WHIRL order for potentially aliased accesses.
+// Shared complex lowering materializes both components in virtual PREGs
+// before storing either. Accept scalar temporary definitions in the leaf.
+static bool Is_Leaf_Temporary(const WN *stmt)
+{
+  return WN_operator(stmt) == OPR_STID && WN_field_id(stmt) == 0 &&
+         ST_class(WN_st(stmt)) == CLASS_PREG && WN_store_offset(stmt) > 0 &&
+         !Preg_Is_Dedicated(WN_store_offset(stmt)) &&
+         (WN_desc(stmt) == Pointer_type || RV64_LP64D_Real(WN_desc(stmt))) &&
+         WN_desc(stmt) == WN_rtype(WN_kid0(stmt));
+}
+
+// Find the first store after mandatory temporary setup.
+static const WN *First_Scalar_Store(const WN *stmt)
+{
+  while (stmt != NULL && Is_Leaf_Temporary(stmt)) {
+    stmt = WN_next(stmt);
+  }
+  return stmt != NULL && WN_operator(stmt) == OPR_ISTORE ? stmt : NULL;
+}
+
+// Expand word stores through register formals and halfword/FP stores through
+// scalar addresses. Bind each lowered temporary to its TN and preserve
+// the WHIRL order for potentially aliased accesses.
 static void Emit_Scalar_Store_Leaf(const WN *stmt, const RV64_Formals &formals)
 {
   BB *bb = Begin_Leaf_Block();
   OPS ops = OPS_EMPTY;
-  for (; stmt != NULL && WN_operator(stmt) == OPR_ISTORE; stmt = WN_next(stmt)) {
+  RV64_Leaf_Values values;
+  for (; stmt != NULL; stmt = WN_next(stmt)) {
+    if (Is_Leaf_Temporary(stmt)) {
+      TN *value = Expand_Leaf_Expression(WN_kid0(stmt), formals, 0, &ops, &values);
+      values[WN_store_offset(stmt)] = value;
+      continue;
+    }
+    if (WN_operator(stmt) != OPR_ISTORE) {
+      break;
+    }
     const WN *value = WN_kid0(stmt);
     const TY_IDX address_type = WN_ty(stmt);
     const WN_OFFSET offset = WN_store_offset(stmt);
     const TYPE_ID desc = WN_desc(stmt);
-    const bool halfword = desc == MTYPE_U2;
-    if ((!halfword && desc != MTYPE_I4) || WN_rtype(value) != Mtype_comparison(desc) ||
+    const bool word = desc == MTYPE_I4;
+    const bool real = RV64_LP64D_Real(desc);
+    if ((!word && !real && desc != MTYPE_U2) || WN_rtype(value) != Mtype_comparison(desc) ||
         WN_field_id(stmt) != 0 || !ISA_LC_Value_In_Class(offset, LC_simm12)) {
-      Reject_Leaf("RV64 CG requires a signed word or unsigned halfword store with an encodable offset");
+      Reject_Leaf("RV64 CG requires a supported scalar store with an encodable offset");
     }
     const WN *base = WN_kid1(stmt);
-    const RV64_Formal *address_formal = halfword ? NULL : Find_Store_Address_Formal(stmt, formals);
-    if ((!halfword && address_formal == NULL) || TY_kind(address_type) != KIND_POINTER ||
+    const RV64_Formal *address_formal = word ? Find_Store_Address_Formal(stmt, formals) : NULL;
+    if ((word && address_formal == NULL) || TY_kind(address_type) != KIND_POINTER ||
         WN_rtype(base) != Pointer_type) {
       Reject_Leaf("RV64 CG requires a direct typed address in a register formal");
     }
@@ -1601,13 +1649,13 @@ static void Emit_Scalar_Store_Leaf(const WN *stmt, const RV64_Formals &formals)
       Reject_Leaf("RV64 CG requires a writable nonvolatile scalar store destination");
     }
     Check_Aligned_Scalar_Access(address_type, desc, offset);
-    TN *source = Expand_Leaf_Expression(value, formals, 0, &ops);
-    TN *address = halfword ? Expand_Leaf_Expression(base, formals, 0, &ops)
-                           : Bound_Preg_TN(address_formal->preg);
+    TN *source = Expand_Leaf_Expression(value, formals, 0, &ops, &values);
+    TN *address = word ? Bound_Preg_TN(address_formal->preg)
+                       : Expand_Leaf_Expression(base, formals, 0, &ops, &values);
     Exp_OP3(WN_opcode(stmt), NULL, source, address, Gen_Literal_TN(offset, 4), &ops);
     if (Get_Trace(TP_CGEXP, 2)) {
       fprintf(TFile, "RV64 shared %s store: ISTORE -> %s\n",
-              halfword ? "halfword" : "word", TOP_Name(OP_code(OPS_last(&ops))));
+              word ? "word" : (real ? "FP" : "halfword"), TOP_Name(OP_code(OPS_last(&ops))));
     }
   }
   if (stmt == NULL || WN_operator(stmt) != OPR_RETURN || WN_next(stmt) != NULL) {
@@ -4835,6 +4883,7 @@ static void Emit_Source_Line(const WN *body)
 // The C11 constant lock-free query uses the selected atomic ISA.
 // An admitted C fallthrough leaf also emits a terminal return.
 // Pointer leaf results and 32-bit literal results use the integer ABI.
+// Naturally aligned FP loads and stores use the existing scalar TN path.
 // The front-end preamble marker has no machine effect once the inputs are bound.
 static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
 {
@@ -4881,7 +4930,9 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
     Reject_Leaf("RV64 CG ordered compare-exchange lowering currently requires -O0");
   }
   if (formal_count != 0) {
-    body = Bind_Formals(pu, body, formals, vector_array, scalar_stores || pointer_result || ordered_cas);
+    const bool fp_leaf = Opt_Level == 0 && RV64_LP64D_Real(mtype);
+    body = Bind_Formals(pu, body, formals, vector_array,
+                        scalar_stores || fp_leaf || pointer_result || ordered_cas);
   }
   if (Opt_Level >= 2) {
     body = Skip_Optimizer_Comments(body);
@@ -4914,6 +4965,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   Emit_Source_Line(body);
   const WN *wide_call = Wide_Call_After_Copies(body);
   const WN *call = Call_After_Copies(body);
+  const WN *store = scalar_stores ? First_Scalar_Store(body) : NULL;
   const bool terminal_return = body != NULL && WN_operator(body) == OPR_RETURN &&
                                WN_next(body) == NULL;
   // C permits falling through when the caller discards the result. Main has
@@ -4931,8 +4983,8 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   } else if (native_rmw && !pointer_result && (void_result || narrow_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
                                        mtype == MTYPE_I8 || mtype == MTYPE_U8)) {
     Emit_Ordered_RMW(body, mtype, formals);
-  } else if (scalar_stores && body != NULL && WN_operator(body) == OPR_ISTORE &&
-      (WN_desc(body) == MTYPE_U2 || Find_Store_Address_Formal(body, formals) != NULL)) {
+  } else if (store != NULL && (WN_desc(store) == MTYPE_U2 ||
+      RV64_LP64D_Real(WN_desc(store)) || Find_Store_Address_Formal(store, formals) != NULL)) {
     Emit_Scalar_Store_Leaf(body, formals);
   } else if ((void_result || narrow_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
               mtype == MTYPE_I8 || mtype == MTYPE_U8) && !pointer_result && atomic_access) {

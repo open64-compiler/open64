@@ -9,11 +9,11 @@
 int main()
 {
   ISA_Properties_Begin("RISCV64");
-  Instruction_Group(ISA_Property_Create("load"), RV64_LOAD(RV64_TOP)
+  Instruction_Group(ISA_Property_Create("load"), RV64_LOAD(RV64_TOP) RV64_FP_LOAD(RV64_TOP)
                     RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_RESERVATION_PSEUDOS(RV64_TOP)
                     RV64_VLOAD(RV64_TOP) RV64_VLOAD_MASKED(RV64_TOP)
                     RV64_VLOAD64(RV64_TOP) RV64_VLOAD64_MASKED(RV64_TOP) TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("store"), RV64_STORE(RV64_TOP)
+  Instruction_Group(ISA_Property_Create("store"), RV64_STORE(RV64_TOP) RV64_FP_STORE(RV64_TOP)
                     RV64_ATOMIC(RV64_TOP) RV64_SC(RV64_TOP) RV64_RESERVATION_PSEUDOS(RV64_TOP)
                     RV64_VSTORE(RV64_TOP) RV64_VSTORE_MASKED(RV64_TOP)
                     RV64_VSTORE64(RV64_TOP) RV64_VSTORE64_MASKED(RV64_TOP) TOP_UNDEFINED);
@@ -69,12 +69,14 @@ int main()
   Instruction_Group(ISA_Property_Create("fdiv"), TOP_fdiv_s, TOP_fdiv_d, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("itrap"), TOP_ecall, TOP_ebreak, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("memtrap"), RV64_LOAD(RV64_TOP) RV64_STORE(RV64_TOP)
+                    RV64_FP_MEMORY(RV64_TOP)
                     RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_SC(RV64_TOP)
                     RV64_RESERVATION_PSEUDOS(RV64_TOP) RV64_VLOAD(RV64_TOP) RV64_VSTORE(RV64_TOP)
                     RV64_VLOAD_MASKED(RV64_TOP) RV64_VSTORE_MASKED(RV64_TOP)
                     RV64_VLOAD64(RV64_TOP) RV64_VSTORE64(RV64_TOP)
                     RV64_VLOAD64_MASKED(RV64_TOP) RV64_VSTORE64_MASKED(RV64_TOP) TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("unsafe"), RV64_STORE(RV64_TOP) RV64_BRANCH(RV64_TOP)
+  Instruction_Group(ISA_Property_Create("unsafe"), RV64_STORE(RV64_TOP) RV64_FP_STORE(RV64_TOP)
+                    RV64_BRANCH(RV64_TOP)
                     RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_SC(RV64_TOP)
                     RV64_RESERVATION_PSEUDOS(RV64_TOP) RV64_FENCE(RV64_TOP) RV64_VECTOR(RV64_TOP)
                     RV64_J(RV64_TOP) RV64_JR(RV64_TOP)

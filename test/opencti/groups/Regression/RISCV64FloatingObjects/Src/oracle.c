@@ -28,6 +28,75 @@ int check(void)
         return 3;
     return 0;
 }
+#elif defined(CHECK_COMPLEX_MEMORY)
+typedef _Complex float cf;
+typedef _Complex double cd;
+
+extern void add_c4(cf *, const cf *, const cf *);
+extern void sub_c8(cd *, const cd *, const cd *);
+extern void copy_c8(cd *, const cd *);
+
+int check(void)
+{
+    cf a = __builtin_complex(1.5f, -4.0f);
+    const cf b = __builtin_complex(-5.5f, 2.0f);
+    add_c4(&a, &a, &b);
+    if (__real__ a != -4.0f || __imag__ a != -2.0f)
+        return 1;
+
+    const cd c = __builtin_complex(20.0, 4.0);
+    cd output = __builtin_complex(5.0, -6.0);
+    sub_c8(&output, &c, &output);
+    if (__real__ output != 15.0 || __imag__ output != 10.0)
+        return 2;
+
+    const unsigned long exact[] = {0x7ff8000000001234UL, 0x8000000000000000UL};
+    cd source;
+    __builtin_memcpy(&source, exact, sizeof(source));
+    copy_c8(&output, &source);
+    unsigned long actual[2];
+    __builtin_memcpy(actual, &output, sizeof(actual));
+    if (actual[0] != exact[0] || actual[1] != exact[1])
+        return 3;
+    return 0;
+}
+#elif defined(CHECK_COMPONENTS)
+typedef _Complex float cf;
+typedef _Complex double cd;
+
+extern float read_real_c4(const cf *);
+extern double read_imag_c8(const cd *);
+extern void store_imag_c4(cf *, float);
+extern void store_real_c8(cd *, double);
+extern float sum_components(const cf *, const cf *);
+
+int check(void)
+{
+    cf single = __builtin_complex(-0.0f, 2.0f);
+    cd pair = __builtin_complex(3.0, -0.0);
+    const float real = read_real_c4(&single);
+    const double imag = read_imag_c8(&pair);
+    unsigned int real_bits;
+    unsigned long imag_bits;
+    __builtin_memcpy(&real_bits, &real, sizeof(real_bits));
+    __builtin_memcpy(&imag_bits, &imag, sizeof(imag_bits));
+    if (real_bits != 0x80000000U || imag_bits != 0x8000000000000000UL)
+        return 1;
+    if (sum_components(&single, &single) != 2.0f)
+        return 2;
+
+    store_imag_c4(&single, -4.0f);
+    store_real_c8(&pair, 6.0);
+    unsigned int single_bits[2];
+    unsigned long pair_bits[2];
+    __builtin_memcpy(single_bits, &single, sizeof(single_bits));
+    __builtin_memcpy(pair_bits, &pair, sizeof(pair_bits));
+    if (single_bits[0] != 0x80000000U || single_bits[1] != 0xc0800000U)
+        return 3;
+    if (pair_bits[0] != 0x4018000000000000UL || pair_bits[1] != 0x8000000000000000UL)
+        return 4;
+    return 0;
+}
 #else
 extern _Complex float c4_data;
 extern _Complex double c8_data;

@@ -9,12 +9,24 @@ tools=${OPEN64_RV64_IR_TOOLS:?set the WHIRL tools directory}
 stem=${1%.case}
 start=$(readlink -f start.s)
 oracle=$(readlink -f oracle.c)
+fixture_dir=$(pwd -P)
 set --
 case "$stem" in
     complex-constructor) source=$(readlink -f construct.c) ;;
+    complex-header) source=$(readlink -f complex-header.c); set -- -internal-isystem "$fixture_dir" ;;
+    reject-complex-header-use)
+        source=$(readlink -f complex-header.c)
+        set -- -internal-isystem "$fixture_dir" -DTEST_USE_WIDE
+        ;;
     reject-complex-half) source=$(readlink -f rejected.c) ;;
     reject-complex-long-double) source=$(readlink -f rejected.c); set -- -DTEST_LONG_DOUBLE ;;
+    complex-components) source=$(readlink -f complex-components.c) ;;
     complex-globals) source=$(readlink -f complex-globals.c) ;;
+    complex-memory) source=$(readlink -f complex-memory.c) ;;
+    reject-complex-multiply) source=$(readlink -f complex-memory.c); set -- -DTEST_MULTIPLY ;;
+    reject-complex-by-value) source=$(readlink -f complex-memory.c); set -- -DTEST_BY_VALUE ;;
+    reject-complex-mixed) source=$(readlink -f complex-memory.c); set -- -DTEST_MIXED_REAL ;;
+    reject-complex-volatile) source=$(readlink -f complex-memory.c); set -- -DTEST_VOLATILE ;;
     half-copy) source=$(readlink -f copy-half.c) ;;
     *) exit 2 ;;
 esac
@@ -23,13 +35,13 @@ mkdir "$stem.artifacts"
 cd "$stem.artifacts"
 
 case "$stem" in
-    complex-constructor|reject-*)
+    complex-constructor|complex-header|reject-complex-half|reject-complex-long-double|reject-complex-header-use)
         status=0
         "$frontend" -cc1 -emit-llvm -O0 -triple riscv64-unknown-linux-gnu -target-abi lp64d \
             -target-feature +m -target-feature +a -target-feature +f -target-feature +d \
             -target-feature +c -x c "$@" "$source" -o "$stem.B" > frontend.log 2>&1 || status=$?
         printf 'Exit status: %s\n' "$status" >> frontend.log
-        if [ "$stem" != complex-constructor ]; then
+        if [ "${stem#reject-}" != "$stem" ]; then
             test "$status" -eq 1
             test ! -e "$stem.B"
             test -z "$(find . -name "$stem.B.*" -print)"
@@ -39,9 +51,14 @@ case "$stem" in
         test "$status" -eq 0
         "$tools/ir_b2a" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1
         grep -Fq 'return __builtin_complex(real, imag);' "$stem.T"
-        test "$(grep -c '^[[:space:]]*C8PAIR' "$stem.T")" -eq 2
-        test "$(grep -c '^[[:space:]]*F8CALL.*get_real' "$stem.T")" -eq 1
-        test "$(grep -c '^[[:space:]]*F8CALL.*get_imag' "$stem.T")" -eq 1
+        if [ "$stem" = complex-constructor ]; then
+            test "$(grep -c '^[[:space:]]*C8PAIR' "$stem.T")" -eq 2
+            test "$(grep -c '^[[:space:]]*F8CALL.*get_real' "$stem.T")" -eq 1
+            test "$(grep -c '^[[:space:]]*F8CALL.*get_imag' "$stem.T")" -eq 1
+        else
+            test "$(grep -c '^[[:space:]]*C8PAIR' "$stem.T")" -eq 1
+            if grep -Fq 'wider_complex_function' "$stem.T"; then exit 1; fi
+        fi
         exit
         ;;
 esac
@@ -53,11 +70,45 @@ qemu=${OPEN64_QEMU_RISCV64:-qemu-riscv64}
 export LD_LIBRARY_PATH="$phase${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 object=$(basename "$source" .c)
+status=0
 "$driver" -show -clang -O0 -fno-inline -S -keep -march=rv64gc -mabi=lp64d \
-    "-Yf,$(dirname "$frontend")" "-Yb,$phase" -Wb,-tt41:2 "$source" -o "$object.s" > compile.log 2>&1
+    "-Yf,$(dirname "$frontend")" "-Yb,$phase" -Wb,-tt14:1 -Wb,-tt41:2 \
+    "$@" "$source" -o "$object.s" > compile.log 2>&1 || status=$?
 test ! -f "$object.t" || mv "$object.t" "$object.cg.t"
 "$tools/ir_b2a" -st -src "$object.B" "$object.T" > inspect.log 2>&1
 case "$stem" in
+    reject-*)
+        test "$status" -eq 2
+        test ! -e "$object.s"
+        grep -Fq 'RV64 CG does not support floating-point or complex values' compile.log
+        exit
+        ;;
+esac
+test "$status" -eq 0
+case "$stem" in
+    complex-memory)
+        grep -Fq 'C4ADD' "$object.T"
+        grep -Fq 'C8SUB' "$object.T"
+        grep -Fq 'C8ISTORE' "$object.T"
+        test "$(grep -Ec '^[[:space:]]*fadd\.s[[:space:]]' "$object.s")" -eq 2
+        test "$(grep -Ec '^[[:space:]]*fsub\.d[[:space:]]' "$object.s")" -eq 2
+        grep -Fq 'Convert_WHIRL_Binary_To_OPs: OPC_F4ADD' "$object.cg.t"
+        grep -Fq 'Convert_WHIRL_Binary_To_OPs: OPC_F8SUB' "$object.cg.t"
+        set -- -DCHECK_COMPLEX_MEMORY
+        ;;
+    complex-components)
+        grep -Fq 'return __imag__ *value;' "$object.T"
+        grep -Fq '__imag__ *value = imag;' "$object.T"
+        grep -Eq '^[[:space:]]*F8F8ILOAD 8 ' "$object.T"
+        grep -Eq '^[[:space:]]*F4ISTORE 4 ' "$object.T"
+        grep -Eq '^[[:space:]]*flw[[:space:]]' "$object.s"
+        grep -Eq '^[[:space:]]*fld[[:space:]].*,8\(' "$object.s"
+        grep -Eq '^[[:space:]]*fsw[[:space:]].*,4\(' "$object.s"
+        grep -Eq '^[[:space:]]*fsd[[:space:]]' "$object.s"
+        grep -Eq '^[[:space:]]*fadd\.s[[:space:]]' "$object.s"
+        grep -Fq 'RV64 shared FP store: ISTORE -> fsw' "$object.cg.t"
+        set -- -DCHECK_COMPONENTS
+        ;;
     complex-globals)
         grep -Fq 'Variable of type .predef_C8' "$object.T"
         grep -Eq 'C8: *1\.5000+[ ,]+2\.7500+' "$object.T"

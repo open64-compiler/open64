@@ -79,14 +79,15 @@ int main()
   Result(0);
   Operand(1);
   Operand(0);
-  Instruction_Print_Group(load, RV64_LOAD(RV64_TOP) RV64_JR(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Print_Group(load, RV64_LOAD(RV64_TOP) RV64_FP_LOAD(RV64_TOP)
+                          RV64_JR(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE store = ISA_Print_Type_Create("store", "%s %s,%s(%s)");
   Name();
   Operand(0);
   Operand(2);
   Operand(1);
-  Instruction_Print_Group(store, RV64_STORE(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Print_Group(store, RV64_STORE(RV64_TOP) RV64_FP_STORE(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE atomic = ISA_Print_Type_Create("atomic", "%s %s,%s,(%s)");
   Name();

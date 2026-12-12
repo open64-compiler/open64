@@ -127,20 +127,34 @@ Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant
 #ifdef TARG_RISCV64
   const OPERATOR oper = OPCODE_operator(opcode);
   if (oper == OPR_ILOAD) {
-    FmtAssert(OPCODE_desc(opcode) == MTYPE_U2 && OPCODE_rtype(opcode) == MTYPE_U4 &&
-              variant == V_NONE && TN_is_register(op1) && TN_has_value(op2) &&
-              ISA_LC_Value_In_Class(TN_value(op2), LC_simm12),
-              ("RV64 shared load requires an unsigned halfword and a signed 12-bit offset"));
-    Build_OP(TOP_lhu, result, op1, op2, ops);
+    TOP top = TOP_UNDEFINED;
+    const TYPE_ID type = OPCODE_rtype(opcode);
+    const TYPE_ID desc = OPCODE_desc(opcode);
+    if (type == MTYPE_U4 && desc == MTYPE_U2) {
+      top = TOP_lhu;
+    } else if (type == desc && (type == MTYPE_F4 || type == MTYPE_F8)) {
+      top = type == MTYPE_F4 ? TOP_flw : TOP_fld;
+    }
+    FmtAssert(top != TOP_UNDEFINED && variant == V_NONE && TN_is_register(op1) &&
+              TN_has_value(op2) && ISA_LC_Value_In_Class(TN_value(op2), LC_simm12),
+              ("RV64 shared load requires a supported scalar with a signed 12-bit offset"));
+    Build_OP(top, result, op1, op2, ops);
     return;
   }
   if (oper == OPR_ISTORE) {
-    const TYPE_ID desc = OPCODE_desc(opcode);
-    FmtAssert((desc == MTYPE_I4 || desc == MTYPE_U2) && variant == V_NONE &&
-              TN_is_register(op1) && TN_is_register(op2) && TN_has_value(op3) &&
+    TOP top = TOP_UNDEFINED;
+    switch (OPCODE_desc(opcode)) {
+      case MTYPE_I4: top = TOP_sw; break;
+      case MTYPE_U2: top = TOP_sh; break;
+      case MTYPE_F4: top = TOP_fsw; break;
+      case MTYPE_F8: top = TOP_fsd; break;
+      default: break;
+    }
+    FmtAssert(top != TOP_UNDEFINED && variant == V_NONE && TN_is_register(op1) &&
+              TN_is_register(op2) && TN_has_value(op3) &&
               ISA_LC_Value_In_Class(TN_value(op3), LC_simm12),
-              ("RV64 shared store requires a word or halfword and a signed 12-bit offset"));
-    Build_OP(desc == MTYPE_U2 ? TOP_sh : TOP_sw, op1, op2, op3, ops);
+              ("RV64 shared store requires a supported scalar with a signed 12-bit offset"));
+    Build_OP(top, op1, op2, op3, ops);
     return;
   }
 

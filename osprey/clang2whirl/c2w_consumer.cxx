@@ -201,9 +201,15 @@ public:
   RV64_FLOAT16_CHECKER(DiagnosticsEngine &diags, bool allow_abi)
     : _diags(diags), _allow_abi(allow_abi) {}
 
-  // Validate binary16 register functions and operations as a whole before
-  // bypassing generic type and expression checks.
+  // A system prototype that requires no definition can stay in Clang's
+  // declaration table. Check its complex ABI types when an expression uses it.
+  // Validate binary16 register definitions before bypassing generic checks.
   bool TraverseFunctionDecl(FunctionDecl *decl) {
+    if (!decl->doesThisDeclarationHaveABody() &&
+        !decl->doesDeclarationForceExternallyVisibleDefinition() &&
+        decl->getASTContext().getSourceManager().isInSystemHeader(decl->getLocation())) {
+      return true;
+    }
     if (Is_binary16_operation(decl))
       return true;
     if (!decl->getReturnType()->isFloat16Type()) {
@@ -308,6 +314,23 @@ public:
     const QualType type = location.getType();
     return Check_Complex_Component(type, location.getBeginLoc()) &&
            (!type->isFloat16Type() || Reject(location.getBeginLoc()));
+  }
+
+  // Validate complex types on a referenced function even when its system
+  // prototype required no mapped declaration of its own.
+  bool
+  VisitDeclRefExpr(DeclRefExpr *expr)
+  {
+    const auto *function = dyn_cast<FunctionDecl>(expr->getDecl());
+    if (!function)
+      return true;
+    if (!Check_Complex_Component(function->getReturnType(), expr->getExprLoc()))
+      return false;
+    for (const ParmVarDecl *param : function->parameters()) {
+      if (!Check_Complex_Component(param->getType(), expr->getExprLoc()))
+        return false;
+    }
+    return true;
   }
 
   // Check both floating representations on typed expressions. Clang's
