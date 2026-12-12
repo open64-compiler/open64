@@ -16,11 +16,16 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "clanginc.h"
 #include "clang/Driver/Driver.h"
 #include "clang/Basic/DiagnosticOptions.h"
 #include "clang/Driver/Compilation.h"
 #include "clang/Driver/DriverDiagnostic.h"
+#if LLVM_VERSION_MAJOR >= 23
+#include "clang/Options/Options.h"
+#else
 #include "clang/Driver/Options.h"
+#endif
 #include "clang/Driver/ToolChain.h"
 #include "clang/Frontend/ChainedDiagnosticConsumer.h"
 #include "clang/Frontend/CompilerInvocation.h"
@@ -33,10 +38,16 @@
 #include "llvm/Option/ArgList.h"
 #include "llvm/Option/OptTable.h"
 #include "llvm/Option/Option.h"
+#include "llvm/Config/llvm-config.h"
 #include "llvm/Support/CommandLine.h"
+#include "llvm/Support/Error.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/FileSystem.h"
+#if LLVM_VERSION_MAJOR >= 19
+#include "llvm/TargetParser/Host.h"
+#else
 #include "llvm/Support/Host.h"
+#endif
 #include "llvm/Support/InitLLVM.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Process.h"
@@ -127,7 +138,8 @@ static void ApplyOneQAOverride(raw_ostream &OS,
       GetStableCStr(SavedStrings, Edit.substr(1));
     OS << "### Adding argument " << Str << " at end\n";
     Args.push_back(Str);
-  } else if (Edit[0] == 's' && Edit[1] == '/' && Edit.endswith("/") &&
+  } else if (Edit.size() > 2 && Edit[0] == 's' && Edit[1] == '/' &&
+             Edit.back() == '/' &&
              Edit.slice(2, Edit.size() - 1).find('/') != StringRef::npos) {
     StringRef MatchPattern = Edit.substr(2).split('/').first;
     StringRef ReplPattern = Edit.substr(2).split('/').second;
@@ -254,6 +266,7 @@ static void getCLEnvVarOptions(std::string &EnvValue, llvm::StringSaver &Saver,
       *NumberSignPtr = '=';
 }
 
+// Translate the existing diagnostic environment variables to Clang's driver.
 static void SetBackdoorDriverOutputsFromEnvVars(Driver &TheDriver) {
   // Handle CC_PRINT_OPTIONS and CC_PRINT_OPTIONS_FILE.
   TheDriver.CCPrintOptions = !!::getenv("CC_PRINT_OPTIONS");
@@ -261,9 +274,17 @@ static void SetBackdoorDriverOutputsFromEnvVars(Driver &TheDriver) {
     TheDriver.CCPrintOptionsFilename = ::getenv("CC_PRINT_OPTIONS_FILE");
   
   // Handle CC_PRINT_HEADERS and CC_PRINT_HEADERS_FILE.
+#if LLVM_VERSION_MAJOR >= 19
+  if (::getenv("CC_PRINT_HEADERS")) {
+    TheDriver.CCPrintHeadersFormat = HIFMT_Textual;
+    if (const char *file = ::getenv("CC_PRINT_HEADERS_FILE"))
+      TheDriver.CCPrintHeadersFilename = file;
+  }
+#else
   TheDriver.CCPrintHeaders = !!::getenv("CC_PRINT_HEADERS");
   if (TheDriver.CCPrintHeaders)
     TheDriver.CCPrintHeadersFilename = ::getenv("CC_PRINT_HEADERS_FILE");
+#endif
   
   // Handle CC_LOG_DIAGNOSTICS and CC_LOG_DIAGNOSTICS_FILE.
   TheDriver.CCLogDiagnostics = !!::getenv("CC_LOG_DIAGNOSTICS");
@@ -326,8 +347,13 @@ static void SetInstallDir(SmallVectorImpl<const char *> &argv,
     llvm::sys::fs::make_absolute(InstalledPath);
   
   StringRef InstalledPathParent(llvm::sys::path::parent_path(InstalledPath));
-  if (llvm::sys::fs::exists(InstalledPathParent))
+  if (llvm::sys::fs::exists(InstalledPathParent)) {
+#if LLVM_VERSION_MAJOR >= 19
+    TheDriver.Dir = InstalledPathParent.str();
+#else
     TheDriver.setInstalledDir(InstalledPathParent);
+#endif
+  }
 }
 
 static int ExecuteCC1Tool(ArrayRef<const char *> argv, StringRef Tool) {
@@ -368,7 +394,7 @@ int main(int argc_, const char **argv_) {
   // Finally, our -cc1 tools don't care which tokenization mode we use because
   // response files written by clang will tokenize the same way in either mode.
   bool ClangCLMode = false;
-  if (StringRef(TargetAndMode.DriverMode).equals("--driver-mode=cl") ||
+  if (StringRef(TargetAndMode.DriverMode) == "--driver-mode=cl" ||
       std::find_if(argv.begin(), argv.end(), [](const char *F) {
         return F && strcmp(F, "--driver-mode=cl") == 0;
       }) != argv.end()) {
@@ -397,15 +423,23 @@ int main(int argc_, const char **argv_) {
   else
     Tokenizer = &llvm::cl::TokenizeGNUCommandLine;
   
-  if (MarkEOLs && argv.size() > 1 && StringRef(argv[1]).startswith("-cc1"))
+  if (MarkEOLs && argv.size() > 1 && StringRef(argv[1]).take_front(4) == "-cc1")
     MarkEOLs = false;
+#if LLVM_VERSION_MAJOR >= 19
+  llvm::cl::ExpansionContext expansion(A, Tokenizer);
+  if (auto error = expansion.setMarkEOLs(MarkEOLs).expandResponseFiles(argv)) {
+    llvm::errs() << "error: " << llvm::toString(std::move(error)) << "\n";
+    return 1;
+  }
+#else
   llvm::cl::ExpandResponseFiles(Saver, Tokenizer, argv, MarkEOLs);
+#endif
   
   // Handle -cc1 integrated tools, even if -cc1 was expanded from a response
   // file.
   auto FirstArg = std::find_if(argv.begin() + 1, argv.end(),
                                [](const char *A) { return A != nullptr; });
-  if (FirstArg != argv.end() && StringRef(*FirstArg).startswith("-cc1")) {
+  if (FirstArg != argv.end() && StringRef(*FirstArg).take_front(4) == "-cc1") {
     // If -cc1 came from a response file, remove the EOL sentinels.
     if (MarkEOLs) {
       auto newEnd = std::remove(argv.begin(), argv.end(), nullptr);
@@ -429,19 +463,19 @@ int main(int argc_, const char **argv_) {
   // prepended or appended.
   if (ClangCLMode) {
     // Arguments in "CL" are prepended.
-    llvm::Optional<std::string> OptCL = llvm::sys::Process::GetEnv("CL");
-    if (OptCL.hasValue()) {
+    auto OptCL = llvm::sys::Process::GetEnv("CL");
+    if (OptCL) {
       SmallVector<const char *, 8> PrependedOpts;
-      getCLEnvVarOptions(OptCL.getValue(), Saver, PrependedOpts);
+      getCLEnvVarOptions(*OptCL, Saver, PrependedOpts);
       
       // Insert right after the program name to prepend to the argument list.
       argv.insert(argv.begin() + 1, PrependedOpts.begin(), PrependedOpts.end());
     }
     // Arguments in "_CL_" are appended.
-    llvm::Optional<std::string> Opt_CL_ = llvm::sys::Process::GetEnv("_CL_");
-    if (Opt_CL_.hasValue()) {
+    auto Opt_CL_ = llvm::sys::Process::GetEnv("_CL_");
+    if (Opt_CL_) {
       SmallVector<const char *, 8> AppendedOpts;
-      getCLEnvVarOptions(Opt_CL_.getValue(), Saver, AppendedOpts);
+      getCLEnvVarOptions(*Opt_CL_, Saver, AppendedOpts);
       
       // Insert at the end of the argument list to append.
       argv.append(AppendedOpts.begin(), AppendedOpts.end());
@@ -458,26 +492,36 @@ int main(int argc_, const char **argv_) {
   
   std::string Path = GetExecutablePath(argv[0], CanonicalPrefixes);
   
-  IntrusiveRefCntPtr<DiagnosticOptions> DiagOpts =
-    CreateAndPopulateDiagOpts(argv);
+#if LLVM_VERSION_MAJOR >= 23
+  std::unique_ptr<DiagnosticOptions> DiagOpts(CreateAndPopulateDiagOpts(argv));
+  DiagnosticOptions &DiagOptions = *DiagOpts;
+#else
+  IntrusiveRefCntPtr<DiagnosticOptions> DiagOpts = CreateAndPopulateDiagOpts(argv);
+  DiagnosticOptions *DiagOptions = &*DiagOpts;
+#endif
   
   TextDiagnosticPrinter *DiagClient
-    = new TextDiagnosticPrinter(llvm::errs(), &*DiagOpts);
+    = new TextDiagnosticPrinter(llvm::errs(), DiagOptions);
   FixupDiagPrefixExeName(DiagClient, Path);
   
   IntrusiveRefCntPtr<DiagnosticIDs> DiagID(new DiagnosticIDs());
   
-  DiagnosticsEngine Diags(DiagID, &*DiagOpts, DiagClient);
+  DiagnosticsEngine Diags(DiagID, DiagOptions, DiagClient);
   
   if (!DiagOpts->DiagnosticSerializationFile.empty()) {
     auto SerializedConsumer =
       clang::serialized_diags::create(DiagOpts->DiagnosticSerializationFile,
-                                      &*DiagOpts, /*MergeChildRecords=*/true);
+                                      DiagOptions, /*MergeChildRecords=*/true);
     Diags.setClient(new ChainedDiagnosticConsumer(
       Diags.takeClient(), std::move(SerializedConsumer)));
   }
   
+#if LLVM_VERSION_MAJOR >= 23
+  ProcessWarningOptions(Diags, *DiagOpts, *llvm::vfs::getRealFileSystem(),
+                        /*ReportDiags=*/false);
+#else
   ProcessWarningOptions(Diags, *DiagOpts, /*ReportDiags=*/false);
+#endif
   
   Driver TheDriver(Path, llvm::sys::getDefaultTargetTriple(), Diags);
   SetInstallDir(argv, TheDriver, CanonicalPrefixes);
@@ -528,7 +572,9 @@ int main(int argc_, const char **argv_) {
     }
   }
   
+#if LLVM_VERSION_MAJOR < 23
   Diags.getClient()->finish();
+#endif
   
   // If any timers were active but haven't been destroyed yet, print their
   // results now.  This happens in -disable-free mode.

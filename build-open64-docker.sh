@@ -11,7 +11,7 @@
 # Prerequisites:
 #   - Docker Desktop for Mac with Rosetta emulation enabled
 #   - The Open64 source tree (https://github.com/open64-compiler/open64)
-#   - LLVM/Clang 11 headers and libs (installed inside container)
+#   - LLVM/Clang 23.1.7 SDK (downloaded and verified inside the container)
 #
 # Usage:
 #   ./build-open64-docker.sh [path-to-open64-source]
@@ -19,8 +19,10 @@
 # If no path is given, defaults to the directory containing this script.
 # The final compiler image is linux/amd64 so Open64 continues to generate
 # x86_64 binaries. Set OPEN64_DOCKER_IMAGE to override the output image tag.
-# The build and install trees are bind-mounted under ~/work/open64 by default.
+# Build, install, and wrapper paths are versioned under ~/work/open64 by default.
 # Set OPEN64_HOST_WORK_ROOT to override that host location.
+# Set OPEN64_CLANG_VERSION=11 to build with the legacy Ubuntu Clang SDK.
+# Set OPEN64_LLVM_ARCHIVE to use a local copy of the pinned 23.1.7 archive.
 #
 
 set -euo pipefail
@@ -41,20 +43,38 @@ BUILD_RAM_GB=$(( TOTAL_RAM_GB * 3 / 4 ))
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OPEN64_SRC="${1:-$SCRIPT_DIR}"
-CONTAINER_NAME="open64-build"
-ARM_CONTAINER_NAME="open64-arm-gen"
-PREGENERATED_HOST_DIR="/tmp/open64-generated"
-IMAGE_NAME="${OPEN64_DOCKER_IMAGE:-open64:x86_64-apple-silicon}"
+CLANG_VERSION="${OPEN64_CLANG_VERSION:-23.1.7}"
+case "$CLANG_VERSION" in
+    23.1.7)
+        CLANG_LANE=clang23
+        BUILD_IMAGE=ubuntu:24.04
+        CLANG_HOME=/build/llvm-23.1.7
+        ;;
+    11)
+        CLANG_LANE=clang11
+        BUILD_IMAGE=ubuntu:20.04
+        CLANG_HOME=/usr/lib/llvm-11
+        ;;
+    *)
+        echo "ERROR: OPEN64_CLANG_VERSION must be 23.1.7 or 11." >&2
+        exit 2
+        ;;
+esac
+CONTAINER_NAME="open64-build-$CLANG_LANE-$$"
+ARM_CONTAINER_NAME="open64-arm-gen-$$"
+IMAGE_NAME="${OPEN64_DOCKER_IMAGE:-open64:x86_64-apple-silicon-$CLANG_LANE}"
 HOST_WORK_ROOT="${OPEN64_HOST_WORK_ROOT:-$HOME/work/open64}"
-HOST_BUILD_DIR="$HOST_WORK_ROOT/build"
-HOST_INSTALL_DIR="$HOST_WORK_ROOT/opt/open64"
-HOST_BIN_DIR="$HOST_WORK_ROOT/bin"
+HOST_BUILD_DIR="$HOST_WORK_ROOT/build-$CLANG_LANE"
+HOST_INSTALL_DIR="$HOST_WORK_ROOT/opt/open64-$CLANG_LANE"
+HOST_BIN_DIR="$HOST_WORK_ROOT/bin-$CLANG_LANE"
+PREGENERATED_HOST_DIR="$HOST_BUILD_DIR/pregenerated-targ-info"
 
 echo "============================================="
 echo "  Open64 Docker Build Script"
 echo "============================================="
 echo "  Source:     $OPEN64_SRC"
 echo "  Image:      $IMAGE_NAME"
+echo "  Clang:      $CLANG_VERSION"
 echo "  Build dir:  $HOST_BUILD_DIR"
 echo "  Install:    $HOST_INSTALL_DIR"
 echo "  Wrappers:   $HOST_BIN_DIR"
@@ -72,6 +92,21 @@ fi
 
 mkdir -p "$HOST_BUILD_DIR" "$HOST_INSTALL_DIR" "$HOST_BIN_DIR"
 
+build_mounts=(
+    -v "$OPEN64_SRC:/open64"
+    -v "$HOST_BUILD_DIR:/build"
+    -v "$HOST_INSTALL_DIR:/opt/open64"
+    -v "$PREGENERATED_HOST_DIR:/pregenerated_targ_info:ro"
+)
+if [[ -n "${OPEN64_LLVM_ARCHIVE:-}" ]]; then
+    if [[ "$CLANG_VERSION" != 23.1.7 || ! -f "$OPEN64_LLVM_ARCHIVE" ]]; then
+        echo "ERROR: OPEN64_LLVM_ARCHIVE must name a Clang 23.1.7 archive file." >&2
+        exit 2
+    fi
+    archive_dir="$(cd "$(dirname "$OPEN64_LLVM_ARCHIVE")" && pwd)"
+    build_mounts+=(-v "$archive_dir/$(basename "$OPEN64_LLVM_ARCHIVE"):/sdk/llvm.tar.zst:ro")
+fi
+
 # ─── Step 1: Pre-generate targ_info files natively on ARM64 ─────────────────
 #
 # The targ_info generators (isa_gen, targ_si_gen, etc.) are x86_64 host tools
@@ -85,11 +120,9 @@ if [[ -d "$PREGENERATED_HOST_DIR" ]] && [[ $(ls "$PREGENERATED_HOST_DIR"/*.h 2>/
 else
     echo "    Starting ARM64 container to build targ_info generators..."
 
-    # Clean up any previous ARM64 container
-    docker rm -f "$ARM_CONTAINER_NAME" 2>/dev/null || true
     mkdir -p "$PREGENERATED_HOST_DIR"
 
-    docker run --name "$ARM_CONTAINER_NAME" \
+    docker run --rm --name "$ARM_CONTAINER_NAME" \
         --platform linux/arm64 \
         -v "$OPEN64_SRC:/open64:ro" \
         -v "$PREGENERATED_HOST_DIR:/output" \
@@ -305,7 +338,6 @@ echo "    All targ_info files generated successfully!"
 '
 
     echo "    Pre-generated files saved to $PREGENERATED_HOST_DIR"
-    docker rm "$ARM_CONTAINER_NAME" 2>/dev/null || true
 fi
 
 echo ""
@@ -314,19 +346,15 @@ echo ""
 
 echo ">>> Step 2: Starting x86_64 build container"
 
-# Stop any existing container
-docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
-
 docker run -d \
     --name "$CONTAINER_NAME" \
     --platform linux/amd64 \
     --cpus="$BUILD_CORES" \
     --memory="${BUILD_RAM_GB}g" \
-    -v "$OPEN64_SRC:/open64" \
-    -v "$HOST_BUILD_DIR:/build" \
-    -v "$HOST_INSTALL_DIR:/opt/open64" \
-    -v "$PREGENERATED_HOST_DIR:/pregenerated_targ_info:ro" \
-    ubuntu:20.04 \
+    -e CLANG_HOME="$CLANG_HOME" \
+    -e OPEN64_CLANG_VERSION="$CLANG_VERSION" \
+    "${build_mounts[@]}" \
+    "$BUILD_IMAGE" \
     sleep infinity
 
 echo "    Container started: $CONTAINER_NAME (amd64, ${BUILD_CORES} cores, ${BUILD_RAM_GB}GB RAM)"
@@ -337,29 +365,38 @@ echo ""
 echo ">>> Step 3: Installing build dependencies"
 
 docker exec "$CONTAINER_NAME" bash -c '
-set -e
+set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -qq
 
-apt-get install -y -qq \
-    build-essential \
-    gcc g++ \
-    make \
-    cmake \
-    flex bison \
-    perl \
-    gawk \
-    binutils \
-    libc6-dev \
-    zlib1g-dev \
-    libncurses-dev \
-    libtinfo-dev \
-    clang-11 \
-    llvm-11-dev \
-    libclang-11-dev \
-    >/dev/null 2>&1
+packages=(build-essential cmake flex bison perl gawk binutils git python3
+          libc6-dev zlib1g-dev libncurses-dev libgmp-dev libmpfr-dev)
+if [ "$OPEN64_CLANG_VERSION" = 11 ]; then
+    packages+=(clang-11 llvm-11-dev libclang-11-dev)
+else
+    packages+=(ca-certificates curl zstd libzstd-dev libxml2-dev)
+fi
+apt-get install -y -qq "${packages[@]}"
 
+if [ "$OPEN64_CLANG_VERSION" = 23.1.7 ] && [ ! -f "$CLANG_HOME/.open64-verified" ]; then
+    archive=/sdk/llvm.tar.zst
+    if [ ! -f "$archive" ]; then
+        archive=/tmp/LLVM-23.1.7-Linux-X64.tar.zst
+        curl --fail --location --retry 3 --output "$archive" \
+            https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/LLVM-23.1.7-Linux-X64.tar.zst
+    fi
+    checksum=bfee2ae6c504a25959214f4af7bfaa7e29b4aaef54f98f59daa3385449c5baf0
+    printf "%s  %s\n" "$checksum" "$archive" | sha256sum --check
+    # Stage a complete SDK before making it available to make.
+    sdk_stage=$(mktemp -d /build/.llvm-23.1.7.XXXXXX)
+    zstd -dc --long=30 "$archive" | tar -xf - --strip-components=1 -C "$sdk_stage"
+    test "$("$sdk_stage/bin/llvm-config" --version)" = "$OPEN64_CLANG_VERSION"
+    printf "%s\n" "$checksum" > "$sdk_stage/.open64-verified"
+    mv -T "$sdk_stage" "$CLANG_HOME"
+fi
+
+"$CLANG_HOME/bin/clang" --version
 echo "    Dependencies installed."
 '
 
@@ -372,8 +409,6 @@ echo ">>> Step 4: Configuring Open64"
 docker exec "$CONTAINER_NAME" bash -c '
 set -e
 set -o pipefail
-export CLANG_HOME=/usr/lib/llvm-11
-
 mkdir -p /build && cd /build
 
 # --disable-multilib is passed explicitly so AC_CONFIG_SUBDIRS forwards it
@@ -398,7 +433,6 @@ echo ">>> Step 5: Building Open64 (this will take a while under Rosetta...)"
 docker exec "$CONTAINER_NAME" bash -c "
 set -e
 set -o pipefail
-export CLANG_HOME=/usr/lib/llvm-11
 cd /build
 
 # Copy pregenerated targ_info files into the build tree
@@ -412,8 +446,8 @@ make build -j${BUILD_CORES:-8} \
     PREGENERATED_TARG_INFO=/build/pregenerated_targ_info
 
 echo ''
-echo '    Checking for opencc binary...'
-ls -la /build/osprey/targdir/driver/opencc && echo '    BUILD SUCCESS!' || echo '    BUILD FAILED'
+echo '    Checking the compiler driver binary...'
+test -x /build/osprey/targdir/driver/driver
 "
 
 # ─── Step 6: Build runtime libraries ─────────────────────────────────────────
@@ -421,22 +455,28 @@ ls -la /build/osprey/targdir/driver/opencc && echo '    BUILD SUCCESS!' || echo 
 echo ""
 echo ">>> Step 6: Building runtime libraries"
 
-docker exec "$CONTAINER_NAME" bash -c '
-set -e
-set -o pipefail
-export CLANG_HOME=/usr/lib/llvm-11
-cd /build
-
-# Libraries need LIB_BUILD_COMPILER=GNU to avoid opencc crashes under Rosetta.
-# This overrides the default BUILD_COMPILER=SELF in LIB_ARGS/LIB2_ARGS.
-# Only 64-bit libs (lib); 32-bit libs (lib2) are skipped via --disable-multilib.
-make lib -j1 \
-    PREGENERATED_TARG_INFO=/build/pregenerated_targ_info \
-    LIB_BUILD_COMPILER=GNU
+# Build the runtimes with system GCC under Rosetta. The compiler build
+# already completed, so suppress the build prerequisite in this step.
+runtime_build='cd /build && make -o build lib -j1 LIB_BUILD_COMPILER=GNU'
+if [[ "$CLANG_VERSION" = 23.1.7 ]]; then
+    # The legacy huge-page runtime still uses glibc malloc hooks that
+    # Ubuntu 20.04 exposes. Share the configured output tree only for
+    # the runtime build and install those libraries in the main image.
+    docker run --rm --platform linux/amd64 \
+        -v "$OPEN64_SRC:/open64:ro" \
+        -v "$HOST_BUILD_DIR:/build" \
+        ubuntu:20.04 bash -e -o pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq build-essential gawk perl
+            exec bash -e -o pipefail -c "$1"
+        ' _ "$runtime_build"
+else
+    docker exec "$CONTAINER_NAME" bash -e -o pipefail -c "$runtime_build"
+fi
 
 echo ""
 echo "    Runtime libraries built."
-'
 
 # ─── Step 7: Install and package a reusable Docker runner image ──────────────
 
@@ -446,10 +486,23 @@ echo ">>> Step 7: Installing Open64 and creating Docker runner image"
 docker exec "$CONTAINER_NAME" bash -c '
 set -e
 set -o pipefail
-export CLANG_HOME=/usr/lib/llvm-11
 cd /build
 
 make install
+
+# The Open64 driver sends its frontend the include/clang directory.
+# The standalone mapclang driver also needs its versioned resource directory.
+resource=$("$CLANG_HOME/bin/clang" -print-resource-dir)
+resource_version=$(basename "$resource")
+install -d /opt/open64/include/clang "/opt/open64/lib/clang/$resource_version/include"
+cp -a "$resource/include/." /opt/open64/include/clang/
+cp -a "$resource/include/." "/opt/open64/lib/clang/$resource_version/include/"
+frontend=$(find /opt/open64/lib/gcc-lib -type f -name mapclang)
+test -x "$frontend"
+if ! [ "$frontend" -ef /opt/open64/bin/mapclang ]; then
+    ln -f "$frontend" /opt/open64/bin/mapclang
+fi
+/opt/open64/bin/mapclang --version | grep -F "clang version $OPEN64_CLANG_VERSION"
 rm -rf /var/lib/apt/lists/* /tmp/*
 
 echo ""
@@ -520,7 +573,7 @@ echo "    $HOST_BIN_DIR/opencc -v"
 echo ""
 echo "  The build container is still available:"
 echo "    docker exec -it $CONTAINER_NAME bash"
-echo "    ls /build/osprey/targdir/driver/opencc"
+echo "    ls /build/osprey/targdir/driver/driver"
 echo ""
 echo "  To stop the container:"
 echo "    docker stop $CONTAINER_NAME"

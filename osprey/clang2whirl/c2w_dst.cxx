@@ -120,79 +120,61 @@ SplitFile(const char *fname, std::string &file, std::string &dir) {
     dir.assign(sav, fname - sav - 1);
 }
 
-bool
-WhirlDstBuilder::GetFileInfo(const FileEntry *fe, std::string &file, std::string &dir,
-                             off_t *psize, time_t *ptime) {
-  Is_True(fe, ("FileEntry is NULL"));
-  file = fe->getName().str();
-  if (file.empty())
-    file = "<stdin>";
-  else
-    file = DropDirectory(file.c_str());
-  SourceManager &SM = _builder->Context()->getSourceManager();
-  dir = SM.getFileManager().getCanonicalName(fe->getDir()).str();
-  if (psize)
-    *psize = fe->getSize();
-  if (ptime)
-    *ptime = fe->getModificationTime();
-  return true;
+// Return an owned source spelling and fill its DST metadata. For a virtual
+// path from a line directive, keep the presumed name and zero the metadata.
+static std::string
+Resolve_Source_File(clang::FileManager &manager, const char *path, std::string &file,
+                    std::string &dir, off_t &size, time_t &modified) {
+#if LLVM_VERSION_MAJOR >= 19
+  const auto entry = manager.getOptionalFileRef(path);
+  if (entry) {
+    const auto &ref = *entry;
+#else
+  const auto entry = manager.getFile(path);
+  if (entry && *entry) {
+    const auto &ref = **entry;
+#endif
+    std::string name = ref.getName().str();
+    file = name.empty() ? "<stdin>" : DropDirectory(name.c_str());
+    dir = manager.getCanonicalName(ref.getDir()).str();
+    size = ref.getSize();
+    modified = ref.getModificationTime();
+    return name;
+  }
+  SplitFile(path, file, dir);
+  size = 0;
+  modified = 0;
+  return path;
 }
 
+// Intern the directory spelling in this compilation unit and the DST.
 UINT32
-WhirlDstBuilder::WhirlDirID(const char *dir) {
-  STR_IDX_MAP::iterator it = _dir_map.find(dir);
+WhirlDstBuilder::WhirlDirID(const std::string &dir) {
+  const auto it = _dir_map.find(dir);
   if (it != _dir_map.end())
     return it->second;
-  DST_mk_include_dir(const_cast<char *>(dir));
+  DST_mk_include_dir(const_cast<char *>(dir.c_str()));
   UINT32 dir_num = _dir_map.size() + 1;
   _dir_map[dir] = dir_num;
   return dir_num;
 }
 
+// Reuse the DST index for the same Clang file spelling across source locations.
 UINT32
-WhirlDstBuilder::WhirlFileID(const char* fname) {
-  SourceManager &SM = _builder->Context()->getSourceManager();
-  llvm::ErrorOr<const FileEntry *> ret = SM.getFileManager().getFile(fname);
-  if (ret && ret.get()) {
-    return WhirlFileID(ret.get());
-  }
-  STR_IDX_MAP::iterator it = _file_map.find(fname);
-  if (it != _file_map.end())
-    return it->second;
-  std::string file;
-  std::string dir;
-  SplitFile(fname, file, dir);
-  DST_mk_file_name(const_cast<char *>(file.c_str()),
-                   WhirlDirID(dir.c_str()), 0, 0);
-  UINT32 file_num = _file_map.size() + 1;
-  _file_map[fname] = file_num;
-  return file_num;
-}
-
-UINT32
-WhirlDstBuilder::WhirlFileID(const FileID id) {
-  SourceManager &SM = _builder->Context()->getSourceManager();
-  const FileEntry *fe = SM.getFileEntryForID(id);
-  Is_True(fe, ("bad FileEntry"));
-  return WhirlFileID(fe);
-}
-
-UINT32
-WhirlDstBuilder::WhirlFileID(const FileEntry *fe) {
-  Is_True(fe, ("bad FileEntry"));
-  const char* fname = fe->getName().data();
-  STR_IDX_MAP::iterator it = _file_map.find(fname);
-  if (it != _file_map.end())
-    return it->second;
+WhirlDstBuilder::WhirlFileID(const char *path) {
+  clang::FileManager &manager = _builder->Context()->getSourceManager().getFileManager();
   std::string file;
   std::string dir;
   off_t file_size = 0;
   time_t mod_time = 0;
-  GetFileInfo(fe, file, dir, &file_size, &mod_time);
+  const std::string name = Resolve_Source_File(manager, path, file, dir, file_size, mod_time);
+  const auto it = _file_map.find(name);
+  if (it != _file_map.end())
+    return it->second;
   DST_mk_file_name(const_cast<char *>(file.c_str()),
-                   WhirlDirID(dir.c_str()), file_size, mod_time);
+                   WhirlDirID(dir), file_size, mod_time);
   UINT32 file_num = _file_map.size() + 1;
-  _file_map[fname] = file_num;
+  _file_map[name] = file_num;
   return file_num;
 }
 
@@ -202,8 +184,6 @@ WhirlDstBuilder::GetSrcPos(SourceLocation sl) {
     return _cur_loc;
   USRCPOS_clear(_cur_loc);
   PresumedLoc ploc = _builder->Context()->getSourceManager().getPresumedLoc(sl);
-  // Newer CLANG has PresumedLoc::getFileID(), use code below:
-  // USRCPOS_filenum(_cur_loc) = WhirlFileID(ploc.getFileID());
   USRCPOS_filenum(_cur_loc) = WhirlFileID(ploc.getFilename());
   USRCPOS_linenum(_cur_loc) = ploc.getLine();
   USRCPOS_column(_cur_loc) = ploc.getColumn();
@@ -221,14 +201,18 @@ WhirlDstBuilder::GetSrcPos(void) {
 }
 
   
+// Record the primary input path and frontend producer for source inspection.
 DST_INFO_IDX
 WhirlDstBuilder::CreateDstForCompileUnit() {
   TRACE_FUNC();
   SourceManager &SM = _builder->Context()->getSourceManager();
   std::string dir;
   std::string file;
-  const FileEntry *fe = SM.getFileEntryForID(SM.getMainFileID());
-  GetFileInfo(fe, file, dir, NULL, NULL);
+  const std::string path = getSourceFileName(SM, SM.getMainFileID()).str();
+  off_t size;
+  time_t modified;
+  Resolve_Source_File(SM.getFileManager(), path.empty() ? "<stdin>" : path.c_str(),
+                      file, dir, size, modified);
   return DST_mk_compile_unit(const_cast<char *>(file.c_str()),
                              const_cast<char *>(dir.c_str()),
                              const_cast<char *>(GetProducer()),
@@ -511,9 +495,11 @@ WhirlDstBuilder::CreateDstForType(const QualType T, TY_IDX ty_idx) {
     case Type::ConstantArray:
       dst_idx = CreateDstForArrayType(cast<ConstantArrayType>(type), ty_idx);
       break;
+#if LLVM_VERSION_MAJOR < 23
     case Type::Elaborated:
       dst_idx = CreateDstForType(cast<ElaboratedType>(type)->getNamedType(), ty_idx);
       break;
+#endif
     case Type::Record:
       dst_idx = CreateDstForRecordType(cast<RecordType>(type));
       break;

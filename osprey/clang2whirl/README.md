@@ -2,6 +2,51 @@ Clang based Open64 Front End
 ================
 Copyright (C) 2019-2022 Xcalibyte (Shenzhen) Limited.
 
+Clang 23.1.7
+------------
+
+Use a matching Clang and LLVM 23.1.7 SDK and set `CLANG_HOME` to its
+installation prefix. Configure Open64 in a separate build directory for
+each target and run `make clangfe`. The frontend build uses C++17 for
+this SDK and resolves the LLVM libraries through its `llvm-config`.
+Keep separate build directories when switching between Clang versions.
+
+For a staged Linux installation, put `mapclang` in the prefix's `bin`
+directory and make the matching SDK's builtin headers available at
+`lib/clang/23/include`. The Clang driver in `mapclang` discovers this
+resource directory. Raw `-cc1` callers supply the builtin header search
+path when their source requires it. Use `opencc -clang -Yf,<frontend-dir>`
+to exercise a staged `mapclang` with an existing Open64 installation.
+
+The frontend builds the mapped WHIRL image in a temporary file beside
+the requested output. It publishes the image only after successful
+translation and finalization. A frontend error leaves any existing
+destination intact and discards the temporary file.
+
+On Apple Silicon, `./build-open64-docker.sh` defaults to the pinned
+Clang 23.1.7 SDK. Set `OPEN64_LLVM_ARCHIVE` to a local copy of the
+official Linux X64 archive to build without downloading it again. The
+script verifies its SHA-256. It creates the
+`open64:x86_64-apple-silicon-clang23` image and places wrappers in
+`bin-clang23` under `OPEN64_HOST_WORK_ROOT`, which defaults to
+`~/work/open64`. Set `OPEN64_CLANG_VERSION=11` to build the Ubuntu Clang 11
+lane with separate build, install, and wrapper paths.
+The Clang 23 compiler and runner use Ubuntu 24.04. The build compiles
+the GNU runtime libraries in Ubuntu 20.04 so the legacy huge-page
+library can use the older glibc headers.
+
+To roll back, use the existing Clang 11 runner with its original install
+mount, or build and select the separate Clang 11 wrapper.
+
+```sh
+OPEN64_CLANG_VERSION=11 ./build-open64-docker.sh
+"${OPEN64_HOST_WORK_ROOT:-$HOME/work/open64}/bin-clang11/opencc" -clang -O0 hello.c
+```
+
+On RV64, Clang 23 supports the source spellings for binary16 and the
+GNU asm `s` constraint described below. The mapper diagnoses scalable
+RVV values and intrinsics before WHIRL emission.
+
 1. Prepare LLVM & Clang
 ----------------
 1.1 Build from source
@@ -98,6 +143,10 @@ attribute. `-mno-strict-align` selects `__riscv_misaligned_slow` and sets
 the attribute to one. When both switches occur, the last one applies.
 `-mriscv-attribute` is accepted because the RV64 assembly already emits
 these target attributes.
+
+Clang 23's built-in alignment predefines are cleared before Open64
+selects the policy above. User `-D` and `-U` options still apply in
+command-line order after that selection.
 
 Nonvolatile unsigned packed scalar members reached directly through a
 formal pointer use ordered byte operations when natural alignment cannot

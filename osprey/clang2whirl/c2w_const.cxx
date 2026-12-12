@@ -35,6 +35,8 @@
 #include "c2w_expr.h"
 #include "c2w_utils.h"
 
+#include <cmath>
+
 // clang header files
 #include "clanginc.h"
 #include "clang/AST/RecordLayout.h"
@@ -259,8 +261,8 @@ WhirlConstBuilder::ConvertCastExpr(const CastExpr *expr, QualType type) {
       const MemberPointerType *sub_mpt = sub->getType()->getAs<MemberPointerType>();
       Is_True(exp_mpt != NULL && sub_mpt != NULL,
               ("null expr mpt or sub mpt"));
-      const CXXRecordDecl *to_decl = cast<CXXRecordDecl>(exp_mpt->getClass()->getAs<RecordType>()->getDecl());
-      const CXXRecordDecl *from_decl = cast<CXXRecordDecl>(sub_mpt->getClass()->getAs<RecordType>()->getDecl());
+      const CXXRecordDecl *to_decl = cast<CXXRecordDecl>(getMemberPointerClass(exp_mpt)->getAs<RecordType>()->getDecl());
+      const CXXRecordDecl *from_decl = cast<CXXRecordDecl>(getMemberPointerClass(sub_mpt)->getAs<RecordType>()->getDecl());
       INT64 ofst = ComputeOffsetHind(_builder->Context(), from_decl, to_decl, false);
       Is_True(ofst >= 0, ("bad offset"));
       if (exp_mpt->isMemberDataPointer()) {
@@ -474,7 +476,7 @@ WhirlConstBuilder::EmitRecordInitialization(const clang::InitListExpr *expr) {
       fld = FLD_next(fld);
       continue;
     }
-    if (field->isUnnamedBitfield()) {
+    if (isUnnamedBitField(*field)) {
       fld = FLD_next(fld);
       continue;
     }
@@ -711,7 +713,7 @@ WhirlConstBuilder::ConvertUnaryOperator(const UnaryOperator *expr, QualType type
     long double val = _tcon_value_map[sub.Tcon()];
     switch (opcode) {
       case UO_Plus: val = +val; break;
-      case UO_Minus: if (!isnanf(val)) val = -val; break;
+      case UO_Minus: if (!std::isnan(val)) val = -val; break;
       case UO_Not: val = val; break;
       case UO_LNot: val = !val; break;
       default:
