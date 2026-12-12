@@ -305,7 +305,14 @@ LCOPTS = $(STD_COMPILE_OPTS) $(STD_C_OPTS)
 LCDEFS = $(HOSTDEFS) $(TARGDEFS)
 LCINCS = -I. $(addprefix -I, $(INC_DIRS))
 
-CLANG_OPTS = -no-pie -std=c++14 -fno-exceptions -fno-rtti -fvisibility-inlines-hidden -fno-common -fno-strict-aliasing -pthread
+# Use the language standard required by the selected Clang/LLVM headers.
+CLANG_VERSION = $(shell grep LLVM_VERSION_MAJOR $(CLANG_INCLUDE_DIR)/llvm/Config/llvm-config.h | awk '{print $$3}')
+ifneq ($(filter 19 23,$(CLANG_VERSION)),)
+  CLANG_CXX_STANDARD = c++17
+else
+  CLANG_CXX_STANDARD = c++14
+endif
+CLANG_OPTS = -no-pie -std=$(CLANG_CXX_STANDARD) -fno-exceptions -fno-rtti -fvisibility-inlines-hidden -fno-common -fno-strict-aliasing -pthread
 LC++OPTS = $(STD_COMPILE_OPTS) $(CLANG_OPTS)
 LC++DEFS = $(HOSTDEFS) $(TARGDEFS)
 LC++INCS = $(LCINCS)
@@ -345,8 +352,6 @@ CLANG_LIBS = -lclangFrontendTool -lclangEdit -lclangSerialization -lclangRewrite
 LLVM_LIBS = -lLLVMProfileData -lLLVMBitReader -lLLVMMC -lLLVMMCParser \
             -lLLVMBinaryFormat -lLLVMCore -lLLVMOption -lLLVMSupport
 
-# get clang major version from llvm-coonfig.h
-CLANG_VERSION = $(shell grep LLVM_VERSION_MAJOR $(CLANG_INCLUDE_DIR)/llvm/Config/llvm-config.h | awk '{print $$3}')
 ifeq ($(CLANG_VERSION), 11)
   LLVM_LIBS += -lLLVMBitstreamReader -lLLVMDemangle -lLLVMRemarks -lLLVMFrontendOpenMP
 endif
@@ -356,6 +361,24 @@ endif
 ifeq ($(CLANG_VERSION), 15)
   LLVM_LIBS += -lclangExtractAPI -lclangIndex -lclangSupport -lLLVMTextAPI -lLLVMObject -lLLVMDebugInfoDWARF \
                -lLLVMBitstreamReader -lLLVMDemangle -lLLVMRemarks -lLLVMFrontendOpenMP -lLLVMWindowsDriver
+endif
+ifneq ($(filter 19 23,$(CLANG_VERSION)),)
+  # Keep Clang's frontend action in the executable so calls resolve to the
+  # WHIRL action. LLVM supplies the lower-level services only.
+  CLANG_LIBS += -lclangAnalysisFlowSensitive -lclangAPINotes -lclangSupport \
+                -lclangExtractAPI -lclangIndex -lclangInstallAPI
+  LLVM_LIBS = $(shell $(CLANG_HOME)/bin/llvm-config --libs --system-libs --link-shared)
+endif
+ifeq ($(CLANG_VERSION), 23)
+  CLANG_LIBS := $(filter-out -lclangARCMigrate,$(CLANG_LIBS))
+  CLANG_LIBS += -lclangOptions -lclangDependencyScanning -lclangAnalysisLifetimeSafety \
+                -lclangUnifiedSymbolResolution \
+                -lclangScalableStaticAnalysisAnalyses \
+                -lclangScalableStaticAnalysisCore -lclangScalableStaticAnalysisFrontend \
+                -lclangScalableStaticAnalysisSourceTransformation
+  # The upstream release SDK ships LLVM component archives. Packaged SDKs
+  # can instead select their monolithic library through llvm-config.
+  LLVM_LIBS = $(shell $(CLANG_HOME)/bin/llvm-config --libs --system-libs)
 endif
 
 #----------------------------------------------------------------------

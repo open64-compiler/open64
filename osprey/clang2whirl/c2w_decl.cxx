@@ -28,6 +28,7 @@
 
 */
 
+#include "clanginc.h"
 #include <clang/AST/VTableBuilder.h>
 #include <llvm/Demangle/Demangle.h>
 #include "c2w_decl.h"
@@ -35,9 +36,6 @@
 #include "c2w_func.h"
 #include "c2w_stmt.h"
 #include "c2w_tracer.h"
-
-// clang header files
-#include "clanginc.h"
 
 using namespace clang;
 
@@ -218,7 +216,11 @@ WhirlDeclBuilder::GetMangledName(const clang::QualType qty) {
   SmallString<256> Buffer;
   llvm::raw_svector_ostream Out(Buffer);
   MangleContext *MC = _builder->MangleContext();
+#if LLVM_VERSION_MAJOR >= 19
+  MC->mangleCXXRTTIName(qty, Out);
+#else
   MC->mangleTypeName(qty, Out);
+#endif
   return Out.str().str();
 }
 
@@ -231,10 +233,17 @@ WhirlDeclBuilder::GetMangledName(const GlobalDecl gd, const ThunkInfo &thunk_inf
   llvm::raw_svector_ostream Out(Buffer);
   MangleContext *MC = _builder->MangleContext();
   const CXXMethodDecl *ND = cast<CXXMethodDecl>(gd.getDecl());
+#if LLVM_VERSION_MAJOR >= 19
+  if (const auto *D = dyn_cast<CXXDestructorDecl>(ND))
+    MC->mangleCXXDtorThunk(D, gd.getDtorType(), thunk_info, false, Out);
+  else
+    MC->mangleThunk(ND, thunk_info, false, Out);
+#else
   if (const auto *D = dyn_cast<CXXDestructorDecl>(ND))
     MC->mangleCXXDtorThunk(D, gd.getDtorType(), thunk_info.This, Out);
   else
-    MC->mangleThunk(cast<CXXMethodDecl>(gd.getDecl()), thunk_info, Out);
+    MC->mangleThunk(ND, thunk_info, Out);
+#endif
   return Out.str().str();
 }
 
@@ -918,7 +927,7 @@ WhirlDeclBuilder::ConvertVTableComponent(const VTableLayout &layout, unsigned id
       {
         const CXXRecordDecl *decl = component.getRTTIDecl();
         if (decl != NULL) {
-          QualType qtype(decl->getTypeForDecl(), 0);
+          QualType qtype(getTagTypeForDecl(decl), 0);
           ST_IDX st_idx = _builder->TB().ConvertRTTIForType(qtype);
           Is_True(st_idx != ST_IDX_ZERO, ("rtti st is zero"));
           INITV_Init_Symoff(inv, &St_Table[st_idx], 0);
@@ -932,9 +941,18 @@ WhirlDeclBuilder::ConvertVTableComponent(const VTableLayout &layout, unsigned id
     case VTableComponent::CK_FunctionPointer:
     case VTableComponent::CK_CompleteDtorPointer:
     case VTableComponent::CK_DeletingDtorPointer: {
+#if LLVM_VERSION_MAJOR >= 23
+      // Open64 emits the Itanium variants of deleting destructors.
+      GlobalDecl GD = component.getGlobalDecl(/*HasVectorDeletingDtors=*/false);
+#else
       GlobalDecl GD = component.getGlobalDecl();
+#endif
       // Pure virtual member functions.
+#if LLVM_VERSION_MAJOR >= 19
+      if (cast<CXXMethodDecl>(GD.getDecl())->isPureVirtual()) {
+#else
       if (cast<CXXMethodDecl>(GD.getDecl())->isPure()) {
+#endif
         ST_IDX st_idx = _builder->SB().EmitCXXPureVirtualST();
         INITV_Init_Symoff(inv, &St_Table[st_idx], 0);
       } else if (cast<CXXMethodDecl>(GD.getDecl())->isDeleted()) {
@@ -972,7 +990,7 @@ WhirlDeclBuilder::ConvertVTableComponent(const VTableLayout &layout, unsigned id
 
 ST_IDX
 WhirlDeclBuilder::GetVTableST(const clang::CXXRecordDecl *decl) {
-  TY_IDX record_type_idx = _builder->TB().ConvertType(decl->getTypeForDecl());
+  TY_IDX record_type_idx = _builder->TB().ConvertType(getTagTypeForDecl(decl));
   ST_IDX sym_idx = TY_vtable(record_type_idx);
   if (sym_idx == ST_IDX_ZERO) {
     sym_idx = _builder->SB().VSC().Get(decl);
@@ -998,7 +1016,7 @@ WhirlDeclBuilder::GetVTableST(const clang::CXXRecordDecl *decl) {
 
 void
 WhirlDeclBuilder::ConvertVTable(const clang::CXXRecordDecl *decl) {
-  TY_IDX record_type_idx = _builder->TB().ConvertType(decl->getTypeForDecl());
+  TY_IDX record_type_idx = _builder->TB().ConvertType(getTagTypeForDecl(decl));
   ST_IDX sym_idx = TY_vtable(record_type_idx);
   Is_True(sym_idx != ST_IDX_ZERO &&
           ST_vtable_ty_idx(&St_Table[sym_idx]) == record_type_idx &&
@@ -1104,9 +1122,15 @@ WhirlDeclBuilder::HandleAttrs(const NamedDecl *decl, ST_IDX st_idx) {
         if (st_idx != ST_IDX_ZERO) {
           const TargetAttr *TD = decl->getAttr<TargetAttr>();
           if(TD) {
+            // Keep the native symbol marker limited to the x86-64 attribute.
+#if LLVM_VERSION_MAJOR >= 19
+            const auto parsed_attr =
+              _builder->Context()->getTargetInfo().parseTargetAttr(TD->getFeaturesStr());
+            if (parsed_attr.CPU == "x86-64")
+#else
             ParsedTargetAttr ParsedAttr = TD->parse();
-            // set x86-64 as native for now
-            if(ParsedAttr.Architecture == "x86-64")
+            if (ParsedAttr.Architecture == "x86-64")
+#endif
               Set_ST_is_native(ST_ptr(st_idx));
           }
         }
@@ -1706,9 +1730,11 @@ WhirlDeclBuilder::ConvertDecl(const Decl *decl) {
     case Decl::Captured:
       ConvertCaptured(cast<CapturedDecl>(decl));
       break;
+#if LLVM_VERSION_MAJOR < 19
     case Decl::ClassScopeFunctionSpecialization:
       ConvertClassScopeFunctionSpecialization(cast<ClassScopeFunctionSpecializationDecl>(decl));
       break;
+#endif
     case Decl::ClassTemplatePartialSpecialization:
       ConvertClassTemplatePartialSpecialization(cast<ClassTemplatePartialSpecializationDecl>(decl));
       break;
@@ -2105,7 +2131,11 @@ WhirlDeclBuilder::GetDestructor(const CXXRecordDecl *decl) {
   if (it != _cxx_dtor_map.end())
     return it->second;
   ASTContext *ctx = _builder->Context();
+#if LLVM_VERSION_MAJOR >= 23
+  CanQualType cty = ctx->getCanonicalType(QualType(getTagTypeForDecl(decl), 0));
+#else
   CanQualType cty = ctx->getCanonicalType(ctx->getTypeDeclType(decl));
+#endif
   DeclarationName name = ctx->DeclarationNames.getCXXDestructorName(cty);
   DeclarationNameInfo name_info(name, decl->getLocation());
   dtor = createCXXDestructorDecl(*ctx,
@@ -2119,7 +2149,7 @@ WhirlDeclBuilder::GetDestructor(const CXXRecordDecl *decl) {
   epi.ExceptionSpec.SourceDecl = dtor;
   epi.ExtInfo = epi.ExtInfo.withCallingConv(
                     ctx->getDefaultCallingConvention(false, true));
-  QualType fty = ctx->getFunctionType(ctx->VoidTy, None, epi);
+  QualType fty = ctx->getFunctionType(ctx->VoidTy, {}, epi);
   dtor->setType(fty);
   _cxx_dtor_map[decl] = dtor;
   return dtor;

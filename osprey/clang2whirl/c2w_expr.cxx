@@ -28,6 +28,7 @@
 
 */
 
+#include "clanginc.h"
 #include <clang/AST/VTableBuilder.h>
 #include "c2w_expr.h"
 #include "c2w_builder.h"
@@ -213,6 +214,8 @@ WhirlExprBuilder::ConvertAPValue(clang::QualType type, const clang::APValue *val
   return Result::nwNone();
 }
 
+// Lower array copy initialization into a block copy or complete-object
+// constructor calls in the current WHIRL block.
 Result
 WhirlExprBuilder::ConvertArrayInitLoopExpr(const ArrayInitLoopExpr *expr, Result dest) {
   Is_True(!dest.isNone() &&
@@ -264,8 +267,13 @@ WhirlExprBuilder::ConvertArrayInitLoopExpr(const ArrayInitLoopExpr *expr, Result
       ctor_decl = ctor_expr->getConstructor();
       Is_True(ctor_decl->isCopyOrMoveConstructor(), ("not copy/move ctor"));
     }
+#if LLVM_VERSION_MAJOR >= 19
+    Is_True(ctor_expr->getConstructionKind() == CXXConstructionKind::Complete,
+            ("not C1?"));
+#else
     Is_True(ctor_expr->getConstructionKind() == CXXConstructExpr::CK_Complete,
             ("not C1?"));
+#endif
     Is_True(ctor_expr->getNumArgs() == 1, ("more than 1 arg?"));
     array_expr = ctor_expr->getArg(0);
     // handle CK_NoOp
@@ -2439,7 +2447,7 @@ WhirlExprBuilder::ConvertCXXDeleteExpr(const clang::CXXDeleteExpr *expr) {
       Mark_call_region(dtor_call);
 
     // get destroyed obj type
-    TY_IDX obj_ty = _builder->TB().ConvertType(record_decl->getTypeForDecl());
+    TY_IDX obj_ty = _builder->TB().ConvertType(getTagTypeForDecl(record_decl));
     Is_True(TY_kind(obj_ty) == KIND_STRUCT, ("not struct type"));
     TY_IDX obj_ptr_ty = Make_Pointer_Type(obj_ty);
 
@@ -2545,8 +2553,8 @@ WhirlExprBuilder::ConvertBaseToDerivedMemberPointer(const CastExpr *expr) {
   const MemberPointerType *sub_mpt = sub->getType()->getAs<MemberPointerType>();
   Is_True(exp_mpt != NULL && sub_mpt != NULL,
           ("null expr mpt or sub mpt"));
-  const CXXRecordDecl *to_decl = cast<CXXRecordDecl>(exp_mpt->getClass()->getAs<RecordType>()->getDecl());
-  const CXXRecordDecl *from_decl = cast<CXXRecordDecl>(sub_mpt->getClass()->getAs<RecordType>()->getDecl());
+  const CXXRecordDecl *to_decl = cast<CXXRecordDecl>(getMemberPointerClass(exp_mpt)->getAs<RecordType>()->getDecl());
+  const CXXRecordDecl *from_decl = cast<CXXRecordDecl>(getMemberPointerClass(sub_mpt)->getAs<RecordType>()->getDecl());
   INT64 ofst = ComputeOffsetHind(_builder->Context(), from_decl, to_decl, false);
   Is_True(ofst >= 0, ("bad offset"));
   if (exp_mpt->isMemberDataPointer()) {
@@ -2790,7 +2798,7 @@ WhirlExprBuilder::EmitCXXMemberPointerCall(const CXXMemberCallExpr *expr, BOOL r
   const FunctionProtoType *FPT =
     MPT->getPointeeType()->castAs<FunctionProtoType>();
   const CXXRecordDecl *RD =
-    cast<CXXRecordDecl>(MPT->getClass()->getAs<RecordType>()->getDecl());
+    cast<CXXRecordDecl>(getMemberPointerClass(MPT)->getAs<RecordType>()->getDecl());
   SRCPOS spos = SetSrcPos(getLocation(expr));
 
   Result base = ConvertExpr(BaseExpr);
@@ -2800,7 +2808,7 @@ WhirlExprBuilder::EmitCXXMemberPointerCall(const CXXMemberCallExpr *expr, BOOL r
     base_ty = Make_Pointer_Type(base_ty);
 
   TY_IDX fty = _builder->TB().ConvertType(cast<FunctionType>(FPT), FALSE,
-                                          RD->getTypeForDecl());
+                                          getTagTypeForDecl(RD));
 
   TY_IDX ret_ty_idx = _builder->TB().ConvertType(expr->getType());
   if (expr->isGLValue())
@@ -2973,7 +2981,7 @@ WhirlExprBuilder::ConvertCXXMemberCallExpr(const CXXMemberCallExpr *expr, Result
     bool add_fake_parm = false;
     if (_builder->TB().NeedFakeParm(md->getType()->getAs<FunctionType>()->getReturnType()))
       add_fake_parm = true;
-    const Type *record_ty = md->getParent()->getTypeForDecl();
+    const Type *record_ty = getTagTypeForDecl(md->getParent());
     TY_IDX func_ty_idx = _builder->TB().ConvertType(md->getType().getTypePtr(), FALSE, record_ty);
     TY_IDX ret_ty_idx = TY_ret_type(func_ty_idx);
     WN *icall_wn = WN_Icall(TY_mtype(ret_ty_idx), MTYPE_V,
@@ -4470,7 +4478,7 @@ WhirlExprBuilder::EmitRecordInitialization(const clang::InitListExpr *expr, Resu
       fld = FLD_next(fld);
       continue;
     }
-    if (field->isUnnamedBitfield()) {
+    if (isUnnamedBitField(*field)) {
       fld = FLD_next(fld);
       continue;
     }
@@ -5193,10 +5201,17 @@ WhirlExprBuilder::ConvertSubstNonTypeTemplateParmExpr(const SubstNonTypeTemplate
   return ConvertExpr(expr->getReplacement());
 }
 
+// Convert the evaluated result of a Clang type trait.
 Result
 WhirlExprBuilder::ConvertTypeTraitExpr(const TypeTraitExpr *expr) {
   TRACE_FUNC();
+#if LLVM_VERSION_MAJOR >= 23
+  if (!expr->isStoredAsBoolean())
+    return ConvertAPValue(expr->getType(), &expr->getAPValue());
+  bool val = expr->getBoolValue();
+#else
   bool val = expr->getValue();
+#endif
   WN *ret = WN_Intconst(MTYPE_I4, val);
   return Result::nwNode(ret, MTYPE_To_TY(MTYPE_I4));
 }

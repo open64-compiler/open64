@@ -48,7 +48,7 @@ namespace wgen {
 INTRINSIC BuiltinTable[Builtin::FirstTSBuiltin];
 
 // __sync_xxx builtin table
-INTRINSIC SyncBuiltinTable[Builtin::BI__sync_swap_16 - Builtin::BI__sync_fetch_and_add + 1];
+static INTRINSIC SyncBuiltinTable[Builtin::FirstTSBuiltin];
 
 // x86 builtin table
 INTRINSIC TargX86BuiltinTable[X86::LastTSBuiltin - X86::LastTIBuiltin];
@@ -106,124 +106,124 @@ WhirlExprBuilder::InitializeBuiltinTable() {
 
   // __sync_xxx builtin table
   // always use _I1 and adjust intrinsic op according to the pointee size
-  SyncBuiltinTable[BI__sync_fetch_and_add    - BI__sync_fetch_and_add] = INTRN_FETCH_AND_ADD_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_add_1  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_ADD_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_add_2  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_ADD_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_add_4  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_ADD_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_add_8  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_ADD_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_add_16 - BI__sync_fetch_and_add] = INTRN_FETCH_AND_ADD_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_add] = INTRN_FETCH_AND_ADD_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_add_1] = INTRN_FETCH_AND_ADD_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_add_2] = INTRN_FETCH_AND_ADD_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_add_4] = INTRN_FETCH_AND_ADD_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_add_8] = INTRN_FETCH_AND_ADD_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_add_16] = INTRN_FETCH_AND_ADD_I1;
 
-  SyncBuiltinTable[BI__sync_fetch_and_sub    - BI__sync_fetch_and_add] = INTRN_FETCH_AND_SUB_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_sub_1  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_SUB_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_sub_2  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_SUB_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_sub_4  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_SUB_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_sub_8  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_SUB_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_sub_16 - BI__sync_fetch_and_add] = INTRN_FETCH_AND_SUB_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_sub] = INTRN_FETCH_AND_SUB_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_sub_1] = INTRN_FETCH_AND_SUB_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_sub_2] = INTRN_FETCH_AND_SUB_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_sub_4] = INTRN_FETCH_AND_SUB_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_sub_8] = INTRN_FETCH_AND_SUB_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_sub_16] = INTRN_FETCH_AND_SUB_I1;
 
-  SyncBuiltinTable[BI__sync_fetch_and_or    - BI__sync_fetch_and_add] = INTRN_FETCH_AND_OR_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_or_1  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_OR_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_or_2  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_OR_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_or_4  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_OR_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_or_8  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_OR_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_or_16 - BI__sync_fetch_and_add] = INTRN_FETCH_AND_OR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_or] = INTRN_FETCH_AND_OR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_or_1] = INTRN_FETCH_AND_OR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_or_2] = INTRN_FETCH_AND_OR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_or_4] = INTRN_FETCH_AND_OR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_or_8] = INTRN_FETCH_AND_OR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_or_16] = INTRN_FETCH_AND_OR_I1;
 
-  SyncBuiltinTable[BI__sync_fetch_and_and    - BI__sync_fetch_and_add] = INTRN_FETCH_AND_AND_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_and_1  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_AND_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_and_2  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_AND_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_and_4  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_AND_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_and_8  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_AND_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_and_16 - BI__sync_fetch_and_add] = INTRN_FETCH_AND_AND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_and] = INTRN_FETCH_AND_AND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_and_1] = INTRN_FETCH_AND_AND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_and_2] = INTRN_FETCH_AND_AND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_and_4] = INTRN_FETCH_AND_AND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_and_8] = INTRN_FETCH_AND_AND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_and_16] = INTRN_FETCH_AND_AND_I1;
 
-  SyncBuiltinTable[BI__sync_fetch_and_xor    - BI__sync_fetch_and_add] = INTRN_FETCH_AND_XOR_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_xor_1  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_XOR_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_xor_2  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_XOR_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_xor_4  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_XOR_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_xor_8  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_XOR_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_xor_16 - BI__sync_fetch_and_add] = INTRN_FETCH_AND_XOR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_xor] = INTRN_FETCH_AND_XOR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_xor_1] = INTRN_FETCH_AND_XOR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_xor_2] = INTRN_FETCH_AND_XOR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_xor_4] = INTRN_FETCH_AND_XOR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_xor_8] = INTRN_FETCH_AND_XOR_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_xor_16] = INTRN_FETCH_AND_XOR_I1;
 
-  SyncBuiltinTable[BI__sync_fetch_and_nand    - BI__sync_fetch_and_add] = INTRN_FETCH_AND_NAND_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_nand_1  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_NAND_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_nand_2  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_NAND_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_nand_4  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_NAND_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_nand_8  - BI__sync_fetch_and_add] = INTRN_FETCH_AND_NAND_I1;
-  SyncBuiltinTable[BI__sync_fetch_and_nand_16 - BI__sync_fetch_and_add] = INTRN_FETCH_AND_NAND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_nand] = INTRN_FETCH_AND_NAND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_nand_1] = INTRN_FETCH_AND_NAND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_nand_2] = INTRN_FETCH_AND_NAND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_nand_4] = INTRN_FETCH_AND_NAND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_nand_8] = INTRN_FETCH_AND_NAND_I1;
+  SyncBuiltinTable[BI__sync_fetch_and_nand_16] = INTRN_FETCH_AND_NAND_I1;
 
-  SyncBuiltinTable[BI__sync_add_and_fetch    - BI__sync_fetch_and_add] = INTRN_ADD_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_add_and_fetch_1  - BI__sync_fetch_and_add] = INTRN_ADD_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_add_and_fetch_2  - BI__sync_fetch_and_add] = INTRN_ADD_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_add_and_fetch_4  - BI__sync_fetch_and_add] = INTRN_ADD_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_add_and_fetch_8  - BI__sync_fetch_and_add] = INTRN_ADD_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_add_and_fetch_16 - BI__sync_fetch_and_add] = INTRN_ADD_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_add_and_fetch] = INTRN_ADD_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_add_and_fetch_1] = INTRN_ADD_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_add_and_fetch_2] = INTRN_ADD_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_add_and_fetch_4] = INTRN_ADD_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_add_and_fetch_8] = INTRN_ADD_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_add_and_fetch_16] = INTRN_ADD_AND_FETCH_I1;
 
-  SyncBuiltinTable[BI__sync_sub_and_fetch    - BI__sync_fetch_and_add] = INTRN_SUB_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_sub_and_fetch_1  - BI__sync_fetch_and_add] = INTRN_SUB_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_sub_and_fetch_2  - BI__sync_fetch_and_add] = INTRN_SUB_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_sub_and_fetch_4  - BI__sync_fetch_and_add] = INTRN_SUB_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_sub_and_fetch_8  - BI__sync_fetch_and_add] = INTRN_SUB_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_sub_and_fetch_16 - BI__sync_fetch_and_add] = INTRN_SUB_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_sub_and_fetch] = INTRN_SUB_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_sub_and_fetch_1] = INTRN_SUB_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_sub_and_fetch_2] = INTRN_SUB_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_sub_and_fetch_4] = INTRN_SUB_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_sub_and_fetch_8] = INTRN_SUB_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_sub_and_fetch_16] = INTRN_SUB_AND_FETCH_I1;
 
-  SyncBuiltinTable[BI__sync_or_and_fetch    - BI__sync_fetch_and_add] = INTRN_OR_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_or_and_fetch_1  - BI__sync_fetch_and_add] = INTRN_OR_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_or_and_fetch_2  - BI__sync_fetch_and_add] = INTRN_OR_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_or_and_fetch_4  - BI__sync_fetch_and_add] = INTRN_OR_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_or_and_fetch_8  - BI__sync_fetch_and_add] = INTRN_OR_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_or_and_fetch_16 - BI__sync_fetch_and_add] = INTRN_OR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_or_and_fetch] = INTRN_OR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_or_and_fetch_1] = INTRN_OR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_or_and_fetch_2] = INTRN_OR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_or_and_fetch_4] = INTRN_OR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_or_and_fetch_8] = INTRN_OR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_or_and_fetch_16] = INTRN_OR_AND_FETCH_I1;
 
-  SyncBuiltinTable[BI__sync_and_and_fetch    - BI__sync_fetch_and_add] = INTRN_AND_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_and_and_fetch_1  - BI__sync_fetch_and_add] = INTRN_AND_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_and_and_fetch_2  - BI__sync_fetch_and_add] = INTRN_AND_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_and_and_fetch_4  - BI__sync_fetch_and_add] = INTRN_AND_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_and_and_fetch_8  - BI__sync_fetch_and_add] = INTRN_AND_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_and_and_fetch_16 - BI__sync_fetch_and_add] = INTRN_AND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_and_and_fetch] = INTRN_AND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_and_and_fetch_1] = INTRN_AND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_and_and_fetch_2] = INTRN_AND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_and_and_fetch_4] = INTRN_AND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_and_and_fetch_8] = INTRN_AND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_and_and_fetch_16] = INTRN_AND_AND_FETCH_I1;
 
-  SyncBuiltinTable[BI__sync_xor_and_fetch    - BI__sync_fetch_and_add] = INTRN_XOR_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_xor_and_fetch_1  - BI__sync_fetch_and_add] = INTRN_XOR_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_xor_and_fetch_2  - BI__sync_fetch_and_add] = INTRN_XOR_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_xor_and_fetch_4  - BI__sync_fetch_and_add] = INTRN_XOR_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_xor_and_fetch_8  - BI__sync_fetch_and_add] = INTRN_XOR_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_xor_and_fetch_16 - BI__sync_fetch_and_add] = INTRN_XOR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_xor_and_fetch] = INTRN_XOR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_xor_and_fetch_1] = INTRN_XOR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_xor_and_fetch_2] = INTRN_XOR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_xor_and_fetch_4] = INTRN_XOR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_xor_and_fetch_8] = INTRN_XOR_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_xor_and_fetch_16] = INTRN_XOR_AND_FETCH_I1;
 
-  SyncBuiltinTable[BI__sync_nand_and_fetch    - BI__sync_fetch_and_add] = INTRN_NAND_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_nand_and_fetch_1  - BI__sync_fetch_and_add] = INTRN_NAND_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_nand_and_fetch_2  - BI__sync_fetch_and_add] = INTRN_NAND_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_nand_and_fetch_4  - BI__sync_fetch_and_add] = INTRN_NAND_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_nand_and_fetch_8  - BI__sync_fetch_and_add] = INTRN_NAND_AND_FETCH_I1;
-  SyncBuiltinTable[BI__sync_nand_and_fetch_16 - BI__sync_fetch_and_add] = INTRN_NAND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_nand_and_fetch] = INTRN_NAND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_nand_and_fetch_1] = INTRN_NAND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_nand_and_fetch_2] = INTRN_NAND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_nand_and_fetch_4] = INTRN_NAND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_nand_and_fetch_8] = INTRN_NAND_AND_FETCH_I1;
+  SyncBuiltinTable[BI__sync_nand_and_fetch_16] = INTRN_NAND_AND_FETCH_I1;
 
-  SyncBuiltinTable[BI__sync_bool_compare_and_swap    - BI__sync_fetch_and_add] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
-  SyncBuiltinTable[BI__sync_bool_compare_and_swap_1  - BI__sync_fetch_and_add] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
-  SyncBuiltinTable[BI__sync_bool_compare_and_swap_2  - BI__sync_fetch_and_add] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
-  SyncBuiltinTable[BI__sync_bool_compare_and_swap_4  - BI__sync_fetch_and_add] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
-  SyncBuiltinTable[BI__sync_bool_compare_and_swap_8  - BI__sync_fetch_and_add] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
-  SyncBuiltinTable[BI__sync_bool_compare_and_swap_16 - BI__sync_fetch_and_add] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_bool_compare_and_swap] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_bool_compare_and_swap_1] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_bool_compare_and_swap_2] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_bool_compare_and_swap_4] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_bool_compare_and_swap_8] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_bool_compare_and_swap_16] = INTRN_BOOL_COMPARE_AND_SWAP_I1;
 
-  SyncBuiltinTable[BI__sync_val_compare_and_swap    - BI__sync_fetch_and_add] = INTRN_COMPARE_AND_SWAP_I1;
-  SyncBuiltinTable[BI__sync_val_compare_and_swap_1  - BI__sync_fetch_and_add] = INTRN_COMPARE_AND_SWAP_I1;
-  SyncBuiltinTable[BI__sync_val_compare_and_swap_2  - BI__sync_fetch_and_add] = INTRN_COMPARE_AND_SWAP_I1;
-  SyncBuiltinTable[BI__sync_val_compare_and_swap_4  - BI__sync_fetch_and_add] = INTRN_COMPARE_AND_SWAP_I1;
-  SyncBuiltinTable[BI__sync_val_compare_and_swap_8  - BI__sync_fetch_and_add] = INTRN_COMPARE_AND_SWAP_I1;
-  SyncBuiltinTable[BI__sync_val_compare_and_swap_16 - BI__sync_fetch_and_add] = INTRN_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_val_compare_and_swap] = INTRN_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_val_compare_and_swap_1] = INTRN_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_val_compare_and_swap_2] = INTRN_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_val_compare_and_swap_4] = INTRN_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_val_compare_and_swap_8] = INTRN_COMPARE_AND_SWAP_I1;
+  SyncBuiltinTable[BI__sync_val_compare_and_swap_16] = INTRN_COMPARE_AND_SWAP_I1;
 
-  SyncBuiltinTable[BI__sync_lock_test_and_set    - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1;
-  SyncBuiltinTable[BI__sync_lock_test_and_set_1  - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1;
-  SyncBuiltinTable[BI__sync_lock_test_and_set_2  - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1;
-  SyncBuiltinTable[BI__sync_lock_test_and_set_4  - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1;
-  SyncBuiltinTable[BI__sync_lock_test_and_set_8  - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1;
-  SyncBuiltinTable[BI__sync_lock_test_and_set_16 - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1;
+  SyncBuiltinTable[BI__sync_lock_test_and_set] = INTRN_LOCK_TEST_AND_SET_I1;
+  SyncBuiltinTable[BI__sync_lock_test_and_set_1] = INTRN_LOCK_TEST_AND_SET_I1;
+  SyncBuiltinTable[BI__sync_lock_test_and_set_2] = INTRN_LOCK_TEST_AND_SET_I1;
+  SyncBuiltinTable[BI__sync_lock_test_and_set_4] = INTRN_LOCK_TEST_AND_SET_I1;
+  SyncBuiltinTable[BI__sync_lock_test_and_set_8] = INTRN_LOCK_TEST_AND_SET_I1;
+  SyncBuiltinTable[BI__sync_lock_test_and_set_16] = INTRN_LOCK_TEST_AND_SET_I1;
 
-  SyncBuiltinTable[BI__sync_lock_release    - BI__sync_fetch_and_add] = INTRN_LOCK_RELEASE_I1;
-  SyncBuiltinTable[BI__sync_lock_release_1  - BI__sync_fetch_and_add] = INTRN_LOCK_RELEASE_I1;
-  SyncBuiltinTable[BI__sync_lock_release_2  - BI__sync_fetch_and_add] = INTRN_LOCK_RELEASE_I1;
-  SyncBuiltinTable[BI__sync_lock_release_4  - BI__sync_fetch_and_add] = INTRN_LOCK_RELEASE_I1;
-  SyncBuiltinTable[BI__sync_lock_release_8  - BI__sync_fetch_and_add] = INTRN_LOCK_RELEASE_I1;
-  SyncBuiltinTable[BI__sync_lock_release_16 - BI__sync_fetch_and_add] = INTRN_LOCK_RELEASE_I1;
+  SyncBuiltinTable[BI__sync_lock_release] = INTRN_LOCK_RELEASE_I1;
+  SyncBuiltinTable[BI__sync_lock_release_1] = INTRN_LOCK_RELEASE_I1;
+  SyncBuiltinTable[BI__sync_lock_release_2] = INTRN_LOCK_RELEASE_I1;
+  SyncBuiltinTable[BI__sync_lock_release_4] = INTRN_LOCK_RELEASE_I1;
+  SyncBuiltinTable[BI__sync_lock_release_8] = INTRN_LOCK_RELEASE_I1;
+  SyncBuiltinTable[BI__sync_lock_release_16] = INTRN_LOCK_RELEASE_I1;
 
-  SyncBuiltinTable[BI__sync_swap    - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1; // test_and_set?
-  SyncBuiltinTable[BI__sync_swap_1  - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1;
-  SyncBuiltinTable[BI__sync_swap_2  - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1;
-  SyncBuiltinTable[BI__sync_swap_4  - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1;
-  SyncBuiltinTable[BI__sync_swap_8  - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1;
-  SyncBuiltinTable[BI__sync_swap_16 - BI__sync_fetch_and_add] = INTRN_LOCK_TEST_AND_SET_I1;
+  SyncBuiltinTable[BI__sync_swap] = INTRN_LOCK_TEST_AND_SET_I1; // test_and_set?
+  SyncBuiltinTable[BI__sync_swap_1] = INTRN_LOCK_TEST_AND_SET_I1;
+  SyncBuiltinTable[BI__sync_swap_2] = INTRN_LOCK_TEST_AND_SET_I1;
+  SyncBuiltinTable[BI__sync_swap_4] = INTRN_LOCK_TEST_AND_SET_I1;
+  SyncBuiltinTable[BI__sync_swap_8] = INTRN_LOCK_TEST_AND_SET_I1;
+  SyncBuiltinTable[BI__sync_swap_16] = INTRN_LOCK_TEST_AND_SET_I1;
 
   // initialize target specfic builtin table
 
@@ -360,14 +360,48 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     return GenerateIntrinsic(expr, ty, iopc, is_op, retv);
   }
 
+  // Only the named sync builtin IDs are mapped. They need not be contiguous.
+  iopc = SyncBuiltinTable[builtin_id];
+  if (iopc != INTRINSIC_NONE) {
+    unsigned arg_count = 2;
+    if (iopc == INTRN_LOCK_RELEASE_I1)
+      arg_count = 1;
+    else if (iopc == INTRN_BOOL_COMPARE_AND_SWAP_I1 || iopc == INTRN_COMPARE_AND_SWAP_I1)
+      arg_count = 3;
+    Is_True(expr->getNumArgs() == arg_count, ("wrong arg num for sync function"));
+    TY_IDX ptr_ty = _builder->TB().ConvertType(expr->getArg(0)->getType());
+    Is_True(TY_kind(ptr_ty) == KIND_POINTER, ("not pointer type"));
+    switch (TY_size(TY_pointed(ptr_ty))) {
+    case 1: break;
+    case 2: iopc = (INTRINSIC)(iopc + 1); break;
+    case 4: iopc = (INTRINSIC)(iopc + 2); break;
+    case 8: iopc = (INTRINSIC)(iopc + 3); break;
+    default:
+      Is_True(FALSE, ("TODO: not supported mtype"));
+    }
+    TY_IDX call_ty = retv ? ty : MTYPE_To_TY(MTYPE_V);
+    return GenerateIntrinsic(expr, call_ty, iopc, FALSE, retv);
+  }
+
   BOOL intrinsic_op = FALSE;
   BOOL intrinsic_call = FALSE;
   BOOL whirl_generated = FALSE;
 
-  // check clang/Basic/Builtins.def for all builtins
+  // Lower known intrinsics first. Newer Clang releases reorder builtin IDs,
+  // so Clang 19 uses named cases and library metadata for the generic cases.
   switch (builtin_id) {
-  // here we uses GNU extionsion for case range
+#if LLVM_VERSION_MAJOR >= 19
+  case Builtin::BI__builtin_huge_val:
+  case Builtin::BI__builtin_huge_valf:
+  case Builtin::BI__builtin_huge_vall:
+  case Builtin::BI__builtin_huge_valf128:
+  case Builtin::BI__builtin_inf:
+  case Builtin::BI__builtin_inff:
+  case Builtin::BI__builtin_infl:
+  case Builtin::BI__builtin_inff128:
+#else
   case Builtin::BI__builtin_huge_val ... Builtin::BI__builtin_inff128:
+#endif
     {
       const llvm::fltSemantics &sem =
         _builder->Context()->getFloatTypeSemantics(expr->getType());
@@ -377,25 +411,48 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
       return Result::nwNode(WN_CreateConst(OPR_CONST, TY_mtype(ty), MTYPE_V, st), ty);
     }
 
+#if LLVM_VERSION_MAJOR >= 19
+  case Builtin::BI__builtin_labs:
+  case Builtin::BI__builtin_llabs:
+#else
   case Builtin::BI__builtin_labs ... Builtin::BI__builtin_llabs:
+#endif
     {
       WN* arg0 = ConvertToNode(expr->getArg(0));
       return Result::nwNode(Handle_cond_wn(arg0), ty);
     }
 
+#if LLVM_VERSION_MAJOR < 19
   case Builtin::BI__builtin_atan2 ... Builtin::BI__builtin_frexpl:  // libc/libm
   case Builtin::BI__builtin_ldexp ... Builtin::BI__builtin_modfl:
+#endif
 
+#if LLVM_VERSION_MAJOR >= 19
+  case Builtin::BI__builtin_nan:
+  case Builtin::BI__builtin_nanf:
+  case Builtin::BI__builtin_nanl:
+  case Builtin::BI__builtin_nanf128:
+#else
   case Builtin::BI__builtin_nan ... Builtin::BI__builtin_nanf128:
+#endif
     return EvaluateBuiltinNaN(expr->getType(), expr->getArg(0), false);
 
+#if LLVM_VERSION_MAJOR >= 19
+  case Builtin::BI__builtin_nans:
+  case Builtin::BI__builtin_nansf:
+  case Builtin::BI__builtin_nansl:
+  case Builtin::BI__builtin_nansf128:
+#else
   case Builtin::BI__builtin_nans ... Builtin::BI__builtin_nansf128:
+#endif
     return EvaluateBuiltinNaN(expr->getType(), expr->getArg(0), true);
 
+#if LLVM_VERSION_MAJOR < 19
   case Builtin::BI__builtin_acos ... Builtin::BI__builtin_truncl: // libc/libm float/double/long variants
   case Builtin::BI__builtin_cabs ... Builtin::BI__builtin_ctanhl: // complex
   case Builtin::BI__builtin_clzs ... Builtin::BI__builtin_popcountll: // arithmetic
     return Result::nwNone();
+#endif
 
 
   // Unary FP classification
@@ -481,7 +538,13 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     return Result::nwNone();
 
   // FP signbit builtins
+#if LLVM_VERSION_MAJOR >= 19
+  case Builtin::BI__builtin_signbit:
+  case Builtin::BI__builtin_signbitf:
+  case Builtin::BI__builtin_signbitl:
+#else
   case Builtin::BI__builtin_signbit ... Builtin::BI__builtin_signbitl:
+#endif
     {
       Is_True(expr->getNumArgs() == 1, ("invalid arg num"));
       const Expr *arg = expr->getArg(0);
@@ -498,12 +561,14 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
       return GenerateCall(fname, ret_ty, 1, parm, retv);
     }
 
+#if LLVM_VERSION_MAJOR < 19
   // Special FP builtins
   case Builtin::BI__builtin_canonicalize ... Builtin::BI__builtin_canonicalizel:
     return Result::nwNone();
 
   case Builtin::BI__builtin_bitreverse8 ... Builtin::BI__builtin_bitreverse64: // bitreverse
     return Result::nwNone();
+#endif
 
   case Builtin::BI__builtin_constant_p:
     // TODO: generate INTCONST 1 if arg 0 is really constant
@@ -576,8 +641,10 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     Is_True(false, ("unsupported builtin: %d\n", builtin_id));
     return Result::nwNone();
 
+#if LLVM_VERSION_MAJOR < 19
   case Builtin::BI__builtin_bcmp ... Builtin::BI__builtin_wmemcmp:
     return Result::nwNone();
+#endif
 
   case Builtin::BI__builtin_return_address:
   case Builtin::BI__builtin_extract_return_addr:
@@ -616,8 +683,10 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();
 
+#if LLVM_VERSION_MAJOR < 19
   case Builtin::BI__builtin___memcpy_chk ... Builtin::BI__builtin___vprintf_chk: // object size checking
     return Result::nwNone();
+#endif
 
   case Builtin::BI__builtin_unpredictable:
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
@@ -669,34 +738,6 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();
 
-  case Builtin::BI__sync_fetch_and_add ... Builtin::BI__sync_swap_16: // old _sync builtin
-    if (builtin_id >= Builtin::BI__sync_lock_release &&
-        builtin_id <= Builtin::BI__sync_lock_release_16) {
-      Is_True(expr->getNumArgs() == 1, ("wrong arg num for sync_lock_release"));
-    }
-    else if (builtin_id >= Builtin::BI__sync_bool_compare_and_swap &&
-             builtin_id <= Builtin::BI__sync_val_compare_and_swap_16) {
-      Is_True(expr->getNumArgs() == 3, ("wrong arg num for sync_compare_and_swap"));
-    }
-    else {
-      Is_True(expr->getNumArgs() == 2, ("wrong arg num for sync function"));
-    }
-    {
-      TY_IDX ptr_ty = _builder->TB().ConvertType(expr->getArg(0)->getType());
-      Is_True(TY_kind(ptr_ty) == KIND_POINTER, ("not pointer type"));
-      iopc = SyncBuiltinTable[builtin_id - Builtin::BI__sync_fetch_and_add];
-      switch (TY_size(TY_pointed(ptr_ty))) {
-      case 1:  break;                                 // keep using _I1
-      case 2:  iopc = (INTRINSIC)(iopc + 1);  break;  // switch to use _I2
-      case 4:  iopc = (INTRINSIC)(iopc + 2);  break;  // switch to use _I4
-      case 8:  iopc = (INTRINSIC)(iopc + 3);  break;  // switch to use _I8
-      default:
-        Is_True(FALSE, ("TODO: not supported mtype"));
-      }
-      intrinsic_call = TRUE;
-    }
-    break;
-
   case Builtin::BI__c11_atomic_init:
   case Builtin::BI__c11_atomic_load:
   case Builtin::BI__c11_atomic_store:
@@ -711,9 +752,11 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();
 
+#if LLVM_VERSION_MAJOR < 19
   case Builtin::BI__atomic_load ... Builtin::BI__atomic_nand_fetch: // atomic builtin
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();
+#endif
 
   case Builtin::BI__atomic_test_and_set:
     // generate INTRN_LOCK_TEST_AND_SET_I1
@@ -768,9 +811,11 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     intrinsic_op = TRUE;
     break;
 
+#if LLVM_VERSION_MAJOR < 19
   case Builtin::BI__opencl_atomic_init ... Builtin::BI__opencl_atomic_fetch_max: // opencl builtin
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();
+#endif
 
   case Builtin::BI__atomic_fetch_min:
   case Builtin::BI__atomic_fetch_max:
@@ -811,6 +856,7 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();
 
+#if LLVM_VERSION_MAJOR < 19
   // generate nornal CALL for below intrinsics
   case Builtin::BIabort ... Builtin::BIstrtoull:    // C99 stdlib.h
   case Builtin::BImemcpy ... Builtin::BIstrlen:     // C99 string.h
@@ -826,6 +872,7 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
   case Builtin::BIstrlcpy ... Builtin::BIstrlcat:   // non-std
 #endif
     return Result::nwNone();
+#endif
 
   // ignore ObjC builtins
 
@@ -837,9 +884,11 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
       return Result::nwNode(WN_Unary(OPR_ABS, ret_mtype, arg0), ty);
     }
 
+#if LLVM_VERSION_MAJOR < 19
   case Builtin::BIatan2 ... Builtin::BIcopysignl:    // builtin math
   case Builtin::BIfinite ... Builtin::BI__exp10f:    // builtin math
     return Result::nwNone();
+#endif
 
   case Builtin::BI_Block_object_assign:
   case Builtin::BI_Block_object_dispose:
@@ -858,11 +907,13 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
       return Result::nwNode(wn, ty);
     }
 
+#if LLVM_VERSION_MAJOR < 19
   case Builtin::BI__builtin_addcb ... Builtin::BI__builtin_subcll: // multiprecision arithmetic
   case Builtin::BI__builtin_add_overflow ... Builtin::BI__builtin_smulll_overflow: // checked arithmetic
     //Is_True(false,
     //        ("unsupported builtin %d\n for checked arithmetic", builtin_id));
     return Result::nwNone();
+#endif
 
   // clang builtin (not available in GCC)
   case Builtin::BI__builtin_addressof:
@@ -895,7 +946,14 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     Is_True(false,
             ("unsupported builtin %d\n for clang builtin", builtin_id));
 
-   case Builtin::BI__builtin___get_unsafe_stack_start ... Builtin::BI__builtin___get_unsafe_stack_ptr:  // safestack
+#if LLVM_VERSION_MAJOR >= 19
+  case Builtin::BI__builtin___get_unsafe_stack_start:
+  case Builtin::BI__builtin___get_unsafe_stack_bottom:
+  case Builtin::BI__builtin___get_unsafe_stack_top:
+  case Builtin::BI__builtin___get_unsafe_stack_ptr:
+#else
+  case Builtin::BI__builtin___get_unsafe_stack_start ... Builtin::BI__builtin___get_unsafe_stack_ptr:
+#endif
     Is_True(false,
             ("unsupported builtin %d\n for safestack", builtin_id));
 
@@ -904,6 +962,7 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     // TODO: NT store & NT load
     return Result::nwNone();
 
+#if LLVM_VERSION_MAJOR < 19
 #if LLVM_VERSION_MAJOR >= 14
   case Builtin::BI__builtin_coro_resume ... Builtin::BI__builtin_coro_suspend: // coroutine
 #else
@@ -915,6 +974,7 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
   case Builtin::BIread_pipe ... Builtin::BI__builtin_load_halff:  // opencl
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();
+#endif
 
   case Builtin::BI__builtin_os_log_format_buffer_size:
   case Builtin::BI__builtin_os_log_format:
@@ -953,6 +1013,12 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
 #endif
 
   default:
+#if LLVM_VERSION_MAJOR >= 19
+    // Leave ordinary libc and libm functions to ConvertCallExpr.
+    if (_builder->Context()->BuiltinInfo.isLibFunction(builtin_id) ||
+        _builder->Context()->BuiltinInfo.isPredefinedLibFunction(builtin_id))
+      return Result::nwNone();
+#endif
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();
   }

@@ -45,6 +45,7 @@
 
 // stdc++
 #include "c2w_map.h"
+#include <map>
 #include <string>
 
 namespace wgen {
@@ -56,8 +57,8 @@ private:
   WhirlBuilder *_builder;
   USRCPOS _cur_loc;
   
-  STR_IDX_MAP  _dir_map;
-  STR_IDX_MAP  _file_map;
+  std::map<std::string, UINT32> _dir_map;
+  std::map<std::string, UINT32> _file_map;
   TYPE_DST_MAP _type_map;
   ST_DST_MAP  _sym_map;
 
@@ -78,15 +79,10 @@ private:
   
   const char *GetProducer() const;
   
-  bool GetFileInfo(const clang::FileEntry *fe, std::string &file, std::string &dir, off_t *psize, time_t *ptime);
+  UINT32 WhirlDirID(const std::string &dir);
   
-  UINT32 WhirlDirID(const char *dir);
-  
+  // Intern the source spelling and metadata for a presumed source path.
   UINT32 WhirlFileID(const char *file);
-
-  UINT32 WhirlFileID(const clang::FileID id);
-
-  UINT32 WhirlFileID(const clang::FileEntry *fe);
 
 public:
   USRCPOS GetSrcPos(clang::SourceLocation sl);
