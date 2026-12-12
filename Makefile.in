@@ -378,6 +378,11 @@ endif
 $(NATIVE_BUILD_DIR)/ir_tools/ir_b2a ir_b2a: libcomutil libjson
 	$(MAKE) -C $(NATIVE_BUILD_DIR)/ir_tools
 
+# Build the LLVM translator with the backend independently of ir_b2a.
+.PHONY: w2ll
+w2ll: include be libcomutil libjson
+	$(MAKE) -C $(NATIVE_BUILD_DIR)/ir_tools w2ll
+
 ifeq ($(BUILD_TARGET), RISCV64)
 .PHONY: riscv64_whirl_fixture
 riscv64_whirl_fixture: ir_b2a

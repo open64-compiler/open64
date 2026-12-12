@@ -23,7 +23,10 @@
 #include <unordered_set>
 #include <unordered_map>
 
+#include "llvm/Config/llvm-config.h"
 #include "llvm/IR/DIBuilder.h"
+#include "llvm/IR/IntrinsicInst.h"
+#include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Function.h"
@@ -425,7 +428,7 @@ static BOOL ENABLE_SIMP_INST = false;
 static BOOL ENABLE_INST_COMBINE = false;
 static BOOL ENABLE_DGE = false;
 static BOOL ENABLE_BDCE = false;
-static char *OUT_FILE = nullptr;
+static const char *OUT_FILE = nullptr;
 
 
 extern std::vector<std::string> srcFileTable;
@@ -619,10 +622,11 @@ typedef std::vector<W2LFILE>                W2LFILEVEC;
 typedef std::vector<std::string>            STRVEC;
 
 static BOOL ENABLE_TRACE = TRUE;
+// Write trace diagnostics to stderr, leaving stdout available for LLVM IR.
 template<typename T>
-void LVPRINT(const T &n, std::string msg = "", bool err = false) {
+void LVPRINT(const T &n, std::string msg = "") {
   if (!ENABLE_TRACE) return;
-  auto &os = err ? llvm::errs() : llvm::outs();
+  auto &os = llvm::errs();
   os << msg << ": ";
   n->print(os);
   os << "\n";
@@ -1147,6 +1151,7 @@ public:
 
   TY_IDX      Get_ptrtype(TY_IDX type);
 
+  // Resolve a WHIRL type to its LLVM type in the translating module.
   LVTY       *Wty2llvmty(TYPE_ID mtype, TY_IDX idx, UINT size = 0) {
 #if 0
     Is_Trace(Tracing_enabled,
@@ -1238,7 +1243,11 @@ public:
         // FIXME: we should remove this hardcode
         // clang converts the va_list type to i8**
         if (TY_name(idx) == std::string("va_list")) {
+#if LLVM_VERSION_MAJOR >= 23
+          return GetLVPtrTy();
+#else
           return LVTY::getInt8PtrTy(_context);
+#endif
         }
 
         auto array_ty = Get_wty2lvty(TY_IDX_index(idx), idx);
@@ -1717,8 +1726,9 @@ public:
     return Create_w2lbb(labname);
   }
 
+  // Recognize frontend builtin names before ordinary call lowering.
   BOOL         IsBuiltin(const LVFUNC *func) {
-    return func->getName().startswith("__builtin_");
+    return func->getName().find("__builtin_") == 0;
   }
 
   CALLEE_KIND  Callee_kind(WN *wn, const LVFUNC *func) {
@@ -2248,14 +2258,15 @@ public:
     return _glb_ctors;
   }
 
+  // Read the priority from the frontend's global initializer name.
   LVCONST *Get_glb_init_priority(CONSTSTR &func_name) {
     llvm::StringRef name(func_name);
     LVTY *ty = LVTY::getInt32Ty(Context());
-    if (name.startswith(GLB_I_PREFIX)) {
+    if (name.find(GLB_I_PREFIX) == 0) {
       llvm::StringRef num_str = name.drop_while([](char ch) { return !std::isdigit(ch) || ch == '0'; });
       return llvm::ConstantInt::get(ty, std::stoul(num_str.str()));
     } else {
-      FmtAssert(name.startswith(GLB_SUB_I_PREFIX),
+      FmtAssert(name.find(GLB_SUB_I_PREFIX) == 0,
         ("The global init function(%s) should start with _GLOBAL__sub_I_", func_name.c_str()));
       return llvm::ConstantInt::get(ty, 65535);
     }
@@ -2888,6 +2899,7 @@ WHIRL2llvm::CreateCompare(WN *wn, LVVAL *lhs, LVVAL *rhs)
   return cmp;
 }
 
+// Translate a unary expression using the LLVM scalar operation or intrinsic.
 LVVAL*
 WHIRL2llvm::CreateUnary(WN *wn)
 {
@@ -2914,7 +2926,11 @@ WHIRL2llvm::CreateUnary(WN *wn)
       LVVAL *neg_val = Lvbuilder()->CreateNeg(opnd);
       unr = Lvbuilder()->CreateSelect(lt0, neg_val, opnd);
     } else if (op_type->isFloatingPointTy()) {
+#if LLVM_VERSION_MAJOR >= 23
+      LVFUNC *TheFn = llvm::Intrinsic::getOrInsertDeclaration(Module(), llvm::Intrinsic::fabs, {op_type});
+#else
       LVFUNC *TheFn = llvm::Intrinsic::getDeclaration(Module(), llvm::Intrinsic::fabs, {op_type});
+#endif
       unr = Lvbuilder()->CreateCall(TheFn, {opnd});
     } else {
       FmtAssert(FALSE, ("CreateUnary: only support int and float"));
@@ -3467,6 +3483,7 @@ EXT_FLG  WHIRL2llvm::Get_ext_flag(LVTY *lvty, TYPE_ID tyid) {
   }
 }
 
+// Apply target features and source ABI extension attributes to the function.
 void
 WHIRL2llvm::Set_func_attr(TY_IDX putyidx, LVFUNC *func, SIGNVEC *sign_list)
 {
@@ -3474,9 +3491,10 @@ WHIRL2llvm::Set_func_attr(TY_IDX putyidx, LVFUNC *func, SIGNVEC *sign_list)
   LVFUNCTY *lvfuncty = func->getFunctionType();
   LVTY     *ret_type = lvfuncty->getReturnType();
 
-  // set attributes
+#ifdef TARG_RISCV64
   LVATTR target_feature = LVATTR::get(Context(), "target-features", "+a,+c,+d,+f,+m,+relax");
   func->addFnAttr(target_feature);
+#endif
   func->addFnAttr(LVATTR::NoUnwind);
 
   // set return attribute
@@ -3502,18 +3520,30 @@ WHIRL2llvm::Set_func_attr(TY_IDX putyidx, LVFUNC *func, SIGNVEC *sign_list)
   }
 }
 
+// Classify a return value with the target ABI and the translator's simulated
+// machine types. The x86 API also accepts a function-type discriminator.
+static RETURN_INFO
+W2L_Get_Return_Info(TY_IDX type)
+{
+#ifdef TARG_RISCV64
+  return Get_Return_Info(type, Use_Simulated);
+#else
+  return Get_Return_Info(type, Use_Simulated, FALSE);
+#endif
+}
+
 // =============================================================================
-// Add LVTY to argstype list and update PLOC if the caller pass in the record
+// Get the LLVM return type and append any ABI-required hidden output pointer.
 // =============================================================================
 LVTY*
 WHIRL2llvm::Create_ret_type(TY_IDX putyidx, LVTYVEC& argstype, SIGNVEC *info_list, PLOC *ploc)
 {
   TY_IDX ret_idx = TY_ret_type(putyidx);
   
-  // return via rax/rdx or xmm0/xmm1 by default
+  // Start with the direct return type before applying target ABI rules.
   LVTY  *ret_type = Wty2llvmty(TY_mtype(ret_idx), ret_idx);
 
-  RETURN_INFO return_info = Get_Return_Info(ret_idx, Use_Simulated, FALSE);
+  RETURN_INFO return_info = W2L_Get_Return_Info(ret_idx);
   if (RETURN_INFO_return_via_first_arg(return_info)) {
     // fake first parm
     // This happens, for example, if a complex result is returned for ia32.
@@ -3924,8 +3954,6 @@ enum ARGPREG {
   FIRSTINTARG = First_Int_Preg_Param_Offset,
   LASTINTARG  = Last_Int_Preg_Param_Offset,
   MAX_INTARG_CNT = LASTINTARG - FIRSTINTARG + 1,
-  FIRSTFLTARG = First_Float_Preg_Param_Offset,
-  LASTFLTARG  = Last_Float_Preg_Param_Offset,
 };
 
 // Returns the number of actual args
@@ -3984,6 +4012,7 @@ WHIRL2llvm::Is_lowered_actual(WN *stid)
 }
 
 
+// Test the floating-point parameter window for the currently selected ABI.
 BOOL
 WHIRL2llvm::Is_float_parm_reg(WN *ldstr)
 {
@@ -3993,7 +4022,7 @@ WHIRL2llvm::Is_float_parm_reg(WN *ldstr)
        OPERATOR_is_scalar_store(opr)) &&
       WN_st(ldstr)->sym_class == CLASS_PREG) {
     INT32 offset = WN_offset(ldstr);
-    return (offset >= FIRSTFLTARG && offset <= LASTFLTARG);
+    return (offset >= First_Float_Preg_Param_Offset && offset <= Last_Float_Preg_Param_Offset);
   }
   return FALSE;
 }
@@ -4064,6 +4093,7 @@ WHIRL2llvm::Is_rhs_inparm_ld(WN *stmt)
   return TRUE;
 }
 
+// Save an incoming formal in the entry block and return its stack slot.
 LVVAL*
 WHIRL2llvm::Save_to_inparm(WN *wn, const char *varname, LVVAL *rhs, INT parmidx)
 {
@@ -4110,7 +4140,7 @@ WHIRL2llvm::Save_to_inparm(WN *wn, const char *varname, LVVAL *rhs, INT parmidx)
     return store;
   } else {
     llvm::StringRef parm_name = llvm::StringRef(varname);
-    if (parm_name.startswith(PARM_PREG))
+    if (parm_name.find(PARM_PREG) == 0)
       parm_name = parm_name.drop_front(PARM_PREG.size());
     LVVAL *arg = Get_arg_by_name(parm_name.str().c_str());
     arg = HandleStoreDifferentType(wn, arg, arg_addr->getAllocatedType(), is_signed);
@@ -4123,8 +4153,8 @@ WHIRL2llvm::Save_to_inparm(WN *wn, const char *varname, LVVAL *rhs, INT parmidx)
 
 // =============================================================================
 //
-// Function object to be callable for generating variable load
-// 
+// Generate a symbol-based address, load, or store in the current function.
+// Incoming formals can acquire stack storage in the entry block.
 // =============================================================================
 LVVAL* 
 WHIRL2llvm::WN2llvmSymAct(WN *wn, ACTION act, LVVAL *rhs)
@@ -4213,7 +4243,14 @@ WHIRL2llvm::WN2llvmSymAct(WN *wn, ACTION act, LVVAL *rhs)
           // store a to a.addr
           Is_Trace(Tracing_enabled, (TFile, "WN2llvmSymAct call saveIP, "));
           auto cur_pos = Lvbuilder()->saveIP();
+          // Insert the argument store after the alloca and any debug instructions.
+#if LLVM_VERSION_MAJOR >= 23
+          auto store_pos = _builder->LastAlloc()->getNextNode();
+          while (store_pos && llvm::isa<llvm::DbgInfoIntrinsic>(store_pos))
+            store_pos = store_pos->getNextNode();
+#else
           auto store_pos = _builder->LastAlloc()->getNextNonDebugInstruction();
+#endif
           if (store_pos == nullptr) {
             Lvbuilder()->SetInsertPoint(Lventry());
           }
@@ -4919,10 +4956,16 @@ FLDINFO GetFieldId(WN *wn, TY_IDX struct_ty_idx, WN_OFFSET offset) {
   return fld_info;
 }
 
+// Replace the caller's base pointer with the WHIRL byte displacement applied.
 BOOL
 WHIRL2llvm::Gen_displacement(WN *wn, LVVAL **base) {
-  FmtAssert((*base)->getType()->isOpaquePointerTy(), 
+#if LLVM_VERSION_MAJOR >= 23
+  FmtAssert((*base)->getType()->isPointerTy(),
+    ("Gen_displacement: Type of the base should be a pointer"));
+#else
+  FmtAssert((*base)->getType()->isOpaquePointerTy(),
     ("Gen_displacement: Type of the base should be OpaquePointerTy"));
+#endif
 
   INT offset = WN_offset(wn);
   LVTY *i8_ty = Lvbuilder()->	getInt8Ty();
@@ -5401,6 +5444,8 @@ WHIRL2llvm::Is_preg4parm(WN *data)
   return its_preg4parm;
 }
 
+// Emit the WHIRL statement in the current LLVM block and return the
+// next WHIRL statement after any consumed call or control-flow sequence.
 WN*
 WHIRL2llvm::STMT2llvm(WN *wn, W2LBB *lvbb)
 {
@@ -5709,7 +5754,7 @@ WHIRL2llvm::STMT2llvm(WN *wn, W2LBB *lvbb)
 
         // get RETURN_INFO
         TY_IDX ret_idx = TY_ret_type(ST_type(WN_st(wn)));
-        RETURN_INFO ret_info = Get_Return_Info(ret_idx, Use_Simulated, FALSE);
+        RETURN_INFO ret_info = W2L_Get_Return_Info(ret_idx);
         WN *ret_wn_it = wn;
 
         // store each field of struct to corresponding PREG
@@ -5790,7 +5835,12 @@ WHIRL2llvm::STMT2llvm(WN *wn, W2LBB *lvbb)
 
         // call void @llvm.va_start(%2)
         LVFUNC *TheFn =
+#if LLVM_VERSION_MAJOR >= 23
+            llvm::Intrinsic::getOrInsertDeclaration(Module(), llvm::Intrinsic::vastart,
+                                                    {args->getType()});
+#else
             llvm::Intrinsic::getDeclaration(Module(), llvm::Intrinsic::vastart);
+#endif
         Lvbuilder()->CreateCall(TheFn, {args});
         break;
       }
@@ -5847,7 +5897,7 @@ WHIRL2llvm::STMT2llvm(WN *wn, W2LBB *lvbb)
         // reset prev
         prev = wn;
         // preg_I8_1/preg_I8_7 or XMM0/XMM7
-        RETURN_INFO ret_info = Get_Return_Info(ret_tyidx, Use_Simulated, FALSE);
+        RETURN_INFO ret_info = W2L_Get_Return_Info(ret_tyidx);
         for (int i = 0; i < RETURN_INFO_count(ret_info); i++) {
           prev = WN_prev(prev);
         }
@@ -6627,7 +6677,7 @@ void WHIRL2llvm::FUNC_ENTRY2llvm(PU_Info *pu, WN *wn) {
 }
 
 // =============================================================================
-/* Binary to ASCII conversion */
+// Visit the input procedure tree and translate each selected procedure.
 // =============================================================================
 static void
 ir_b2a_process_PUs (PU_Info *pu_tree, WHIRL2llvm *whirl2llvm)
@@ -6781,7 +6831,8 @@ LVDILOC *WHIRL2llvm::SRC_POS2diloc(INT64 linenum) {
 }
 
 // =============================================================================
-/* Binary to ASCII conversion */
+// Translate binary WHIRL to LLVM IR. Close the output before returning to the
+// driver, which exits without running process-wide C++ destructors.
 // =============================================================================
 static void
 ir_b2a (char *global_file,
@@ -6803,8 +6854,13 @@ ir_b2a (char *global_file,
     New_Scope (GLOBAL_SYMTAB, Malloc_Mem_Pool, FALSE);
     pu_tree = Read_Global_Info (NULL);
 
-    // Set to 64 bit default for now
+    // Translate using the default 64-bit profile of the configured target.
+#ifdef TARG_RISCV64
+    ISA_Name = "rv64gc";
+    ABI_Name = "lp64d";
+#else
     ABI_Name = "n64";
+#endif
     Preconfigure();
     Configure();
     // set target endianess
@@ -6923,6 +6979,12 @@ ir_b2a (char *global_file,
     } else {
       if (strcmp(OUT_FILE, "-") == 0) {
         driver.Module()->print(llvm::outs(), nullptr);
+        llvm::outs().flush();
+        if (llvm::outs().has_error()) {
+          fprintf(stderr, "w2ll: cannot write LLVM IR to standard output\n");
+          llvm::outs().clear_error();
+          exit(1);
+        }
         return;
       } else {
         out_file = std::string(OUT_FILE);
@@ -6930,8 +6992,18 @@ ir_b2a (char *global_file,
     }
 
     std::error_code EC;
-    auto out = new llvm::raw_fd_ostream(out_file, EC);
-    driver.Module()->print(*out, nullptr);
+    llvm::raw_fd_ostream out(out_file, EC);
+    if (EC) {
+      fprintf(stderr, "w2ll: cannot open %s: %s\n", out_file.c_str(), EC.message().c_str());
+      exit(1);
+    }
+    driver.Module()->print(out, nullptr);
+    out.close();
+    if (out.has_error()) {
+      fprintf(stderr, "w2ll: cannot write LLVM IR to %s\n", out_file.c_str());
+      out.clear_error();
+      exit(1);
+    }
 } // ir_b2a
 
 // =============================================================================
@@ -6976,13 +7048,15 @@ WHIRL2llvm::Set_whirl_level(const char *in)
 
 // =============================================================================
 // =============================================================================
+// Report invalid command-line usage and terminate before translation.
 static void
 usage (char *progname)
 {
-  fprintf (stderr, "Usage: %s [-a] <Whirl IR>\n", progname);
+  fprintf (stderr, "Usage: %s [-a] <Whirl IR> [-o <file|->] [options]\n", progname);
   exit (1);
 }
 
+// Parse the input, output destination, and optimization options, then translate.
 int main (INT argc, char *argv[])
 {
     register char *progname;
@@ -7061,9 +7135,9 @@ int main (INT argc, char *argv[])
       } else if (strncmp(argv[binarg], "-enable", 7) == 0) {
         testing_mode |= atoi(argv[++binarg]);
       } else if (strncmp(argv[binarg], "-o", 2) == 0) {
-        char *filename = argv[++binarg];
-        OUT_FILE = new char[strlen(filename)];
-        strcpy(OUT_FILE, filename);
+        if (++binarg == argc)
+          usage(progname);
+        OUT_FILE = argv[binarg];
       } else {
         // can't match
       }

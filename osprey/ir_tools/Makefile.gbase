@@ -122,31 +122,25 @@ MAPLE_LIBS = \
 TARGETS += irbuild whirl2mpl mpl2whirl
 endif
 
-# -------- WHIRL2LLVM --------
-# check if $LLVM_HOME is set
-ifneq ($(LLVM_HOME), )
-LLVM_CONFIG = $(LLVM_HOME)/bin/llvm-config
-else
-LLVM_CONFIG = llvm-config
-endif
+# Share the upgraded frontend SDK by default. Keep the legacy lane's optional
+# PATH discovery and let LLVM_HOME select a separate translator SDK explicitly.
+LLVM_FRONTEND_CONFIG = $(if $(CLANG_HOME),$(CLANG_HOME)/bin/llvm-config)
+LLVM_FRONTEND_MAJOR := $(firstword $(subst ., ,$(if $(LLVM_FRONTEND_CONFIG),$(shell "$(LLVM_FRONTEND_CONFIG)" --version 2>/dev/null))))
+LLVM_FRONTEND_23 = $(shell test "0$(LLVM_FRONTEND_MAJOR)" -ge 23 && echo yes)
+LLVM_CONFIG = $(if $(LLVM_HOME),$(LLVM_HOME)/bin/llvm-config,$(if $(LLVM_FRONTEND_23),$(LLVM_FRONTEND_CONFIG),llvm-config))
 
-$(info **********LLVM_CONFIG**********)
-$(info $(LLVM_CONFIG))
-
-ifneq (,$(shell which $(LLVM_CONFIG)))
-LDFLAGS += -no-pie
-$(info **********LLVM_INCS**********)
-LLVM_INCS = $(shell $(LLVM_CONFIG) --cppflags)
-$(info $(LLVM_INCS))
-
-LLVM_LIBS = $(shell $(LLVM_CONFIG) --ldflags --libs --system-libs)
-
-LLVM_OPTS = -std=c++14
-LC++OPTS += $(LLVM_OPTS)
-
+ifneq (,$(shell command -v "$(LLVM_CONFIG)"))
+LLVM_INCS = $(shell "$(LLVM_CONFIG)" --cppflags)
+LLVM_LIBS = $(shell "$(LLVM_CONFIG)" --ldflags --libs --system-libs)
+LLVM_MAJOR = $(firstword $(subst ., ,$(shell "$(LLVM_CONFIG)" --version)))
+LLVM_OPTS = -std=c++$(if $(shell test "$(LLVM_MAJOR)" -ge 23 && echo yes),17,14)
+# The translator uses the shared backend. Keep RV64's standalone WHIRL
+# tools independent of that backend in the default build.
+ifeq ($(BUILD_TYPE), SHARED)
+ifneq ($(BUILD_TARGET), RISCV64)
 TARGETS += w2ll
-$(info **********LLVM HOME***************)
-$(info $(LLVM_HOME))
+endif
+endif
 endif
 # -------- END OF WHIRL2LLVM --------
 
@@ -1218,8 +1212,9 @@ mpl2whirl: $(LIBCOMUTIL) $(OBJECTS) mpl2whirl.o mpl_type_infer.o
 whirl2mpl: $(LIBCOMUTIL) $(OBJECTS) whirl2mpl.o
 	$(link.c++f) -o whirl2mpl whirl2mpl.o $(OBJECTS) $(MAPLE_LIBS) $(LDFLAGS) $(LIBCOMUTIL)
 
-w2ll: $(LIBCOMUTIL) whirl2llvm.o
-	$(link.c++f) -o w2ll whirl2llvm.o $(BE_SO) $(MAPLE_LIBS) $(LLVM_LIBS) $(LDFLAGS) $(LIBCOMUTIL)
+w2ll: LDFLAGS += -no-pie -Wl,-rpath,'$$ORIGIN'
+w2ll: $(LIBCOMUTIL) $(BUILD_AREA)/be/$(BE_SO) whirl2llvm.o
+	$(link.c++f) -o w2ll whirl2llvm.o -L$(BUILD_AREA)/be -l:$(BE_SO) $(MAPLE_LIBS) $(LLVM_LIBS) $(LDFLAGS) $(LIBCOMUTIL)
 
 irbuild.o: LC++INCS += $(MAPLE_INCS)
 
@@ -1230,6 +1225,7 @@ mpl_type_infer.o: LC++INCS += $(MAPLE_INCS)
 whirl2mpl.o: LC++INCS += $(MAPLE_INCS)
 
 whirl2llvm.o: LC++INCS += $(MAPLE_INCS) $(LLVM_INCS)
+whirl2llvm.o: LC++OPTS += $(LLVM_OPTS)
 
 wn_util.o: HOSTDEFS += -DMONGOOSE_BE
 
