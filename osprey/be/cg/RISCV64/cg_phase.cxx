@@ -44,6 +44,7 @@
 #include "targ_isa_subset.h"
 #include "targ_proc.h"
 #include "wn.h"
+#include "wn_util.h"
 
 #include "fp_opcode.h"
 
@@ -528,10 +529,11 @@ static WN *Skip_Optimizer_Comments(WN *stmt)
 }
 
 // Bind ordered inputs through shared LP64 or LP64D classification, including
-// an implicit result address when shared lowering creates one. Permit the
-// array pointers preceding the RVV count. Consume and verify register copies.
-// Stack inputs already occupy their ABI slots.
-static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_array)
+// an implicit result address when shared lowering creates one. Admit the RVV
+// array pointers and the scalar store leaf's address formals. Consume and
+// verify register copies. Stack inputs already occupy their ABI slots.
+static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_array,
+                        bool scalar_stores)
 {
   const TY_IDX type = ST_pu_type(WN_st(pu));
   const TYLIST_IDX signature = TY_tylist(type);
@@ -558,7 +560,7 @@ static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_arr
     const bool real = TY_kind(arg_type) == KIND_SCALAR && RV64_Real_Registers_Enabled(mtype);
     const bool float_preg = real && RV64_LP64D_Real(mtype);
     const bool hidden = has_hidden_result && index == 0;
-    const bool address = (index <= INT(has_hidden_result) ||
+    const bool address = (scalar_stores || index <= INT(has_hidden_result) ||
                           (vector_array && index < formals.count - 1)) &&
                          TY_kind(arg_type) == KIND_POINTER && mtype == Pointer_type;
     TY_IDX declared = hidden ? 0 : Tylist_Table[parameter];
@@ -700,13 +702,22 @@ static const char *Allocated_Register(TN *tn)
          ABI_PROPERTY_Reg_Name(bank, REGISTER_machine_id(bank, reg));
 }
 
-// Print allocated scalar and vector operands through the generated formats.
+static void Emit_Store(TOP opcode, const char *source, const char *base, INT offset);
+
+// Print allocated scalar, store, and vector operands through generated formats.
 // Emit the compressed spelling for an eligible return and suppress identity copies.
 static void Emit_Allocated_OP(OP *op, bool compressed)
 {
   const TOP top = OP_code(op);
   if (top == TOP_fence_rw_rw) {
     Emit_Selected(top, NULL, NULL);
+    return;
+  }
+  if (top == TOP_sw) {
+    FmtAssert(OP_results(op) == 0 && OP_opnds(op) == 3 && TN_has_value(OP_opnd(op, 2)),
+              ("unexpected RV64 allocated word store"));
+    Emit_Store(top, Allocated_Register(OP_opnd(op, 0)), Allocated_Register(OP_opnd(op, 1)),
+               static_cast<INT>(TN_value(OP_opnd(op, 2))));
     return;
   }
   switch (top) {
@@ -760,18 +771,22 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
   }
 }
 
-// Recursively expand a register-only expression using region-owned TNs.
-// Bound the live subtree temporaries to the allocatable caller-save registers.
+// Recursively expand admitted integer or real operations into region-owned
+// TNs. Limit expression depth and use only register-bound formals.
 static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
                                   unsigned depth, OPS *ops)
 {
   const TYPE_ID type = WN_rtype(value);
   const bool real = RV64_LP64D_Real(type);
-  if (depth > 6 || (!real && type != MTYPE_I8 && type != MTYPE_U8)) {
+  const bool word = type == MTYPE_I4;
+  if (depth > 6 || (!real && !word && type != MTYPE_I8 && type != MTYPE_U8)) {
     Reject_Leaf("RV64 CG cannot allocate this scalar expression in a leaf block");
   }
   if (WN_operator(value) == OPR_LDID) {
     const RV64_Formal &formal = formals.bindings[Formal_Index(value, formals, type, type)];
+    if (formal.reg == NULL) {
+      Reject_Leaf("RV64 CG scalar expression requires a register formal");
+    }
     return Bound_Preg_TN(formal.preg, MTYPE_byte_size(type));
   }
   if (!real && WN_operator(value) == OPR_INTCONST &&
@@ -781,12 +796,14 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
     return result;
   }
   const OPERATOR op = WN_operator(value);
+  const bool integer = word ? op == OPR_DIV || op == OPR_REM
+                            : Select_Binary_TOP(op, type) != TOP_UNDEFINED;
   if (real ? (op != OPR_ADD && op != OPR_SUB && op != OPR_MPY && op != OPR_DIV)
-           : Select_Binary_TOP(op, type) == TOP_UNDEFINED) {
-    Reject_Leaf("RV64 CG requires an admitted XLEN arithmetic expression");
+           : !integer) {
+    Reject_Leaf("RV64 CG requires an admitted scalar arithmetic expression");
   }
-  if (real && (WN_rtype(WN_kid0(value)) != type || WN_rtype(WN_kid1(value)) != type)) {
-    Reject_Leaf("RV64 LP64D CG requires equal-width arithmetic operands");
+  if ((real || word) && (WN_rtype(WN_kid0(value)) != type || WN_rtype(WN_kid1(value)) != type)) {
+    Reject_Leaf("RV64 CG requires equal-width arithmetic operands");
   }
   TN *first = Expand_Leaf_Expression(WN_kid0(value), formals, depth + 1, ops);
   TN *second = Expand_Leaf_Expression(WN_kid1(value), formals, depth + 1, ops);
@@ -1166,31 +1183,92 @@ static const char *Leaf_Scratch_Register()
   return Leaf_Temporary_Register(5);
 }
 
-// Verify the original address formal or its earlier verified WOPT copy.
+// Match a typed address read to the original formal or a verified WOPT copy.
+static bool Matches_Address_Formal(const WN *base, TY_IDX address_type, const RV64_Formal &formal)
+{
+  return address_type == formal.type && TY_kind(address_type) == KIND_POINTER &&
+         WN_operator(base) == OPR_LDID && WN_rtype(base) == Pointer_type &&
+         WN_desc(base) == Pointer_type && WN_field_id(base) == 0 &&
+         WN_ty(base) == address_type && Matches_Entry_Formal(base, formal);
+}
+
+// Verify the first formal for the existing single-address leaf paths.
 static const char *Memory_Address_Formal(const WN *base, TY_IDX address_type,
                                          const RV64_Formals &formals)
 {
-  if (address_type != formals.bindings[0].type || TY_kind(address_type) != KIND_POINTER ||
-      WN_operator(base) != OPR_LDID || !Matches_Entry_Formal(base, formals.bindings[0]) ||
-      WN_rtype(base) != Pointer_type || WN_desc(base) != Pointer_type ||
-      WN_field_id(base) != 0 || WN_ty(base) != address_type) {
+  if (!Matches_Address_Formal(base, address_type, formals.bindings[0])) {
     Reject_Leaf("RV64 CG requires a direct typed address formal");
   }
   return formals.bindings[0].reg;
 }
 
-// Require natural alignment for existing typed accesses and atomic operations.
-static const char *Memory_Base(const WN *base, TY_IDX address_type, TYPE_ID desc,
-                                WN_OFFSET offset, const RV64_Formals &formals)
+// Verify that a validated pointer type names an aligned, nonvolatile scalar.
+static void Check_Aligned_Scalar_Access(TY_IDX address_type, TYPE_ID desc, WN_OFFSET offset)
 {
-  const char *reg = Memory_Address_Formal(base, address_type, formals);
   const TY_IDX object = TY_pointed(address_type);
   const INT width = MTYPE_byte_size(desc);
   if (TY_kind(object) != KIND_SCALAR || TY_mtype(object) != desc || TY_is_volatile(object) ||
       TY_size(object) != width || TY_align(object) < width || offset % width != 0) {
     Reject_Leaf("RV64 CG requires a naturally aligned scalar memory access");
   }
+}
+
+// Resolve naturally aligned accesses in the existing single-address paths.
+static const char *Memory_Base(const WN *base, TY_IDX address_type, TYPE_ID desc,
+                                WN_OFFSET offset, const RV64_Formals &formals)
+{
+  const char *reg = Memory_Address_Formal(base, address_type, formals);
+  Check_Aligned_Scalar_Access(address_type, desc, offset);
   return reg;
+}
+
+// Locate a store's typed destination among the entry register formals.
+static const RV64_Formal *Find_Store_Address_Formal(const WN *store, const RV64_Formals &formals)
+{
+  for (INT index = 0; index < formals.count; ++index) {
+    const RV64_Formal &formal = formals.bindings[index];
+    if (formal.reg != NULL && Matches_Address_Formal(WN_kid1(store), WN_ty(store), formal)) {
+      return &formal;
+    }
+  }
+  return NULL;
+}
+
+// Expand word stores through their register address formals in WHIRL order.
+// The destinations may alias. Reject any other effect or control flow before
+// local allocation and publication of the procedure's assembly.
+static void Emit_Word_Store_Leaf(const WN *stmt, const RV64_Formals &formals)
+{
+  BB *bb = Begin_Leaf_Block();
+  OPS ops = OPS_EMPTY;
+  for (; stmt != NULL && WN_operator(stmt) == OPR_ISTORE; stmt = WN_next(stmt)) {
+    const WN *value = WN_kid0(stmt);
+    const TY_IDX address_type = WN_ty(stmt);
+    const WN_OFFSET offset = WN_store_offset(stmt);
+    if (WN_desc(stmt) != MTYPE_I4 || WN_rtype(value) != MTYPE_I4 ||
+        WN_field_id(stmt) != 0 || !ISA_LC_Value_In_Class(offset, LC_simm12)) {
+      Reject_Leaf("RV64 CG requires a signed word store with an encodable offset");
+    }
+    const RV64_Formal *address_formal = Find_Store_Address_Formal(stmt, formals);
+    if (address_formal == NULL) {
+      Reject_Leaf("RV64 CG requires a direct typed address in a register formal");
+    }
+    if (TY_is_const(TY_pointed(address_type)) || WN_Is_Volatile_Mem(stmt)) {
+      Reject_Leaf("RV64 CG requires a writable nonvolatile scalar store destination");
+    }
+    Check_Aligned_Scalar_Access(address_type, MTYPE_I4, offset);
+    TN *source = Expand_Leaf_Expression(value, formals, 0, &ops);
+    TN *address = Bound_Preg_TN(address_formal->preg);
+    Exp_OP3(WN_opcode(stmt), NULL, source, address, Gen_Literal_TN(offset, 4), &ops);
+    if (Get_Trace(TP_CGEXP, 2)) {
+      fprintf(TFile, "RV64 shared word store: ISTORE -> %s\n", TOP_Name(OP_code(OPS_last(&ops))));
+    }
+  }
+  if (stmt == NULL || WN_operator(stmt) != OPR_RETURN || WN_next(stmt) != NULL) {
+    Reject_Leaf("RV64 CG word stores require a terminal void return");
+  }
+  Exp_Return(RA_TN, &ops);
+  Emit_Leaf_Block(bb, &ops, false);
 }
 
 // Expand a full-barrier 64-bit fetch-and-update of an aligned U8 through two
@@ -3291,7 +3369,8 @@ static void Emit_Source_Line(const WN *body)
 }
 
 // Emit admitted scalar and RVV procedures after shared lowering and ABI binding.
-// Void leaves and admitted C fallthrough leaves emit a terminal return.
+// Void leaves emit a terminal return after any admitted -O0 word stores.
+// An admitted C fallthrough leaf also emits a terminal return.
 // A 32-bit literal leaf uses the existing integer return register.
 // The front-end preamble marker has no machine effect once the inputs are bound.
 static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
@@ -3320,6 +3399,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   const TYPE_ID mtype = TY_mtype(result_type);
   const INT formal_count = WN_num_formals(pu);
   const bool vector_array = Is_RVV_Array_Signature(type, mtype, formal_count);
+  const bool scalar_stores = void_result && Opt_Level == 0;
   if (vector_array && ISA_SUBSET_Value != ISA_SUBSET_rv64gcv) {
     Reject_Leaf("RV64 CG requires -march=rv64gcv for the RVV array-add signature");
   }
@@ -3330,7 +3410,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   formals.count = formal_count;
   WN *body = WN_first(WN_func_body(pu));
   if (formal_count != 0) {
-    body = Bind_Formals(pu, body, formals, vector_array);
+    body = Bind_Formals(pu, body, formals, vector_array, scalar_stores);
   }
   if (Opt_Level >= 2) {
     body = Skip_Optimizer_Comments(body);
@@ -3360,7 +3440,10 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   const bool c_fallthrough = terminal_return && Opt_Level == 0 && mtype == MTYPE_I4 &&
                             formal_count == 0 && PU_c_lang(procedure) &&
                             !PU_is_mainpu(procedure) && !PU_has_attr_noreturn(procedure);
-  if (void_result || c_fallthrough) {
+  if (scalar_stores && body != NULL && WN_operator(body) == OPR_ISTORE &&
+      Find_Store_Address_Formal(body, formals) != NULL) {
+    Emit_Word_Store_Leaf(body, formals);
+  } else if (void_result || c_fallthrough) {
     if (!terminal_return) {
       Reject_Leaf("RV64 CG requires a terminal void return without other statements");
     }

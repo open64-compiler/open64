@@ -142,6 +142,22 @@ an effectful fallthrough and a request for compressed encoding on this ISA.
 Coverage includes target selection, ELF metadata, and ordinary scalar code.
 Zk-specific intrinsics and instruction selection require separate coverage.
 
+## Signed word division and remainder
+
+Replay the unchanged `divmod-1.c` fixture at `-O0` under RV64GC/LP64D.
+
+```sh
+python3 regression.py run /path/to/new/divmod-1 --pattern gcc.target/riscv/divmod-1.c
+```
+
+The [focused OpenCTI unit](../RISCV64Divmod/Src/check.sh) uses the same
+environment as the RV64IMAFDC unit. It checks mapped WHIRL, one `divw` and one
+`remw`, and the order of the two word stores. It compares ELF metadata with
+Clang and runs the same QEMU harness against both assemblies. The harness
+covers signed results, guard words around both destinations, and matching
+output pointers. A separate case verifies clean rejection when a void leaf
+contains an additional unsupported store.
+
 ## LLVM toolchain transition
 
 Use Clang and LLVM headers and runtimes for the RV64 toolchain. Imported GCC
