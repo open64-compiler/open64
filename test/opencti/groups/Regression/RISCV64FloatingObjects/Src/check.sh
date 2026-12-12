@@ -10,6 +10,7 @@ stem=${1%.case}
 start=$(readlink -f start.s)
 oracle=$(readlink -f oracle.c)
 fixture_dir=$(pwd -P)
+abi=lp64d
 set --
 case "$stem" in
     complex-constructor) source=$(readlink -f construct.c) ;;
@@ -23,8 +24,9 @@ case "$stem" in
     complex-components) source=$(readlink -f complex-components.c) ;;
     complex-globals) source=$(readlink -f complex-globals.c) ;;
     complex-memory) source=$(readlink -f complex-memory.c) ;;
+    complex-registers) source=$(readlink -f complex-registers.c) ;;
     reject-complex-multiply) source=$(readlink -f complex-memory.c); set -- -DTEST_MULTIPLY ;;
-    reject-complex-by-value) source=$(readlink -f complex-memory.c); set -- -DTEST_BY_VALUE ;;
+    reject-complex-by-value) source=$(readlink -f complex-memory.c); abi=lp64; set -- -DTEST_BY_VALUE ;;
     reject-complex-mixed) source=$(readlink -f complex-memory.c); set -- -DTEST_MIXED_REAL ;;
     reject-complex-volatile) source=$(readlink -f complex-memory.c); set -- -DTEST_VOLATILE ;;
     half-copy) source=$(readlink -f copy-half.c) ;;
@@ -71,12 +73,19 @@ export LD_LIBRARY_PATH="$phase${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 object=$(basename "$source" .c)
 status=0
-"$driver" -show -clang -O0 -fno-inline -S -keep -march=rv64gc -mabi=lp64d \
+"$driver" -show -clang -O0 -fno-inline -S -keep -march=rv64gc -mabi="$abi" \
     "-Yf,$(dirname "$frontend")" "-Yb,$phase" -Wb,-tt14:1 -Wb,-tt41:2 \
     "$@" "$source" -o "$object.s" > compile.log 2>&1 || status=$?
 test ! -f "$object.t" || mv "$object.t" "$object.cg.t"
 "$tools/ir_b2a" -st -src "$object.B" "$object.T" > inspect.log 2>&1
 case "$stem" in
+    complex-registers)
+        grep -Fq 'C4PAIR' "$object.T"
+        grep -Fq 'C8ADD' "$object.T"
+        grep -Eq '^[[:space:]]*fadd\.d[[:space:]]' "$object.s"
+        grep -Eq '^[[:space:]]*fsgnj\.s[[:space:]]' "$object.s"
+        set -- -DCHECK_COMPLEX_REGISTERS
+        ;;
     reject-*)
         test "$status" -eq 2
         test ! -e "$object.s"
@@ -133,7 +142,19 @@ clang_rv64()
 
 clang_rv64 -fintegrated-as -c "$object.s" -o "$object.o" > assemble.log 2>&1
 clang_rv64 -fintegrated-as -c "$start" -o start.o > start.log 2>&1
-clang_rv64 -O0 -ffreestanding -fno-stack-protector "$@" -c "$oracle" -o oracle.o > oracle.log 2>&1
+if [ "$stem" = complex-registers ]; then
+    gcc=${OPEN64_RV64_GCC_ORACLE:?set the GCC executable for the ABI oracle}
+    "$gcc" -O0 -ffreestanding -fno-stack-protector -march=rv64gc -mabi=lp64d \
+        "$@" -c "$oracle" -o oracle.o > oracle.log 2>&1
+    "$gcc" -O0 -ffreestanding -fno-stack-protector -march=rv64gc -mabi=lp64d \
+        -S "$source" -o gcc-reference.s > gcc-reference.log 2>&1
+    clang_rv64 -fintegrated-as -c gcc-reference.s -o gcc-reference.o
+    "$llvm/ld.lld" -m elf64lriscv --no-relax -static -e _start \
+        start.o oracle.o gcc-reference.o -o gcc-reference.elf
+    timeout 10s "$qemu" gcc-reference.elf > gcc-qemu.log 2>&1
+else
+    clang_rv64 -O0 -ffreestanding -fno-stack-protector "$@" -c "$oracle" -o oracle.o > oracle.log 2>&1
+fi
 "$llvm/llvm-readelf" -h -A -s "$object.o" > object.elf.txt
 grep -Eq 'Flags:.*double-float ABI' object.elf.txt
 "$llvm/ld.lld" -m elf64lriscv --no-relax -static -e _start \

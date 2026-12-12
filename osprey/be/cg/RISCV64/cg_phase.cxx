@@ -460,13 +460,14 @@ static bool Is_Narrow_Integer(TYPE_ID type)
   return type == MTYPE_I1 || type == MTYPE_U1 || type == MTYPE_I2 || type == MTYPE_U2;
 }
 
-// A validated incoming formal. Its first slot identifies the register or
-// incoming stack location of a scalar or the first word of an aggregate.
+// A validated incoming formal. The first slot describes the scalar or the
+// first aggregate word. A hard-float complex value also has a second PREG.
 struct RV64_Formal {
   ST_IDX symbol;
   TY_IDX type;
   const char *reg;
   PREG_NUM preg;
+  PREG_NUM second_preg;
   PREG_NUM promoted_preg;
   INT64 stack_offset;
 };
@@ -548,6 +549,27 @@ static WN *Bind_Aggregate_Formal(WN *copy, const RV64_Formal &binding, PLOC loca
   return copy;
 }
 
+// Verify the shared entry copies, and remember the native component PREGs.
+static WN *Bind_Complex_Formal(WN *copy, RV64_Formal &binding, PLOC location)
+{
+  const TYPE_ID component = Mtype_complex_to_real(TY_mtype(binding.type));
+  const INT size = MTYPE_byte_size(component);
+  for (INT index = 0; index < 2; ++index) {
+    const WN *input = copy != NULL && WN_operator(copy) == OPR_STID ? WN_kid0(copy) : NULL;
+    const PREG_NUM preg = PLOC_reg(location) + index;
+    if (input == NULL || WN_desc(copy) != component || WN_st_idx(copy) != binding.symbol ||
+        WN_store_offset(copy) != index * size || WN_field_id(copy) != 0 ||
+        WN_operator(input) != OPR_LDID || WN_rtype(input) != component ||
+        WN_desc(input) != component || ST_class(WN_st(input)) != CLASS_PREG ||
+        WN_load_offset(input) != preg || WN_field_id(input) != 0 || !Is_Fp_Output_Preg(preg)) {
+      Reject_Leaf("RV64 CG expected a scalar entry copy for each complex component");
+    }
+    copy = WN_next(copy);
+  }
+  binding.second_preg = PLOC_reg(location) + 1;
+  return copy;
+}
+
 // Ignore diagnostic WOPT basic-block comments between real statements.
 static WN *Skip_Optimizer_Comments(WN *stmt)
 {
@@ -560,7 +582,7 @@ static WN *Skip_Optimizer_Comments(WN *stmt)
 // Bind ordered inputs through shared LP64 or LP64D classification, including
 // an implicit result address when shared lowering creates one. Admit pointer
 // arguments for supported pointer-result, FP-result, scalar store and RVV leaves.
-// Record narrow integer formals for the specialized atomic access path.
+// Record narrow integer formals for atomics and both hard-float complex PREGs.
 // Consume and verify register copies. Stack inputs already occupy their ABI slots.
 static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_array,
                         bool allow_pointer_formals)
@@ -591,6 +613,7 @@ static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_arr
                           mtype == MTYPE_I8 || narrow_integer);
     formals.has_narrow_integer |= narrow_integer;
     const bool real = TY_kind(arg_type) == KIND_SCALAR && RV64_Real_Registers_Enabled(mtype);
+    const bool complex = TY_kind(arg_type) == KIND_SCALAR && RV64_LP64D_Complex(mtype);
     const bool float_preg = real && RV64_LP64D_Real(mtype);
     const bool hidden = has_hidden_result && index == 0;
     const bool address = (allow_pointer_formals || index <= INT(has_hidden_result) ||
@@ -609,7 +632,7 @@ static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_arr
     const INT words = RV64_LP64_Integer_Struct_Words(arg_type);
     const bool aggregate = words == 1 || words == 2;
     if (ST_class(symbol) != CLASS_VAR || ST_sclass(symbol) != SCLASS_FORMAL ||
-        (!integer && !real && !address && !aggregate) || TY_is_volatile(arg_type) ||
+        (!integer && !real && !complex && !address && !aggregate) || TY_is_volatile(arg_type) ||
         (!aggregate && TY_size(arg_type) != MTYPE_byte_size(mtype)) ||
         !matches) {
       Reject_Leaf("RV64 CG requires supported LP64 value parameters");
@@ -626,6 +649,10 @@ static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_arr
       Reject_Leaf("RV64 CG requires distinct formals matching the prototype");
     }
     binding.stack_offset = PLOC_offset(location) - Formal_Save_Area_Size;
+    if (complex) {
+      copy = Bind_Complex_Formal(copy, binding, location);
+      continue;
+    }
     if (aggregate) {
       formals.has_aggregate = true;
       copy = Bind_Aggregate_Formal(copy, binding, location);
@@ -1122,6 +1149,24 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
     Reject_Leaf("RV64 CG cannot allocate this scalar expression in a leaf block");
   }
   if (WN_operator(value) == OPR_LDID) {
+    const ST *symbol = WN_st(value);
+    if (real && ST_class(symbol) == CLASS_VAR &&
+        RV64_LP64D_Complex(TY_mtype(ST_type(symbol)))) {
+      const WN_OFFSET offset = WN_load_offset(value);
+      const INT size = MTYPE_byte_size(type);
+      if (WN_desc(value) == type && WN_field_id(value) == 0 &&
+          type == Mtype_complex_to_real(TY_mtype(ST_type(symbol)))) {
+        for (std::vector<RV64_Formal>::const_iterator it = formals.bindings.begin();
+             it != formals.bindings.end(); ++it) {
+          const RV64_Formal &formal = *it;
+          if (formal.symbol == WN_st_idx(value) && formal.second_preg != 0 &&
+              (offset == 0 || offset == size)) {
+            return Bound_Preg_TN(offset == 0 ? formal.preg : formal.second_preg, size);
+          }
+        }
+      }
+      Reject_Leaf("RV64 CG requires a bound complex formal component");
+    }
     if (values != NULL && ST_class(WN_st(value)) == CLASS_PREG &&
         !Preg_Is_Dedicated(WN_load_offset(value))) {
       const RV64_Leaf_Values::const_iterator found = values->find(WN_load_offset(value));
@@ -1603,6 +1648,63 @@ static bool Is_Leaf_Temporary(const WN *stmt)
          WN_desc(stmt) == WN_rtype(WN_kid0(stmt));
 }
 
+// Preserve scalar bits when a lowered value moves between its TN and a PREG.
+static void Append_Leaf_Copy(TYPE_ID type, TN *target, TN *source, OPS *ops)
+{
+  if (RV64_LP64D_Real(type)) {
+    Build_OP(type == MTYPE_F4 ? TOP_fsgnj_s : TOP_fsgnj_d, target, source, source, ops);
+  } else {
+    Build_OP(TOP_addi, target, source, Gen_Literal_TN(0, 4), ops);
+  }
+  Set_OP_copy(OPS_last(ops));
+}
+
+// Snapshot an ABI register read before subsequent explicit PREG writes.
+static void Bind_Leaf_Temporary(const WN *stmt, const RV64_Formals &formals,
+                                RV64_Leaf_Values &values, OPS *ops)
+{
+  const TYPE_ID type = WN_desc(stmt);
+  TN *value = Expand_Leaf_Expression(WN_kid0(stmt), formals, 0, ops, &values);
+  if (TN_is_dedicated(value)) {
+    TN *saved = Build_TN_Of_Mtype(type);
+    Append_Leaf_Copy(type, saved, value, ops);
+    value = saved;
+  }
+  values[WN_store_offset(stmt)] = value;
+}
+
+// Read both physical result pieces after the shared complex store splitter.
+// Allocate the scalar expression and the native ABI moves in the same block.
+static void Emit_Complex_Register_Return(const WN *body, TY_IDX type, const RV64_Formals &formals)
+{
+  BB *bb = Begin_Leaf_Block();
+  OPS ops = OPS_EMPTY;
+  RV64_Leaf_Values values;
+  while (body != NULL && Is_Leaf_Temporary(body)) {
+    Bind_Leaf_Temporary(body, formals, values, &ops);
+    body = WN_next(body);
+  }
+  const RETURN_INFO info = Get_Return_Info(type, No_Simulated);
+  FmtAssert(RETURN_INFO_count(info) == 2, ("RV64 complex return requires two ABI locations"));
+  for (INT index = 0; index < RETURN_INFO_count(info); ++index) {
+    const TYPE_ID component = RETURN_INFO_mtype(info, index);
+    const PREG_NUM preg = RETURN_INFO_preg(info, index);
+    if (body == NULL || WN_operator(body) != OPR_STID || WN_desc(body) != component ||
+        ST_class(WN_st(body)) != CLASS_PREG || WN_store_offset(body) != preg ||
+        WN_field_id(body) != 0 || WN_rtype(WN_kid0(body)) != component) {
+      Reject_Leaf("RV64 CG expected both lowered complex result components");
+    }
+    TN *value = Expand_Leaf_Expression(WN_kid0(body), formals, 0, &ops, &values);
+    Append_Leaf_Copy(component, Bound_Preg_TN(preg, MTYPE_byte_size(component)), value, &ops);
+    body = WN_next(body);
+  }
+  if (body == NULL || WN_operator(body) != OPR_RETURN || WN_next(body) != NULL) {
+    Reject_Leaf("RV64 CG requires a terminal complex return");
+  }
+  Exp_Return(RA_TN, &ops);
+  Emit_Leaf_Block(bb, &ops, false);
+}
+
 // Find the first store after mandatory temporary setup.
 static const WN *First_Scalar_Store(const WN *stmt)
 {
@@ -1622,8 +1724,7 @@ static void Emit_Scalar_Store_Leaf(const WN *stmt, const RV64_Formals &formals)
   RV64_Leaf_Values values;
   for (; stmt != NULL; stmt = WN_next(stmt)) {
     if (Is_Leaf_Temporary(stmt)) {
-      TN *value = Expand_Leaf_Expression(WN_kid0(stmt), formals, 0, &ops, &values);
-      values[WN_store_offset(stmt)] = value;
+      Bind_Leaf_Temporary(stmt, formals, values, &ops);
       continue;
     }
     if (WN_operator(stmt) != OPR_ISTORE) {
@@ -4883,7 +4984,7 @@ static void Emit_Source_Line(const WN *body)
 // The C11 constant lock-free query uses the selected atomic ISA.
 // An admitted C fallthrough leaf also emits a terminal return.
 // Pointer leaf results and 32-bit literal results use the integer ABI.
-// Naturally aligned FP loads and stores use the existing scalar TN path.
+// Naturally aligned FP memory and complex return pairs use the scalar TN path.
 // The front-end preamble marker has no machine effect once the inputs are bound.
 static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
 {
@@ -4907,7 +5008,8 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   const bool narrow_result = result_type != 0 && TY_kind(result_type) == KIND_SCALAR &&
                              Is_Narrow_Integer(mtype);
   const INT aggregate_words = RV64_LP64_Integer_Struct_Words(result_type);
-  if (!void_result && !pointer_result && !narrow_result && aggregate_words == 0 &&
+  const bool complex_result = Opt_Level == 0 && RV64_LP64D_Complex(mtype);
+  if (!void_result && !pointer_result && !narrow_result && !complex_result && aggregate_words == 0 &&
       (result_type == 0 || TY_kind(result_type) != KIND_SCALAR ||
        (mtype != MTYPE_I8 && mtype != MTYPE_U8 && mtype != MTYPE_I4 && mtype != MTYPE_U4 &&
         !RV64_Real_Registers_Enabled(mtype)))) {
@@ -4932,7 +5034,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   if (formal_count != 0) {
     const bool fp_leaf = Opt_Level == 0 && RV64_LP64D_Real(mtype);
     body = Bind_Formals(pu, body, formals, vector_array,
-                        scalar_stores || fp_leaf || pointer_result || ordered_cas);
+                        scalar_stores || fp_leaf || complex_result || pointer_result || ordered_cas);
   }
   if (Opt_Level >= 2) {
     body = Skip_Optimizer_Comments(body);
@@ -5009,6 +5111,8 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
     Emit_Hidden_Return(body, result_type, formals, zero, return_address);
   } else if (aggregate_words != 0) {
     Emit_Register_Aggregate_Return(body, result_type, formals, zero, return_address);
+  } else if (complex_result) {
+    Emit_Complex_Register_Return(body, result_type, formals);
   } else if (RV64_Real_Registers_Enabled(mtype)) {
     if (Target_ABI == ABI_lp64 && Opt_Level != 0) {
       Reject_Leaf("RV64 LP64 scalar real code generation requires -O0");

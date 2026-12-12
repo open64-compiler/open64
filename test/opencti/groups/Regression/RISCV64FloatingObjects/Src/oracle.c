@@ -1,4 +1,28 @@
-#ifdef CHECK_COPY
+#ifdef CHECK_COMPLEX_REGISTERS
+typedef _Complex float cf;
+typedef _Complex double cd;
+
+extern cf swap_c4(cf);
+extern cd add_c8(cd, cd);
+extern cd pair_c8(long, double, float, double);
+
+int check(void)
+{
+    union { cf value; unsigned int bits[2]; } single, swapped;
+    single.bits[0] = 0x80000000U;
+    single.bits[1] = 0x7fc01234U;
+    swapped.value = swap_c4(single.value);
+    if (swapped.bits[0] != single.bits[1] || swapped.bits[1] != single.bits[0])
+        return 1;
+    cd sum = add_c8(__builtin_complex(1.5, -4.0), __builtin_complex(-5.5, 2.0));
+    if (__real__ sum != -4.0 || __imag__ sum != -2.0)
+        return 2;
+    cd pair = pair_c8(71, 15.0, 81.0f, 10.0);
+    if (__real__ pair != 15.0 || __imag__ pair != 10.0)
+        return 3;
+    return 0;
+}
+#elif defined(CHECK_COPY)
 extern void copy_half(_Float16 *, const _Float16 *, unsigned long);
 extern void copy_half_pair(_Float16 *, const _Float16 *, unsigned long);
 

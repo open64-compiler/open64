@@ -78,9 +78,10 @@ static BOOL Is_RV64_Scalar(TY_IDX type)
            TY_size(type) <= 8;
 }
 
-// Return a real scalar in fa0 under LP64D and a0 under LP64.
-// Integer aggregates use a0/a1 by word or a hidden address.
-RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level)
+// LP64D returns complex values in fa0/fa1. Shared lowering can first
+// request one simulated complex value, then consume the physical pair.
+// Scalar and integer aggregate returns retain their existing locations.
+RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level level)
 {
     RETURN_INFO info = RETURN_INFO();
     for (int reg = 0; reg < MAX_NUMBER_OF_REGISTERS_FOR_RETURN; ++reg) {
@@ -96,6 +97,19 @@ RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level)
                 info.mtype[word] = MTYPE_U8;
                 info.preg[word] = First_Int_Preg_Return_Offset + word;
             }
+        }
+    } else if (RV64_LP64D_Complex(TY_mtype(type))) {
+        const TYPE_ID complex = TY_mtype(type);
+        info.preg[0] = First_Float_Preg_Return_Offset;
+        if (level == Use_Simulated) {
+            info.count = 1;
+            info.mtype[0] = complex;
+        } else {
+            const TYPE_ID component = Mtype_complex_to_real(complex);
+            info.count = 2;
+            info.mtype[0] = component;
+            info.mtype[1] = component;
+            info.preg[1] = First_Float_Preg_Return_Offset + 1;
         }
     } else if (RV64_LP64D_Real(TY_mtype(type))) {
         info.count = 1;
@@ -118,12 +132,13 @@ void Get_Return_Mtypes(TY_IDX type, Mtype_Return_Level level, TYPE_ID *first, TY
     *second = RETURN_INFO_mtype(info, 1);
 }
 
-// Map scalar returns and integer result words to their ABI pseudos.
+// Map real pair returns and integer result words to their ABI pseudos.
 void Get_Return_Pregs(TYPE_ID first_type, TYPE_ID second_type, PREG_NUM *first, PREG_NUM *second)
 {
     *first = RV64_LP64D_Real(first_type) ? First_Float_Preg_Return_Offset :
              first_type == MTYPE_V ? 0 : First_Int_Preg_Return_Offset;
-    *second = second_type == MTYPE_V ? 0 : First_Int_Preg_Return_Offset + 1;
+    *second = RV64_LP64D_Real(second_type) ? First_Float_Preg_Return_Offset + 1 :
+              second_type == MTYPE_V ? 0 : First_Int_Preg_Return_Offset + 1;
 }
 
 // Reset integer locations and the independent floating register sequence.
@@ -135,17 +150,20 @@ static PLOC Setup_Parameter_Locations(TY_IDX)
     return PLOC();
 }
 
-// Assign a named scalar real to fa0-fa7. The admitted real signatures fit
-// that bank. LP64 real values use the same word stream as integer values.
+// Assign a named real or complex pair in the independent LP64D FP bank.
+// The signature gate verifies that the entire value fits before lowering.
 static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
 {
     PLOC location = {};
-    if (RV64_LP64D_Real(TY_mtype(type))) {
-        FmtAssert(next_float_param < MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS,
-                  ("RV64 LP64D requires a floating point argument register"));
+    const TYPE_ID mtype = TY_mtype(type);
+    if (RV64_LP64D_Real(mtype) || RV64_LP64D_Complex(mtype)) {
+        const INT slots = RV64_LP64D_Complex(mtype) ? 2 : 1;
+        FmtAssert(next_float_param + slots <= MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS,
+                  ("RV64 LP64D requires consecutive floating point argument registers"));
         PLOC_reg(location) = First_Float_Preg_Param_Offset + next_float_param;
-        PLOC_offset(location) = 8 * next_float_param++;
+        PLOC_offset(location) = 8 * next_float_param;
         PLOC_size(location) = TY_size(type);
+        next_float_param += slots;
         return location;
     }
     const INT words = RV64_LP64_Integer_Struct_Words(type);

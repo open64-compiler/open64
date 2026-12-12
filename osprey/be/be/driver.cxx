@@ -2146,9 +2146,13 @@ RV64_Floating_Mtype(TYPE_ID mtype)
 }
 
 // Diagnose types outside the scalar and aggregate subset of the selected ABI.
+// Keep complex register pairs on the qualified LP64D -O0 path.
 static const char *
 RV64_ABI_Value_Rejection(TY_IDX type)
 {
+  if (Opt_Level == 0 && RV64_LP64D_Complex(TY_mtype(type))) {
+    return NULL;
+  }
   if (RV64_Floating_Mtype(TY_mtype(type)) && !RV64_Real_Registers_Enabled(TY_mtype(type))) {
     return "RV64 CG does not support floating-point or complex values";
   }
@@ -2176,6 +2180,9 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
     return "RV64 CG requires fixed, prototyped scalar calls";
   }
   const TY_IDX result = TY_ret_type(type);
+  if (call && RV64_LP64D_Complex(TY_mtype(result))) {
+    return "RV64 CG complex calls require outgoing pair lowering";
+  }
   if (TY_return_to_param(type) || TY_return_in_mem(result)) {
     return "RV64 CG does not support aggregate or wide calling conventions";
   }
@@ -2192,8 +2199,16 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
     if (const char *reason = RV64_ABI_Value_Rejection(Tylist_Table[parm])) {
       return reason;
     }
-    if (RV64_LP64D_Real(TY_mtype(Tylist_Table[parm])) &&
-        ++float_params > MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
+    const TYPE_ID mtype = TY_mtype(Tylist_Table[parm]);
+    if (RV64_LP64D_Complex(mtype)) {
+      if (call) {
+        return "RV64 CG complex calls require outgoing pair lowering";
+      }
+      float_params += 2;
+    } else if (RV64_LP64D_Real(mtype)) {
+      ++float_params;
+    }
+    if (float_params > MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
       return "RV64 LP64D CG does not support floating-point arguments outside fa0-fa7";
     }
   }
@@ -2222,6 +2237,8 @@ RV64_Complex_Object_Node(const WN *wn)
     case OPR_ILOAD:
     case OPR_ISTORE:
       return !WN_Is_Volatile_Mem(wn);
+    case OPR_LDID:
+    case OPR_RETURN_VAL:
     case OPR_PAIR:
     case OPR_REALPART:
     case OPR_IMAGPART:

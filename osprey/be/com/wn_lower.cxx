@@ -12297,7 +12297,8 @@ static WN *lower_branch(WN *block, WN *tree, LOWER_ACTIONS actions)
  *
  * Perform lowering (see WN_Lower description) on RETURN_VAL nodes
  * turning kid0 expression into an appropriate store and the RETURN_VAL
- * into a RETURN.
+ * into a RETURN. RV64 complex returns use the standard complex store
+ * splitter to turn a simulated return into the two scalar ABI copies.
  *
  * ==================================================================== */
 
@@ -12382,6 +12383,13 @@ static WN *lower_return_val(WN *block, WN *tree, LOWER_ACTIONS actions)
 	  		   preg, preg_st, Be_Type_Tbl(mtype), WN_kid0(tree));
     }
     WN_Set_Linenum(wn, current_srcpos);
+#ifdef TARG_RISCV64
+    if (RV64_LP64D_Complex(return_mtype) && Action(LOWER_COMPLEX)) {
+      // The simulated return goes through the ordinary complex store
+      // splitter. Keep both components live until the ABI writes.
+      wn = lower_store(block, wn, actions);
+    }
+#endif
     WN_INSERT_BlockLast (block, wn);
   }
   else { // MTYPE_M; rhs is one of MLDID or MILOAD or MLOAD
@@ -15222,7 +15230,8 @@ static WN *lower_promoted_formal(PLOC ploc, ST *formalST)
  *
  * PLOC lower_formals(WN *block, WN *tree, LOWER_ACTIONS actions)
  *
- *  lower formal tree returning a ploc
+ *  Materialize an incoming formal in its local symbol. RV64 hard-float
+ *  complex formals use a separate typed copy for each ABI piece.
  *
  * ==================================================================== */
 
@@ -15232,6 +15241,22 @@ static void lower_formals(WN *block, WN *formal, PLOC ploc,
   BOOL    altentry = PU_has_altentry(Get_Current_PU());
   ST     *sym      = WN_st(formal);
   TY_IDX  formalTY = WN_type(formal);
+
+#ifdef TARG_RISCV64
+  if (RV64_LP64D_Complex(TY_mtype(formalTY))) {
+    const TYPE_ID component = Mtype_complex_to_real(TY_mtype(formalTY));
+    const TY_IDX component_ty = MTYPE_To_TY(component);
+    for (PLOC piece = First_Input_PLOC_Reg(ploc, formalTY);
+         PLOC_is_nonempty(piece); piece = Next_Input_PLOC_Reg(piece)) {
+      WN *value = WN_LdidPreg(component, PLOC_reg(piece));
+      WN *copy = WN_Stid(component, PLOC_offset(piece) - PLOC_offset(ploc),
+                         sym, component_ty, value);
+      WN_Set_Linenum(copy, current_srcpos);
+      WN_INSERT_BlockLast(block, copy);
+    }
+    return;
+  }
+#endif
 
   if (PLOC_on_stack(ploc))
   {

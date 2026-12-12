@@ -57,6 +57,13 @@ static inline BOOL RV64_LP64D_Real(TYPE_ID mtype)
     return Target_ABI == ABI_lp64d && (mtype == MTYPE_F4 || mtype == MTYPE_F8);
 }
 
+// Complex binary32 and binary64 use the hard-float pair protocol.
+static inline BOOL RV64_LP64D_Complex(TYPE_ID mtype)
+{
+    return Target_ABI == ABI_lp64d && RV64_Has_FD(Target_ISA) &&
+           (mtype == MTYPE_C4 || mtype == MTYPE_C8);
+}
+
 // Return the number of contiguous XLEN integer fields supported by the
 // current aggregate ABI, or zero for an unsupported layout.
 static inline INT RV64_LP64_Integer_Struct_Words(TY_IDX type)
