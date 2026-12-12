@@ -1,12 +1,14 @@
 /* Copyright (C) 2026 Open64 Project */
 
-/* VHO fixed BF16 request projection and selected-only handoff. Reuse copied
- * P7/P8 stores, version-two compute joins and explicit P9 forced disposition;
- * never infer timing, change the legacy fallback ladder, construct WHIRL or
- * enlarge driver-established PU scope. All local projection IDs die with the
- * request. Design: doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md. */
+/* VHO source/target-derived BF16 catalog and selected-only handoff. Admission
+ * facts expose complete P7/P8/compute/P9 tuples on demand; forced requests filter
+ * this catalog without a historical decision journal or cost winner. Current-contract
+ * checks protect final lowering while fixed request/fallback behavior and .B
+ * layouts remain unchanged. Runtime records die with the driver-owned PU scope.
+ * Design: doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md. */
 #include "dsl_bf16_plan_opt.h"
 #include <string.h>
+#include <limits.h>
 
 /* Reject a detached request without publishing output or changing WHIRL. */
 static BOOL DSL_bf16_plan_error(FILE *diagnostic, const char *reason)
@@ -430,4 +432,348 @@ BOOL DSL_bf16_plan_decode(const DSL_BF16_FIXED_PLAN *fixed,
     }
     *recipe = decoded;
     return TRUE;
+}
+
+namespace {
+/* Queried capacities and exact tool/profile facts for one source-local catalog.
+ * This host-only view carries no PU pointers or mutable compiler records. */
+struct DSL_BF16_CATALOG_FACTS {
+    UINT32 mask, toolkit, ptx, profile, wide_profile;
+    UINT32 shared_default, shared_optin, visible_sms;
+    UINT64 registers, shared_sm;
+};
+
+/* Require a queried conservative capacity before using it as admission evidence.
+ * Unknown or inferred facts never become zero-cost or zero-resource defaults. */
+static BOOL DSL_bf16_queried(const DSL_GPU_DEVICE_CONTEXT *context,
+    DSL_GPU_RESOURCE_FIELD field, UINT64 minimum)
+{
+    const DSL_GPU_RESOURCE_FACT *fact = context->Resource(field);
+    return fact->known && fact->provenance == DSL_GPU_FACT_QUERIED && fact->lower >= minimum;
+}
+
+/* Construct independent complete-schedule availability from the source shape,
+ * immutable instruction profiles and queried resources. Compatibility preserves
+ * predecessor checkpoint obligations: K64 and two-slot baseline capacity remain
+ * required even when a final variant uses opt-in shared memory. No journal or
+ * previously selected recipe is consulted, and no compiler table is allocated. */
+static DSL_BF16_CATALOG_FACTS DSL_bf16_catalog_facts(const VHO_DSL_BF16_GEMM_SOURCE &source,
+    const DSL_GPU_DEVICE_CONTEXT *context, UINT32 level)
+{
+    DSL_BF16_CATALOG_FACTS facts = {};
+    facts.mask = 1u << DSL_BF16_CANDIDATE_SIMT;
+    if (level < 3 || !context || !context->Imported() || context->Device() != "h20_96gb" ||
+        context->Architecture() != "sm_90a") return facts;
+    DSL_COMPUTE_PROFILE_RECORD profile;
+    if (!DSL_compute_profile_find("sm_90a", "wgmma_m64n64k16_bf16_ss", &profile) ||
+        !source.m || !source.n || !source.k || source.m % profile.instruction_m ||
+        source.n % profile.instruction_n || source.k % profile.instruction_k) return facts;
+    unsigned major, minor, patch, ptx_major, ptx_minor; char suffix;
+    if (sscanf(context->Toolchain().c_str(), "cuda-%u.%u.%u-ptx%u.%u%c",
+            &major, &minor, &patch, &ptx_major, &ptx_minor, &suffix) != 5 ||
+        major > 99 || minor > 9 || patch > 99 || ptx_major > 99 || ptx_minor > 9) return facts;
+    const UINT32 toolkit = major * 1000 + minor * 100 + patch, ptx = ptx_major * 100 + ptx_minor;
+    if (toolkit < profile.minimum_toolkit || ptx < profile.minimum_ptx ||
+        !DSL_bf16_queried(context, DSL_GPU_VISIBLE_SMS, 1) ||
+        !DSL_bf16_queried(context, DSL_GPU_WARP_LANES, 32) ||
+        context->Resource(DSL_GPU_WARP_LANES)->value != 32 ||
+        !DSL_bf16_queried(context, DSL_GPU_MAX_THREADS_PER_CTA, profile.threads_per_cta) ||
+        !DSL_bf16_queried(context, DSL_GPU_REGISTERS_PER_SM,
+            UINT64(profile.threads_per_cta) * profile.accumulator_registers_per_thread) ||
+        !DSL_bf16_queried(context, DSL_GPU_SHARED_BYTES_PER_CTA_DEFAULT,
+            UINT64(profile.instruction_m + profile.instruction_n) * profile.instruction_k * 2) ||
+        context->Resource(DSL_GPU_SHARED_BYTES_PER_CTA_DEFAULT)->lower > UINT_MAX) return facts;
+    facts.ptx = ptx; facts.toolkit = toolkit; facts.profile = profile.id;
+    facts.shared_default = context->Resource(DSL_GPU_SHARED_BYTES_PER_CTA_DEFAULT)->lower;
+    facts.registers = context->Resource(DSL_GPU_REGISTERS_PER_SM)->lower;
+    facts.visible_sms = context->Resource(DSL_GPU_VISIBLE_SMS)->lower;
+    facts.shared_sm = context->Resource(DSL_GPU_SHARED_BYTES_PER_SM)->lower;
+    facts.mask |= 1u << DSL_BF16_CANDIDATE_ARRAY;
+    // The existing register materializers admit this bounded full-tile source.
+    // Widening this domain requires a separate numerical/native parity gate.
+    if (source.m != 1024 || source.n != 1024 || source.k != 1024) return facts;
+    facts.mask |= 1u << DSL_BF16_CANDIDATE_REGISTERS;
+    const UINT64 panel_bytes = UINT64(profile.instruction_m + profile.instruction_n) *
+        (4 * profile.instruction_k) * 2;
+    if (!DSL_bf16_queried(context, DSL_GPU_SHARED_BYTES_PER_SM, panel_bytes) ||
+        panel_bytes > facts.shared_default) return facts;
+    facts.mask |= 1u << DSL_BF16_CANDIDATE_PANEL;
+    const UINT64 tma_bytes = 2 * panel_bytes + 16;
+    if (ptx < 806 || toolkit < 12080 || tma_bytes > facts.shared_default ||
+        !DSL_bf16_queried(context, DSL_GPU_SHARED_BYTES_PER_SM, tma_bytes)) return facts;
+    facts.mask |= (1u << DSL_BF16_CANDIDATE_TMA) | (1u << DSL_BF16_CANDIDATE_PACKED);
+    const BOOL optin = DSL_bf16_queried(context, DSL_GPU_SHARED_BYTES_PER_CTA_OPTIN, 0) &&
+        context->Resource(DSL_GPU_SHARED_BYTES_PER_CTA_OPTIN)->lower <= UINT_MAX;
+    if (optin) facts.shared_optin = context->Resource(DSL_GPU_SHARED_BYTES_PER_CTA_OPTIN)->lower;
+    for (UINT32 slots = 2; slots <= 4; ++slots) {
+        const UINT64 bytes = slots * panel_bytes + (slots == 2 ? slots * 16 : 1024);
+        const UINT64 limit = slots == 2 ? facts.shared_default : facts.shared_optin;
+        if (DSL_bf16_queried(context, DSL_GPU_MAX_THREADS_PER_CTA, 160) &&
+            bytes <= limit && bytes <= facts.shared_sm) {
+            facts.mask |= 1u << (DSL_BF16_CANDIDATE_PRODUCER_2 + slots - 2);
+            facts.mask |= 1u << (DSL_BF16_CANDIDATE_PRODUCER_2_PACKED + slots - 2);
+        }
+    }
+    const UINT32 tile_m[] = {128, 128}, tile_n[] = {64, 128};
+    for (UINT32 i = 0; i < 2; ++i) {
+        const UINT32 threads = (tile_m[i] / profile.instruction_m) *
+            (tile_n[i] / profile.instruction_n) * profile.threads_per_cta;
+        const UINT64 bytes = UINT64(tile_m[i] + tile_n[i]) * 64 * 2 * 2 + 1024;
+        if (optin && DSL_bf16_queried(context, DSL_GPU_MAX_THREADS_PER_CTA, threads) &&
+            UINT64(threads) * profile.accumulator_registers_per_thread <= facts.registers &&
+            bytes <= facts.shared_optin && bytes <= facts.shared_sm)
+            facts.mask |= 1u << (DSL_BF16_CANDIDATE_TILE_128_64 + i);
+    }
+    DSL_COMPUTE_PROFILE_RECORD wide;
+    if (optin && DSL_compute_profile_find("sm_90a", "wgmma_m64n128k16_bf16_ss", &wide)) {
+        facts.wide_profile = wide.id;
+        const UINT64 bytes = UINT64(wide.instruction_m + wide.instruction_n) * 64 * 2 * 2 + 1024;
+        if (ptx >= wide.minimum_ptx && toolkit >= wide.minimum_toolkit &&
+            source.m % wide.instruction_m == 0 && source.n % wide.instruction_n == 0 &&
+            UINT64(wide.threads_per_cta) * wide.accumulator_registers_per_thread <= facts.registers &&
+            bytes <= facts.shared_optin && bytes <= facts.shared_sm)
+            facts.mask |= 1u << DSL_BF16_CANDIDATE_WIDE_ATOM;
+    }
+    return facts;
+}
+
+/* Decode one catalog identity's independent geometry into target controls.
+ * Availability has already been checked against all source/target obligations;
+ * this is a projection, not profitability or a source-to-device transformation. */
+static DSL_BF16_FIXED_RECIPE DSL_bf16_catalog_recipe(const DSL_BF16_CATALOG_FACTS &facts,
+    UINT32 ordinal, UINT32 level)
+{
+    DSL_BF16_FIXED_RECIPE recipe = {};
+    recipe.execution = level >= 3 ? VHO_DSL_TYPED_SIMT_GRID : VHO_DSL_TYPED_SIMT_SERIAL;
+    if (!ordinal) return recipe;
+    recipe.wgmma = 1; recipe.register_fragment = ordinal != DSL_BF16_CANDIDATE_ARRAY;
+    VHO_DSL_WGMMA_CONTROL &c = recipe.control;
+    c.enable = 1; c.profile_id = facts.profile; c.arch_id = DSL_HARDWARE_ARCH_SM_90A;
+    c.ptx = facts.ptx; c.toolkit = facts.toolkit; c.acceptance_flags = VHO_DSL_WGMMA_ACCEPT_ISA;
+    c.shared_limit_bytes = facts.shared_default;
+    if (ordinal >= DSL_BF16_CANDIDATE_PANEL) c.stage_k = 64;
+    if (ordinal >= DSL_BF16_CANDIDATE_TMA) c.tma_slots = 2;
+    if (ordinal == DSL_BF16_CANDIDATE_PACKED || ordinal >= DSL_BF16_CANDIDATE_PRODUCER_2_PACKED)
+        c.output_store_bits = 32;
+    if ((ordinal >= DSL_BF16_CANDIDATE_PRODUCER_2 && ordinal <= DSL_BF16_CANDIDATE_PRODUCER_4) ||
+        ordinal >= DSL_BF16_CANDIDATE_PRODUCER_2_PACKED) {
+        c.producer_threads = 32;
+        c.tma_slots = ordinal >= DSL_BF16_CANDIDATE_PRODUCER_2_PACKED ?
+            ordinal - DSL_BF16_CANDIDATE_PRODUCER_2_PACKED + 2 : ordinal - DSL_BF16_CANDIDATE_PRODUCER_2 + 2;
+        if (c.tma_slots > 2) c.shared_limit_bytes = facts.shared_optin;
+    }
+    if (ordinal == DSL_BF16_CANDIDATE_WIDE_ATOM) {
+        c.profile_id = facts.wide_profile; c.atom_n = 128; c.tile_m = 64; c.tile_n = 128;
+        c.shared_limit_bytes = facts.shared_optin;
+    } else if (ordinal == DSL_BF16_CANDIDATE_TILE_128_64 || ordinal == DSL_BF16_CANDIDATE_TILE_128_128) {
+        c.tile_m = 128; c.tile_n = ordinal == DSL_BF16_CANDIDATE_TILE_128_64 ? 64 : 128;
+        c.shared_limit_bytes = facts.shared_optin;
+    }
+    return recipe;
+}
+
+/* Filter complete admitted tuples by the established explicit-request order.
+ * This compatibility ordering is never an estimated performance rank. Packed
+ * stores apply only to a final compatible scalar/two-slot/producer epilogue. */
+static UINT32 DSL_bf16_catalog_choice(UINT32 mask, UINT32 request, UINT32 packed)
+{
+    if (!request) return DSL_BF16_CANDIDATE_SIMT;
+    static const UINT32 requested[] = {0, DSL_BF16_CANDIDATE_ARRAY,
+        DSL_BF16_CANDIDATE_REGISTERS, DSL_BF16_CANDIDATE_PANEL, DSL_BF16_CANDIDATE_TMA,
+        DSL_BF16_CANDIDATE_PACKED, DSL_BF16_CANDIDATE_PRODUCER_2,
+        DSL_BF16_CANDIDATE_PRODUCER_3, DSL_BF16_CANDIDATE_PRODUCER_4,
+        DSL_BF16_CANDIDATE_WIDE_ATOM, DSL_BF16_CANDIDATE_TILE_128_64, DSL_BF16_CANDIDATE_TILE_128_128};
+    UINT32 choice = requested[request];
+    if (!(mask & (1u << choice))) {
+        const UINT32 predecessor = request >= 4 ? DSL_BF16_CANDIDATE_TMA : choice;
+        choice = DSL_BF16_CANDIDATE_SIMT;
+        for (UINT32 i = predecessor; i; --i)
+            if (mask & (1u << i)) { choice = i; break; }
+    }
+    if ((packed || request == 5) && choice >= DSL_BF16_CANDIDATE_TMA &&
+        choice <= DSL_BF16_CANDIDATE_PRODUCER_4) {
+        const UINT32 paired = choice == DSL_BF16_CANDIDATE_TMA ? DSL_BF16_CANDIDATE_PACKED :
+            choice >= DSL_BF16_CANDIDATE_PRODUCER_2 ?
+            DSL_BF16_CANDIDATE_PRODUCER_2_PACKED + choice - DSL_BF16_CANDIDATE_PRODUCER_2 : choice;
+        if (mask & (1u << paired)) choice = paired;
+    }
+    return choice;
+}
+} // namespace
+
+/* Build one complete source/target-derived candidate without any legacy
+ * decision-journal input. The canonical explicit request identifies its numeric
+ * acceptance; callers can enumerate all implemented ordinals without native IR. */
+BOOL DSL_bf16_candidate_get(const VHO_DSL_BF16_GEMM_SOURCE *source,
+    const DSL_GPU_DEVICE_CONTEXT *context, UINT32 ordinal, UINT32 level,
+    DSL_BF16_FIXED_PLAN *result, FILE *diagnostic)
+{
+    if (!source || !result || ordinal >= DSL_BF16_CANDIDATE_COUNT || level > 3) return FALSE;
+    const DSL_BF16_CATALOG_FACTS facts = DSL_bf16_catalog_facts(*source, context, ordinal ? level : 0);
+    if (!(facts.mask & (1u << ordinal))) return FALSE;
+    const UINT32 request = ordinal >= DSL_BF16_CANDIDATE_PRODUCER_2_PACKED ?
+        ordinal - DSL_BF16_CANDIDATE_PRODUCER_2_PACKED + 6 : ordinal;
+    const UINT32 packed = ordinal >= DSL_BF16_CANDIDATE_PRODUCER_2_PACKED;
+    const DSL_BF16_FIXED_RECIPE recipe = DSL_bf16_catalog_recipe(facts, ordinal, level);
+    DSL_BF16_FIXED_PLAN plan;
+    if (!DSL_bf16_plan_build(source, &recipe, context, request, packed, level, &plan, diagnostic)) return FALSE;
+    plan.catalog_mask = facts.mask; plan.catalog_choice = ordinal;
+    *result = plan;
+    return TRUE;
+}
+
+/* Bind a user request to an admitted complete tuple. Defaults and lower levels
+ * remain straight source-semantic lowering, and unavailable trials retain their
+ * compatible predecessor without invoking another phase or legacy selector. */
+BOOL DSL_bf16_candidate_select(const VHO_DSL_BF16_GEMM_SOURCE *source,
+    const DSL_GPU_DEVICE_CONTEXT *context, UINT32 request, UINT32 pack_stores,
+    UINT32 level, DSL_BF16_FIXED_PLAN *result, FILE *diagnostic)
+{
+    if (!source || !result || request > 11 || pack_stores > 1 || level > 3) return FALSE;
+    const DSL_BF16_CATALOG_FACTS facts = DSL_bf16_catalog_facts(*source, context, request ? level : 0);
+    const UINT32 ordinal = DSL_bf16_catalog_choice(facts.mask, request, pack_stores);
+    const DSL_BF16_FIXED_RECIPE recipe = DSL_bf16_catalog_recipe(facts, ordinal, level);
+    DSL_BF16_FIXED_PLAN plan;
+    if (!DSL_bf16_plan_build(source, &recipe, context, request, pack_stores, level, &plan, diagnostic)) return FALSE;
+    plan.catalog_mask = facts.mask; plan.catalog_choice = ordinal;
+    *result = plan;
+    return TRUE;
+}
+
+/* Validate current admission facts and the selected shared tuple directly.
+ * The materializer never rebuilds a plan or replays an old decision journal;
+ * request ordering is checked against the copied mask, not estimated costs. */
+BOOL DSL_bf16_candidate_selected_verify(const DSL_BF16_FIXED_PLAN *plan,
+    const VHO_DSL_BF16_GEMM_SOURCE *source, const DSL_GPU_DEVICE_CONTEXT *context,
+    UINT32 request, UINT32 pack_stores, UINT32 level,
+    DSL_BF16_FIXED_RECIPE *recipe, FILE *diagnostic)
+{
+    DSL_BF16_FIXED_RECIPE decoded;
+    if (!plan || !source || !recipe || !DSL_bf16_plan_decode(plan, source, context,
+        request, pack_stores, level, &decoded, diagnostic)) return FALSE;
+    const DSL_BF16_CATALOG_FACTS facts = DSL_bf16_catalog_facts(*source, context, request ? level : 0);
+    if (plan->catalog_mask != facts.mask || plan->catalog_choice >= DSL_BF16_CANDIDATE_COUNT ||
+        !(facts.mask & (1u << plan->catalog_choice)) ||
+        DSL_bf16_catalog_choice(plan->catalog_mask, request, pack_stores) != plan->catalog_choice)
+        return DSL_bf16_plan_error(diagnostic, "selected catalog admission changed");
+    const DSL_BF16_FIXED_RECIPE expected = DSL_bf16_catalog_recipe(facts, plan->catalog_choice, level);
+    if (memcmp(&decoded, &expected, sizeof(decoded)))
+        return DSL_bf16_plan_error(diagnostic, "selected shared tuple changed");
+    *recipe = decoded;
+    return TRUE;
+}
+
+/* Render the established diagnostic vocabulary after selection. Intermediate
+ * feature availability describes source/target facts; only the already selected
+ * shared plan controls execution. Printing can neither select nor mutate it. */
+void DSL_bf16_candidate_print(const DSL_BF16_FIXED_PLAN *plan,
+    const DSL_GPU_DEVICE_CONTEXT *context, FILE *diagnostic)
+{
+    if (!plan || !diagnostic) return;
+    const VHO_DSL_BF16_GEMM_SOURCE &s = plan->source;
+    const UINT32 request = plan->request;
+    const DSL_BF16_CATALOG_FACTS f = DSL_bf16_catalog_facts(s, context,
+        request ? plan->optimization_level : 0);
+    const BOOL candidate = plan->wgmma && s.m == 1024 && s.n == 1024 && s.k == 1024;
+    const UINT64 registers = candidate ? 128 * 32 : 0;
+    const UINT64 removed = registers ? 2 * 4 * registers * (s.k / 16) : 0;
+    const UINT64 registers_sm = candidate ? f.registers : 0;
+    const BOOL requested = request >= 2;
+    const BOOL feasible = removed && registers <= registers_sm;
+    const BOOL reg = requested && candidate && feasible;
+    const char *reason = !candidate ? "ineligible_recipe" : !requested ? "baseline_requested" :
+        !feasible ? "missing_resource_or_traffic_evidence" : "explicit_trial";
+    fprintf(diagnostic, "AI_WGMMA_DECISION 1 CANDIDATE M=%u N=%u K=%u eligible=%u profile=%u\n",
+        s.m, s.n, s.k, unsigned(candidate), f.profile);
+    fprintf(diagnostic, "AI_WGMMA_DECISION 1 PROFITABILITY removed_fragment_bytes_per_cta=%llu "
+        "accumulator_register_floor_per_cta=%llu queried_registers_per_sm=%llu timing=unknown\n",
+        (unsigned long long)removed, (unsigned long long)registers, (unsigned long long)registers_sm);
+    fprintf(diagnostic, "AI_WGMMA_DECISION 1 DECISION selection=%s reason=%s\n",
+        reg ? "register_fragment" : plan->wgmma ? "array_fragment" :
+        plan->execution == VHO_DSL_TYPED_SIMT_GRID ? "typed_simt" : "serial", reason);
+    const BOOL spatial = request >= 3;
+    const BOOL prefetch = request >= 4;
+    const UINT32 stage_k = spatial && reg && (f.mask & (1u << DSL_BF16_CANDIDATE_PANEL)) ? 64 : 0;
+    const UINT32 tma_slots = prefetch && stage_k && (f.mask & (1u << DSL_BF16_CANDIDATE_TMA)) ? 2 : 0;
+    if (spatial) {
+        fprintf(diagnostic, "AI_WGMMA_LOCALITY 1 CANDIDATE M=%u N=%u K=%u eligible=%u profile=%u\n",
+            s.m, s.n, s.k, unsigned(reg), f.profile);
+        if (reg)
+            fprintf(diagnostic, "AI_WGMMA_LOCALITY 1 PROFITABILITY baseline_k=16 trial_k=64 "
+                "baseline_stages=%u trial_stages=%u baseline_shared_bytes=4096 trial_shared_bytes=16384 "
+                "operand_payload_per_cta=%llu shared_limit_per_cta=%u fits=%u timing=unknown\n",
+                s.k / 16, s.k / 64, (unsigned long long)256 * s.k, f.shared_default, unsigned(stage_k != 0));
+        else fprintf(diagnostic, "AI_WGMMA_LOCALITY 1 PROFITABILITY status=ineligible timing=unknown\n");
+        fprintf(diagnostic, "AI_WGMMA_LOCALITY 1 DECISION selection=%s reason=%s\n",
+            stage_k ? "spatial_locality" : "baseline", stage_k ? "explicit_trial" :
+            reg ? "missing_resource_evidence" : "ineligible_recipe");
+    }
+    if (prefetch) {
+        const BOOL eligible = stage_k && f.ptx >= 806 && f.toolkit >= 12080;
+        fprintf(diagnostic, "AI_WGMMA_PREFETCH 1 CANDIDATE stage_k=%u eligible=%u lead=1\n", stage_k, unsigned(eligible));
+        if (eligible)
+            fprintf(diagnostic, "AI_WGMMA_PREFETCH 1 PROFITABILITY stages=%u first_load_exposed=1 "
+                "overlap_opportunities=%u live_bytes=32784 shared_limit_per_cta=%u fits=%u timing=unknown\n",
+                s.k / 64, s.k / 64 - 1, f.shared_default, unsigned(tma_slots != 0));
+        else fprintf(diagnostic, "AI_WGMMA_PREFETCH 1 PROFITABILITY status=ineligible timing=unknown\n");
+        fprintf(diagnostic, "AI_WGMMA_PREFETCH 1 DECISION selection=%s reason=%s\n",
+            tma_slots ? "tma_prefetch" : "baseline", tma_slots ? "explicit_trial" :
+            eligible ? "missing_resource_evidence" : "ineligible_recipe");
+    }
+    const UINT32 selected = plan->catalog_choice;
+    if (request == 10 || request == 11) {
+        if (tma_slots) {
+            const UINT32 m[] = {64,128,128}, n[] = {64,64,128};
+            for (UINT32 i = 0; i < 3; ++i) {
+                const UINT32 threads = (m[i] / 64) * (n[i] / 64) * 128;
+                const UINT32 bytes = (m[i] + n[i]) * stage_k * 2 * tma_slots + (m[i] == 64 ? 16 : 1024);
+                const BOOL eligible = context && DSL_bf16_queried(context, DSL_GPU_MAX_THREADS_PER_CTA, threads) &&
+                    UINT64(threads) * 32 <= registers_sm &&
+                    DSL_bf16_queried(context, DSL_GPU_SHARED_BYTES_PER_CTA_OPTIN, bytes) &&
+                    context->Resource(DSL_GPU_SHARED_BYTES_PER_CTA_OPTIN)->lower <= UINT_MAX &&
+                    DSL_bf16_queried(context, DSL_GPU_SHARED_BYTES_PER_SM, bytes);
+                fprintf(diagnostic, "AI_WGMMA_OUTPUT_TILE 1 CANDIDATE tile_m=%u tile_n=%u threads=%u eligible=%u\n",
+                    m[i], n[i], threads, unsigned(eligible));
+            }
+            for (UINT32 i = 0; i < 3; ++i) {
+                const UINT32 ctas = (s.m / m[i]) * (s.n / n[i]);
+                const UINT32 bytes = (m[i] + n[i]) * stage_k * 2 * tma_slots + (m[i] == 64 ? 16 : 1024);
+                fprintf(diagnostic, "AI_WGMMA_OUTPUT_TILE 1 PROFITABILITY tile_m=%u tile_n=%u ctas=%u "
+                    "visible_sms=%u shared_bytes_per_cta=%u logical_read_bytes=%llu logical_write_bytes=%llu timing=unknown\n",
+                    m[i], n[i], ctas, f.visible_sms, bytes, (unsigned long long)ctas * (m[i] + n[i]) * s.k * 2,
+                    (unsigned long long)s.m * s.n * 2);
+            }
+        }
+        const BOOL wide = selected == DSL_BF16_CANDIDATE_TILE_128_64 || selected == DSL_BF16_CANDIDATE_TILE_128_128;
+        fprintf(diagnostic, "AI_WGMMA_OUTPUT_TILE 1 DECISION tile_m=%u tile_n=%u selection=%s\n",
+            wide ? plan->tiles[1].cta_m : 64, wide ? plan->tiles[1].cta_n : 64,
+            wide ? "explicit_trial" : "previous_recipe");
+    }
+    if (request >= 6 && request <= 8) {
+        const UINT32 slots = request - 4, bytes = slots * 16384 + (slots == 2 ? slots * 16 : 1024);
+        const BOOL eligible = (f.mask & (1u << (DSL_BF16_CANDIDATE_PRODUCER_2 + slots - 2))) != 0;
+        fprintf(diagnostic, "AI_WGMMA_PRODUCER 1 CANDIDATE slots=%u threads=160 eligible=%u\n", slots, unsigned(eligible));
+        fprintf(diagnostic, "AI_WGMMA_PRODUCER 1 PROFITABILITY reserved_shared_bytes=%u "
+            "per_panel_cta_joins_removed=%u release_votes_per_panel=4 timing=unknown\n", bytes, eligible ? s.k / 64 : 0);
+        fprintf(diagnostic, "AI_WGMMA_PRODUCER 1 DECISION selection=%s\n", eligible ? "dedicated_tma_warp" : "previous_recipe");
+    }
+    if (request == 9) {
+        DSL_COMPUTE_PROFILE_RECORD wide = {};
+        const BOOL supported = DSL_compute_profile_find("sm_90a", "wgmma_m64n128k16_bf16_ss", &wide);
+        const UINT32 bytes = (wide.instruction_m + wide.instruction_n) * stage_k * 2 * tma_slots;
+        const UINT32 floor = wide.threads_per_cta * wide.accumulator_registers_per_thread;
+        const BOOL eligible = selected == DSL_BF16_CANDIDATE_WIDE_ATOM;
+        const UINT32 ctas = supported ? (s.m / wide.instruction_m) * (s.n / wide.instruction_n) : 0;
+        fprintf(diagnostic, "AI_WGMMA_WIDE_ATOM 1 CANDIDATE profile=%u atom=m64n128k16 eligible=%u\n", wide.id, unsigned(eligible));
+        fprintf(diagnostic, "AI_WGMMA_WIDE_ATOM 1 PROFITABILITY ctas=%u accumulator_register_floor_per_cta=%u "
+            "shared_bytes_per_cta=%u logical_read_bytes=%llu timing=unknown\n", ctas, floor, bytes ? bytes + 1024 : 0,
+            (unsigned long long)ctas * (wide.instruction_m + wide.instruction_n) * 2 * s.k);
+        fprintf(diagnostic, "AI_WGMMA_WIDE_ATOM 1 DECISION selection=%s\n", eligible ? "native_wide_atom" : "previous_recipe");
+    }
+    if (request == 5 || plan->pack_stores) {
+        const BOOL paired = selected == DSL_BF16_CANDIDATE_PACKED || selected >= DSL_BF16_CANDIDATE_PRODUCER_2_PACKED;
+        fprintf(diagnostic, "AI_WGMMA_STORE 1 CANDIDATE eligible=%u element_bits=16 store_bits=32 values_per_store=2 output_alignment_guard=4\n", unsigned(paired));
+        fprintf(diagnostic, "AI_WGMMA_STORE 1 PROFITABILITY scalar_stores_per_thread=%u packed_stores_per_thread=%u timing=unknown\n", paired ? 32 : 0, paired ? 16 : 0);
+        fprintf(diagnostic, "AI_WGMMA_STORE 1 DECISION selection=%s\n", paired ? "guarded_bf16_pair" : "scalar");
+    }
 }

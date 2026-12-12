@@ -6,6 +6,9 @@ contract scope. [Closure evidence](AI-COMPILER-HBT0-OFFLINE-CLOSURE.md) covers
 admitted recipes, boundary/host checks and noise-qualified compiler cost.
 HBT1 is also complete in its [detached contract/join scope](AI-COMPILER-HBT1-TARGET-AWARE-PRECISION.md).
 HBT2 forced routing and HBT3 typed shadow modeling are complete locally.
+The December 11 [shared-selection retirement extension](AI-COMPILER-HBT-SHARED-SELECTION.md)
+removes the remaining production dependency on the historical BF16 selector.
+Its fresh offline evidence is separate from the earlier HBT0-HBT4 receipts.
 [HBT4 offline integration closure](AI-COMPILER-HBT4-OFFLINE-INTEGRATION-CLOSURE.md)
 certifies the finite reconstructed kernel/caller scope. HBT5 hardware
 qualification remains pending. Historical GPU authentication and timing remain
@@ -202,7 +205,11 @@ universal performance proof. Original H20 timings keep their old receipt IDs.
 
 ### HBT5: hardware qualification and automatic selection
 
-Pending hardware and separate implementation authorization. Reuse existing
+Pending hardware. The December 11 request authorizes the source-derived catalog,
+direct selected-plan materialization and qualification preparation; the
+[BF16 workload adapter](AI-COMPILER-HBT5-BF16-QUALIFICATION.md) now implements
+packet preparation, fixed-native execution and independent return review.
+Automatic-selection promotion remains a separate gated milestone. Reuse existing
 remote build/run/receiver contracts to compare frozen baseline and changed
 candidate on an applicable H20 allocation. Qualify correctness and relevant
 sanitizers before paired rotated unprofiled event and synchronized wall timing;
@@ -224,10 +231,14 @@ HBT4 cannot close HBT5, broader H7 four-family acceptance or model calibration.
 
 This applies the reusable [host/target compiler development protocol](HOST-TARGET-COMPILER-DEVELOPMENT-PROTOCOL.md).
 This is the unfinished-work checklist for the HBT0-HBT4 integration PR. HBT4
-is offline-validated. **A BF16 GPU execution/receiver adapter is still required
-before the complete HBT5 matrix can run.** The commands below provide source,
+is offline-validated. The [BF16 GPU execution/receiver adapter](AI-COMPILER-HBT5-BF16-QUALIFICATION.md)
+is now implemented and CPU-tested. A complete reviewed source-owned packet,
+independent numerical references, approved measurement policy and target-runtime
+pins are still required before the complete HBT5 matrix can run. No GPU is
+available for the December 11 extension. The historical commands below provide source,
 receipt, environment and native-compile checks now; they do not launch BF16.
-No proposed adapter command is presented as an existing executable interface.
+The adapter document gives its implemented executable interfaces and remaining
+hardware prerequisites.
 
 #### 1. Freeze source and transfer evidence
 
@@ -272,7 +283,10 @@ keep source file hashes and the retained commands. Do not edit binary paths.
 
 #### 2. Checks available immediately on the H20 host
 
-Run from this PR's checkout. Set the following absolute paths for the receiving
+These HBT4 producer-audit commands apply to the recorded HBT4 audit checkout,
+not a later production-modified checkout. Its source audit deliberately refuses
+the new selector-retirement producer. Preserve that refusal; use the new
+shared-selection receipt for its fresh comparisons. Set the following absolute paths for the receiving
 machine. The run directory must not exist; `mkdir` fails instead of overwriting
 an earlier result. Set `HBT_CUDA_ROOT` to the authenticated offline toolkit.
 
@@ -365,12 +379,12 @@ Complete these in order. Keep individual statuses; blocked or missing work is
 
 | Work item | Implementation or H20 action | Required evidence / exit |
 | --- | --- | --- |
-| HBT5-A: BF16 package/runner/receiver adaptation | Extend existing `osprey/be/lno/tests` Q7/combined package lifecycle, physical-GPU lease, Driver adapter, sanitizer helpers and independent receiver. Inventory applicability before code. H7 currently packages F32; `remote_generated.py` is an older M2 provider, not this BF16 ABI. | Versioned finite BF16 packet, held packet/tool/compiler hashes, same-input A/B cases, numeric policy and tamper/missing/swapped-case negatives; CPU check-only launches nothing. No parallel transport/benchmark engine. |
+| HBT5-A: BF16 package/runner/receiver adaptation | Implemented and CPU-tested in `hbt5_{contract,runner,return,worker}.py`; see the adapter document. Reuses existing GS1 backend injection, physical lease, Q7 children/sanitizers/archive reader and H7 Driver. Combined/HTTP catalog integration remains separate. | Freeze the complete actual compiler-produced packet, numerical references and measurement policy; check-only launches nothing. Adapter tests do not qualify hardware. |
 | HBT5-B: actual host ABI and device admission | Load frozen cubin/entry; query function registers, static/local bytes, maximum threads and occupancy. Allocate original BF16 buffers; encode real A/B tensor maps, upload/align descriptors, set required dynamic-shared opt-in and launch the recorded grid/block on one owned stream. | Actual device UUID/variant/partition, limits, native attributes and descriptor arguments/bytes. Match selected strides/swizzle/slots, native static plus dynamic allocation, at least one resident CTA and recorded completion-before-download/release. Mock `hbt0_host_contract.cxx` is not a GPU host launcher. |
 | HBT5-C: independent correctness | Freeze data and approved numerical rules before candidate execution. Exercise pilot 128x128x144 and 1024 cubed, original/admitted selections and checkpoint-off predecessors, SIMT/defaults, packed/scalar stores at both alignments, repeated launches, changed inputs, nonuniform/cancellation and authorized exceptional inputs. | Output bytes, input/guard hashes and independent reference results per side/case. Strict SIMT and experimentally accepted WGMMA keep distinct arithmetic contracts. Same A/B output alone is insufficient if both are wrong; do not invent an allclose tolerance. |
 | HBT5-D: sanitizers | Run memcheck, racecheck, initcheck and synccheck as separate bounded real-GPU children over the admitted matrix. Reuse `mla_q7_common.sanitizer_flags()` and `check_sanitizer()` including bulk/proxy/shared instrumentation. | Actual same-cubin/case/alignment child census, clean summaries and no warnings/errors/missing instrumentation. No timing after a missing or failed mandatory sanitizer gate. |
 | HBT5-E: paired timing | Freeze reviewed timing/regression policy first. Remeasure baseline and integrated candidate on the same leased GPU, rotating A/B order. Keep event and synchronized host-wall batches separate and unprofiled; validate final outputs outside timing. | Per-case raw samples, warmup/repetition/cache rules, setup/load/encoding costs separately, clocks/power/thermal/sharing observations, estimates and uncertainty. Missing/unstable measurements remain inconclusive; old PR #282 times are not a denominator. |
-| HBT5-F: independent import and retention | Extend `validate_gpu_test_suite.py` delegation with BF16 source-owned expectations; authenticate raw returned data without executing extracted code. Use existing owned child cleanup and result collection even on failure. | Reject source/cubin/launch/UUID/oracle/sanitizer/sample substitutions and incomplete census. New no-replace content-addressed receipt with all raw data, checksums, source, commands and human report; reopen it before indexing. |
+| HBT5-F: independent import and retention | Implemented as the HBT5 GS1 workload delegate and `hbt5_return.py`; authenticate raw data without executing returned code. Existing combined/HTTP catalog delegation is separate. Use existing owned child cleanup and partial result collection even on failure. | CPU corruption/refusal tests are available. Actual returns still require independent operator provenance and a new no-replace content-addressed receipt with raw data, checksums, source, commands and human report; reopen it before indexing. |
 | HBT5-G: calibration/automatic selection, later | Obtain physical profile evidence, separately evaluate held-out admitted shapes, rank agreement, prediction error and finite-catalog selector regret. Review MMA6 controls and same-contract fallback before enabling selection. | New reviewed model/control receipts and numerical permission. Preserve-source, SIMT defaults and shadow-only ranking stay in force until this gate is explicitly delivered; a fast forced recipe does not close it. |
 
 The hardware case manifest must map all 195 HBT4 rows. Not every compiler refusal
@@ -397,9 +411,10 @@ per-case baseline/candidate selected B/T/CUDA/PTX/cubin/resource/launch joins,
 device/toolkit/driver and environment queries, real descriptor/setup/completion
 records, output/guard/reference data, all sanitizer logs, raw paired wall/event
 samples and frozen protocol. Include failures/timeouts, command exits, coverage
-counts and a concise report listing every unfinished gate. Use the existing
-combined collector/receiver after HBT5-A/F adaptation; their current F32 packet
-cannot accept an invented BF16 profile name without implementation.
+counts and a concise report listing every unfinished gate. Use the implemented
+HBT5 GS1 workload delegate and data-only receiver. The existing combined/HTTP
+F32 catalog still cannot accept an invented BF16 profile name; integrating that
+catalog is separate from this offline adapter work.
 
 Fresh hardware qualification and historical authentication remain independent.
 A new successful H20 run does not recover/authenticate the missing historical
