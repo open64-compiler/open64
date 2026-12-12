@@ -75,11 +75,12 @@ def import_suite(archive):
                 shutil.copyfileobj(source, output)
 
 
-def describe_source(source, project_targets=False):
+def describe_source(source, project_targets=False, *, default_optimization=None):
     """Record the options and requirements outside this compile screen.
 
     Resolve simple XLEN alternatives for RV64. Preserve the historical handling
-    of conditional options for an explicitly projected run.
+    of conditional options for an explicitly projected run. A campaign can
+    supply its default optimization while explicit fixture options still win.
     """
     relative = source.relative_to(TESTSUITE)
     content = source.read_text(errors="replace")
@@ -91,7 +92,7 @@ def describe_source(source, project_targets=False):
     supported_arches = PROJECTED_ARCHES if project_targets else PROJECTED_ARCHES | ZIHINTNTL_ARCHES
     abi = SCREEN_ABI
     code_model = None
-    optimize = "-O3" if vector else "-O0"
+    optimize = default_optimization or ("-O3" if vector else "-O0")
     frontend = []
     omitted = []
     targets = []

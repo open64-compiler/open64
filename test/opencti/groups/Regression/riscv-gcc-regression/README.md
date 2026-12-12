@@ -74,6 +74,26 @@ and [verified case index](fixed-cases.csv) before drawing cases from an older
 run, then replay each draw on the current build. Record the symptom, root
 cause, and fix with the OpenCTI evidence before closing a failure.
 
+## Qualify a retained `-O0` campaign
+
+Use the pinned GCC 14.3.0 source import with the saved OpenCTI triage CSV.
+The qualifier evaluates each recorded `-O0` command against the source's
+options and writes a separate qualification directory.
+
+```sh
+python3 qualify_campaign.py /path/to/triage/cases.csv /path/to/new/qualification
+```
+
+`qualification.csv` keeps the original case, diagnostic, and evidence links
+alongside source hashes, missing options, and qualification reasons. `p0.csv`
+contains the priority-zero subset. `summary.json` counts the outcomes.
+The qualifier resolves simple RV32/RV64 constraints and simple skip rules with
+include and exclude options. Target predicates outside that subset, omitted
+compiler options, and projected preprocess, link, or runtime coverage go to
+review. Expected errors are tracked as diagnostic coverage. A compile-screen
+candidate still needs a replay to establish the compiler result.
+[GCC testsuite directives](https://gcc.gnu.org/onlinedocs/gccint/Directives.html)
+
 ## LLVM toolchain transition
 
 Use Clang and LLVM headers and runtimes for the RV64 toolchain. Imported GCC
