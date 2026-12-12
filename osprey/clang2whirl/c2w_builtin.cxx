@@ -39,6 +39,7 @@
 
 // open64 header files
 #include "open64inc.h"
+#include "llvm/Support/ErrorHandling.h"
 
 using namespace clang;
 
@@ -689,7 +690,14 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
       Is_True(expr->getNumArgs() == 2, ("wrong arg num for sync function"));
     }
     {
-      TY_IDX ptr_ty = _builder->TB().ConvertType(expr->getArg(0)->getType());
+      QualType ptr_type = expr->getArg(0)->getType();
+#ifdef TARG_RISCV64
+      if (_builder->Context()->getTypeSize(ptr_type->getPointeeType()) > 64) {
+        llvm::report_fatal_error("RISC-V clang2whirl does not support atomic objects wider than 64 bits",
+                                /*gen_crash_diag=*/false);
+      }
+#endif
+      TY_IDX ptr_ty = _builder->TB().ConvertType(ptr_type);
       Is_True(TY_kind(ptr_ty) == KIND_POINTER, ("not pointer type"));
       iopc = SyncBuiltinTable[builtin_id - Builtin::BI__sync_fetch_and_add];
       switch (TY_size(TY_pointed(ptr_ty))) {
@@ -1069,6 +1077,7 @@ WhirlExprBuilder::Convert_Ordered_Compare_Exchange(const AtomicExpr *expr, TY_ID
 // Translate Clang atomic expressions into their WHIRL forms. The RV64 mapper
 // stages ordered integer compare-exchange for mapped-WHIRL inspection.
 // Scalar-value stores and GNU stores through a value address use separate IDs.
+// RV64 diagnoses unsupported source widths before converting to a WHIRL type.
 Result
 WhirlExprBuilder::ConvertAtomicExpr(const AtomicExpr *expr, BOOL retv) {
   TRACE_FUNC();
@@ -1080,6 +1089,12 @@ WhirlExprBuilder::ConvertAtomicExpr(const AtomicExpr *expr, BOOL retv) {
   QualType mem_ty = atomic_ty;
   if (const AtomicType *type = atomic_ty->getAs<AtomicType>())
     mem_ty = type->getValueType();
+#ifdef TARG_RISCV64
+  if (_builder->Context()->getTypeSize(mem_ty) > 64) {
+    llvm::report_fatal_error("RISC-V clang2whirl does not support atomic objects wider than 64 bits",
+                            /*gen_crash_diag=*/false);
+  }
+#endif
 
   //WN *val1, *val2, *dest, *order_fail, *is_weak;
   //WN *ptr = ConvertExpr(expr->getPtr()).node();

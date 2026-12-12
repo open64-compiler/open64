@@ -153,6 +153,17 @@ until that lowering is available. The C11 forms share the native access
 and RMW routes described above. The assignment value currently has a
 mapped-WHIRL check. [Implicit atomic checks](../test/opencti/groups/Regression/RISCV64ImplicitAtomics/Src/check.sh)
 
+### Wide atomic diagnostic
+
+The RV64 mapper checks source storage width before scalar WHIRL type
+conversion. The previous mapclang output for an atomic unsigned i128
+load emitted a single 64-bit `ld`, whereas LLVM retained a 128-bit
+atomic load. C11, GNU by-value and by-address, and legacy wide
+operands now report the same diagnostic and leave no mapped image.
+Wide execution needs a 128-bit WHIRL value and ABI path plus an
+LLVM-compatible atomic lowering or runtime.
+[OpenCTI wide atomic checks](../test/opencti/groups/Regression/RISCV64WideAtomicDiagnostic/Src/check.sh)
+
 ## Implementation order and file ownership
 
 | Step | Files | Change and review gate |
