@@ -56,6 +56,80 @@ static void DSL_bf16_test_reject(const DSL_BF16_FIXED_PLAN &plan,
     assert(!memcmp(&before, &output, sizeof(output)));
 }
 
+/* Enumerate source/target-derived tuples and independently check literal
+ * geometry. Selected handoff rejects even a structurally legal substituted
+ * candidate; neither enumeration nor rejection allocates compiler IR. */
+static void DSL_bf16_test_catalog(const DSL_GPU_DEVICE_CONTEXT *context,
+    const DSL_GPU_DEVICE_CONTEXT *unknown)
+{
+    const UINT32 slots[] = {0,1,1,1,2,2,2,3,4,2,2,2,2,3,4};
+    const UINT32 producers[] = {0,0,0,0,0,0,32,32,32,0,0,0,32,32,32};
+    const UINT32 stores[] = {0,16,16,16,16,32,16,16,16,16,16,16,32,32,32};
+    const VHO_DSL_BF16_GEMM_SOURCE source = DSL_bf16_test_source(FALSE);
+    for (UINT32 ordinal = 0; ordinal < DSL_BF16_CANDIDATE_COUNT; ++ordinal) {
+        DSL_BF16_FIXED_PLAN plan;
+        assert(DSL_bf16_candidate_get(&source, context, ordinal, 3, &plan, stderr));
+        assert(plan.catalog_choice == ordinal && plan.wgmma == (ordinal != 0));
+        if (ordinal) {
+            assert(plan.schedule.slots == slots[ordinal]);
+            assert(plan.schedule.producer_threads == producers[ordinal]);
+            assert(plan.schedule.store_bits == stores[ordinal]);
+            assert(plan.tiles[1].cta_k == (ordinal < 3 ? 16u : 64u));
+            assert(plan.tiles[1].cta_m == (ordinal == 10 || ordinal == 11 ? 128u : 64u));
+            assert(plan.tiles[1].cta_n == (ordinal == 9 || ordinal == 11 ? 128u : 64u));
+            assert(plan.tiles[1].instruction_n == (ordinal == 9 ? 128u : 64u));
+        }
+        DSL_BF16_FIXED_RECIPE decoded;
+        assert(DSL_bf16_candidate_selected_verify(&plan, &source, context,
+            plan.request, plan.pack_stores, 3, &decoded, stderr));
+        for (UINT32 fault = 0; fault < 4; ++fault) {
+            DSL_BF16_FIXED_PLAN changed = plan;
+            if (!fault) changed.catalog_mask ^= 2;
+            else if (fault == 1) changed.catalog_choice = DSL_BF16_CANDIDATE_COUNT;
+            else if (fault == 2) changed.catalog_choice = (ordinal + 1) % DSL_BF16_CANDIDATE_COUNT;
+            else changed.stamp.context[0] ^= 1;
+            DSL_BF16_FIXED_RECIPE output; memset(&output, 0xa5, sizeof(output));
+            const DSL_BF16_FIXED_RECIPE before = output;
+            assert(!DSL_bf16_candidate_selected_verify(&changed, &source, context,
+                plan.request, plan.pack_stores, 3, &output, NULL));
+            assert(!memcmp(&output, &before, sizeof(output)));
+        }
+    }
+    for (UINT32 pilot = 0; pilot < 2; ++pilot)
+        for (UINT32 level = 0; level < 4; ++level)
+            for (UINT32 request = 0; request <= 11; ++request)
+                for (UINT32 packed = 0; packed < 2; ++packed) {
+                    const VHO_DSL_BF16_GEMM_SOURCE actual = DSL_bf16_test_source(pilot);
+                    DSL_BF16_FIXED_PLAN plan; DSL_BF16_FIXED_RECIPE decoded;
+                    assert(DSL_bf16_candidate_select(&actual, context, request, packed, level, &plan, stderr));
+                    assert(DSL_bf16_candidate_selected_verify(&plan, &actual, context, request, packed, level, &decoded, stderr));
+                    assert(plan.wgmma == (level == 3 && request != 0));
+                    if (pilot && plan.wgmma) assert(plan.catalog_choice == DSL_BF16_CANDIDATE_ARRAY);
+                    if (!pilot && level == 3 && request) {
+                        const UINT32 wanted = packed && (request == 4 || (request >= 6 && request <= 8)) ?
+                            request == 4 ? 5 : request + 6 : request;
+                        assert(plan.catalog_choice == wanted);
+                    }
+                    assert(DSL_bf16_candidate_select(&actual, unknown, request, packed, level, &plan, stderr));
+                    assert(!plan.wgmma && plan.catalog_choice == DSL_BF16_CANDIDATE_SIMT);
+                    assert(DSL_bf16_candidate_selected_verify(&plan, &actual, unknown, request, packed, level, &decoded, stderr));
+                }
+    DSL_BF16_FIXED_PLAN alternate;
+    assert(DSL_bf16_candidate_get(&source, context, DSL_BF16_CANDIDATE_PANEL, 3, &alternate, stderr));
+    alternate.request = alternate.disposition.request = 9;
+    DSL_BF16_FIXED_RECIPE decoded;
+    assert(!DSL_bf16_candidate_selected_verify(&alternate, &source, context, 9, 0, 3, &decoded, NULL));
+    /* A consistent request witness must not authorize different legal rows.
+     * Ordinary structural decode succeeds; the selected tuple check refuses. */
+    alternate.catalog_choice = DSL_BF16_CANDIDATE_WIDE_ATOM;
+    assert(DSL_bf16_plan_decode(&alternate, &source, context, 9, 0, 3, &decoded, stderr));
+    memset(&decoded, 0xa5, sizeof(decoded));
+    const DSL_BF16_FIXED_RECIPE before = decoded;
+    assert(!DSL_bf16_candidate_selected_verify(&alternate, &source, context, 9, 0, 3, &decoded, NULL));
+    assert(!memcmp(&decoded, &before, sizeof(decoded)));
+    fprintf(stdout, "BF16 source-derived catalog passed: candidates=15 requests=192 unknown_contexts=192 witness_refusals=62 automatic_selection=disabled timing=unknown\n");
+}
+
 /* Run the finite admitted catalog and every changed structural/freshness edge.
  * Profile bytes declare synthetic queried facts; passing proves no hardware
  * authentication, timing, race freedom or native register allocation. */
@@ -67,6 +141,7 @@ int main(int argc, char **argv)
     DSL_GPU_DEVICE_CONTEXT_OWNER owner, unknown;
     assert(DSL_gpu_profile_resolve(target, argv[1], argv[2], "cuda-13.0.48-ptx9.0", &owner, stderr));
     assert(DSL_gpu_profile_resolve(target, NULL, NULL, NULL, &unknown, stderr));
+    DSL_bf16_test_catalog(owner.Context(), unknown.Context());
     const UINT64 bytes[] = {4096,4096,16384,32784,32784,32800,50176,66560,50176,50176,66560,32800,50176,66560,4096};
     UINT32 negatives = 0;
     for (UINT32 index = 0; index < 15; ++index) {
