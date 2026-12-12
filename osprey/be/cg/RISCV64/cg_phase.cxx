@@ -899,11 +899,14 @@ static RV64_ATOMIC_ORDER Merge_CAS_Orders(RV64_ATOMIC_ORDER success, RV64_ATOMIC
 }
 
 // Expand the compare-exchange pseudo after allocation. The mismatch branch
-// skips the SC, while a failed SC retries before returning an observed value.
+// skips the SC, while a failed SC retries before returning the observed word.
+// A masked pseudo compares and replaces only the selected subword lane.
 static void Emit_Allocated_Compare_Exchange(const OP *op)
 {
-  FmtAssert(OP_results(op) == 2 && OP_opnds(op) == 5 &&
-            TN_has_value(OP_opnd(op, 3)) && TN_has_value(OP_opnd(op, 4)),
+  const bool masked = OP_code(op) == TOP_cmpxchg_masked_w;
+  const INT order_operand = masked ? 4 : 3;
+  FmtAssert(OP_results(op) == 2 && OP_opnds(op) == order_operand + 2 &&
+            TN_has_value(OP_opnd(op, order_operand)) && TN_has_value(OP_opnd(op, order_operand + 1)),
             ("invalid RV64 allocated compare-exchange operands"));
   TN *old_tn = OP_result(op, 0);
   TN *status_tn = OP_result(op, 1);
@@ -912,7 +915,7 @@ static void Emit_Allocated_Compare_Exchange(const OP *op)
   FmtAssert(old_register != status_register && old_register != TN_register(Zero_TN) &&
             status_register != TN_register(Zero_TN),
             ("invalid RV64 compare-exchange result registers"));
-  for (INT input = 0; input < 3; ++input) {
+  for (INT input = 0; input < order_operand; ++input) {
     const REGISTER reg = TN_register(OP_opnd(op, input));
     FmtAssert(reg != old_register && reg != status_register,
               ("RV64 compare-exchange results overlap a live input"));
@@ -923,9 +926,10 @@ static void Emit_Allocated_Compare_Exchange(const OP *op)
   const char *expected = Allocated_Register(OP_opnd(op, 0));
   const char *desired = Allocated_Register(OP_opnd(op, 1));
   const char *address = Allocated_Register(OP_opnd(op, 2));
-  const bool word = OP_code(op) == TOP_cmpxchg_rmw_w;
-  const RV64_ATOMIC_ORDER success = static_cast<RV64_ATOMIC_ORDER>(TN_value(OP_opnd(op, 3)));
-  const RV64_ATOMIC_ORDER failure = static_cast<RV64_ATOMIC_ORDER>(TN_value(OP_opnd(op, 4)));
+  const char *mask = masked ? Allocated_Register(OP_opnd(op, 3)) : NULL;
+  const bool word = OP_code(op) != TOP_cmpxchg_rmw_d;
+  const RV64_ATOMIC_ORDER success = static_cast<RV64_ATOMIC_ORDER>(TN_value(OP_opnd(op, order_operand)));
+  const RV64_ATOMIC_ORDER failure = static_cast<RV64_ATOMIC_ORDER>(TN_value(OP_opnd(op, order_operand + 1)));
   const RV64_ATOMIC_ORDER order = Merge_CAS_Orders(success, failure);
 
   char retry[48], done[48];
@@ -936,8 +940,19 @@ static void Emit_Allocated_Compare_Exchange(const OP *op)
   const char *load_results[] = {old};
   const char *load_operands[] = {address};
   Emit_Selected(Reservation_Load_TOP(word, order), load_results, load_operands);
-  const char *mismatch[] = {old, expected, done};
+  const char *observed = old;
+  if (masked) {
+    Emit_Instruction(TOP_and, status, old, mask);
+    observed = status;
+  }
+  const char *mismatch[] = {observed, expected, done};
   Emit_Selected(TOP_bne, NULL, mismatch);
+  if (masked) {
+    Emit_Instruction(TOP_xor, status, old, desired);
+    Emit_Instruction(TOP_and, status, status, mask);
+    Emit_Instruction(TOP_xor, status, status, old);
+    desired = status;
+  }
   Emit_Instruction(Reservation_Store_TOP(word, order), status, desired, address);
   const char *repeat[] = {status, Allocated_Register(Zero_TN), retry};
   Emit_Selected(TOP_bne, NULL, repeat);
@@ -956,7 +971,7 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
     Emit_Allocated_Nand_Reservation(op);
     return;
   }
-  if (top == TOP_cmpxchg_rmw_w || top == TOP_cmpxchg_rmw_d) {
+  if (top == TOP_cmpxchg_rmw_w || top == TOP_cmpxchg_rmw_d || top == TOP_cmpxchg_masked_w) {
     Emit_Allocated_Compare_Exchange(op);
     return;
   }
@@ -2772,11 +2787,14 @@ static TOP Native_RMW_Opcode(const ATOMIC_RMW_FORM &form, RV64_ATOMIC_ORDER orde
   return opcodes[form.operation][form.width == 8 ? 1 : 0][index];
 }
 
-// Carry a byte or halfword lane through one aligned word update. Masked
-// bitwise updates use a native AMO. Other actions stay in a single late OP.
-static void Expand_Masked_RMW(const ATOMIC_RMW_FORM &form, TYPE_ID memory_type,
-                              RV64_ATOMIC_ORDER order, TOP opcode, TN *result,
-                              TN *operand, TN *address, OPS *ops)
+struct RV64_ATOMIC_LANE {
+  TN *base;
+  TN *shift;
+  TN *mask;
+};
+
+// Prepare the aligned containing word and bit positions of a natural lane.
+static RV64_ATOMIC_LANE Expand_Atomic_Lane(TN *address, INT width, OPS *ops)
 {
   TN *base = Build_TN_Of_Mtype(Pointer_type);
   Build_OP(TOP_andi, base, address, Gen_Literal_TN(-4, 4), ops);
@@ -2785,7 +2803,7 @@ static void Expand_Masked_RMW(const ATOMIC_RMW_FORM &form, TYPE_ID memory_type,
   Build_OP(TOP_andi, lane, address, Gen_Literal_TN(3, 4), ops);
   Build_OP(TOP_slliw, shift, lane, Gen_Literal_TN(3, 4), ops);
   TN *lane_mask = Build_TN_Of_Mtype(MTYPE_I4);
-  if (form.width == 1) {
+  if (width == 1) {
     Build_OP(TOP_addi, lane_mask, Zero_TN, Gen_Literal_TN(255, 4), ops);
   } else {
     TN *limit = Build_TN_Of_Mtype(MTYPE_I4);
@@ -2794,32 +2812,53 @@ static void Expand_Masked_RMW(const ATOMIC_RMW_FORM &form, TYPE_ID memory_type,
   }
   TN *mask = Build_TN_Of_Mtype(MTYPE_I4);
   Build_OP(TOP_sllw, mask, lane_mask, shift, ops);
+  RV64_ATOMIC_LANE result = { base, shift, mask };
+  return result;
+}
+
+// Reduce modulo the lane width and extend in the LP64 integer register.
+static void Expand_Atomic_Lane_Result(TN *result, TN *value, TYPE_ID type, OPS *ops)
+{
+  const INT distance = 64 - MTYPE_bit_size(type);
+  TN *high = Build_TN_Of_Mtype(MTYPE_I8);
+  Build_OP(TOP_slli, high, value, Gen_Literal_TN(distance, 4), ops);
+  Build_OP(MTYPE_signed(type) ? TOP_srai : TOP_srli,
+           result, high, Gen_Literal_TN(distance, 4), ops);
+}
+
+// Carry a byte or halfword lane through one aligned word update. Masked
+// bitwise updates use a native AMO. Other actions stay in a single late OP.
+static void Expand_Masked_RMW(const ATOMIC_RMW_FORM &form, TYPE_ID memory_type,
+                              RV64_ATOMIC_ORDER order, TOP opcode, TN *result,
+                              TN *operand, TN *address, OPS *ops)
+{
+  const RV64_ATOMIC_LANE lane = Expand_Atomic_Lane(address, form.width, ops);
   TN *shifted = Build_TN_Of_Mtype(MTYPE_I4);
-  Build_OP(TOP_sllw, shifted, operand, shift, ops);
+  Build_OP(TOP_sllw, shifted, operand, lane.shift, ops);
 
   TN *old = Build_TN_Of_Mtype(MTYPE_I4);
   if (opcode == TOP_masked_rmw_w) {
     TN *status = Build_TN_Of_Mtype(MTYPE_I4);
-    Build_OP(opcode, old, status, shifted, base, mask, Gen_Literal_TN(order, 4),
+    Build_OP(opcode, old, status, shifted, lane.base, lane.mask, Gen_Literal_TN(order, 4),
              Gen_Literal_TN(form.operation, 4), ops);
   } else {
     TN *update = Build_TN_Of_Mtype(MTYPE_I4);
-    Build_OP(TOP_and, update, shifted, mask, ops);
+    Build_OP(TOP_and, update, shifted, lane.mask, ops);
     if (form.operation == ATOMIC_RMW_AND) {
       // Outside the lane, AND needs ones while OR and XOR need zeros.
       TN *other_lanes = Build_TN_Of_Mtype(MTYPE_I4);
       TN *mixed = Build_TN_Of_Mtype(MTYPE_I4);
-      Build_OP(TOP_xori, other_lanes, mask, Gen_Literal_TN(-1, 4), ops);
+      Build_OP(TOP_xori, other_lanes, lane.mask, Gen_Literal_TN(-1, 4), ops);
       Build_OP(TOP_or, mixed, update, other_lanes, ops);
       update = mixed;
     }
-    Build_OP(opcode, old, update, base, ops);
+    Build_OP(opcode, old, update, lane.base, ops);
   }
   Set_OP_volatile(OPS_last(ops));
 
   if (result != Zero_TN) {
     TN *unshifted = Build_TN_Of_Mtype(MTYPE_I4);
-    Build_OP(TOP_srlw, unshifted, old, shift, ops);
+    Build_OP(TOP_srlw, unshifted, old, lane.shift, ops);
     TN *value = unshifted;
     if (form.return_new) {
       TN *updated = Build_TN_Of_Mtype(MTYPE_I4);
@@ -2831,12 +2870,7 @@ static void Expand_Masked_RMW(const ATOMIC_RMW_FORM &form, TYPE_ID memory_type,
         value = complement;
       }
     }
-    // Reduce modulo the lane width, then extend to the LP64 return value.
-    const INT distance = 64 - MTYPE_bit_size(memory_type);
-    TN *high = Build_TN_Of_Mtype(MTYPE_I8);
-    Build_OP(TOP_slli, high, value, Gen_Literal_TN(distance, 4), ops);
-    Build_OP(MTYPE_signed(memory_type) ? TOP_srai : TOP_srli,
-             result, high, Gen_Literal_TN(distance, 4), ops);
+    Expand_Atomic_Lane_Result(result, value, memory_type, ops);
   }
 }
 
@@ -4293,14 +4327,8 @@ static void Emit_CFG_Branch(const WN *stmt, const char *target, const RV64_CFG_E
 // Decode value-returning CAS by width and its five-operand ordered contract.
 static INT Ordered_CAS_Width(const WN *stmt)
 {
-  if (stmt == NULL || WN_operator(stmt) != OPR_INTRINSIC_CALL || WN_kid_count(stmt) != 5) {
-    return 0;
-  }
-  switch (WN_intrinsic(stmt)) {
-    case INTRN_COMPARE_AND_SWAP_I4: return 4;
-    case INTRN_COMPARE_AND_SWAP_I8: return 8;
-    default: return 0;
-  }
+  return stmt != NULL && WN_operator(stmt) == OPR_INTRINSIC_CALL
+    ? ATOMIC_Ordered_CAS_Width(WN_intrinsic(stmt), WN_kid_count(stmt)) : 0;
 }
 
 // Detect the lowered intrinsic without depending on a source statement shape.
@@ -4359,20 +4387,39 @@ static void Emit_CFG_Compare_Exchange(const WN *stmt, const RV64_CFG_Expression 
   BB *bb = Begin_Leaf_Block();
   OPS ops = OPS_EMPTY;
   TN *base_tn = Bound_Preg_TN(Int_Preg_Min_Offset + cfg.machine_scratch[0]);
-  TN *expected_tn = Bound_Preg_TN(Int_Preg_Min_Offset + cfg.machine_scratch[1], width);
-  TN *desired_tn = Bound_Preg_TN(Int_Preg_Min_Offset + cfg.machine_scratch[2], width);
+  const INT register_width = MTYPE_byte_size(machine_type);
+  TN *expected_tn = Bound_Preg_TN(Int_Preg_Min_Offset + cfg.machine_scratch[1], register_width);
+  TN *desired_tn = Bound_Preg_TN(Int_Preg_Min_Offset + cfg.machine_scratch[2], register_width);
   TN *old = Build_TN_Of_Mtype(machine_type);
   TN *status = Build_TN_Of_Mtype(MTYPE_I4);
-  const TOP opcode = width == 4 ? TOP_cmpxchg_rmw_w : TOP_cmpxchg_rmw_d;
-  Build_OP(opcode, old, status, expected_tn, desired_tn, base_tn,
-           Gen_Literal_TN(success, 4), Gen_Literal_TN(failure, 4), &ops);
-  Set_OP_volatile(OPS_last(&ops));
+  TN *result = Bound_Preg_TN(First_Int_Preg_Return_Offset);
+  TOP opcode;
+  if (width < 4) {
+    const RV64_ATOMIC_LANE lane = Expand_Atomic_Lane(base_tn, width, &ops);
+    TN *shifted = Build_TN_Of_Mtype(MTYPE_I4);
+    TN *wanted = Build_TN_Of_Mtype(MTYPE_I4);
+    TN *update = Build_TN_Of_Mtype(MTYPE_I4);
+    Build_OP(TOP_sllw, shifted, expected_tn, lane.shift, &ops);
+    Build_OP(TOP_and, wanted, shifted, lane.mask, &ops);
+    Build_OP(TOP_sllw, update, desired_tn, lane.shift, &ops);
+    opcode = TOP_cmpxchg_masked_w;
+    Build_OP(opcode, old, status, wanted, update, lane.base, lane.mask,
+             Gen_Literal_TN(success, 4), Gen_Literal_TN(failure, 4), &ops);
+    Set_OP_volatile(OPS_last(&ops));
+    TN *unshifted = Build_TN_Of_Mtype(MTYPE_I4);
+    Build_OP(TOP_srlw, unshifted, old, lane.shift, &ops);
+    Expand_Atomic_Lane_Result(result, unshifted, memory_type, &ops);
+  } else {
+    opcode = width == 4 ? TOP_cmpxchg_rmw_w : TOP_cmpxchg_rmw_d;
+    Build_OP(opcode, old, status, expected_tn, desired_tn, base_tn,
+             Gen_Literal_TN(success, 4), Gen_Literal_TN(failure, 4), &ops);
+    Set_OP_volatile(OPS_last(&ops));
+    Build_OP(TOP_addi, result, old, Gen_Literal_TN(0, 4), &ops);
+  }
   if (Get_Trace(TP_CGEXP, 2)) {
     fprintf(TFile, "RV64 atomic compare-exchange: %s -> %s\n",
             get_intrinsic_name(WN_intrinsic(stmt)), TOP_Name(opcode));
   }
-  Build_OP(TOP_addi, Bound_Preg_TN(First_Int_Preg_Return_Offset),
-           old, Gen_Literal_TN(0, 4), &ops);
   Emit_Leaf_Block(bb, &ops, false);
 }
 

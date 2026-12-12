@@ -3,12 +3,18 @@ from pathlib import Path
 import re
 import sys
 
-EXPECTED = {
+WORD_OR_XLEN = {
     "cas_word": ("lr.w.aqrl", "sc.w.rl"),
     "cas_xlen": ("lr.d", "sc.d.rl"),
     "cas_discard": ("lr.w.aq", "sc.w.rl"),
     "cas_indirect": ("lr.w.aq", "sc.w"),
     "cas_formals": ("lr.w.aq", "sc.w.rl"),
+}
+BYTE_OR_HALFWORD = {
+    "cas_byte": ("lr.w.aqrl", "sc.w.rl"),
+    "cas_half": ("lr.w", "sc.w"),
+    "cas_byte_discard": ("lr.w.aq", "sc.w.rl"),
+    "cas_half_indirect": ("lr.w.aq", "sc.w.rl"),
 }
 
 
@@ -39,13 +45,15 @@ def branch_offset(bits):
     return offset - (1 << 13) if offset & (1 << 12) else offset
 
 
-for path in map(Path, sys.argv[1:3]):
+masked = sys.argv[1] == "masked"
+expected_procedures = BYTE_OR_HALFWORD if masked else WORD_OR_XLEN
+for path in map(Path, sys.argv[2:4]):
     procedures = read_assembly(path)
-    for name, pair in EXPECTED.items():
+    for name, pair in expected_procedures.items():
         assert procedures.get(name) == list(pair), (path, name, procedures.get(name), pair)
         print(path, name, " | ".join(pair))
 
-object_dump = Path(sys.argv[3]).read_text()
+object_dump = Path(sys.argv[4]).read_text()
 instruction = re.compile(r"^\s*([0-9a-f]+):\s+([0-9a-f]{8})\s+(\S+)", re.M)
 rows = [(int(addr, 16), int(bits, 16), name) for addr, bits, name in instruction.findall(object_dump)]
 loops = 0
@@ -53,17 +61,32 @@ loops = 0
 for index, (address, lr, name) in enumerate(rows):
     if not name.startswith("lr."):
         continue
-    group = rows[index:index + 4]
-    assert [pos - address for pos, _, _ in group] == [0, 4, 8, 12]
-    assert group[1][2] == group[3][2] == "bne" and group[2][2].startswith("sc.")
-    _, mismatch, sc, retry = [bits for _, bits, _ in group]
+    length = 8 if masked else 4
+    group = rows[index:index + length]
+    assert [pos - address for pos, _, _ in group] == list(range(0, 4 * length, 4))
+    mismatch_row = 2 if masked else 1
+    assert group[mismatch_row][2] == group[-1][2] == "bne" and group[-2][2].startswith("sc.")
+    mismatch, sc, retry = group[mismatch_row][1], group[-2][1], group[-1][1]
     observed, base = field(lr, 7), field(lr, 15)
-    expected, desired, status = field(mismatch, 20), field(sc, 20), field(sc, 7)
-    assert len({0, observed, base, expected, desired, status}) == 6
+    expected, status = field(mismatch, 20), field(sc, 7)
     assert field(lr, 20) == 0 and field(sc, 15) == base
     assert field(lr, 12, 3) == field(sc, 12, 3)
-    assert field(mismatch, 15) == observed and branch_offset(mismatch) == 12
-    assert field(retry, 15) == status and field(retry, 20) == 0 and branch_offset(retry) == -12
+    if masked:
+        assert [row[2] for row in group[3:6]] == ["xor", "and", "xor"]
+        assert group[1][2] == "and"
+        compare, delta, limit, merge = [group[pos][1] for pos in (1, 3, 4, 5)]
+        mask, desired = field(compare, 20), field(delta, 20)
+        assert len({0, observed, base, expected, desired, status, mask}) == 7
+        assert field(compare, 15) == field(delta, 15) == field(merge, 20) == observed
+        assert field(compare, 7) == field(delta, 7) == field(limit, 7) == field(merge, 7) == status
+        assert field(limit, 15) == field(merge, 15) == field(sc, 20) == status
+        assert field(limit, 20) == mask and field(mismatch, 15) == status
+    else:
+        assert len({0, observed, base, expected, field(sc, 20), status}) == 6
+        assert field(mismatch, 15) == observed
+    assert branch_offset(mismatch) == 4 * (length - mismatch_row)
+    assert field(retry, 15) == status and field(retry, 20) == 0
+    assert branch_offset(retry) == -4 * (length - 1)
     print(f"0x{address:x} mismatch skips SC; failed SC retries with no intervening memory access")
     loops += 1
-assert loops == len(EXPECTED)
+assert loops == len(expected_procedures)

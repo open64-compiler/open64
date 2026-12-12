@@ -118,6 +118,16 @@ int main()
   Operand(3, shamt5, opnd2);  // Memory order
   Operand(4, shamt5, opnd2);  // RMW action
 
+  Instruction_Group("masked compare-exchange reservation loop", TOP_cmpxchg_masked_w, TOP_UNDEFINED);
+  Result(0, gpr);  // Observed containing word
+  Result(1, gpr);  // Early-clobber comparison, merged word and SC status
+  Operand(0, gpr, opnd1);     // Shifted and masked expected lane
+  Operand(1, gpr, storeval);  // Shifted desired lane
+  Operand(2, gpr, base);      // Aligned containing-word address
+  Operand(3, gpr, opnd1);     // Shifted lane mask
+  Operand(4, shamt5, opnd2);  // Success order
+  Operand(5, shamt5, opnd2);  // Failure order
+
   Instruction_Group("vector length and type setup", TOP_vsetvli_e32m1, TOP_vsetvli_e64m1,
                     TOP_UNDEFINED);
   Result(0, gpr);

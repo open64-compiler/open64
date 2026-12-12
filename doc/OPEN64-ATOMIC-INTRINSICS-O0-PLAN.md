@@ -125,6 +125,23 @@ compare-exchange inputs pass the RV64GC compile screen, including cases
 named Ztso screened for baseline RV64GC. The `pr114130.c` case still
 requires scalar automatic variables in this CFG path. [Native CAS checks](../test/opencti/groups/Regression/RISCV64NativeCompareExchange/Src/check.sh) · [LLVM RISC-V atomics](https://github.com/llvm/llvm-project/blob/main/llvm/docs/RISCVUsage.md#atomics-abis)
 
+### Completed byte and halfword compare-exchange increment
+
+The byte and halfword CAS forms use the existing five-operand WHIRL
+and failure-only writeback. The LLVM-compatible word reservation
+compares the masked old lane with the shifted expected lane. On a
+match it merges the desired lane into the containing word and attempts
+SC. On a mismatch it leaves the word alone. Both outcomes extract the
+observed lane for the existing WHIRL result. Failed reservations retry
+before the observed value can escape the loop.
+
+OpenCTI checks the eight-instruction machine window, the same-address
+LR/SC pair, order suffixes, and old-value writeback. QEMU covers all
+four byte positions, both halfword positions, signed values, GNU
+by-address operands, and a discarded result using the same oracle for
+both compilers. The word and XLEN forms remain active controls.
+[Masked compare-exchange checks](../test/opencti/groups/Regression/RISCV64NativeCompareExchange/Src/check.sh)
+
 ### Completed implicit C11 increment
 
 On RV64, Clang-to-WHIRL preserves sequential consistency for implicit

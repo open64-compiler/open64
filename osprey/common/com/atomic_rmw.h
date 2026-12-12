@@ -50,5 +50,18 @@ inline bool ATOMIC_Decode_RMW(INTRINSIC intrinsic, ATOMIC_RMW_FORM &form)
   }
 #undef ATOMIC_RMW_WIDTHS
 }
+// Return the byte width only for existing five-operand ordered CAS forms.
+inline int ATOMIC_Ordered_CAS_Width(INTRINSIC intrinsic, int count)
+{
+  if (count != 5)
+    return 0;
+  switch (intrinsic) {
+    case INTRN_COMPARE_AND_SWAP_I1: return 1;
+    case INTRN_COMPARE_AND_SWAP_I2: return 2;
+    case INTRN_COMPARE_AND_SWAP_I4: return 4;
+    case INTRN_COMPARE_AND_SWAP_I8: return 8;
+    default: return 0;
+  }
+}
 
 #endif

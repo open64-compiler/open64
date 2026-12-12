@@ -220,8 +220,9 @@ expansion with LLVM order bits and runs the shared-memory caller. The
 dynamic-order case verifies a diagnostic.
 
 The [native compare-exchange unit](../RISCV64NativeCompareExchange/Src/check.sh)
-verifies word and doubleword compare-exchange, address-taken formals, and
-failure writeback with the LLVM RISC-V A6S order mapping. It checks the
+verifies byte, halfword, word and doubleword compare-exchange, effective
+addresses of formals, and failure writeback with the LLVM RISC-V A6S
+order mapping. It checks the
 assembled reservation window, executes a freestanding QEMU caller against
 both compilers, and checks the diagnostics for dynamic orders and a
 release failure order. The separate

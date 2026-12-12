@@ -2233,9 +2233,7 @@ RV64_Node_Rejection(const WN *wn)
         const bool native_rmw = WN_operator(wn) == OPR_INTRINSIC_CALL && WN_kid_count(wn) == 3 &&
                                 ATOMIC_Decode_RMW(intrinsic, form);
         const bool compare_exchange = WN_operator(wn) == OPR_INTRINSIC_CALL &&
-                                      WN_kid_count(wn) == 5 &&
-                                      (intrinsic == INTRN_COMPARE_AND_SWAP_I4 ||
-                                       intrinsic == INTRN_COMPARE_AND_SWAP_I8);
+                                      ATOMIC_Ordered_CAS_Width(intrinsic, WN_kid_count(wn)) != 0;
         if (!load && !call && !native_rmw && !compare_exchange) {
           return "RV64 CG does not support this atomic intrinsic";
         }

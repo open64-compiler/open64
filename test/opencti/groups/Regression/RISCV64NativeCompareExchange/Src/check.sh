@@ -9,12 +9,15 @@ tools=${OPEN64_RV64_IR_TOOLS:?set the WHIRL tools directory}
 llvm=${OPEN64_RV64_LLVM_BIN:?set the standalone LLVM tools directory}
 qemu=${OPEN64_QEMU_RISCV64:-qemu-riscv64}
 export LD_LIBRARY_PATH="$phase${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-cas=$(readlink -f cas.c)
 reject=$(readlink -f reject.c)
-caller=$(readlink -f caller.c)
 start=$(readlink -f start.s)
 verify=$(readlink -f verify-cas.py)
 stem=${1%.case}
+case "$stem" in
+    masked) caller=$(readlink -f masked-caller.c) ;;
+    *) caller=$(readlink -f caller.c) ;;
+esac
+fixture=$(readlink -f "$stem.c")
 
 clang_rv64()
 {
@@ -48,26 +51,35 @@ case "$stem" in
         "$tools/ir_b2a" -st -src reject.B reject.T > inspector.log 2>&1
         exit 0
         ;;
-    cas) ;;
+    cas|masked) ;;
     *) exit 2 ;;
 esac
 
-open64 "$cas" -o cas.s > compile.log 2>&1
-mv cas.t cas.cg.t
-"$tools/ir_b2a" -st -src cas.B cas.T > inspector.log 2>&1
-grep -Eq 'U4INTRINSIC_CALL .*COMPARE_AND_SWAP_I4' cas.T
-grep -Eq 'U8INTRINSIC_CALL .*COMPARE_AND_SWAP_I8' cas.T
-grep -Fq 'COMPARE_AND_SWAP_I4 -> cmpxchg_rmw_w' cas.cg.t
-grep -Fq 'COMPARE_AND_SWAP_I8 -> cmpxchg_rmw_d' cas.cg.t
-clang_rv64 -O0 -S "$cas" -o clang-reference.s
-clang_rv64 -O0 -S -emit-llvm "$cas" -o clang-reference.ll
-grep -Eq 'cmpxchg .* seq_cst acquire, align 4' clang-reference.ll
-grep -Eq 'cmpxchg weak .* release monotonic, align 8' clang-reference.ll
-grep -Eq 'cmpxchg .* release acquire, align 4' clang-reference.ll
+open64 "$fixture" -o "$stem.s" > compile.log 2>&1
+mv "$stem.t" "$stem.cg.t"
+"$tools/ir_b2a" -st -src "$stem.B" "$stem.T" > inspector.log 2>&1
+clang_rv64 -O0 -S "$fixture" -o clang-reference.s
+clang_rv64 -O0 -S -emit-llvm "$fixture" -o clang-reference.ll
+if test "$stem" = masked; then
+    grep -Eq 'I4INTRINSIC_CALL .*COMPARE_AND_SWAP_I1' masked.T
+    grep -Eq 'U4INTRINSIC_CALL .*COMPARE_AND_SWAP_I2' masked.T
+    grep -Fq 'COMPARE_AND_SWAP_I1 -> cmpxchg_masked_w' masked.cg.t
+    grep -Fq 'COMPARE_AND_SWAP_I2 -> cmpxchg_masked_w' masked.cg.t
+    grep -Eq 'cmpxchg .* seq_cst acquire, align 1' clang-reference.ll
+    grep -Eq 'cmpxchg weak .* monotonic monotonic, align 2' clang-reference.ll
+else
+    grep -Eq 'U4INTRINSIC_CALL .*COMPARE_AND_SWAP_I4' cas.T
+    grep -Eq 'U8INTRINSIC_CALL .*COMPARE_AND_SWAP_I8' cas.T
+    grep -Fq 'COMPARE_AND_SWAP_I4 -> cmpxchg_rmw_w' cas.cg.t
+    grep -Fq 'COMPARE_AND_SWAP_I8 -> cmpxchg_rmw_d' cas.cg.t
+    grep -Eq 'cmpxchg .* seq_cst acquire, align 4' clang-reference.ll
+    grep -Eq 'cmpxchg weak .* release monotonic, align 8' clang-reference.ll
+    grep -Eq 'cmpxchg .* release acquire, align 4' clang-reference.ll
+fi
 
 clang_rv64 -O0 -ffreestanding -c "$caller" -o caller.o
 clang_rv64 -c "$start" -o start.o
-for name in cas clang-reference; do
+for name in "$stem" clang-reference; do
     clang_rv64 -c "$name.s" -o "$name.o"
     "$llvm/llvm-objdump" -dr -M no-aliases "$name.o" > "$name.disassembly.txt"
     "$llvm/llvm-nm" --undefined-only "$name.o" > "$name.undefined.txt"
@@ -79,4 +91,4 @@ for name in cas clang-reference; do
     printf '%s\n' "$status" > "$name.qemu.exit"
     test "$status" -eq 0
 done
-python3 "$verify" cas.s clang-reference.s cas.disassembly.txt > reservation-sequences.txt
+python3 "$verify" "$stem" "$stem.s" clang-reference.s "$stem.disassembly.txt" > reservation-sequences.txt

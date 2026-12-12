@@ -82,7 +82,10 @@
 #define RV64_DIRECT_RESERVATION_PSEUDOS(X) \
   X(nand_rmw_w, 0) X(nand_rmw_d, 0) X(cmpxchg_rmw_w, 0) X(cmpxchg_rmw_d, 0)
 
-#define RV64_RESERVATION_PSEUDOS(X) RV64_DIRECT_RESERVATION_PSEUDOS(X) X(masked_rmw_w, 0)
+#define RV64_MASKED_RESERVATION_PSEUDOS(X) X(masked_rmw_w, 0) X(cmpxchg_masked_w, 0)
+
+#define RV64_RESERVATION_PSEUDOS(X) \
+  RV64_DIRECT_RESERVATION_PSEUDOS(X) RV64_MASKED_RESERVATION_PSEUDOS(X)
 // A6S data fences. The fm field is nonzero for the TSO fence.
 #define RV64_FENCE(X) \
   X(fence_rw_rw, 0x0330000f) X(fence_r_rw, 0x0230000f) \
