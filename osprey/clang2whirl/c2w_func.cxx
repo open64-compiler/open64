@@ -28,6 +28,7 @@
 
 */
 
+#include "clanginc.h"
 #include <clang/AST/VTableBuilder.h>
 #include "c2w_func.h"
 #include "c2w_builder.h"
@@ -36,9 +37,6 @@
 #include "c2w_tracer.h"
 #include "c2w_expr.h"
 #include "c2w_utils.h"
-
-// clang header files
-#include "clanginc.h"
 
 using namespace clang;
 
@@ -250,6 +248,8 @@ Find_vbase(const CXXRecordDecl *base, const CXXRecordDecl *derived) {
   return NULL;
 }
 
+// Emit the global initialization wrapper and its constructor-list entry. The
+// wrapper name uses the source spelling at the default initialization priority.
 PU_Info *
 WhirlFuncBuilder::EmitCXXGlobalInitialization(ST_IDX st_idx, int priority_size) {
   // function type
@@ -265,7 +265,7 @@ WhirlFuncBuilder::EmitCXXGlobalInitialization(ST_IDX st_idx, int priority_size) 
   Set_TYLIST_type(New_TYLIST(tylist_idx), 0);
   // get pu st name
   SourceManager &src_mgr = _builder->Context()->getSourceManager();
-  std::string file_name = src_mgr.getFileEntryForID(src_mgr.getMainFileID())->getName().str();
+  std::string file_name = getSourceFileName(src_mgr, src_mgr.getMainFileID()).str();
   if (file_name.empty())
     file_name = "<null>";
   for (size_t i = 0; i < file_name.size(); ++i) {
@@ -523,7 +523,7 @@ WhirlFuncBuilder::EmitCXXGlobalVarDeclInitialization(ST_IDX st_idx) {
           is_constant_array = true;
           has_ctor_call = true;
           Is_True(isa<InitListExpr>(expr), ("should be InitListExpr"));
-          TY_IDX ty_ele = _builder->TB().ConvertType(record->getTypeForDecl());
+          TY_IDX ty_ele = _builder->TB().ConvertType(getTagTypeForDecl(record));
           TY_IDX ele_pty = Make_Pointer_Type(ty_ele);
           ST_IDX var_st = _builder->SB().GetST(decl);
           Is_True(var_st, ("bad var st"));
@@ -810,7 +810,7 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
       record_decl = cast<CXXDestructorDecl>(decl)->getParent();
     else if (isa<CXXMethodDecl>(decl))
       record_decl = cast<CXXMethodDecl>(decl)->getParent();
-    this_ty = _builder->TB().ConvertType(record_decl->getTypeForDecl());
+    this_ty = _builder->TB().ConvertType(getTagTypeForDecl(record_decl));
     Is_True(TY_kind(this_ty) == KIND_STRUCT, ("invalid ty"));
     if (cast<FunctionType>(decl->getType())->isConst())
       Set_TY_is_const(this_ty);
@@ -1299,7 +1299,7 @@ WhirlFuncBuilder::EmitThunkFunction(const clang::ThunkInfo &ti, ST_IDX st_idx) {
   }
 
   // create the fake first parm .arg0 (this ptr)
-  this_ty = _builder->TB().ConvertType(record_decl->getTypeForDecl());
+  this_ty = _builder->TB().ConvertType(getTagTypeForDecl(record_decl));
   Is_True(TY_kind(this_ty) == KIND_STRUCT, ("invalid ty"));
   SYMTAB_IDX symtab = _builder->Scope().CurrentSymtab();
   Is_True(symtab > GLOBAL_SYMTAB,

@@ -28,6 +28,8 @@
 
 */
 
+#include <stack>
+
 #include <stdarg.h>
 #include "c2w_utils.h"
 #include "c2w_map.h"

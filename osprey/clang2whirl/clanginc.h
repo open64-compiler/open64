@@ -41,6 +41,11 @@
 #undef WEAK
 #endif
 
+// Clang uses CFE as a function parameter name. Keep the Open64 phase macro
+// available to the mapper and its shared headers after the Clang includes.
+#pragma push_macro("CFE")
+#undef CFE
+
 // clang header files
 #include "clang/AST/ASTConsumer.h"
 #include "clang/Basic/Diagnostic.h"
@@ -85,5 +90,7 @@
 #endif
 
 #include "clang_compat.h"
+
+#pragma pop_macro("CFE")
 
 #endif /* CLANGINC_H */

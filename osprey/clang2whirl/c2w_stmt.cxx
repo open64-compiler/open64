@@ -28,6 +28,7 @@
 
 */
 
+#include "clanginc.h"
 #include "c2w_stmt.h"
 #include "c2w_builder.h"
 #include "c2w_expr.h"
@@ -35,9 +36,6 @@
 #include "c2w_lambda.h"
 #include "c2w_utils.h"
 #include "c2w_target.h"
-
-// clang header files
-#include "clanginc.h"
 
 using namespace clang;
 
@@ -463,20 +461,24 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
     opnd_map[i] = i;
     Is_True(!stmt->getOutputConstraint(i).empty(),
             ("output constraint string is empty"));
-    opnd_constraint[i] = stmt->getOutputConstraint(i).str();
+    opnd_constraint[i] = llvm::StringRef(stmt->getOutputConstraint(i)).str();
   }
   opnd_map[i] = -1;
 
   // check if output constraints contains '+'
   for (i = 0; i < stmt->getNumOutputs(); ++i) {
-    std::string str = stmt->getOutputConstraint(i).str();
+    std::string str = llvm::StringRef(stmt->getOutputConstraint(i)).str();
     if (strchr(str.c_str(), '+') ||
         AsmConstraintsByAddress(str.c_str(), opnd_constraint))
       ++ ninputs;
   }
 
   // get asm string
+#if LLVM_VERSION_MAJOR >= 23
+  std::string asm_str = stmt->getAsmString();
+#else
   std::string asm_str = stmt->getAsmString()->getString().str();
+#endif
   // generate asm stmt
   WN *asm_block = WN_CreateBlock();
   WN *asm_wn =  WN_CreateAsm_Stmt(ninputs + 2, (char*)asm_str.c_str());
@@ -489,7 +491,7 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
   WN_kid0(asm_wn) = clobber_block;
   // handle clobber list
   for (i = 0; i < stmt->getNumClobbers(); ++i) {
-    std::string str = stmt->getClobber(i).str();
+    std::string str = llvm::StringRef(stmt->getClobber(i)).str();
 #ifdef TARG_RISCV64
     // The shared decoder uses the x86 register table. Keep the original
     // Clang-validated RISC-V register names in the mapped clobber pragmas.
@@ -540,7 +542,7 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
   INT param_index = 0;
   // handle output list
   for (INT i = 0; i < stmt->getNumOutputs(); ++i) {
-    std::string str = stmt->getOutputConstraint(i).str();
+    std::string str = llvm::StringRef(stmt->getOutputConstraint(i)).str();
     if (AsmConstraintsByAddress(str.c_str(), opnd_constraint)) {
       WN *wn = expr_bldr.ConvertToNode(stmt->getOutputExpr(i));
       Is_True(wn && OPERATOR_is_expression(WN_operator(wn)),
@@ -553,7 +555,7 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
   }
   // handle input list
   for (INT i = 0; i < stmt->getNumInputs(); ++i) {
-    std::string str = stmt->getInputConstraint(i).str();
+    std::string str = llvm::StringRef(stmt->getInputConstraint(i)).str();
     WN *wn = expr_bldr.ConvertToNode(stmt->getInputExpr(i));
     Is_True(wn && OPERATOR_is_expression(WN_operator(wn)),
             ("bad expr"));
@@ -569,7 +571,7 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
   WN *constraint_block = WN_CreateBlock();
   WN_kid1(asm_wn) = constraint_block;
   for (INT i = 0; i < stmt->getNumOutputs(); ++i) {
-    std::string str = stmt->getOutputConstraint(i).str();
+    std::string str = llvm::StringRef(stmt->getOutputConstraint(i)).str();
     if (!AsmConstraintsByAddress(str.c_str(), opnd_constraint)) {
       // convert output expr
       TY_IDX ty = _builder->TB().ConvertType(stmt->getOutputExpr(i)->getType());
@@ -2589,7 +2591,7 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
             fld = FLD_next(fld);
             continue;
         }
-        if (field->isUnnamedBitfield()) {
+        if (isUnnamedBitField(*field)) {
           fld = FLD_next(fld);
           continue;
         }

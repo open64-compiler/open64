@@ -158,11 +158,10 @@
 #include <new>
   extern MEM_POOL* Delete_Mem_Pool;
 
-// part 1: prototype of overided placement new operator
-//
+// Declare the pool placement operator new, which may fail allocation.
 void* operator new (size_t, MEM_POOL*, size_t pad, INT32 ln, const char* file)
-#ifdef __GNUC__
-    throw(std::bad_alloc) 
+#if defined(__GNUC__) && __cplusplus < 201703L
+    throw(std::bad_alloc)
 #endif
     ;
 

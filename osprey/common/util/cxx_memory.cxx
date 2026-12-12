@@ -135,10 +135,10 @@
 //
 
 void* operator
-new (size_t sz, MEM_POOL* mp, size_t pad, INT32 line, const char* file) 
-    #ifdef __GNUC__
-       throw(std::bad_alloc) 
-    #endif
+new (size_t sz, MEM_POOL* mp, size_t pad, INT32 line, const char* file)
+#if defined(__GNUC__) && __cplusplus < 201703L
+       throw(std::bad_alloc)
+#endif
 {
   void* ptr;
   if (mp == (MEM_POOL*) -1) {
