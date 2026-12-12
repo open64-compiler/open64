@@ -822,6 +822,71 @@ static void Emit_Allocated_Nand_Reservation(const OP *op)
   Emit_Selected(TOP_bne, NULL, branch);
 }
 
+// Select the integer update directly from its decoded RMW action.
+static TOP RMW_Update_TOP(ATOMIC_RMW_OPERATOR operation, bool word)
+{
+  switch (operation) {
+    case ATOMIC_RMW_ADD: return word ? TOP_addw : TOP_add;
+    case ATOMIC_RMW_SUBTRACT: return word ? TOP_subw : TOP_sub;
+    case ATOMIC_RMW_AND:
+    case ATOMIC_RMW_NAND: return TOP_and;
+    case ATOMIC_RMW_OR: return TOP_or;
+    case ATOMIC_RMW_XOR: return TOP_xor;
+    case ATOMIC_RMW_EXCHANGE: return TOP_UNDEFINED;
+  }
+  return TOP_UNDEFINED;
+}
+
+// Expand one allocated masked RMW as a constrained reservation attempt.
+// The XOR difference from the old word limits the update to the lane
+// even when an addition carries out of it. Retry on a failed SC.
+static void Emit_Allocated_Masked_RMW(const OP *op)
+{
+  FmtAssert(OP_results(op) == 2 && OP_opnds(op) == 5 &&
+            TN_has_value(OP_opnd(op, 3)) && TN_has_value(OP_opnd(op, 4)),
+            ("invalid RV64 allocated masked reservation operands"));
+  TN *old_tn = OP_result(op, 0);
+  TN *scratch_tn = OP_result(op, 1);
+  const REGISTER old_register = TN_register(old_tn);
+  const REGISTER scratch_register = TN_register(scratch_tn);
+  FmtAssert(old_register != scratch_register && old_register != TN_register(Zero_TN) &&
+            scratch_register != TN_register(Zero_TN),
+            ("invalid RV64 masked reservation result registers"));
+  for (INT input = 0; input < 3; ++input) {
+    const REGISTER reg = TN_register(OP_opnd(op, input));
+    FmtAssert(reg != old_register && reg != scratch_register,
+              ("RV64 masked reservation results overlap a live input"));
+  }
+  const char *old = Allocated_Register(old_tn);
+  const char *scratch = Allocated_Register(scratch_tn);
+  const char *update = Allocated_Register(OP_opnd(op, 0));
+  const char *base = Allocated_Register(OP_opnd(op, 1));
+  const char *mask = Allocated_Register(OP_opnd(op, 2));
+  const RV64_ATOMIC_ORDER order = static_cast<RV64_ATOMIC_ORDER>(TN_value(OP_opnd(op, 3)));
+  const ATOMIC_RMW_OPERATOR operation = static_cast<ATOMIC_RMW_OPERATOR>(TN_value(OP_opnd(op, 4)));
+  char retry[48];
+  snprintf(retry, sizeof(retry), ".Lrv64_masked_retry_%u", next_local_label++);
+  fprintf(assembly_stream, "%s:\n", retry);
+  const char *load_results[] = {old};
+  const char *load_operands[] = {base};
+  Emit_Selected(Reservation_Load_TOP(true, order), load_results, load_operands);
+  const char *candidate = update;
+  if (operation != ATOMIC_RMW_EXCHANGE) {
+    const TOP update_top = RMW_Update_TOP(operation, false);
+    FmtAssert(update_top != TOP_UNDEFINED, ("invalid RV64 masked RMW action"));
+    Emit_Instruction(update_top, scratch, old, update);
+    if (operation == ATOMIC_RMW_NAND)
+      Emit_Immediate(TOP_xori, scratch, scratch, -1);
+    candidate = scratch;
+  }
+  Emit_Instruction(TOP_xor, scratch, candidate, old);
+  Emit_Instruction(TOP_and, scratch, scratch, mask);
+  Emit_Instruction(TOP_xor, scratch, scratch, old);
+  Emit_Instruction(Reservation_Store_TOP(true, order), scratch, scratch, base);
+  const char *repeat[] = {scratch, Allocated_Register(Zero_TN), retry};
+  Emit_Selected(TOP_bne, NULL, repeat);
+}
+
 // Match LLVM's RISC-V lowering by combining the order requirements on both
 // outcomes before choosing the ordering suffixes of the reservation.
 static RV64_ATOMIC_ORDER Merge_CAS_Orders(RV64_ATOMIC_ORDER success, RV64_ATOMIC_ORDER failure)
@@ -882,6 +947,7 @@ static void Emit_Allocated_Compare_Exchange(const OP *op)
 // Print allocated scalar and vector operands through generated formats.
 // Compiler-only barriers have no encoding. Reservation loops expand here
 // so allocation and scheduling cannot change their internal instructions.
+// Generated operand metadata distinguishes scalar registers from immediates.
 // Emit the compressed spelling for an eligible return and suppress identity copies.
 static void Emit_Allocated_OP(OP *op, bool compressed)
 {
@@ -892,6 +958,10 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
   }
   if (top == TOP_cmpxchg_rmw_w || top == TOP_cmpxchg_rmw_d) {
     Emit_Allocated_Compare_Exchange(op);
+    return;
+  }
+  if (top == TOP_masked_rmw_w) {
+    Emit_Allocated_Masked_RMW(op);
     return;
   }
   if (top == TOP_fwd_bar) {
@@ -943,6 +1013,16 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
     }
     default: break;
   }
+  if (OP_results(op) == 1 && OP_opnds(op) == 1 && OP_opnd_is_literal(op, 0)) {
+    TN *literal = OP_opnd(op, 0);
+    FmtAssert(TN_has_value(literal), ("RV64 leaf immediate was lost"));
+    char immediate[16];
+    snprintf(immediate, sizeof(immediate), "%u", static_cast<unsigned>(TN_value(literal)));
+    const char *results[] = {Allocated_Register(OP_result(op, 0))};
+    const char *operands[] = {immediate};
+    Emit_Selected(top, results, operands);
+    return;
+  }
   FmtAssert(OP_results(op) == 1 && OP_opnds(op) == 2,
             ("unexpected RV64 leaf operation"));
   TN *result = OP_result(op, 0);
@@ -953,7 +1033,7 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
     fputs(" c.jr ra\n", assembly_stream);
     return;
   }
-  if (top == TOP_addi || top == TOP_addiw || top == TOP_xori || top == TOP_jalr) {
+  if (OP_opnd_is_literal(op, 1)) {
     FmtAssert(TN_has_value(second), ("RV64 leaf immediate was lost"));
     if (top != TOP_addi || TN_register(result) != TN_register(first) || TN_value(second) != 0) {
       Emit_Immediate(top, Allocated_Register(result), Allocated_Register(first), TN_value(second));
@@ -2661,10 +2741,11 @@ static void Emit_Ordered_Atomic_Leaf(const WN *stmt, TYPE_ID result_type, const 
   Emit_Leaf_Block(bb, &ops, false);
 }
 
-// Verify direct use of a lowered RMW result PREG, or its explicit local copy.
+// Verify the RMW result read using its memory descriptor and promoted carrier.
 static bool Is_RMW_Result_Read(const WN *value, TYPE_ID type, PREG_NUM preg, const ST *symbol)
 {
-  return WN_operator(value) == OPR_LDID && WN_rtype(value) == type && WN_desc(value) == type &&
+  return WN_operator(value) == OPR_LDID && WN_rtype(value) == Mtype_comparison(type) &&
+         WN_desc(value) == type &&
          WN_field_id(value) == 0 && ST_class(WN_st(value)) == CLASS_PREG &&
          (symbol == NULL || WN_st(value) == symbol) && WN_load_offset(value) == preg;
 }
@@ -2688,13 +2769,81 @@ static TOP Native_RMW_Opcode(const ATOMIC_RMW_FORM &form, RV64_ATOMIC_ORDER orde
     { RV64_RMW_ORDER_SET(amoxor, w), RV64_RMW_ORDER_SET(amoxor, d) },
   };
 #undef RV64_RMW_ORDER_SET
-  return opcodes[form.operation][form.width == 4 ? 0 : 1][index];
+  return opcodes[form.operation][form.width == 8 ? 1 : 0][index];
+}
+
+// Carry a byte or halfword lane through one aligned word update. Masked
+// bitwise updates use a native AMO. Other actions stay in a single late OP.
+static void Expand_Masked_RMW(const ATOMIC_RMW_FORM &form, TYPE_ID memory_type,
+                              RV64_ATOMIC_ORDER order, TOP opcode, TN *result,
+                              TN *operand, TN *address, OPS *ops)
+{
+  TN *base = Build_TN_Of_Mtype(Pointer_type);
+  Build_OP(TOP_andi, base, address, Gen_Literal_TN(-4, 4), ops);
+  TN *lane = Build_TN_Of_Mtype(MTYPE_I4);
+  TN *shift = Build_TN_Of_Mtype(MTYPE_I4);
+  Build_OP(TOP_andi, lane, address, Gen_Literal_TN(3, 4), ops);
+  Build_OP(TOP_slliw, shift, lane, Gen_Literal_TN(3, 4), ops);
+  TN *lane_mask = Build_TN_Of_Mtype(MTYPE_I4);
+  if (form.width == 1) {
+    Build_OP(TOP_addi, lane_mask, Zero_TN, Gen_Literal_TN(255, 4), ops);
+  } else {
+    TN *limit = Build_TN_Of_Mtype(MTYPE_I4);
+    Build_OP(TOP_lui, limit, Gen_Literal_TN(16, 4), ops);
+    Build_OP(TOP_addiw, lane_mask, limit, Gen_Literal_TN(-1, 4), ops);
+  }
+  TN *mask = Build_TN_Of_Mtype(MTYPE_I4);
+  Build_OP(TOP_sllw, mask, lane_mask, shift, ops);
+  TN *shifted = Build_TN_Of_Mtype(MTYPE_I4);
+  Build_OP(TOP_sllw, shifted, operand, shift, ops);
+
+  TN *old = Build_TN_Of_Mtype(MTYPE_I4);
+  if (opcode == TOP_masked_rmw_w) {
+    TN *status = Build_TN_Of_Mtype(MTYPE_I4);
+    Build_OP(opcode, old, status, shifted, base, mask, Gen_Literal_TN(order, 4),
+             Gen_Literal_TN(form.operation, 4), ops);
+  } else {
+    TN *update = Build_TN_Of_Mtype(MTYPE_I4);
+    Build_OP(TOP_and, update, shifted, mask, ops);
+    if (form.operation == ATOMIC_RMW_AND) {
+      // Outside the lane, AND needs ones while OR and XOR need zeros.
+      TN *other_lanes = Build_TN_Of_Mtype(MTYPE_I4);
+      TN *mixed = Build_TN_Of_Mtype(MTYPE_I4);
+      Build_OP(TOP_xori, other_lanes, mask, Gen_Literal_TN(-1, 4), ops);
+      Build_OP(TOP_or, mixed, update, other_lanes, ops);
+      update = mixed;
+    }
+    Build_OP(opcode, old, update, base, ops);
+  }
+  Set_OP_volatile(OPS_last(ops));
+
+  if (result != Zero_TN) {
+    TN *unshifted = Build_TN_Of_Mtype(MTYPE_I4);
+    Build_OP(TOP_srlw, unshifted, old, shift, ops);
+    TN *value = unshifted;
+    if (form.return_new) {
+      TN *updated = Build_TN_Of_Mtype(MTYPE_I4);
+      Build_OP(RMW_Update_TOP(form.operation, true), updated, unshifted, operand, ops);
+      value = updated;
+      if (form.operation == ATOMIC_RMW_NAND) {
+        TN *complement = Build_TN_Of_Mtype(MTYPE_I4);
+        Build_OP(TOP_xori, complement, value, Gen_Literal_TN(-1, 4), ops);
+        value = complement;
+      }
+    }
+    // Reduce modulo the lane width, then extend to the LP64 return value.
+    const INT distance = 64 - MTYPE_bit_size(memory_type);
+    TN *high = Build_TN_Of_Mtype(MTYPE_I8);
+    Build_OP(TOP_slli, high, value, Gen_Literal_TN(distance, 4), ops);
+    Build_OP(MTYPE_signed(memory_type) ? TOP_srai : TOP_srli,
+             result, high, Gen_Literal_TN(distance, 4), ops);
+  }
 }
 
 // Lower one ordered intrinsic and its result transport through the ABI.
 // An unused result still performs the operation, while a new-value result
 // is computed from the old value and original operand without another read.
-// NAND carries the whole reservation loop through allocation as one OP.
+// NAND and subword updates carry their reservation through allocation as one OP.
 static void Emit_Ordered_RMW(const WN *call, TYPE_ID result_type, const RV64_Formals &formals)
 {
   if (Opt_Level != 0) {
@@ -2707,7 +2856,9 @@ static void Emit_Ordered_RMW(const WN *call, TYPE_ID result_type, const RV64_For
   const RV64_ATOMIC_ADDRESS address = Bind_Atomic_Address(WN_kid0(call), form.width, true, formals);
   const RV64_ATOMIC_VALUE value = Bind_Atomic_Value(WN_kid0(WN_kid1(call)), form.width, formals);
   const TYPE_ID type = WN_rtype(call);
-  if (MTYPE_byte_size(type) != form.width || !MTYPE_is_integral(type)) {
+  const TYPE_ID memory_type = Atomic_Pointee_Type(WN_kid0(call));
+  const bool masked = form.width < 4;
+  if (Mtype_comparison(memory_type) != type || MTYPE_byte_size(memory_type) != form.width) {
     Reject_Leaf("RV64 CG atomic RMW result does not match the access width");
   }
 
@@ -2716,8 +2867,8 @@ static void Emit_Ordered_RMW(const WN *call, TYPE_ID result_type, const RV64_For
   const ST *preg_symbol = NULL;
   if (next != NULL && WN_operator(next) == OPR_STID &&
       ST_class(WN_st(next)) == CLASS_PREG && !Preg_Is_Dedicated(WN_store_offset(next)) &&
-      WN_desc(next) == type && WN_field_id(next) == 0 &&
-      Is_RMW_Result_Read(WN_kid0(next), type, preg, NULL)) {
+      WN_desc(next) == memory_type && WN_field_id(next) == 0 &&
+      Is_RMW_Result_Read(WN_kid0(next), memory_type, preg, NULL)) {
     preg = WN_store_offset(next);
     preg_symbol = WN_st(next);
     next = WN_next(next);
@@ -2725,21 +2876,31 @@ static void Emit_Ordered_RMW(const WN *call, TYPE_ID result_type, const RV64_For
   const bool discard = result_type == MTYPE_V;
   if (discard) {
     if (next != NULL && WN_operator(next) == OPR_EVAL &&
-        Is_RMW_Result_Read(WN_kid0(next), type, preg, preg_symbol)) {
+        Is_RMW_Result_Read(WN_kid0(next), memory_type, preg, preg_symbol)) {
       next = WN_next(next);
     }
     if (next == NULL || WN_operator(next) != OPR_RETURN || WN_next(next) != NULL) {
       Reject_Leaf("RV64 CG atomic RMW requires a terminal void return for a discarded result");
     }
-  } else if (result_type != type ||
-             !Is_RMW_Result_Read(Terminal_Return_Value(next, result_type), type, preg, preg_symbol)) {
-    Reject_Leaf("RV64 CG atomic RMW requires a direct return of the lowered result");
+  } else {
+    const WN *returned = Terminal_Return_Value(next, Mtype_comparison(result_type), masked);
+    if (result_type != memory_type || !Is_RMW_Result_Read(returned, memory_type, preg, preg_symbol)) {
+      Reject_Leaf("RV64 CG atomic RMW requires a direct return of the lowered result");
+    }
   }
 
   const bool word = form.width == 4;
   const bool reservation = form.operation == ATOMIC_RMW_NAND;
-  const TOP opcode = reservation ? (word ? TOP_nand_rmw_w : TOP_nand_rmw_d)
-                                 : Native_RMW_Opcode(form, order);
+  const bool native_bitwise = form.operation == ATOMIC_RMW_AND ||
+                              form.operation == ATOMIC_RMW_OR || form.operation == ATOMIC_RMW_XOR;
+  TOP opcode;
+  if (masked && !native_bitwise) {
+    opcode = TOP_masked_rmw_w;
+  } else if (reservation) {
+    opcode = word ? TOP_nand_rmw_w : TOP_nand_rmw_d;
+  } else {
+    opcode = Native_RMW_Opcode(form, order);
+  }
   if (!ISA_SUBSET_Member(ISA_SUBSET_Value, opcode)) {
     Reject_Leaf("RV64 CG requires an A-extension ISA for atomic RMW expansion");
   }
@@ -2759,12 +2920,22 @@ static void Emit_Ordered_RMW(const WN *call, TYPE_ID result_type, const RV64_For
     Build_OP(TOP_addi, adjusted, base, offset, &ops);
     base = adjusted;
   }
+  if (Get_Trace(TP_CGEXP, 2)) {
+    fprintf(TFile, "RV64 atomic RMW: %s -> %s\n", get_intrinsic_name(WN_intrinsic(call)), TOP_Name(opcode));
+  }
+  TN *result = discard ? Zero_TN : Bound_Preg_TN(First_Int_Preg_Return_Offset);
+  if (masked) {
+    Expand_Masked_RMW(form, memory_type, order, opcode, result, operand, base, &ops);
+    Expand_Atomic_Frame_Exit(frame_size, &ops);
+    Exp_Return(RA_TN, &ops);
+    Emit_Leaf_Block(bb, &ops, false);
+    return;
+  }
   TN *update = operand;
   if (form.operation == ATOMIC_RMW_SUBTRACT) {
     update = Build_TN_Of_Mtype(type);
     Build_OP(word ? TOP_subw : TOP_sub, update, Zero_TN, operand, &ops);
   }
-  TN *result = discard ? Zero_TN : Bound_Preg_TN(First_Int_Preg_Return_Offset);
   TN *old_value = reservation || (!discard && form.return_new)
                     ? Build_TN_Of_Mtype(type) : result;
   if (reservation) {
@@ -2774,20 +2945,8 @@ static void Emit_Ordered_RMW(const WN *call, TYPE_ID result_type, const RV64_For
     Build_OP(opcode, old_value, update, base, &ops);
   }
   Set_OP_volatile(OPS_last(&ops));
-  if (Get_Trace(TP_CGEXP, 2)) {
-    fprintf(TFile, "RV64 atomic RMW: %s -> %s\n", get_intrinsic_name(WN_intrinsic(call)), TOP_Name(opcode));
-  }
   if (!discard && form.return_new) {
-    TOP finish = TOP_UNDEFINED;
-    switch (form.operation) {
-      case ATOMIC_RMW_ADD: finish = word ? TOP_addw : TOP_add; break;
-      case ATOMIC_RMW_SUBTRACT: finish = word ? TOP_subw : TOP_sub; break;
-      case ATOMIC_RMW_AND:
-      case ATOMIC_RMW_NAND: finish = TOP_and; break;
-      case ATOMIC_RMW_OR: finish = TOP_or; break;
-      case ATOMIC_RMW_XOR: finish = TOP_xor; break;
-      case ATOMIC_RMW_EXCHANGE: break;
-    }
+    const TOP finish = RMW_Update_TOP(form.operation, word);
     FmtAssert(finish != TOP_UNDEFINED, ("missing arithmetic for RV64 new-value RMW"));
     Build_OP(finish, result, old_value, operand, &ops);
     if (reservation) {
@@ -4472,10 +4631,13 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
     body = Skip_Optimizer_Comments(WN_next(body));
   }
   const bool atomic_access = Is_Atomic_Leaf_Entry(body);
-  if (formals.has_narrow_integer && !atomic_access && !ordered_cas) {
+  ATOMIC_RMW_FORM atomic_form;
+  const bool native_rmw = body != NULL && WN_operator(body) == OPR_INTRINSIC_CALL &&
+                          WN_kid_count(body) == 3 && ATOMIC_Decode_RMW(WN_intrinsic(body), atomic_form);
+  if (formals.has_narrow_integer && !atomic_access && !ordered_cas && !native_rmw) {
     Reject_Leaf("RV64 CG requires supported LP64 value parameters");
   }
-  if (narrow_result && !atomic_access && !ordered_cas) {
+  if (narrow_result && !atomic_access && !ordered_cas && !native_rmw) {
     Reject_Leaf("RV64 CG requires a supported scalar result");
   }
   const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
@@ -4499,14 +4661,11 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   const bool c_fallthrough = terminal_return && Opt_Level == 0 && mtype == MTYPE_I4 &&
                             formal_count == 0 && PU_c_lang(procedure) &&
                             !PU_is_mainpu(procedure) && !PU_has_attr_noreturn(procedure);
-  ATOMIC_RMW_FORM atomic_form;
-  const bool native_rmw = body != NULL && WN_operator(body) == OPR_INTRINSIC_CALL &&
-                          WN_kid_count(body) == 3 && ATOMIC_Decode_RMW(WN_intrinsic(body), atomic_form);
   if (ordered_cas && !pointer_result &&
       (void_result || narrow_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
        mtype == MTYPE_I8 || mtype == MTYPE_U8)) {
     Emit_Lowered_Control_Flow(body, formals, result, zero, return_address, true);
-  } else if (native_rmw && !pointer_result && (void_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
+  } else if (native_rmw && !pointer_result && (void_result || narrow_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
                                        mtype == MTYPE_I8 || mtype == MTYPE_U8)) {
     Emit_Ordered_RMW(body, mtype, formals);
   } else if (scalar_stores && body != NULL && WN_operator(body) == OPR_ISTORE &&

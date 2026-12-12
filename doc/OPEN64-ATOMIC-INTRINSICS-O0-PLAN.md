@@ -86,6 +86,26 @@ forms match LLVM's order suffixes for each admitted constant order.
 OpenCTI decodes the five instruction window and runs mixed-compiler
 shared-memory updates under QEMU. [Reservation checks](../test/opencti/groups/Regression/RISCV64AtomicRMW/Src/verify-reservations.py)
 
+### Completed byte and halfword read-modify-write increment
+
+The existing integer RMW intrinsics now use LLVM's masked baseline
+RV64GC lowering for aligned byte and halfword operands. Clear the low
+two address bits to find the containing word and prepare a shifted
+lane mask. Masked AND, OR and XOR use word AMOs with identity bits
+outside the lane. Add, subtract, exchange and NAND carry one
+early-clobber pseudo through allocation for late LR/SC expansion.
+The update is merged with the old word under the lane mask before SC.
+The return path extracts and extends the selected old or new lane
+through the LP64 register without another memory access.
+
+OpenCTI matches nine memory-instruction sequences with Clang, checks
+the six encoded reservation windows, and verifies all byte lanes,
+both halfword lanes, carry isolation, and full-register return bits
+under QEMU. The ten upstream subword add fixtures pass a pointer where
+a halfword is required. Clang diagnoses this source conversion and
+Open64's compile screen stops at the invalid-width WHIRL operand.
+[Masked atomic checks](../test/opencti/groups/Regression/RISCV64MaskedAtomicRMW/Src/check.sh)
+
 ### Completed word and doubleword compare-exchange increment
 
 Ordered CAS reuses the existing five-operand value-returning WHIRL and

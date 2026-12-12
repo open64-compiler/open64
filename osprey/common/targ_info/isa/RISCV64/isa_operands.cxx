@@ -109,6 +109,15 @@ int main()
   Operand(3, shamt5, opnd2);  // Success order
   Operand(4, shamt5, opnd2);  // Failure order
 
+  Instruction_Group("masked word reservation loop", TOP_masked_rmw_w, TOP_UNDEFINED);
+  Result(0, gpr);  // Old containing word
+  Result(1, gpr);  // Early-clobber merged word and SC status
+  Operand(0, gpr, storeval);  // Shifted update
+  Operand(1, gpr, base);      // Aligned containing-word address
+  Operand(2, gpr, opnd1);     // Shifted lane mask
+  Operand(3, shamt5, opnd2);  // Memory order
+  Operand(4, shamt5, opnd2);  // RMW action
+
   Instruction_Group("vector length and type setup", TOP_vsetvli_e32m1, TOP_vsetvli_e64m1,
                     TOP_UNDEFINED);
   Result(0, gpr);

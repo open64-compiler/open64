@@ -228,6 +228,11 @@ release failure order. The separate
 [mapped-WHIRL unit](../RISCV64AtomicCompareExchange/Src/check.sh) checks
 the frontend contract.
 
+The [masked RMW unit](../RISCV64MaskedAtomicRMW/Src/check.sh) compares
+aligned byte and halfword operands with LLVM's masked word AMOs and
+LR/SC sequences. It checks neighboring lanes, promotion into the full
+LP64 result register, and the old/new/discarded result forms.
+
 ## Implicit C11 atomics
 
 The [implicit atomic unit](../RISCV64ImplicitAtomics/Src/check.sh) verifies
