@@ -236,6 +236,10 @@ aligned byte and halfword operands with LLVM's masked word AMOs and
 LR/SC sequences. It checks neighboring lanes, promotion into the full
 LP64 result register, and the old/new/discarded result forms.
 
+The [by-address exchange unit](../RISCV64AddressExchange/Src/check.sh)
+verifies byte, halfword, word and XLEN exchange with an output address,
+including input/output aliasing and the LLVM order suffixes.
+
 ## Implicit C11 atomics
 
 The [implicit atomic unit](../RISCV64ImplicitAtomics/Src/check.sh) verifies

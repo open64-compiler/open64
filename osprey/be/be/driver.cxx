@@ -2230,7 +2230,8 @@ RV64_Node_Rejection(const WN *wn)
                            intrinsic == INTRN_SYNCHRONIZE || intrinsic == INTRN_ATOM_LOAD ||
                            (intrinsic >= INTRN_ATOM_STORE_1 && intrinsic <= INTRN_ATOM_STORE_N_8) ||
                            intrinsic == INTRN_ATOM_THREAD_FENCE ||
-                           intrinsic == INTRN_ATOM_SIGNAL_FENCE);
+                           intrinsic == INTRN_ATOM_SIGNAL_FENCE ||
+                           (WN_kid_count(wn) == 4 && ATOMIC_Address_Exchange_Width(intrinsic) != 0));
         ATOMIC_RMW_FORM form;
         const bool native_rmw = WN_operator(wn) == OPR_INTRINSIC_CALL && WN_kid_count(wn) == 3 &&
                                 ATOMIC_Decode_RMW(intrinsic, form);

@@ -2274,6 +2274,13 @@ static bool Is_Atomic_Load_To_Address(const WN *stmt)
   return WN_operator(stmt) == OPR_INTRINSIC_CALL && WN_intrinsic(stmt) == INTRN_ATOM_LOAD;
 }
 
+// Recognize the GNU exchange with separate desired and old-value addresses.
+static bool Is_Atomic_Exchange_To_Address(const WN *stmt)
+{
+  return WN_operator(stmt) == OPR_INTRINSIC_CALL &&
+         ATOMIC_Address_Exchange_Width(WN_intrinsic(stmt)) != 0;
+}
+
 // Recognize thread and signal fences that carry an explicit order.
 static bool Is_Atomic_Fence(const WN *stmt)
 {
@@ -2288,7 +2295,7 @@ static bool Is_Atomic_Leaf_Entry(const WN *stmt)
 {
   return stmt != NULL &&
          (Atomic_Store_Width(stmt) != 0 || Is_Atomic_Fence(stmt) || Is_Atomic_Load_To_Address(stmt) ||
-          ((WN_operator(stmt) == OPR_EVAL || WN_operator(stmt) == OPR_STID) &&
+          Is_Atomic_Exchange_To_Address(stmt) || ((WN_operator(stmt) == OPR_EVAL || WN_operator(stmt) == OPR_STID) &&
            Is_Atomic_Load(WN_kid0(stmt))));
 }
 
@@ -2307,6 +2314,7 @@ struct RV64_ATOMIC_ACCESS {
   INTRINSIC intrinsic;
   RV64_ATOMIC_ADDRESS address;
   RV64_ATOMIC_ADDRESS value_address;
+  RV64_ATOMIC_ADDRESS result_address;
   RV64_ATOMIC_VALUE value;
   RV64_ATOMIC_ORDER order;
   TYPE_ID memory_type;
@@ -2463,7 +2471,8 @@ static RV64_ATOMIC_VALUE Bind_Atomic_Value(const WN *value, INT width, const RV6
   return result;
 }
 
-// Bind one access and check operation-specific order legality before creating OPs.
+// Bind one access, including both GNU exchange addresses, and check
+// operation-specific order legality before creating OPs.
 static RV64_ATOMIC_ACCESS Bind_Atomic_Access(const WN *node, const RV64_Formals &formals)
 {
   RV64_ATOMIC_ACCESS access = {};
@@ -2477,12 +2486,19 @@ static RV64_ATOMIC_ACCESS Bind_Atomic_Access(const WN *node, const RV64_Formals 
   const bool load_value = Is_Atomic_Load(node);
   const bool load_address = Is_Atomic_Load_To_Address(node);
   const bool load = load_value || load_address;
-  const INT order_index = load_value ? 1 : 2;
+  const bool exchange_address = Is_Atomic_Exchange_To_Address(node);
+  const INT order_index = exchange_address ? 3 : (load_value ? 1 : 2);
   Check_Atomic_Parms(node, order_index + 1);
   access.order = Bind_Atomic_Order(WN_kid(node, order_index));
   access.memory_type = Atomic_Pointee_Type(WN_kid0(node));
   access.width = MTYPE_byte_size(access.memory_type);
-  if (load) {
+  if (exchange_address) {
+    if (WN_rtype(node) != MTYPE_V || ATOMIC_Address_Exchange_Width(access.intrinsic) != access.width) {
+      Reject_Leaf("RV64 CG atomic exchange width disagrees with its pointee type");
+    }
+    access.value_address = Bind_Atomic_Address(WN_kid1(node), access.width, false, formals);
+    access.result_address = Bind_Atomic_Address(WN_kid2(node), access.width, true, formals);
+  } else if (load) {
     if (access.order == RV64_ATOMIC_RELEASE || access.order == RV64_ATOMIC_ACQ_REL) {
       Reject_Leaf("RV64 CG release ordering is invalid for an atomic load");
     }
@@ -2621,7 +2637,22 @@ static TN *Atomic_Memory_Base(const RV64_ATOMIC_ADDRESS &address,
   return address.stack_home ? SP_TN : Bound_Preg_TN(address.formal->preg);
 }
 
-// Match LLVM's A6S ordering for naturally aligned scalar loads and stores.
+// Load the desired value before exchanging and publish the old value after
+// the atomic operation, using the same native and masked paths as scalar RMW.
+static void Expand_Atomic_Exchange_To_Address(const RV64_ATOMIC_ACCESS &access,
+                                             const RV64_ATOMIC_HOME_OFFSETS &homes, OPS *ops);
+
+// Fold a previously validated displacement into the base needed by an AMO or LR/SC.
+static TN *Expand_Atomic_Effective_Address(TN *base, TN *displacement, OPS *ops)
+{
+  if (TN_value(displacement) == 0)
+    return base;
+  TN *adjusted = Build_TN_Of_Mtype(Pointer_type);
+  Build_OP(TOP_addi, adjusted, base, displacement, ops);
+  return adjusted;
+}
+
+// Match LLVM's A6S ordering for naturally aligned accesses and exchange.
 // The GNU by-address variants read the value before the store's leading
 // fence or publish the result after the load's trailing fence.
 // LW supplies the RV64 ABI sign extension even for unsigned word results.
@@ -2644,6 +2675,11 @@ static void Expand_Atomic_Access(const RV64_ATOMIC_ACCESS &access, TN *result,
       case RV64_ATOMIC_SEQ_CST: Expand_Atomic_Fence(TOP_fence_rw_rw, ops); break;
       case RV64_ATOMIC_RELAXED: break;
     }
+    return;
+  }
+
+  if (access.result_address.formal != NULL) {
+    Expand_Atomic_Exchange_To_Address(access, homes, ops);
     return;
   }
 
@@ -2709,6 +2745,9 @@ static void Record_Atomic_Homes(const RV64_ATOMIC_ACCESS &access, RV64_ATOMIC_HO
   if (access.value_address.stack_home) {
     homes[access.value_address.formal->symbol] = 0;
   }
+  if (access.result_address.stack_home) {
+    homes[access.result_address.formal->symbol] = 0;
+  }
 }
 
 // Reserve the fixed frame and copy each addressed incoming formal to its home.
@@ -2749,7 +2788,7 @@ static void Emit_Ordered_Atomic_Leaf(const WN *stmt, TYPE_ID result_type, const 
   for (; stmt != NULL; stmt = WN_next(stmt)) {
     const WN *node = WN_operator(stmt) == OPR_EVAL ? WN_kid0(stmt) : stmt;
     if (!Is_Atomic_Load(node) && !Is_Atomic_Load_To_Address(node) &&
-        !Is_Atomic_Fence(node) && Atomic_Store_Width(node) == 0) {
+        !Is_Atomic_Exchange_To_Address(node) && !Is_Atomic_Fence(node) && Atomic_Store_Width(node) == 0) {
       break;
     }
     accesses.push_back(Bind_Atomic_Access(node, formals));
@@ -2922,6 +2961,42 @@ static void Expand_Masked_RMW(const ATOMIC_RMW_FORM &form, TYPE_ID memory_type,
   }
 }
 
+// Capture the desired value exactly once before the exchange. Write the
+// observed bits to the result address even when it aliases the input.
+static void Expand_Atomic_Exchange_To_Address(const RV64_ATOMIC_ACCESS &access,
+                                             const RV64_ATOMIC_HOME_OFFSETS &homes, OPS *ops)
+{
+  const TYPE_ID type = Mtype_comparison(access.memory_type);
+  TN *desired = Build_TN_Of_Mtype(type);
+  TN *old = Build_TN_Of_Mtype(type);
+  TN *value_offset;
+  TN *value_base = Atomic_Memory_Base(access.value_address, homes, &value_offset);
+  Build_OP(Atomic_Load_TOP(access.memory_type), desired, value_base, value_offset, ops);
+  Set_OP_volatile(OPS_last(ops));
+
+  TN *target_offset;
+  TN *target_base = Atomic_Memory_Base(access.address, homes, &target_offset);
+  TN *base = Expand_Atomic_Effective_Address(target_base, target_offset, ops);
+  const ATOMIC_RMW_FORM form = { ATOMIC_RMW_EXCHANGE, access.width, false };
+  const TOP opcode = access.width < 4 ? TOP_masked_rmw_w : Native_RMW_Opcode(form, access.order);
+  if (!ISA_SUBSET_Member(ISA_SUBSET_Value, opcode)) {
+    Reject_Leaf("RV64 CG requires an A-extension ISA for atomic exchange");
+  }
+  if (access.width < 4) {
+    Expand_Masked_RMW(form, access.memory_type, access.order, opcode, old, desired, base, ops);
+  } else {
+    Build_OP(opcode, old, desired, base, ops);
+    Set_OP_volatile(OPS_last(ops));
+  }
+  if (Get_Trace(TP_CGEXP, 2)) {
+    fprintf(TFile, "RV64 atomic exchange: %s -> %s\n", get_intrinsic_name(access.intrinsic), TOP_Name(opcode));
+  }
+  TN *result_offset;
+  TN *result_base = Atomic_Memory_Base(access.result_address, homes, &result_offset);
+  Build_OP(Atomic_Store_TOP(access.width), old, result_base, result_offset, ops);
+  Set_OP_volatile(OPS_last(ops));
+}
+
 // Lower one ordered intrinsic and its result transport through the ABI.
 // An unused result still performs the operation, while a new-value result
 // is computed from the old value and original operand without another read.
@@ -2997,11 +3072,7 @@ static void Emit_Ordered_RMW(const WN *call, TYPE_ID result_type, const RV64_For
   TN *operand = Expand_Atomic_Value(value, form.width, homes, &ops);
   TN *offset;
   TN *base = Atomic_Memory_Base(address, homes, &offset);
-  if (TN_value(offset) != 0) {
-    TN *adjusted = Build_TN_Of_Mtype(Pointer_type);
-    Build_OP(TOP_addi, adjusted, base, offset, &ops);
-    base = adjusted;
-  }
+  base = Expand_Atomic_Effective_Address(base, offset, &ops);
   if (Get_Trace(TP_CGEXP, 2)) {
     fprintf(TFile, "RV64 atomic RMW: %s -> %s\n", get_intrinsic_name(WN_intrinsic(call)), TOP_Name(opcode));
   }

@@ -76,6 +76,18 @@ ordering and uses `.aqrl` for sequentially consistent RMWs. OpenCTI checks
 the assembled sequence and runs a shared-memory counter with a Clang
 worker and the candidate worker. The separate reservation-loop path handles word and doubleword NAND. [Native RMW checks](../test/opencti/groups/Regression/RISCV64AtomicRMW/Src/check.sh)
 
+### GNU by-address exchange
+
+The four-operand exchange intrinsic reads the desired value from its
+pointer before generating the same native AMO or masked reservation as
+the scalar spelling. After the atomic update it stores the observed old
+value through the source output pointer. Output/input aliasing preserves
+the requested value and carries the previous value back to the caller.
+
+OpenCTI verifies all four widths, LLVM instruction selection and order
+suffixes, storage guards, and aliased desired/result addresses under QEMU.
+[By-address exchange checks](../test/opencti/groups/Regression/RISCV64AddressExchange/Src/check.sh)
+
 ### Completed word and doubleword NAND increment
 
 A NAND pseudo models the observed value and a separate early-clobber

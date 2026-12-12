@@ -64,4 +64,16 @@ inline int ATOMIC_Ordered_CAS_Width(INTRINSIC intrinsic, int count)
   }
 }
 
+// Return the width encoded in an existing GNU exchange-to-address intrinsic.
+inline int ATOMIC_Address_Exchange_Width(INTRINSIC intrinsic)
+{
+  switch (intrinsic) {
+    case INTRN_ATOM_XCHG_1: return 1;
+    case INTRN_ATOM_XCHG_2: return 2;
+    case INTRN_ATOM_XCHG_4: return 4;
+    case INTRN_ATOM_XCHG_8: return 8;
+    default: return 0;
+  }
+}
+
 #endif
