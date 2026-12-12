@@ -933,13 +933,18 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, "-target-feature");
         add_string(args, "+a");
       }
-      if (isa == ISA_RV64GC || isa == ISA_RV64GCV) {
+      if (isa == ISA_RV64IMAFDC || isa == ISA_RV64GC || isa == ISA_RV64GCV) {
         add_string(args, "-target-feature");
         add_string(args, "+f");
         add_string(args, "-target-feature");
         add_string(args, "+d");
         add_string(args, "-target-feature");
         add_string(args, "+c");
+      }
+      if (isa == ISA_RV64IMAFDC) {
+        // Match the exact extension set before forwarding user macro options.
+        add_string(args, "-D__riscv_zicsr=2000000");
+        add_string(args, "-U__riscv_zifencei");
       }
       const char *alignment = RISCV_Scalar_Alignment_Flag();
       if (alignment != NULL) {

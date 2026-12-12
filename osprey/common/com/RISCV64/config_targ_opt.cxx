@@ -22,7 +22,7 @@ static OPTION_DESC Options_TARG[] = {
   { OVK_NAME, OV_VISIBLE, FALSE, "abi", "ab",
     0, 0, 0, &ABI_Name, NULL, "Select LP64 or LP64D" },
   { OVK_NAME, OV_VISIBLE, FALSE, "isa", "is",
-    0, 0, 0, &ISA_Name, NULL, "Select RV64IM, RV64IMA, RV64GC, or RV64GCV" },
+    0, 0, 0, &ISA_Name, NULL, "Select RV64IM, RV64IMA, RV64IMAFDC, RV64GC, or RV64GCV" },
   { OVK_NAME, OV_VISIBLE, FALSE, "processor", "pr",
     0, 0, 0, &Processor_Name, NULL, "Select the generic processor" },
   { OVK_COUNT }

@@ -128,7 +128,7 @@ void CG_Process_Command_Line(INT argc, char **argv, INT, char **)
     Reject_Leaf("RV64 CG supports optimization levels -O0 through -O3");
   }
   if ((rv64_compressed || rv64_link_relax) && ABI_PROPERTIES_ABI_Value != ABI_PROPERTIES_ABI_lp64d) {
-    Reject_Leaf("RV64 CG compressed instructions and linker relaxation require RV64GC or RV64GCV");
+    Reject_Leaf("RV64 CG compressed instructions and linker relaxation require LP64D");
   }
 }
 
@@ -289,7 +289,8 @@ struct RV64_Emit_Global_Data {
   }
 };
 
-// Stage the target attributes and data. Publish assembly once all PUs pass.
+// Stage the architectural ISA and data. The ISA can share another profile's
+// instruction tables. Publish assembly once all PUs pass.
 static void Begin_Assembly()
 {
   emitted_data_symbols.clear();
@@ -303,7 +304,7 @@ static void Begin_Assembly()
   }
   fprintf(assembly_stream, ".attribute arch, \"%s\"\n.attribute unaligned_access, %d\n"
           ".option norvc\n.option norelax\n.text\n",
-          ISA_SUBSET_Name(ISA_SUBSET_Value), rv64_strict_scalar_alignment ? 0 : 1);
+          Isa_Name(Target_ISA), rv64_strict_scalar_alignment ? 0 : 1);
   if (For_all_until(St_Table, GLOBAL_SYMTAB, RV64_Emit_Global_Data()) != 0) {
     Reject_Leaf("RV64 CG global data requires a supported standalone integer object");
   }
@@ -550,7 +551,7 @@ static WN *Bind_Formals(WN *pu, WN *copy, RV64_Formals &formals, bool vector_arr
     const TY_IDX arg_type = ST_type(symbol);
     const TYPE_ID mtype = TY_mtype(arg_type);
     const bool integer = TY_kind(arg_type) == KIND_SCALAR &&
-                         (mtype == MTYPE_U4 || mtype == MTYPE_U8 || mtype == MTYPE_I8);
+                         (mtype == MTYPE_I4 || mtype == MTYPE_U4 || mtype == MTYPE_U8 || mtype == MTYPE_I8);
     const bool real = TY_kind(arg_type) == KIND_SCALAR && RV64_Real_Registers_Enabled(mtype);
     const bool float_preg = real && RV64_LP64D_Real(mtype);
     const bool hidden = has_hidden_result && index == 0;
@@ -849,6 +850,22 @@ static void Emit_Shared_Integer_Return(const WN *value, const RV64_Formals &form
   Set_OP_copy(OPS_last(&ops));
   Exp_Return(RA_TN, &ops);
   Emit_Leaf_Block(bb, &ops, true);
+}
+
+// Emit a terminal void leaf after ABI entry copies have been consumed. Reject
+// other statements before allocating OPs so effects cannot disappear.
+static void Emit_Shared_Void_Return(const WN *body)
+{
+  if (body == NULL || WN_operator(body) != OPR_RETURN || WN_next(body) != NULL) {
+    Reject_Leaf("RV64 CG requires a terminal void return without other statements");
+  }
+  BB *bb = Begin_Leaf_Block();
+  OPS ops = OPS_EMPTY;
+  Exp_Return(RA_TN, &ops);
+  if (Get_Trace(TP_CGEXP, 2)) {
+    fprintf(TFile, "RV64 shared void return: RETURN -> %s\n", TOP_Name(OP_code(OPS_last(&ops))));
+  }
+  Emit_Leaf_Block(bb, &ops, false);
 }
 
 // The shared address scratch is free across an LP64D literal return.
@@ -3274,7 +3291,8 @@ static void Emit_Source_Line(const WN *body)
 }
 
 // Emit admitted scalar and RVV procedures after shared lowering and ABI binding.
-// A 32-bit literal leaf uses the existing integer return register.
+// Void leaves emit a terminal return. A 32-bit literal leaf uses the
+// existing integer return register.
 // The front-end preamble marker has no machine effect once the inputs are bound.
 static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
 {
@@ -3291,8 +3309,9 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
 
   const TY_IDX type = ST_pu_type(symbol);
   const TY_IDX result_type = TY_ret_type(type);
+  const bool void_result = result_type != 0 && TY_kind(result_type) == KIND_VOID;
   const INT aggregate_words = RV64_LP64_Integer_Struct_Words(result_type);
-  if (aggregate_words == 0 && (result_type == 0 || TY_kind(result_type) != KIND_SCALAR ||
+  if (!void_result && aggregate_words == 0 && (result_type == 0 || TY_kind(result_type) != KIND_SCALAR ||
       (TY_mtype(result_type) != MTYPE_I8 && TY_mtype(result_type) != MTYPE_U8 &&
        TY_mtype(result_type) != MTYPE_I4 && TY_mtype(result_type) != MTYPE_U4 &&
        !RV64_Real_Registers_Enabled(TY_mtype(result_type))))) {
@@ -3333,7 +3352,9 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   Emit_Source_Line(body);
   const WN *wide_call = Wide_Call_After_Copies(body);
   const WN *call = Call_After_Copies(body);
-  if (mtype == MTYPE_I4 || mtype == MTYPE_U4) {
+  if (void_result) {
+    Emit_Shared_Void_Return(body);
+  } else if (mtype == MTYPE_I4 || mtype == MTYPE_U4) {
     const WN *next;
     const WN *value = Return_Value(body, mtype, next);
     if (formal_count != 0 || next != NULL || WN_operator(value) != OPR_INTCONST) {

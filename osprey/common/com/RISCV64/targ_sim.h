@@ -46,8 +46,7 @@
 // F/D arithmetic depends on the ISA, independently of the calling convention.
 static inline BOOL RV64_Real_Registers_Enabled(TYPE_ID mtype)
 {
-    return (Target_ISA == TARGET_ISA_rv64gc || Target_ISA == TARGET_ISA_rv64gcv) &&
-           (mtype == MTYPE_F4 || mtype == MTYPE_F8);
+    return RV64_Has_FD(Target_ISA) && (mtype == MTYPE_F4 || mtype == MTYPE_F8);
 }
 
 // The implemented hard-float scalar widths fit the LP64D ABI_FLEN.

@@ -25,7 +25,9 @@ Use `run --frontend-only` to enroll applicable fixtures through
 `ir_b2a -st -src`. Each receipt records `coverage=frontend-whirl`.
 
 The default profiles are RV64GC/LP64D for scalar cases and RV64GCV/LP64D
-for vector cases. The screen also selects explicit LP64 for RV64GC and
+for vector cases. The screen accepts explicit RV64IMAFDC with LP64D or LP64
+and defaults it to `-O0` even for sources under `rvv/`. The screen also selects
+explicit LP64 for RV64GC and
 accepts `rv64gc_zihintntl` or `rv64gc_zihintntl1p0` with either scalar
 ABI through mapped WHIRL inspection. The report records this scope as
 `coverage=frontend-whirl`. For full compile profiles, the screen forwards
@@ -108,6 +110,21 @@ python3 regression.py run /path/to/new/target-attribute-check --expected-errors 
 The check for `target-attr-bad-04.c` requires exit status 1, the
 string-argument diagnostic at the original declaration, and no pending
 or published mapped WHIRL image.
+
+## RV64IMAFDC void leaf
+
+Replay the unchanged GCC fixture with its explicit RV64IMAFDC/LP64D options.
+
+```sh
+python3 regression.py run /path/to/new/pr109092 --pattern gcc.target/riscv/rvv/base/pr109092.c
+```
+
+The [focused OpenCTI unit](../RISCV64IMAFDC/Src/check.sh) also checks both driver
+ISA spellings, source-interleaved WHIRL, the shared return expansion, the exact
+ELF ISA and ABI against Clang, and the call and return under QEMU. Set
+`OPEN64_GCC_RISCV_TESTSUITE` to the imported GCC testsuite directory and
+`OPEN64_RV64_LLVM_BIN` to the standalone Clang and LLVM tools directory.
+The unit also checks that a void body with a store reports a diagnostic.
 
 ## LLVM toolchain transition
 
