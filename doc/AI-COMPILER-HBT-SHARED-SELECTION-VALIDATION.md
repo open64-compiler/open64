@@ -43,15 +43,16 @@ and peak RSS. The authenticated HBT3 compiler at
 `bf8386b9b3d2a9e113b2e83806f7aab8634e5ef0` is the baseline: the complete Git
 diff from that producer to develop contains only documentation/auditor/test
 policy files, with no production-source changes. Its use avoids rebuilding an
-unchanged expensive producer. Both complete PR-base cost windows are **INCONCLUSIVE due to noise**. The
+unchanged expensive producer. Both initial PR-base cost windows remain
+**INCONCLUSIVE due to noise**. The
 first window on Linux CPU 0 had maximum relative MAD 7.96%, with CPU/elapsed/RSS
 median ratios 1.007/0.986/1.004. One complete repeat on fixed CPU 7 had maximum
 relative MAD 27.0%, with ratios 0.778/0.746/1.004. These ratios are not accepted
 performance or speedup claims: the frozen MAD limit is 5%. All observations and
 all paired images are retained, with no sample exclusions or changed limits.
-Compiler-cost acceptance remains open; obtain a stable complete window under
-the same protocol before marking the PR ready. The original mixed-branch cost
-PASS is not substituted for this develop-based comparison.
+Those windows left compiler-cost acceptance open. The subsequent reserved
+window below closes it under the same protocol. The original mixed-branch cost
+PASS is not substituted for the develop-based comparison.
 
 ## Compiler-cost noise investigation, December 12
 
@@ -102,12 +103,61 @@ accepted speedup or regression measurement. The 195 compatibility rows and
 final-path reader evidence remain authenticated inherited evidence for the
 unchanged production source; they were not rerun or relabeled.
 
-The remaining action is to reserve a quiet full measurement interval and rerun
-the complete unchanged protocol. PR #286 stays draft until a complete window
-meets relative MAD <= 5%, CPU/elapsed median ratios <= 1.10 and peak-RSS ratio
-<= 1.05. Automatic selection stays disabled; GPU qualification is unaffected.
+At this point, a reserved full measurement interval and complete unchanged
+repeat were still required. These four windows kept PR #286 draft; none met
+the relative MAD <= 5% requirement. CPU/elapsed median ratios <= 1.10 and
+peak-RSS ratio <= 1.05 remained necessary independent limits.
 The separate `shared-selection/pr-cost-investigation/` receipt retains this
 investigation without modifying any previous receipt.
+
+## Reserved-interval compiler-cost closure, December 12
+
+The user reserved a quiet interval. The first complete attempt was interrupted
+by new build/link containers after an idle preflight; all of its observations
+remain inconclusive. After those jobs exited, another full window on CPU 0
+still exceeded the noise limit. A final complete window used fixed Linux CPU 4,
+chosen before its measurements because it had the lowest nonbenchmark guest
+utilization in the preceding counters (0.03%). Selecting a fixed guest CPU is
+an environment control allowed by the unchanged protocol. All three runners
+are byte-identical; only Docker container/volume identities and the CPU set
+differ. No unrelated job was stopped or modified.
+
+| Reserved-interval window | CPU / elapsed / peak-RSS median B/A | Maximum relative MAD | Disposition |
+| --- | --- | --- | --- |
+| CPU 0, new concurrent builds | 1.089867 / 1.059582 / 1.001891 | 37.20% | INCONCLUSIVE_NOISE |
+| CPU 0, quiet-container retry | 1.062333 / 1.060989 / 0.997742 | 5.90% | INCONCLUSIVE_NOISE |
+| CPU 4, predeclared full window | 0.994993 / 0.994764 / 0.997742 | 0.973% | PASS |
+
+The accepted window retains all 640 invocations: one warmup pair and seven
+rotating measured pairs of the same forty commands. Median baseline/candidate
+CPU time is 9.359891/9.313030 seconds, elapsed time is 9.420774/9.371443 seconds,
+and peak RSS is 74,408/74,240 KiB. Maximum relative MAD is 0.973%, below 5%;
+CPU/elapsed ratios are below 1.10 and peak-RSS ratio is below 1.05. This closes
+the compiler-cost no-regression gate under the frozen policy; it is not a
+speedup or GPU-performance claim.
+
+Preflight and midpoint snapshots show the other visible build containers idle.
+Guest CPU-pressure avg10 is 0.54% before and 0.86% after the accepted window;
+memory/I/O pressure averages are zero and cgroup CPU throttling remains zero.
+The results do not establish an exclusive physical core, identify a unique
+cause of CPU-0 variability, or prove that CPU placement alone caused stability.
+
+The existing `cost_gate()` independently recomputes all three results, and
+the unchanged `audit_cost()` verifies the frozen command vectors, complete
+observations, rotation, aggregates and all 1,056 paired images per window.
+The accepted window passes that strict auditor; the other two correctly refuse
+qualification. All 3,168 new paired images match; all 7,392 paired images across
+the seven develop-based windows match. No sample, window or previous receipt
+was discarded, relabeled or averaged into the accepted result.
+
+The separate `shared-selection/pr-cost-closure/` receipt retains every new
+attempt, declaration, runner, binary identity, environment snapshot and review.
+Its final-path audit rechecks the retained products before indexing. Production
+source remains unchanged from the authenticated PR build; the 195 compatibility
+rows and independent mapped-reader reopen remain inherited evidence, not fresh
+reruns. With this cost gate closed, PR #286 is ready for review. Automatic
+selection remains disabled, SIMT and source precision remain the defaults,
+and the unfinished H20 qualification below remains required.
 
 ## Retained evidence
 
