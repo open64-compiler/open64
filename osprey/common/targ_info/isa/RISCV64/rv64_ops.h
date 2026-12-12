@@ -60,8 +60,10 @@
 #define RV64_SIMULATED_OPS(X) RV64_FIXED_SIMULATED_OPS(X) X(spadjust, 0)
 // The aq and rl bits are fixed for the sequentially consistent AMO.
 #define RV64_ATOMIC(X) X(amoadd_d_aqrl, 0x0600302f) X(amoxor_d_aqrl, 0x2600302f)
-// The full data fence orders prior reads and writes before later reads and writes.
-#define RV64_FENCE(X) X(fence_rw_rw, 0x0330000f)
+// A6S data fences. The fm field is nonzero for the TSO fence.
+#define RV64_FENCE(X) \
+  X(fence_rw_rw, 0x0330000f) X(fence_r_rw, 0x0230000f) \
+  X(fence_rw_w, 0x0310000f) X(fence_tso, 0x8330000f)
 // Scalar arithmetic uses the dynamic rounding mode. Sign injection copies
 // a value when both inputs are the same register and preserves its payload.
 #define RV64_FP_ARITH(X) \

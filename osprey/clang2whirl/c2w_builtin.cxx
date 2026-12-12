@@ -1068,6 +1068,7 @@ WhirlExprBuilder::Convert_Ordered_Compare_Exchange(const AtomicExpr *expr, TY_ID
 
 // Translate Clang atomic expressions into their WHIRL forms. The RV64 mapper
 // stages ordered integer compare-exchange for mapped-WHIRL inspection.
+// Scalar-value stores and GNU stores through a value address use separate IDs.
 Result
 WhirlExprBuilder::ConvertAtomicExpr(const AtomicExpr *expr, BOOL retv) {
   TRACE_FUNC();
@@ -1177,10 +1178,10 @@ WhirlExprBuilder::ConvertAtomicExpr(const AtomicExpr *expr, BOOL retv) {
   case AtomicExpr::AO__atomic_store:
   case AtomicExpr::AO__c11_atomic_store:
   case AtomicExpr::AO__opencl_atomic_store:
-    // atomic_store(*ptr, *val): *ptr = *val
-    // fall through
-  case AtomicExpr::AO__atomic_store_n:
-    // atomic_store_n(*ptr, val): *ptr = val;
+  case AtomicExpr::AO__atomic_store_n: {
+    // GNU __atomic_store takes a value address. The C11 and OpenCL
+    // builtins, like GNU __atomic_store_n, take the value itself.
+    const bool by_value = expr->getOp() != AtomicExpr::AO__atomic_store;
     parm[1] = ConvertToNode(expr->getVal1());
     parm_ty[1] =  _builder->TB().ConvertType(expr->getVal1()->getType());
     parm[2] = order;
@@ -1188,25 +1189,22 @@ WhirlExprBuilder::ConvertAtomicExpr(const AtomicExpr *expr, BOOL retv) {
     parm_cnt = 3;
     switch (TY_size(elm_ty)) {
     case 1:
-      iopc = (expr->getOp() == AtomicExpr::AO__atomic_store_n)
-               ? INTRN_ATOM_STORE_N_1 : INTRN_ATOM_STORE_1;
+      iopc = by_value ? INTRN_ATOM_STORE_N_1 : INTRN_ATOM_STORE_1;
       break;
     case 2:
-      iopc = (expr->getOp() == AtomicExpr::AO__atomic_store_n)
-               ? INTRN_ATOM_STORE_N_2 : INTRN_ATOM_STORE_2;
+      iopc = by_value ? INTRN_ATOM_STORE_N_2 : INTRN_ATOM_STORE_2;
       break;
     case 4:
-      iopc = (expr->getOp() == AtomicExpr::AO__atomic_store_n)
-               ? INTRN_ATOM_STORE_N_4 : INTRN_ATOM_STORE_4;
+      iopc = by_value ? INTRN_ATOM_STORE_N_4 : INTRN_ATOM_STORE_4;
       break;
     case 8:
-      iopc = (expr->getOp() == AtomicExpr::AO__atomic_store_n)
-               ? INTRN_ATOM_STORE_N_8 : INTRN_ATOM_STORE_8;
+      iopc = by_value ? INTRN_ATOM_STORE_N_8 : INTRN_ATOM_STORE_8;
       break;
     default:
       Is_True(FALSE, ("unsupported type %s", TY_name(elm_ty)));
     }
     break;
+  }
 
   case AtomicExpr::AO__atomic_load:
   case AtomicExpr::AO__opencl_atomic_load:

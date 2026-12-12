@@ -12,6 +12,9 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_amoadd_d_aqrl: return "amoadd.d.aqrl";
     case TOP_amoxor_d_aqrl: return "amoxor.d.aqrl";
     case TOP_fence_rw_rw: return "fence rw,rw";
+    case TOP_fence_r_rw: return "fence r,rw";
+    case TOP_fence_rw_w: return "fence rw,w";
+    case TOP_fence_tso: return "fence.tso";
     case TOP_fadd_s: return "fadd.s";
     case TOP_fadd_d: return "fadd.d";
     case TOP_fsub_s: return "fsub.s";

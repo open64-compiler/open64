@@ -2218,10 +2218,16 @@ RV64_Node_Rejection(const WN *wn)
         if (Target_ISA == TARGET_ISA_rv64im) {
           return "RV64 CG does not support atomic operations under RV64IM";
         }
-        if (WN_operator(wn) != OPR_INTRINSIC_CALL ||
-            (WN_intrinsic(wn) != INTRN_FETCH_AND_ADD_I8 && WN_intrinsic(wn) != INTRN_FETCH_AND_XOR_I8 &&
-             WN_intrinsic(wn) != INTRN_SYNCHRONIZE &&
-             WN_intrinsic(wn) != INTRN_ATOM_STORE_N_4 && WN_intrinsic(wn) != INTRN_ATOM_STORE_N_8)) {
+        const INTRINSIC intrinsic = WN_intrinsic(wn);
+        const bool load = WN_operator(wn) == OPR_INTRINSIC_OP && intrinsic == INTRN_ATOM_LOAD_N;
+        const bool call = WN_operator(wn) == OPR_INTRINSIC_CALL &&
+                          (intrinsic == INTRN_FETCH_AND_ADD_I8 || intrinsic == INTRN_FETCH_AND_XOR_I8 ||
+                           intrinsic == INTRN_SYNCHRONIZE || intrinsic == INTRN_ATOM_LOAD ||
+                           intrinsic == INTRN_ATOM_STORE_4 || intrinsic == INTRN_ATOM_STORE_8 ||
+                           intrinsic == INTRN_ATOM_STORE_N_4 || intrinsic == INTRN_ATOM_STORE_N_8 ||
+                           intrinsic == INTRN_ATOM_THREAD_FENCE ||
+                           intrinsic == INTRN_ATOM_SIGNAL_FENCE);
+        if (!load && !call) {
           return "RV64 CG does not support this atomic intrinsic";
         }
       }

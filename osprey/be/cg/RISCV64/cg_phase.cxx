@@ -45,6 +45,7 @@
 #include "targ_proc.h"
 #include "wn.h"
 #include "wn_util.h"
+#include "wutil.h"
 
 #include "fp_opcode.h"
 
@@ -715,12 +716,17 @@ static const char *Allocated_Register(TN *tn)
 
 static void Emit_Store(TOP opcode, const char *source, const char *base, INT offset);
 
-// Print allocated scalar, store, and vector operands through generated formats.
+// Print allocated scalar and vector operands through generated formats.
+// Compiler-only ordering barriers have no assembly representation.
 // Emit the compressed spelling for an eligible return and suppress identity copies.
 static void Emit_Allocated_OP(OP *op, bool compressed)
 {
   const TOP top = OP_code(op);
-  if (top == TOP_fence_rw_rw) {
+  if (top == TOP_fwd_bar) {
+    return;
+  }
+  if (top == TOP_fence_rw_rw || top == TOP_fence_r_rw ||
+      top == TOP_fence_rw_w || top == TOP_fence_tso) {
     Emit_Selected(top, NULL, NULL);
     return;
   }
@@ -774,7 +780,7 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
     fputs(" c.jr ra\n", assembly_stream);
     return;
   }
-  if (top == TOP_addi || top == TOP_jalr) {
+  if (top == TOP_addi || top == TOP_addiw || top == TOP_jalr) {
     FmtAssert(TN_has_value(second), ("RV64 leaf immediate was lost"));
     if (top != TOP_addi || TN_register(result) != TN_register(first) || TN_value(second) != 0) {
       Emit_Immediate(top, Allocated_Register(result), Allocated_Register(first), TN_value(second));
@@ -1960,12 +1966,14 @@ static INT64 Stack_Displacement(ST *object, WN_OFFSET element, INT64 frame_size)
   return offset;
 }
 
-// Return the width of a supported by-value atomic store, or zero for other nodes.
+// Return the operand width of a supported atomic store, or zero for other nodes.
 static INT Atomic_Store_Width(const WN *stmt)
 {
   if (stmt != NULL && WN_operator(stmt) == OPR_INTRINSIC_CALL) {
     switch (WN_intrinsic(stmt)) {
+      case INTRN_ATOM_STORE_4:
       case INTRN_ATOM_STORE_N_4: return 4;
+      case INTRN_ATOM_STORE_8:
       case INTRN_ATOM_STORE_N_8: return 8;
       default: break;
     }
@@ -1973,154 +1981,428 @@ static INT Atomic_Store_Width(const WN *stmt)
   return 0;
 }
 
-struct RV64_Atomic_Store {
-  const RV64_Formal *destination;
-  const RV64_Formal *source;
-  INT64 literal;
-  INT width;
-  bool stack_destination;
+// Recognize existing atomic load and fence WHIRL nodes at the CG boundary.
+static bool Is_Atomic_Load(const WN *value)
+{
+  return WN_operator(value) == OPR_INTRINSIC_OP && WN_intrinsic(value) == INTRN_ATOM_LOAD_N;
+}
+
+// Recognize the GNU atomic load with a caller-provided result address.
+static bool Is_Atomic_Load_To_Address(const WN *stmt)
+{
+  return WN_operator(stmt) == OPR_INTRINSIC_CALL && WN_intrinsic(stmt) == INTRN_ATOM_LOAD;
+}
+
+// Recognize thread and signal fences that carry an explicit order.
+static bool Is_Atomic_Fence(const WN *stmt)
+{
+  return WN_operator(stmt) == OPR_INTRINSIC_CALL &&
+         (WN_intrinsic(stmt) == INTRN_ATOM_THREAD_FENCE ||
+          WN_intrinsic(stmt) == INTRN_ATOM_SIGNAL_FENCE);
+}
+
+// Identify a supported atomic statement or a store to the ABI result PREG.
+// The leaf binder still verifies its surrounding statement and operand contracts.
+static bool Is_Atomic_Leaf_Entry(const WN *stmt)
+{
+  return stmt != NULL &&
+         (Atomic_Store_Width(stmt) != 0 || Is_Atomic_Fence(stmt) || Is_Atomic_Load_To_Address(stmt) ||
+          ((WN_operator(stmt) == OPR_EVAL || WN_operator(stmt) == OPR_STID) &&
+           Is_Atomic_Load(WN_kid0(stmt))));
+}
+
+enum RV64_ATOMIC_ORDER {
+  RV64_ATOMIC_RELAXED = 0,
+  RV64_ATOMIC_CONSUME = 1,
+  RV64_ATOMIC_ACQUIRE = 2,
+  RV64_ATOMIC_RELEASE = 3,
+  RV64_ATOMIC_ACQ_REL = 4,
+  RV64_ATOMIC_SEQ_CST = 5
 };
 
-// Resolve typed operands of one relaxed store without changing the WHIRL.
-// Register-bound integer values and naturally aligned destinations qualify.
-static RV64_Atomic_Store Bind_Atomic_Store(const WN *stmt, const RV64_Formals &formals)
+struct RV64_ATOMIC_ADDRESS {
+  const RV64_Formal *formal;
+  bool stack_home;
+};
+
+struct RV64_ATOMIC_VALUE {
+  const RV64_Formal *formal;
+  INT64 literal;
+};
+
+struct RV64_ATOMIC_ACCESS {
+  INTRINSIC intrinsic;
+  RV64_ATOMIC_ADDRESS address;
+  RV64_ATOMIC_ADDRESS value_address;
+  RV64_ATOMIC_VALUE value;
+  RV64_ATOMIC_ORDER order;
+  INT width;
+};
+
+// Check operand count and the existing by-value PARM protocol before unwrapping.
+static void Check_Atomic_Parms(const WN *node, INT count)
 {
-  RV64_Atomic_Store store = {};
-  store.width = Atomic_Store_Width(stmt);
-  if (store.width == 0 || WN_rtype(stmt) != MTYPE_V || WN_kid_count(stmt) != 3) {
-    Reject_Leaf("RV64 CG requires a by-value 32- or 64-bit atomic store");
+  if (WN_kid_count(node) != count) {
+    Reject_Leaf("RV64 CG atomic intrinsic has an unsupported operand count");
   }
-  for (INT index = 0; index < 3; ++index) {
-    const WN *parm = WN_kid(stmt, index);
+  for (INT index = 0; index < count; ++index) {
+    const WN *parm = WN_kid(node, index);
     if (WN_operator(parm) != OPR_PARM || !WN_Parm_By_Value(parm)) {
-      Reject_Leaf("RV64 CG requires by-value atomic store operands");
+      Reject_Leaf("RV64 CG requires by-value atomic operands");
     }
   }
+}
 
-  const WN *order = WN_kid0(WN_kid2(stmt));
-  // Clang's atomic intrinsic ABI carries relaxed order as the integer zero.
-  if (WN_operator(order) != OPR_INTCONST || WN_rtype(order) != MTYPE_I4 ||
-      WN_const_val(order) != 0) {
-    Reject_Leaf("RV64 CG atomic stores currently require a constant relaxed memory order");
+// Decode Clang's constant order from mapped WHIRL. Dynamic dispatch is a
+// separate lowering because it must select the fences at runtime.
+static RV64_ATOMIC_ORDER Bind_Atomic_Order(const WN *parm)
+{
+  const WN *order = WN_kid0(parm);
+  if (WN_operator(order) != OPR_INTCONST || WN_rtype(order) != MTYPE_I4) {
+    Reject_Leaf("RV64 CG atomic accesses currently require a constant memory order");
   }
+  const INT64 value = WN_const_val(order);
+  if (value < RV64_ATOMIC_RELAXED || value > RV64_ATOMIC_SEQ_CST) {
+    Reject_Leaf("RV64 CG invalid atomic memory order");
+  }
+  return static_cast<RV64_ATOMIC_ORDER>(value);
+}
 
-  const WN *address_parm = WN_kid0(stmt);
-  const WN *address = WN_kid0(address_parm);
-  const TY_IDX address_type = WN_ty(address_parm);
+// Resolve an aligned atomic address to an incoming pointer or integer home.
+// Alignment comes from the pointee type, independently of the order operand.
+static RV64_ATOMIC_ADDRESS Bind_Atomic_Address(const WN *parm, INT width, bool store,
+                                                const RV64_Formals &formals)
+{
+  const WN *address = WN_kid0(parm);
+  const TY_IDX address_type = WN_ty(parm);
   if (address_type == 0 || TY_kind(address_type) != KIND_POINTER ||
-      WN_rtype(address_parm) != Pointer_type || WN_rtype(address) != Pointer_type) {
-    Reject_Leaf("RV64 CG requires a typed atomic store destination");
+      WN_rtype(parm) != Pointer_type || WN_rtype(address) != Pointer_type) {
+    Reject_Leaf("RV64 CG requires a typed atomic destination or source");
   }
   const TY_IDX object = TY_pointed(address_type);
-  const TYPE_ID signed_type = store.width == 4 ? MTYPE_I4 : MTYPE_I8;
-  const TYPE_ID unsigned_type = store.width == 4 ? MTYPE_U4 : MTYPE_U8;
-  if (TY_kind(object) != KIND_SCALAR || TY_is_const(object) ||
+  const TYPE_ID signed_type = width == 4 ? MTYPE_I4 : MTYPE_I8;
+  const TYPE_ID unsigned_type = width == 4 ? MTYPE_U4 : MTYPE_U8;
+  if (TY_kind(object) != KIND_SCALAR || (store && TY_is_const(object)) ||
       (TY_mtype(object) != signed_type && TY_mtype(object) != unsigned_type) ||
-      TY_size(object) != store.width || TY_align(object) < store.width) {
-    Reject_Leaf("RV64 CG requires a writable naturally aligned integer atomic destination");
+      TY_size(object) != width || TY_align(object) < width) {
+    Reject_Leaf("RV64 CG requires a naturally aligned integer atomic address");
   }
 
+  RV64_ATOMIC_ADDRESS result = {};
   for (INT index = 0; index < formals.count; ++index) {
     const RV64_Formal &formal = formals.bindings[index];
     if (formal.reg == NULL) {
       continue;
     }
     if (Matches_Address_Formal(address, address_type, formal)) {
-      store.destination = &formal;
-      break;
+      result.formal = &formal;
+      return result;
     }
     if (WN_operator(address) == OPR_LDA && WN_offset(address) == 0 &&
         WN_field_id(address) == 0 && WN_st_idx(address) == formal.symbol &&
         formal.type == object) {
-      store.destination = &formal;
-      store.stack_destination = true;
-      break;
+      result.formal = &formal;
+      result.stack_home = true;
+      return result;
     }
   }
-  if (store.destination == NULL) {
-    Reject_Leaf("RV64 CG atomic store requires a direct pointer formal or the address of an integer formal");
-  }
-
-  const WN *value_parm = WN_kid1(stmt);
-  const WN *value = WN_kid0(value_parm);
-  const TYPE_ID value_type = WN_rtype(value);
-  if (WN_rtype(value_parm) != value_type || (value_type != signed_type && value_type != unsigned_type)) {
-    Reject_Leaf("RV64 CG atomic store value must match the destination width");
-  }
-  if (WN_operator(value) == OPR_INTCONST && ISA_LC_Value_In_Class(WN_const_val(value), LC_simm12)) {
-    store.literal = WN_const_val(value);
-  } else if (WN_operator(value) == OPR_LDID) {
-    const RV64_Formal &source = formals.bindings[Formal_Index(value, formals, value_type, value_type)];
-    if (source.reg == NULL || TY_kind(source.type) != KIND_SCALAR) {
-      Reject_Leaf("RV64 CG atomic store requires an integer register value");
-    }
-    store.source = &source;
-  } else {
-    Reject_Leaf("RV64 CG atomic store requires a direct integer formal or a signed 12-bit literal");
-  }
-  return store;
+  Reject_Leaf("RV64 CG atomic access requires a direct pointer formal or the address of an integer formal");
+  return result;
 }
 
-// Allocate and initialize address-taken formals with the shared frame layout.
-// Emit each store exactly once in source order. Formal reads use the stack
-// home when present, so a later operation observes an earlier store.
-static void Emit_Relaxed_Atomic_Stores(const WN *stmt, const RV64_Formals &formals)
+// Resolve a scalar value without reading the contents of any frame slot.
+static RV64_ATOMIC_VALUE Bind_Atomic_Value(const WN *value, INT width, const RV64_Formals &formals)
+{
+  RV64_ATOMIC_VALUE result = {};
+  const TYPE_ID type = WN_rtype(value);
+  const TYPE_ID signed_type = width == 4 ? MTYPE_I4 : MTYPE_I8;
+  const TYPE_ID unsigned_type = width == 4 ? MTYPE_U4 : MTYPE_U8;
+  if (type != signed_type && type != unsigned_type) {
+    Reject_Leaf("RV64 CG atomic value must match the requested width");
+  }
+  if (WN_operator(value) == OPR_INTCONST && ISA_LC_Value_In_Class(WN_const_val(value), LC_simm12)) {
+    result.literal = WN_const_val(value);
+  } else if (WN_operator(value) == OPR_LDID) {
+    const RV64_Formal &source = formals.bindings[Formal_Index(value, formals, type, type)];
+    if (source.reg == NULL || TY_kind(source.type) != KIND_SCALAR) {
+      Reject_Leaf("RV64 CG atomic access requires an integer register value");
+    }
+    result.formal = &source;
+  } else {
+    Reject_Leaf("RV64 CG atomic access requires a direct integer formal or a signed 12-bit literal");
+  }
+  return result;
+}
+
+// Bind one access and check operation-specific order legality before creating OPs.
+static RV64_ATOMIC_ACCESS Bind_Atomic_Access(const WN *node, const RV64_Formals &formals)
+{
+  RV64_ATOMIC_ACCESS access = {};
+  access.intrinsic = WN_intrinsic(node);
+  if (Is_Atomic_Fence(node)) {
+    Check_Atomic_Parms(node, 1);
+    access.order = Bind_Atomic_Order(WN_kid0(node));
+    return access;
+  }
+
+  const bool load_value = Is_Atomic_Load(node);
+  const bool load_address = Is_Atomic_Load_To_Address(node);
+  const bool load = load_value || load_address;
+  const INT order_index = load_value ? 1 : 2;
+  Check_Atomic_Parms(node, order_index + 1);
+  access.order = Bind_Atomic_Order(WN_kid(node, order_index));
+  if (load) {
+    if (access.order == RV64_ATOMIC_RELEASE || access.order == RV64_ATOMIC_ACQ_REL) {
+      Reject_Leaf("RV64 CG release ordering is invalid for an atomic load");
+    }
+    if (load_address) {
+      const TY_IDX pointer = WN_ty(WN_kid0(node));
+      if (WN_rtype(node) != MTYPE_V || pointer == 0 || TY_kind(pointer) != KIND_POINTER) {
+        Reject_Leaf("RV64 CG requires a void atomic load with typed addresses");
+      }
+      const UINT64 width = TY_size(TY_pointed(pointer));
+      if (width != 4 && width != 8) {
+        Reject_Leaf("RV64 CG requires a 32- or 64-bit atomic load");
+      }
+      access.width = width;
+      access.value_address = Bind_Atomic_Address(WN_kid1(node), access.width, true, formals);
+    } else {
+      const TYPE_ID type = WN_rtype(node);
+      if (type != MTYPE_I4 && type != MTYPE_U4 && type != MTYPE_I8 && type != MTYPE_U8) {
+        Reject_Leaf("RV64 CG requires a 32- or 64-bit atomic load");
+      }
+      access.width = MTYPE_byte_size(type);
+    }
+  } else {
+    if (WN_rtype(node) != MTYPE_V) {
+      Reject_Leaf("RV64 CG requires a void atomic store");
+    }
+    if (access.order != RV64_ATOMIC_RELAXED && access.order != RV64_ATOMIC_RELEASE &&
+        access.order != RV64_ATOMIC_SEQ_CST) {
+      Reject_Leaf("RV64 CG acquire ordering is invalid for an atomic store");
+    }
+    access.width = Atomic_Store_Width(node);
+    if (access.intrinsic == INTRN_ATOM_STORE_4 || access.intrinsic == INTRN_ATOM_STORE_8) {
+      access.value_address = Bind_Atomic_Address(WN_kid1(node), access.width, false, formals);
+    } else {
+      const WN *value = WN_kid0(WN_kid1(node));
+      if (WN_rtype(WN_kid1(node)) != WN_rtype(value)) {
+        Reject_Leaf("RV64 CG atomic store value disagrees with its parameter type");
+      }
+      access.value = Bind_Atomic_Value(value, access.width, formals);
+    }
+  }
+  access.address = Bind_Atomic_Address(WN_kid0(node), access.width, !load, formals);
+  return access;
+}
+
+typedef std::map<ST_IDX, INT64> RV64_ATOMIC_HOME_OFFSETS;
+
+// Allocate homes using the shared fixed-frame layout and translate their slots
+// to adjusted-SP displacements. Incoming register values initialize the slots.
+static INT64 Allocate_Atomic_Homes(RV64_ATOMIC_HOME_OFFSETS &homes)
+{
+  if (homes.empty()) {
+    return 0;
+  }
+  if (Current_PU_Stack_Model != SMODEL_SMALL && Current_PU_Stack_Model != SMODEL_LARGE) {
+    Reject_Leaf("RV64 CG atomic formal homes require a fixed frame");
+  }
+  for (RV64_ATOMIC_HOME_OFFSETS::const_iterator home = homes.begin(); home != homes.end(); ++home) {
+    Allocate_Object(&St_Table[home->first]);
+  }
+  const INT64 frame_size = Finalize_Stack_Frame();
+  if (frame_size <= 0 || frame_size % 16 != 0 ||
+      !ISA_LC_Value_In_Class(frame_size, LC_simm12)) {
+    Reject_Leaf("RV64 CG atomic formal homes require an encodable aligned frame");
+  }
+  for (RV64_ATOMIC_HOME_OFFSETS::iterator home = homes.begin(); home != homes.end(); ++home) {
+    ST *symbol = &St_Table[home->first];
+    ST *base;
+    INT64 offset;
+    Base_Symbol_And_Offset(symbol, &base, &offset);
+    // The logical FP of a fixed frame denotes the entry SP.
+    if (base == FP_Sym) {
+      offset += frame_size;
+    }
+    const INT width = TY_size(ST_type(symbol));
+    FmtAssert((base == SP_Sym || base == FP_Sym) && offset >= 0 &&
+              offset <= frame_size - width && offset % width == 0,
+              ("invalid RV64 atomic formal home"));
+    home->second = offset;
+  }
+  return frame_size;
+}
+
+// Materialize a constant or read the live value of a formal from its home
+// when allocated. A home is authoritative after an atomic write to it.
+static TN *Expand_Atomic_Value(const RV64_ATOMIC_VALUE &value, INT width,
+                                const RV64_ATOMIC_HOME_OFFSETS &homes, OPS *ops)
+{
+  const TYPE_ID type = width == 4 ? MTYPE_I4 : MTYPE_I8;
+  if (value.formal == NULL) {
+    TN *result = Build_TN_Of_Mtype(type);
+    Build_OP(TOP_addi, result, Zero_TN, Gen_Literal_TN(value.literal, 4), ops);
+    return result;
+  }
+  const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = homes.find(value.formal->symbol);
+  if (home == homes.end()) {
+    return Bound_Preg_TN(value.formal->preg, width);
+  }
+  TN *result = Build_TN_Of_Mtype(type);
+  Build_OP(width == 4 ? TOP_lw : TOP_ld, result, SP_TN, Gen_Literal_TN(home->second, 4), ops);
+  return result;
+}
+
+// Append a hardware fence or a compiler ordering barrier with no encoding.
+static void Expand_Atomic_Fence(TOP top, OPS *ops)
+{
+  Build_OP(top, ops);
+  Set_OP_volatile(OPS_last(ops));
+}
+
+// Form the allocated base and displacement operands for a validated address.
+static TN *Atomic_Memory_Base(const RV64_ATOMIC_ADDRESS &address,
+                              const RV64_ATOMIC_HOME_OFFSETS &homes, TN **displacement)
+{
+  const INT64 offset = address.stack_home ? homes.find(address.formal->symbol)->second : 0;
+  *displacement = Gen_Literal_TN(offset, 4);
+  return address.stack_home ? SP_TN : Bound_Preg_TN(address.formal->preg);
+}
+
+// Match LLVM's A6S ordering for naturally aligned scalar loads and stores.
+// The GNU by-address variants read the value before the store's leading
+// fence or publish the result after the load's trailing fence.
+// LW supplies the RV64 ABI sign extension even for unsigned word results.
+static void Expand_Atomic_Access(const RV64_ATOMIC_ACCESS &access, TN *result,
+                                  const RV64_ATOMIC_HOME_OFFSETS &homes, OPS *ops)
+{
+  const RV64_ATOMIC_ORDER order = access.order;
+  if (access.intrinsic == INTRN_ATOM_SIGNAL_FENCE) {
+    if (order != RV64_ATOMIC_RELAXED) {
+      Expand_Atomic_Fence(TOP_fwd_bar, ops);
+    }
+    return;
+  }
+  if (access.intrinsic == INTRN_ATOM_THREAD_FENCE) {
+    switch (order) {
+      case RV64_ATOMIC_CONSUME:
+      case RV64_ATOMIC_ACQUIRE: Expand_Atomic_Fence(TOP_fence_r_rw, ops); break;
+      case RV64_ATOMIC_RELEASE: Expand_Atomic_Fence(TOP_fence_rw_w, ops); break;
+      case RV64_ATOMIC_ACQ_REL: Expand_Atomic_Fence(TOP_fence_tso, ops); break;
+      case RV64_ATOMIC_SEQ_CST: Expand_Atomic_Fence(TOP_fence_rw_rw, ops); break;
+      case RV64_ATOMIC_RELAXED: break;
+    }
+    return;
+  }
+
+  TN *displacement;
+  TN *base = Atomic_Memory_Base(access.address, homes, &displacement);
+  const bool word = access.width == 4;
+  const TYPE_ID type = word ? MTYPE_I4 : MTYPE_I8;
+  const bool by_address = access.value_address.formal != NULL;
+  const char *name = get_intrinsic_name(access.intrinsic);
+  if (access.intrinsic == INTRN_ATOM_LOAD_N || access.intrinsic == INTRN_ATOM_LOAD) {
+    if (by_address) {
+      result = Build_TN_Of_Mtype(type);
+    }
+    if (order == RV64_ATOMIC_SEQ_CST) {
+      Expand_Atomic_Fence(TOP_fence_rw_rw, ops);
+    }
+    Build_OP(word ? TOP_lw : TOP_ld, result, base, displacement, ops);
+    Set_OP_volatile(OPS_last(ops));
+    if (Get_Trace(TP_CGEXP, 2)) {
+      fprintf(TFile, "RV64 atomic load: %s -> %s\n", name, TOP_Name(OP_code(OPS_last(ops))));
+    }
+    if (order != RV64_ATOMIC_RELAXED) {
+      Expand_Atomic_Fence(TOP_fence_r_rw, ops);
+    }
+    if (by_address) {
+      TN *value_displacement;
+      TN *value_base = Atomic_Memory_Base(access.value_address, homes, &value_displacement);
+      Build_OP(word ? TOP_sw : TOP_sd, result, value_base, value_displacement, ops);
+      Set_OP_volatile(OPS_last(ops));
+    }
+  } else {
+    TN *value;
+    if (by_address) {
+      TN *value_displacement;
+      TN *value_base = Atomic_Memory_Base(access.value_address, homes, &value_displacement);
+      value = Build_TN_Of_Mtype(type);
+      Build_OP(word ? TOP_lw : TOP_ld, value, value_base, value_displacement, ops);
+      Set_OP_volatile(OPS_last(ops));
+    } else {
+      value = Expand_Atomic_Value(access.value, access.width, homes, ops);
+    }
+    if (order != RV64_ATOMIC_RELAXED) {
+      Expand_Atomic_Fence(TOP_fence_rw_w, ops);
+    }
+    Build_OP(word ? TOP_sw : TOP_sd, value, base, displacement, ops);
+    Set_OP_volatile(OPS_last(ops));
+    if (Get_Trace(TP_CGEXP, 2)) {
+      fprintf(TFile, "RV64 atomic store: %s -> %s\n", name, TOP_Name(OP_code(OPS_last(ops))));
+    }
+    if (order == RV64_ATOMIC_SEQ_CST) {
+      Expand_Atomic_Fence(TOP_fence_rw_rw, ops);
+    }
+  }
+}
+
+// Mark each address-taken operand for a frame home before frame layout.
+static void Record_Atomic_Homes(const RV64_ATOMIC_ACCESS &access, RV64_ATOMIC_HOME_OFFSETS &homes)
+{
+  if (access.address.stack_home) {
+    homes[access.address.formal->symbol] = 0;
+  }
+  if (access.value_address.stack_home) {
+    homes[access.value_address.formal->symbol] = 0;
+  }
+}
+
+// Validate the entire straight-line atomic body before allocating its frame.
+// Expand a discarded load as an effectful OP with the zero destination.
+static void Emit_Ordered_Atomic_Leaf(const WN *stmt, TYPE_ID result_type, const RV64_Formals &formals)
 {
   if (Opt_Level != 0) {
-    Reject_Leaf("RV64 CG relaxed atomic store lowering currently requires -O0");
+    Reject_Leaf("RV64 CG ordered atomic lowering currently requires -O0");
   }
-  std::vector<RV64_Atomic_Store> stores;
-  typedef std::map<ST_IDX, INT64> Home_Offsets;
-  Home_Offsets homes;
-  for (; Atomic_Store_Width(stmt) != 0; stmt = WN_next(stmt)) {
-    stores.push_back(Bind_Atomic_Store(stmt, formals));
-    const RV64_Atomic_Store &store = stores.back();
-    if (store.stack_destination) {
-      homes[store.destination->symbol] = 0;
+  std::vector<RV64_ATOMIC_ACCESS> accesses;
+  RV64_ATOMIC_HOME_OFFSETS homes;
+  for (; stmt != NULL; stmt = WN_next(stmt)) {
+    const WN *node = WN_operator(stmt) == OPR_EVAL ? WN_kid0(stmt) : stmt;
+    if (!Is_Atomic_Load(node) && !Is_Atomic_Load_To_Address(node) &&
+        !Is_Atomic_Fence(node) && Atomic_Store_Width(node) == 0) {
+      break;
     }
-  }
-  if (stmt == NULL || WN_operator(stmt) != OPR_RETURN || WN_next(stmt) != NULL) {
-    Reject_Leaf("RV64 CG requires relaxed atomic stores followed by a terminal void return");
+    accesses.push_back(Bind_Atomic_Access(node, formals));
+    Record_Atomic_Homes(accesses.back(), homes);
   }
 
-  INT64 frame_size = 0;
-  if (!homes.empty()) {
-    if (Current_PU_Stack_Model != SMODEL_SMALL && Current_PU_Stack_Model != SMODEL_LARGE) {
-      Reject_Leaf("RV64 CG atomic store formal homes require a fixed frame");
+  bool return_load = false;
+  RV64_ATOMIC_VALUE return_value = {};
+  if (result_type == MTYPE_V) {
+    if (stmt == NULL || WN_operator(stmt) != OPR_RETURN || WN_next(stmt) != NULL) {
+      Reject_Leaf("RV64 CG atomic leaf requires a terminal void return");
     }
-    for (Home_Offsets::const_iterator home = homes.begin(); home != homes.end(); ++home) {
-      Allocate_Object(&St_Table[home->first]);
-    }
-    frame_size = Finalize_Stack_Frame();
-    if (frame_size <= 0 || frame_size % 16 != 0 ||
-        !ISA_LC_Value_In_Class(frame_size, LC_simm12)) {
-      Reject_Leaf("RV64 CG atomic store formal homes require an encodable aligned frame");
-    }
-    for (Home_Offsets::iterator home = homes.begin(); home != homes.end(); ++home) {
-      ST *symbol = &St_Table[home->first];
-      ST *base;
-      INT64 offset;
-      Base_Symbol_And_Offset(symbol, &base, &offset);
-      // In a fixed frame FP denotes the entry SP. Address its slots from
-      // the adjusted SP without dedicating a frame-pointer register.
-      if (base == FP_Sym) {
-        offset += frame_size;
-      }
-      const INT width = TY_size(ST_type(symbol));
-      FmtAssert((base == SP_Sym || base == FP_Sym) && offset >= 0 &&
-                offset <= frame_size - width && offset % width == 0,
-                ("invalid RV64 atomic store formal home"));
-      home->second = offset;
+  } else {
+    const WN *value = Terminal_Return_Value(stmt, result_type);
+    return_load = Is_Atomic_Load(value);
+    if (return_load) {
+      accesses.push_back(Bind_Atomic_Access(value, formals));
+      Record_Atomic_Homes(accesses.back(), homes);
+    } else {
+      return_value = Bind_Atomic_Value(value, MTYPE_byte_size(result_type), formals);
     }
   }
 
+  const INT64 frame_size = Allocate_Atomic_Homes(homes);
   BB *bb = Begin_Leaf_Block();
   OPS ops = OPS_EMPTY;
   if (frame_size != 0) {
     Build_OP(TOP_addi, SP_TN, SP_TN, Gen_Literal_TN(-frame_size, 4), &ops);
     for (INT index = 0; index < formals.count; ++index) {
       const RV64_Formal &formal = formals.bindings[index];
-      const Home_Offsets::const_iterator home = homes.find(formal.symbol);
+      const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = homes.find(formal.symbol);
       if (home != homes.end()) {
         const INT width = TY_size(formal.type);
         Build_OP(width == 4 ? TOP_sw : TOP_sd, Bound_Preg_TN(formal.preg, width), SP_TN,
@@ -2128,35 +2410,16 @@ static void Emit_Relaxed_Atomic_Stores(const WN *stmt, const RV64_Formals &forma
       }
     }
   }
-  for (size_t index = 0; index < stores.size(); ++index) {
-    const RV64_Atomic_Store &store = stores[index];
-    const TYPE_ID type = store.width == 4 ? MTYPE_I4 : MTYPE_I8;
-    TN *value;
-    if (store.source == NULL) {
-      value = Build_TN_Of_Mtype(type);
-      Build_OP(TOP_addi, value, Zero_TN, Gen_Literal_TN(store.literal, 4), &ops);
-    } else {
-      const Home_Offsets::const_iterator home = homes.find(store.source->symbol);
-      if (home == homes.end()) {
-        value = Bound_Preg_TN(store.source->preg, store.width);
-      } else {
-        value = Build_TN_Of_Mtype(type);
-        Build_OP(store.width == 4 ? TOP_lw : TOP_ld, value, SP_TN,
-                 Gen_Literal_TN(home->second, 4), &ops);
-      }
-    }
-    TN *address = store.stack_destination ? SP_TN : Bound_Preg_TN(store.destination->preg);
-    const INT64 offset = store.stack_destination ? homes.find(store.destination->symbol)->second : 0;
-
-    // RVWMO lowers a naturally aligned relaxed store to a single store.
-    // Preserve the atomic side effect even when the object is in the frame.
-    Build_OP(store.width == 4 ? TOP_sw : TOP_sd, value, address, Gen_Literal_TN(offset, 4), &ops);
-    Set_OP_volatile(OPS_last(&ops));
-    if (Get_Trace(TP_CGEXP, 2)) {
-      fprintf(TFile, "RV64 relaxed atomic store: %s -> %s\n",
-              store.width == 4 ? "ATOM_STORE_N_4" : "ATOM_STORE_N_8",
-              TOP_Name(OP_code(OPS_last(&ops))));
-    }
+  for (size_t index = 0; index < accesses.size(); ++index) {
+    TN *destination = return_load && index + 1 == accesses.size()
+                      ? Bound_Preg_TN(First_Int_Preg_Return_Offset) : Zero_TN;
+    Expand_Atomic_Access(accesses[index], destination, homes, &ops);
+  }
+  if (result_type != MTYPE_V && !return_load) {
+    const INT width = MTYPE_byte_size(result_type);
+    TN *value = Expand_Atomic_Value(return_value, width, homes, &ops);
+    Build_OP(width == 4 ? TOP_addiw : TOP_addi, Bound_Preg_TN(First_Int_Preg_Return_Offset),
+             value, Gen_Literal_TN(0, 4), &ops);
   }
   if (frame_size != 0) {
     Build_OP(TOP_addi, SP_TN, SP_TN, Gen_Literal_TN(frame_size, 4), &ops);
@@ -3601,7 +3864,7 @@ static void Emit_Source_Line(const WN *body)
 }
 
 // Emit admitted scalar and RVV procedures after shared lowering and ABI binding.
-// Void leaves emit a terminal return after admitted word or relaxed atomic stores at -O0.
+// At -O0, straight-line atomic leaves use the same typed ABI entry and return bindings.
 // An admitted C fallthrough leaf also emits a terminal return.
 // Pointer leaf results and 32-bit literal results use the integer ABI.
 // The front-end preamble marker has no machine effect once the inputs are bound.
@@ -3677,8 +3940,10 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   if (scalar_stores && body != NULL && WN_operator(body) == OPR_ISTORE &&
       Find_Store_Address_Formal(body, formals) != NULL) {
     Emit_Word_Store_Leaf(body, formals);
-  } else if (void_result && Atomic_Store_Width(body) != 0) {
-    Emit_Relaxed_Atomic_Stores(body, formals);
+  } else if ((void_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
+              mtype == MTYPE_I8 || mtype == MTYPE_U8) && !pointer_result &&
+             Is_Atomic_Leaf_Entry(body)) {
+    Emit_Ordered_Atomic_Leaf(body, mtype, formals);
   } else if (void_result || c_fallthrough) {
     if (!terminal_return) {
       Reject_Leaf("RV64 CG requires a terminal void return without other statements");

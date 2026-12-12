@@ -14,19 +14,53 @@ The OpenCTI ledger has **33 RV64 atomic admission failures**. The mapped WHIRL s
 | Compare-exchange | Compare at the object width. On success, write the desired value and return true. On failure, leave the target unchanged, write the observed value to `*expected`, and return false. Strong compare-exchange retries a failed reservation. Weak compare-exchange may fail spuriously and may use the strong implementation. |
 | Store and ordering | Store exactly the object width. Carry relaxed, acquire, release, acquire-release, and sequentially consistent ordering as applicable, with separate success and failure orders for compare-exchange. Treat consume as acquire. Preserve the documented legacy `__sync` contracts, including acquire test-and-set and release unlock. |
 
-The existing RV64 admission gate accepts only two doubleword legacy RMWs and `__sync_synchronize` on A profiles. The CG implementations then expect specific leaf shapes. There is also a shared frontend defect. The modern compare-exchange conversion emits `BOOL_COMPARE_AND_SWAP_I4` with a loaded expected value and omits the failure writeback. Widening the admission gate would leave the observable C/C++ behavior incomplete even if assembly were produced. OpenCTI case `00069-amo-table-a-6-compare-exchange-1` shows `I4I4ILOAD` of the expected value, then `BOOL_COMPARE_AND_SWAP_I4` and `RETURN` with no intervening `ISTORE`. [RV64 admission](../osprey/be/be/driver.cxx#L2215) · [Frontend conversion](../osprey/clang2whirl/c2w_builtin.cxx#L1347)
+The saved campaign's RV64 admission gate accepted only two doubleword legacy RMWs and `__sync_synchronize` on A profiles. The CG implementations then expect specific leaf shapes. The saved compare-exchange conversion emitted `BOOL_COMPARE_AND_SWAP_I4` with a loaded expected value and omitted the failure writeback. Widening the admission gate would leave the observable C/C++ behavior incomplete even if assembly were produced. OpenCTI case `00069-amo-table-a-6-compare-exchange-1` shows `I4I4ILOAD` of the expected value, then `BOOL_COMPARE_AND_SWAP_I4` and `RETURN` with no intervening `ISTORE`. [RV64 admission](../osprey/be/be/driver.cxx#L2215) · [Frontend conversion](../osprey/clang2whirl/c2w_builtin.cxx#L1347)
 
 ## Design
 
 **Shared semantics.** Reuse `OPR_INTRINSIC_CALL`, existing intrinsic IDs, typed `PARM` operands, and the existing return-PREG convention. Decode each admitted form by ID and operand count into its operation, width, alignment, result kind, and order operands. Keep the legacy operand forms readable. For modern compare-exchange, propose the existing value-returning CAS family with five operands `(address, expected_value, desired_value, success_order, failure_order)`. The frontend evaluates the source operands once and saves the expected address. It compares the observed CAS result with the saved expected value and stores the observed value to `*expected` only on failure, even when the Boolean result is unused. This first form uses strong CAS and still evaluates the source `weak` operand. Diagnose old six-operand Boolean CAS images on the new route and require source regeneration because the old image lacks the failure store. Enable the ordered form only on backends that check and consume it. [Existing intrinsic definitions](../osprey/common/com/intrn_entry.def#L1998)
 
-Validate order by operation, including invalid failure orders and success/failure pairs. Keep constant orders through instruction selection. For a dynamic order, evaluate it once and use a documented sequentially consistent mapping, as GCC does. Use conservative compiler memory effects for the initial `-O0` path so an atomic cannot be removed, duplicated, or moved across other memory operations. Generic aggregate, misaligned, and wider-than-64-bit atomics take a capability diagnostic in this increment. [GCC `__atomic` contract](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fatomic-Builtins.html) · [GCC legacy `__sync` contract](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fsync-Builtins.html) · [LLVM atomic semantics](https://llvm.org/docs/Atomics.html)
+Validate order by operation, including invalid failure orders and success/failure pairs. Keep constant orders through instruction selection. For a dynamic order, evaluate it once and dispatch to the operation-specific ordering sequences, following Clang. Use conservative compiler memory effects for the initial `-O0` path so an atomic cannot be removed, duplicated, or moved across other memory operations. Generic aggregate, misaligned, and wider-than-64-bit atomics take a capability diagnostic in this increment. [GCC `__atomic` contract](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fatomic-Builtins.html) · [GCC legacy `__sync` contract](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fsync-Builtins.html) · [LLVM atomic semantics](https://llvm.org/docs/Atomics.html)
 
 **RV64 lowering.** For naturally aligned word and doubleword RMWs on A profiles, select AMOs where the operation and order have a direct mapping. Compute a new-value result from the AMO's old value and the original operand without a second load. Normalize `.w` results and CAS operands to the same 32-bit representation before comparison or ABI extension. Use an ordered, naturally aligned store for `ATOM_STORE_N_4`. Choose one documented RVWMO mapping for fences, AMOs, stores, and CAS together, including the CAS mismatch path, and check atomic ABI compatibility with LLVM objects. [RVWMO mappings](https://docs.riscv.org/reference/isa/v20260120/unpriv/mm-eplan.html#_code_porting_and_mapping_guidelines) · [RISC-V atomic ABI](https://github.com/riscv-non-isa/riscv-elf-psabi-doc/blob/master/riscv-elf.adoc#tag_riscv_atomic_abi-14-uleb128version)
 
 Use constrained LR/SC for CAS, NAND, and masked byte or halfword updates on baseline A where supported. Prepare the aligned word address and mask before LR, preserve neighboring bytes, and extract the result at the source width. Require a valid aligned containing word in ordinary memory. Carry the sequence as a side-effecting CGIR pseudo with explicit inputs, result and scratch registers, then expand after allocation and any scheduling that could split it. Check the emitted loop against the ISA's 16-instruction and instruction-class constraints, including absence of spill or reload inside the reservation. [A extension and LR/SC progress](https://docs.riscv.org/reference/isa/v20240411/_attachments/riscv-unprivileged.pdf#page=91) · [LLVM late atomic expansion](https://releases.llvm.org/15.0.0/docs/Atomics.html)
 
-**Reference design.** GCC separates the language builtins from target patterns, uses AMOs and LR/SC, and has a masked subword path when native instructions are unavailable. LLVM likewise separates atomic semantics from target expansion and keeps LR/SC protected from spills. Follow that boundary with Open64's existing WHIRL, TN, and OP interfaces. GCC code, headers, and libraries are outside the implementation. Use GCC fixtures for comparison and LLVM tools for assembly and linking. The first profile uses native instructions and diagnosed capability gaps, with zero new target runtime dependencies. [GCC RISC-V atomic patterns](https://github.com/gcc-mirror/gcc/blob/master/gcc/config/riscv/sync.md) · [LLVM atomic code generation](https://llvm.org/docs/Atomics.html)
+**Reference design.** Use Clang 23.1.7 as the pinned source-to-LLVM-IR and
+assembly reference. LLVM distinguishes effectful atomic loads, stores,
+read-modify-write operations, compare-exchange and fences. Match the RISC-V
+A6S mapping for each admitted order. Keep reservations constrained by
+late expansion after register allocation. GCC fixtures provide regression
+inputs. The implementation and link checks use native instructions and LLVM
+tools. [LLVM atomic code generation](https://llvm.org/docs/Atomics.html) ·
+[LLVM RISC-V atomic ABI](https://github.com/llvm/llvm-project/blob/main/llvm/docs/RISCVUsage.md#atomics-abis)
+
+### Completed access increment
+
+RV64GC/LP64D has straight-line `-O0` support for aligned word and doubleword
+loads and stores with constant legal orders. The existing C11 value and
+GNU by-address forms share one access expansion. A discarded atomic load
+still performs the memory access. Preserve the source access order and the
+logical mapping of formal homes into the fixed frame. The smallest
+unprivileged profile continues to diagnose mapped atomic operations.
+
+| Access | A6S sequence |
+| --- | --- |
+| Relaxed load | `lw` or `ld` |
+| Consume or acquire load | Load followed by `fence r,rw` |
+| Sequentially consistent load | `fence rw,rw`, load, `fence r,rw` |
+| Relaxed store | `sw` or `sd` |
+| Release store | `fence rw,w` followed by the store |
+| Sequentially consistent store | `fence rw,w`, store, `fence rw,rw` |
+| Acquire, release, acquire-release, sequentially consistent thread fence | `fence r,rw`, `fence rw,w`, `fence.tso`, and `fence rw,rw`, respectively |
+| Signal fence | Compiler-only barrier |
+
+The by-address store reads its value before the leading fence. The
+by-address load writes its output after the trailing fence. The OpenCTI
+case compares these sequences with Clang at `-O0` and executes the linked
+Open64 and Clang objects under QEMU. The single-hart harness covers value
+representation and guard words. The instruction comparison verifies the
+A6S ordering. [Ordered access check](../test/opencti/groups/Regression/RISCV64OrderedAtomics/Src/check.sh)
 
 ## Implementation order and file ownership
 

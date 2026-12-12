@@ -44,17 +44,17 @@ cd "$stem.artifacts"
 case "$stem" in
     pr89835) source=$original; companion=$variants ;;
     variants) source=$variants; companion=$original ;;
-    reject-release|reject-dynamic|reject-computed-address|reject-rv64im)
+    reject-acquire|reject-dynamic|reject-computed-address|reject-rv64im)
         case "$stem" in
-            reject-release)
-                set -- -DRELEASE "$rejected"
-                expected='atomic stores currently require a constant relaxed memory order' ;;
+            reject-acquire)
+                set -- -DACQUIRE "$rejected"
+                expected='acquire ordering is invalid for an atomic store' ;;
             reject-dynamic)
                 set -- -DDYNAMIC_ORDER "$rejected"
-                expected='atomic stores currently require a constant relaxed memory order' ;;
+                expected='atomic accesses currently require a constant memory order' ;;
             reject-computed-address)
                 set -- -DCOMPUTED_ADDRESS "$rejected"
-                expected='atomic store requires a direct pointer formal or the address of an integer formal' ;;
+                expected='atomic access requires a direct pointer formal or the address of an integer formal' ;;
             reject-rv64im)
                 # Construct an LP64 image with the mapper's supported F/D
                 # features, then exercise the backend boundary under RV64IM.

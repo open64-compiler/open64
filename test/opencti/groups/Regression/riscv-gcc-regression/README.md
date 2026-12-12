@@ -185,14 +185,24 @@ The [focused OpenCTI unit](../RISCV64RelaxedAtomicStore/Src/check.sh) checks
 mapped `ATOM_STORE_N_4` and `ATOM_STORE_N_8`, the selected `sw` and `sd`, and
 the lack of an AMO or fence. QEMU compares both Open64 and standalone Clang
 with guard words, aliased destinations, and later reads of address-taken
-formals. The rejection cases cover release and dynamic ordering, computed
-addresses, and RV64IM.
+formals. The rejection cases cover acquire ordering on stores, dynamic ordering,
+computed addresses, and RV64IM.
 
 The RV64 lowering admits a sequence of aligned by-value relaxed integer
 stores in a void leaf at `-O0`. The supported destinations are register
 pointer formals and the frame homes of integer formals. Sources are
 register-bound integer formals or signed 12-bit constants. This group uses a
 freestanding single-hart caller to verify access width and source order.
+
+## RV64 ordered atomic accesses
+
+The [ordered-access OpenCTI unit](../RISCV64OrderedAtomics/Src/check.sh) compares
+word and doubleword loads and stores against Clang at `-O0` with RV64GC/LP64D.
+It covers legal constant orders, C11 by-value operands, GNU address operands,
+read results discarded by the source, and thread and signal fences. Each
+procedure's memory instruction sequence must match the reference after
+excluding frame traffic. The same Clang caller runs both linked objects
+under QEMU.
 
 ## LLVM toolchain transition
 
