@@ -277,7 +277,8 @@ ti_errors.h:
 
 ti_asm.o: ti_asm.c topcode.h targ_isa_operands.h targ_isa_print.h \
 	  targ_isa_pack.h targ_isa_bundle.h targ_isa_decode.h \
-	  targ_isa_pseudo.h ti_errors.h ti_asm.h 
+          targ_isa_pseudo.h targ_proc_properties.h targ_abi_properties.h \
+          ti_errors.h ti_asm.h
 	$(cc) $(CFLAGS) -c $(TARGINFO_ACCESS_DIR)/ti_asm.c
 
 ti_bundle.o: ti_bundle.c ti_si.h targ_isa_bundle.h ti_bundle.h targ_si.h
@@ -737,6 +738,11 @@ endif
 ifeq ($(BUILD_TARGET), NVISA)
 PROC_SI_OBJS = \
 	nvisa1_si.o
+endif
+
+ifeq ($(BUILD_TARGET), RISCV64)
+isa.o isa_subset.o isa_bundle.o isa_operands.o isa_pack.o isa_print.o \
+    isa_properties.o proc_si.o: $(TARGINFO_ISA_DIR)/rv64_ops.h
 endif
 
 ifeq ($(BUILD_TARGET), UWASM)

@@ -445,4 +445,10 @@ $(TARGETS) : $(OBJECTS)
 #----------------------------------------------------------------------
 include $(COMMONRULES)
 
+ifeq ($(BUILD_TARGET), RISCV64)
+# Use the compiler host hooks independently of the selected output ABI.
+config_host.o: $(COMMON_COM_DIR)/x8664/config_host.c
+	$(cc) $(CFLAGS) -c $<
+endif
+
 wn_util.o: HOSTDEFS += -DMONGOOSE_BE

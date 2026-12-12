@@ -221,7 +221,7 @@ INT TI_ASM_Print_Inst(
  *
  *  Format_Operand
  *
- *  Format an operand for disassembly.
+ *  Format an operand for disassembly. RV64 register names are unpredicated.
  *
  * ====================================================================
  */
@@ -235,7 +235,11 @@ static INT Format_Operand(
 {
   if (ISA_OPERAND_VALTYP_Is_Register(vtype)) {
     const char *rname;
+#ifdef TARG_RISCV64
+    const char *fmt = "%s";
+#else
     const char *fmt = (use == OU_predicate) ? ISA_PRINT_PREDICATE : "%s";
+#endif
     ISA_REGISTER_CLASS rc = ISA_OPERAND_VALTYP_Register_Class(vtype);
 #ifdef TARG_IA64
     if (   !(flags & TI_ASM_DISASM_TRUE_PRED)

@@ -614,7 +614,7 @@ Compute_Force_TNs(void)
   }
 #endif
 
-#if !defined(TARG_X8664) && !defined(TARG_LOONGSON) && !defined(TARG_PPC32) && !defined(TARG_UWASM)
+#if !defined(TARG_X8664) && !defined(TARG_LOONGSON) && !defined(TARG_PPC32) && !defined(TARG_UWASM) && !defined(TARG_RISCV64)
   // OSP_426, always mark Caller_GP_TN global
   if (Caller_GP_TN != NULL) {
     Force_Live_Add(Caller_GP_TN);
@@ -2104,6 +2104,7 @@ void GRA_LIVE_Fini_Loop()
 
 // Utility to get (and allocate if necessary) the TN maps for def sets and use sets
 
+#ifndef TARG_RISCV64
 static PQS_TN_SET * get_usedef_set(TN_MAP map, TN *tn) {
   PQS_TN_SET * def_set;
   def_set = (PQS_TN_SET *) TN_MAP_Get(map,tn);
@@ -2113,6 +2114,7 @@ static PQS_TN_SET * get_usedef_set(TN_MAP map, TN *tn) {
   }
   return def_set;
 }
+#endif
 
 
 
@@ -2135,6 +2137,7 @@ GRA_LIVE_Compute_Local_Info(
   CGRIN *cgrin;
   TN_LIST *tns_in, *tnl;
   TN *tn;
+#ifndef TARG_RISCV64
   TN *pred_tn;
   PQS_TN_SET *def_set;
   PQS_TN_SET *use_set;
@@ -2142,6 +2145,7 @@ GRA_LIVE_Compute_Local_Info(
   TN_MAP use_map;
   BOOL sub_from_use;
   BOOL add_to_def;
+#endif
 
   GRA_LIVE_Init_BB_Start(bb);
 
@@ -2156,6 +2160,7 @@ GRA_LIVE_Compute_Local_Info(
   }
 
   /* process all ops in reverse order */
+#ifndef TARG_RISCV64
   if (GRA_LIVE_Predicate_Aware && PQSCG_pqs_valid()) {
     MEM_POOL_Push(&PQS_mem_pool);
     def_map = TN_MAP_Create();
@@ -2237,7 +2242,9 @@ GRA_LIVE_Compute_Local_Info(
     TN_MAP_Delete(use_map);
     MEM_POOL_Pop(&PQS_mem_pool);
     
-  } else {
+  } else
+#endif
+  {
     // Non-predicate aware form
     for ( op = BB_last_op(bb); op != NULL; op = OP_prev(op) ) {
       

@@ -276,6 +276,7 @@ WhirlSymBuilder::ConvertFunction(const FunctionDecl *decl,
   return ST_st_idx(st);
 }
 
+// Enter a by-value formal in the current function scope with its ABI type.
 ST_IDX
 WhirlSymBuilder::ConvertParmVar(const ParmVarDecl *decl) {
   SYMTAB_IDX symtab = _builder->Scope().CurrentSymtab();
@@ -286,7 +287,7 @@ WhirlSymBuilder::ConvertParmVar(const ParmVarDecl *decl) {
           ("invalid scope for function param"));
   ST *st = New_ST(symtab);
   STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, getDeclName(decl));
-  TY_IDX ty_idx = _builder->TB().ConvertType(decl->getType());
+  TY_IDX ty_idx = _builder->TB().Convert_abi_value_type(decl->getType());
   ST_Init(st, str_idx, CLASS_VAR, SCLASS_FORMAL, EXPORT_LOCAL, ty_idx);
   Set_ST_is_value_parm(st);
 #ifdef BUILD_MASTIFF

@@ -987,6 +987,53 @@ WhirlExprBuilder::Update_pointee_ty(QualType type, TY_IDX ty_idx) {
   }
 }
 
+#ifdef TARG_RISCV64
+// Narrow a computed F4 value with the runtime helper and return the U2 payload.
+static WN *
+RV64_Narrow_To_Half_Storage(WN *value, SRCPOS position)
+{
+  WN *boxed = RV64_Emit_Binary16_Conversion(value, false, position);
+  WN *bits = WN_Tas(MTYPE_U8, MTYPE_To_TY(MTYPE_U8), boxed);
+  WN *word = WN_Cvt(MTYPE_U8, MTYPE_U4, bits);
+  return WN_CreateCvtl(OPR_CVTL, MTYPE_U4, MTYPE_V, 16, word);
+}
+
+// Convert admitted half loads to F4 and compute signs and arithmetic at that
+// precision. Keep a left result safe across conversion calls on the right.
+static WN *
+RV64_Widen_Half_Store_Value(WhirlExprBuilder &builder, const Expr *expr, SRCPOS position)
+{
+  const Expr *source = expr->IgnoreParens();
+  if (const auto *unary = dyn_cast<UnaryOperator>(source)) {
+    WN *value = RV64_Widen_Half_Store_Value(builder, unary->getSubExpr(), position);
+    return unary->getOpcode() == UO_Minus ? WN_Neg(MTYPE_F4, value) : value;
+  }
+  const auto *binary = dyn_cast<BinaryOperator>(source);
+  if (!binary) {
+    WN *payload = builder.ConvertToNode(expr);
+    Is_True(WN_rtype(payload) == MTYPE_U4, ("expected an unsigned halfword load"));
+    WN *bits = WN_Cvt(WN_rtype(payload), MTYPE_U8, payload);
+    WN *box = WN_Bior(MTYPE_U8, bits, WN_Intconst(MTYPE_U8, -65536));
+    return RV64_Emit_Binary16_Conversion(WN_Tas(MTYPE_F8, MTYPE_To_TY(MTYPE_F8), box), true, position);
+  }
+  WN *left = RV64_Widen_Half_Store_Value(builder, binary->getLHS(), position);
+  const PREG_NUM saved = Create_Preg(MTYPE_F4, ".half.left");
+  WN *save = WN_StidIntoPreg(MTYPE_F4, saved, MTYPE_To_PREG(MTYPE_F4), left);
+  WN_Set_Linenum(save, position);
+  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
+  left = WN_LdidPreg(MTYPE_F4, saved);
+  WN *right = RV64_Widen_Half_Store_Value(builder, binary->getRHS(), position);
+  switch (binary->getOpcode()) {
+    case BO_Add: return WN_Add(MTYPE_F4, left, right);
+    case BO_Sub: return WN_Sub(MTYPE_F4, left, right);
+    case BO_Mul: return WN_Mpy(MTYPE_F4, left, right);
+    default: FmtAssert(FALSE, ("unsupported admitted RV64 half store expression")); return NULL;
+  }
+}
+#endif
+
+// Build a binary operator or assignment. Validated RV64 half stores narrow
+// their computed value to the existing U2 storage representation.
 Result
 WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1023,6 +1070,13 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
               ("rhs not member function pointer"));
       rhs_r = ConvertCXXMFPFromFA(cast<UnaryOperator>(rhs_expr), 0);
     }
+#ifdef TARG_RISCV64
+    else if (lhs_type->isFloat16Type() &&
+             isa<BinaryOperator, UnaryOperator>(rhs_expr->IgnoreParens())) {
+      WN *value = RV64_Widen_Half_Store_Value(*this, rhs_expr, spos);
+      rhs_r = Result::nwNode(RV64_Narrow_To_Half_Storage(value, spos), ty_idx);
+    }
+#endif
     else {
       rhs_r = ConvertExpr(rhs_expr);
     }
@@ -1181,6 +1235,8 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
   return r;
 }
 
+// Fill the call's by-value parameter nodes with the same ABI types as the
+// callee's signature and advance the caller's insertion index.
 void
 WhirlExprBuilder::SetCallParm(const clang::CallExpr *expr, WN *wn, int &start_offset) {
   int parm_idx = start_offset;
@@ -1188,7 +1244,7 @@ WhirlExprBuilder::SetCallParm(const clang::CallExpr *expr, WN *wn, int &start_of
   for (const Expr *args : expr->arguments()) {
     int i = parm_idx - start_offset;
     WN *arg_wn = ConvertToNode(args);
-    TY_IDX arg_ty_idx = _builder->TB().ConvertType(args->getType());
+    TY_IDX arg_ty_idx = _builder->TB().Convert_abi_value_type(args->getType());
     Is_True(arg_ty_idx != (TY_IDX) 0 && arg_wn != NULL, ("arg is null"));
 
     if (args->isGLValue())
@@ -1246,6 +1302,7 @@ WhirlExprBuilder::EmitCallee(const Expr *expr) {
   }
 }
 
+// Build a call and, when requested, pair it with a read of the ABI result.
 Result
 WhirlExprBuilder::ConvertCallExpr(const CallExpr *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1474,7 +1531,7 @@ WhirlExprBuilder::ConvertCallExpr(const CallExpr *expr, Result dest, BOOL retv) 
   }
 
   if (retv && !expr->getType()->isVoidType()) {
-    ret_ty_idx = _builder->TB().ConvertType(expr->getType());
+    ret_ty_idx = _builder->TB().Convert_abi_value_type(expr->getType());
     TY_IDX ret_obj_idx = ret_ty_idx;
     if (expr->isGLValue())
       ret_ty_idx = Make_Pointer_Type(ret_ty_idx);
@@ -3458,6 +3515,8 @@ WhirlExprBuilder::ConvertLambdaFieldRefExpr(const DeclRefExpr *expr) {
   return Result::nwNone();
 }
 
+// Resolve a Clang reference to its WHIRL value or symbol. A reference to a
+// named formal keeps the ABI type held by that formal's symbol.
 Result
 WhirlExprBuilder::ConvertDeclRefExpr(const DeclRefExpr *expr) {
   TRACE_FUNC();
@@ -3534,6 +3593,10 @@ WhirlExprBuilder::ConvertDeclRefExpr(const DeclRefExpr *expr) {
   Is_True(st_idx != ST_IDX_ZERO, ("bad st"));
 
   TY_IDX ty_idx = _builder->TB().ConvertType(value->getType());
+#ifdef TARG_RISCV64
+  if (isa<ParmVarDecl>(value) && value->getType()->isFloat16Type())
+    ty_idx = ST_type(st_idx);
+#endif
 
   // get real st
   if (ST_IDX real_st = _builder->DeclBuilder().GetRealParmST(st_idx)) {
@@ -3694,6 +3757,8 @@ Find_non_derived_to_base(const CastExpr* expr) {
   return sub;
 }
 
+// Convert the Clang AST cast to WHIRL. A validated RV64 integer-to-half
+// store narrows an exact F4 value with the runtime helper before extracting its U2 bits.
 Result
 WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
   TRACE_FUNC();
@@ -3704,6 +3769,14 @@ WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
   WN *from_wn = NULL, *to_wn = NULL;
 
   CastKind kind = expr->getCastKind();
+#ifdef TARG_RISCV64
+  if (kind == CK_IntegralToFloating && expr->getType()->isFloat16Type()) {
+    WN *value = ConvertToNode(sub);
+    // Admission limits this case to integer widths that are exact in F4.
+    WN *widened = WN_Cvt(WN_rtype(value), MTYPE_F4, value);
+    return Result::nwNode(RV64_Narrow_To_Half_Storage(widened, spos), to_ty);
+  }
+#endif
   switch (kind) {
   case CK_ToVoid: {
     Result sub_expr = ConvertExpr(sub);
@@ -4669,6 +4742,8 @@ WhirlExprBuilder::ConvertLambdaExpr(const LambdaExpr *expr, Result dest) {
   return Result::nwSym(lambda_st, ty_idx);
 }
 
+// Load an lvalue as a WHIRL rvalue. RV64 binary16 indexed objects use their
+// two-byte storage type. Named register formals keep the full ABI carrier.
 Result
 WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
   Result r = ConvertExpr(expr);
@@ -4678,7 +4753,12 @@ WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
     r.ResetLVToRV(); // reset this flag because this is a explicit lv-to-rv conversion
     return r;
   }
-  TY_IDX rty = _builder->TB().ConvertType(expr->getType());
+#ifdef TARG_RISCV64
+  if (expr->getType()->isFloat16Type() && r.IsArray()) {
+    return r.ConvertToRValue(_builder->TB().ConvertType(expr->getType()));
+  }
+#endif
+  TY_IDX rty = _builder->TB().Convert_abi_value_type(expr->getType());
   return r.ConvertToRValue(rty);
 }
 

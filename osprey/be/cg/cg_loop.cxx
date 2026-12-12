@@ -5347,6 +5347,7 @@ bool CG_LOOP::Determine_Unroll_Fully(BOOL count_multi_bb)
 // This algorithm is based in part on a paper by ma and carr
 // for determining register pressure for unrolled loops and
 // the most profitable unroll factor, if any, to unroll by.
+// On RV64IM only GPRs contribute to the pressure estimate.
 void CG_LOOP::Determine_Best_Unit_Iteration_Interval(BOOL can_refit)
 {
   BB *bb = LOOP_DESCR_loophead(loop);
@@ -5372,7 +5373,12 @@ void CG_LOOP::Determine_Best_Unit_Iteration_Interval(BOOL can_refit)
   INT *regs_in_use = (INT*)alloca(sizeof(INT) * (len+1));
   INT max_conf = 0;
   INT R_f = 0;
+#ifdef TARG_RISCV64
+  const INT P_f = 0;
+#else
   INT P_f = REGISTER_CLASS_register_count(ISA_REGISTER_CLASS_float);
+  TN_MAP conflict_map_f;
+#endif
   INT N_f = 0;
   INT D_f = 0;
   INT R_i = 0;
@@ -5381,7 +5387,6 @@ void CG_LOOP::Determine_Best_Unit_Iteration_Interval(BOOL can_refit)
   INT D_i = 0;
   INT avg_conflicts = 0;
   INT k_conflicts = 0;
-  TN_MAP conflict_map_f;
   TN_MAP conflict_map_i;
   TN *tn;
   LRA_Estimate_Fat_Points(bb, fatpoint, regs_in_use, &MEM_phase_nz_pool);
@@ -5393,7 +5398,8 @@ void CG_LOOP::Determine_Best_Unit_Iteration_Interval(BOOL can_refit)
     P_i--;
 #endif
 
-  // compute the number of fp Regs Predicted, func return degree so add 1 
+#ifndef TARG_RISCV64
+  // compute the number of fp Regs Predicted, func return degree so add 1
   conflict_map_f = Calculate_All_Conflicts(bb, regs_in_use, 
                                            ISA_REGISTER_CLASS_float);
   R_f = Find_Max_Conflicts(conflict_map_f,
@@ -5402,6 +5408,7 @@ void CG_LOOP::Determine_Best_Unit_Iteration_Interval(BOOL can_refit)
                            &N_f,
                            &D_f,
                            ISA_REGISTER_CLASS_float) + 1;
+#endif
 
   // compute the number of gpr Regs Predicted, func return degree so add 1
   conflict_map_i = Calculate_All_Conflicts(bb, regs_in_use, 
@@ -5413,7 +5420,9 @@ void CG_LOOP::Determine_Best_Unit_Iteration_Interval(BOOL can_refit)
                            &D_i,
                            ISA_REGISTER_CLASS_integer) + 1;
 
+#ifndef TARG_RISCV64
   TN_MAP_Delete(conflict_map_f);
+#endif
   TN_MAP_Delete(conflict_map_i);
 
   // Now figure out E, the total number of cross iteration edges for
@@ -5434,8 +5443,10 @@ void CG_LOOP::Determine_Best_Unit_Iteration_Interval(BOOL can_refit)
       }
     }
     if (exposed_use_is_updated == false) continue;
+#ifndef TARG_RISCV64
     if (TN_register_class(tn) == ISA_REGISTER_CLASS_float)
       E_f++;
+#endif
     if (TN_register_class(tn) == ISA_REGISTER_CLASS_integer)
       E_i++;
   }
@@ -7696,7 +7707,9 @@ static void Dead_Code_Elimination_Within_BB(TN* probably_not_liveout_tn)
 }
 
 
-void Report_Loop_Info(LOOP_DESCR *loop, 
+// Report pressure for a single-block loop using the caller's scratch pool.
+// RV64IM leaves the floating-point counters at zero.
+void Report_Loop_Info(LOOP_DESCR *loop,
                       const char *usage_str,
                       BOOL after_prescheduling,
                       MEM_POOL *pool)
@@ -7723,7 +7736,10 @@ void Report_Loop_Info(LOOP_DESCR *loop,
     INT *regs_in_use = (INT*)alloca(sizeof(INT) * (len+1));
     INT max_conf = 0;
     INT R_f = 0;
+#ifndef TARG_RISCV64
     INT P_f = REGISTER_CLASS_register_count(ISA_REGISTER_CLASS_float);
+    TN_MAP conflict_map_f;
+#endif
     INT N_f = 0;
     INT D_f = 0;
     INT R_i = 0;
@@ -7733,7 +7749,6 @@ void Report_Loop_Info(LOOP_DESCR *loop,
     INT avg_conflicts_i = 0;
     INT avg_conflicts_f = 0;
     INT k_conflicts = 0;
-    TN_MAP conflict_map_f;
     TN_MAP conflict_map_i;
     TN *tn;
     BOOL first_time = TRUE;
@@ -7750,6 +7765,7 @@ void Report_Loop_Info(LOOP_DESCR *loop,
     MEM_POOL_Push(pool);
     LRA_Estimate_Fat_Points(bb, fatpoint, regs_in_use, pool);
 
+#ifndef TARG_RISCV64
     // compute the number of fp Regs Predicted
     conflict_map_f = Calculate_All_Conflicts(bb, regs_in_use, 
                                              ISA_REGISTER_CLASS_float);
@@ -7759,6 +7775,7 @@ void Report_Loop_Info(LOOP_DESCR *loop,
                              &N_f,
                              &D_f,
                              ISA_REGISTER_CLASS_float) + 1;
+#endif
 
     // This routine fires after prescheduling, so we now have
     // accurate register pressure components to fill in the currently
@@ -7799,7 +7816,9 @@ void Report_Loop_Info(LOOP_DESCR *loop,
               R_i, D_i, N_i, avg_conflicts_i);
     }
 
+#ifndef TARG_RISCV64
     TN_MAP_Delete(conflict_map_f);
+#endif
     TN_MAP_Delete(conflict_map_i);
     MEM_POOL_Pop(pool);
   } 

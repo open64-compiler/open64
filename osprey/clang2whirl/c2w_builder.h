@@ -203,6 +203,10 @@ public:
   void Initialize(const char *infile, const char *outfile);
   
   void Finalize();
+#ifdef TARG_RISCV64
+  // Close the writer after a diagnostic. The consumer owns the staging path.
+  void Abort();
+#endif
 
 public:
   bool Lang_CPP() const { return _lang == IL_CPP; }

@@ -1,0 +1,97 @@
+// Share RV64 instruction families and fixed encoding bits across table generators.
+// Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
+
+#ifndef OPEN64_RV64_OPS_H
+#define OPEN64_RV64_OPS_H
+
+// The instruction forms admitted by the assembly-first RV64 port.
+// Each entry has its mnemonic and fixed instruction bits. Consumers supply
+// the variable fields from the format named by the containing list.
+#define RV64_R(X) \
+  X(add, 0x00000033) X(sub, 0x40000033) X(sll, 0x00001033) \
+  X(slt, 0x00002033) X(sltu, 0x00003033) X(xor, 0x00004033) \
+  X(srl, 0x00005033) X(sra, 0x40005033) X(or, 0x00006033) \
+  X(and, 0x00007033) X(addw, 0x0000003b) X(subw, 0x4000003b) \
+  X(sllw, 0x0000103b) X(srlw, 0x0000503b) X(sraw, 0x4000503b) \
+  X(mul, 0x02000033) X(mulh, 0x02001033) X(mulhsu, 0x02002033) \
+  X(mulhu, 0x02003033) X(div, 0x02004033) X(divu, 0x02005033) \
+  X(rem, 0x02006033) X(remu, 0x02007033) X(mulw, 0x0200003b) \
+  X(divw, 0x0200403b) X(divuw, 0x0200503b) X(remw, 0x0200603b) \
+  X(remuw, 0x0200703b)
+
+#define RV64_I(X) \
+  X(addi, 0x00000013) X(slti, 0x00002013) X(sltiu, 0x00003013) \
+  X(xori, 0x00004013) X(ori, 0x00006013) X(andi, 0x00007013) \
+  X(addiw, 0x0000001b)
+
+#define RV64_SHIFT6(X) \
+  X(slli, 0x00001013) X(srli, 0x00005013) X(srai, 0x40005013)
+
+#define RV64_SHIFT5(X) \
+  X(slliw, 0x0000101b) X(srliw, 0x0000501b) X(sraiw, 0x4000501b)
+
+#define RV64_LOAD(X) \
+  X(lb, 0x00000003) X(lh, 0x00001003) X(lw, 0x00002003) \
+  X(ld, 0x00003003) X(lbu, 0x00004003) X(lhu, 0x00005003) \
+  X(lwu, 0x00006003)
+
+#define RV64_STORE(X) \
+  X(sb, 0x00000023) X(sh, 0x00001023) X(sw, 0x00002023) X(sd, 0x00003023)
+
+#define RV64_BRANCH(X) \
+  X(beq, 0x00000063) X(bne, 0x00001063) X(blt, 0x00004063) \
+  X(bge, 0x00005063) X(bltu, 0x00006063) X(bgeu, 0x00007063)
+
+#define RV64_U(X) X(lui, 0x00000037) X(auipc, 0x00000017)
+#define RV64_J(X) X(jal, 0x0000006f)
+#define RV64_JR(X) X(jalr, 0x00000067)
+#define RV64_FIXED(X) X(nop, 0x00000013) X(ecall, 0x00000073) X(ebreak, 0x00100073)
+
+#define RV64_REAL_OPS(X) \
+  RV64_R(X) RV64_I(X) RV64_SHIFT6(X) RV64_SHIFT5(X) \
+  RV64_LOAD(X) RV64_STORE(X) RV64_BRANCH(X) RV64_U(X) \
+  RV64_J(X) RV64_JR(X) RV64_FIXED(X)
+
+#define RV64_DUMMY_OPS(X) \
+  X(begin_pregtn, 0) X(end_pregtn, 0) X(fwd_bar, 0) X(bwd_bar, 0) \
+  X(label, 0) X(noop, 0)
+
+#define RV64_FIXED_SIMULATED_OPS(X) X(intrncall, 0) X(asm, 0)
+#define RV64_SIMULATED_OPS(X) RV64_FIXED_SIMULATED_OPS(X) X(spadjust, 0)
+// The aq and rl bits are fixed for the sequentially consistent AMO.
+#define RV64_ATOMIC(X) X(amoadd_d_aqrl, 0x0600302f) X(amoxor_d_aqrl, 0x2600302f)
+// The full data fence orders prior reads and writes before later reads and writes.
+#define RV64_FENCE(X) X(fence_rw_rw, 0x0330000f)
+// Scalar arithmetic uses the dynamic rounding mode. Sign injection copies
+// a value when both inputs are the same register and preserves its payload.
+#define RV64_FP_ARITH(X) \
+  X(fadd_s, 0x00007053) X(fadd_d, 0x02007053) \
+  X(fsub_s, 0x08007053) X(fsub_d, 0x0a007053) \
+  X(fmul_s, 0x10007053) X(fmul_d, 0x12007053) \
+  X(fdiv_s, 0x18007053) X(fdiv_d, 0x1a007053)
+#define RV64_FP(X) RV64_FP_ARITH(X) X(fsgnj_s, 0x20000053) X(fsgnj_d, 0x22000053)
+#define RV64_IM_OPS(X) RV64_REAL_OPS(X) RV64_DUMMY_OPS(X) RV64_SIMULATED_OPS(X)
+// Each RVV configuration fixes SEW, LMUL=1 and agnostic register policies.
+#define RV64_VSET(X) X(vsetvli_e32m1, 0x0d007057)
+#define RV64_VLOAD(X) X(vle32_v, 0x02006007)
+#define RV64_VSTORE(X) X(vse32_v, 0x02006027)
+#define RV64_VADD(X) X(vadd_vv, 0x02000057)
+// Masked operations clear vm. Their v0 operand has no register field.
+#define RV64_VMASK(X) X(vmsne_vi_zero, 0x66003057)
+#define RV64_VLOAD_MASKED(X) X(vle32_v_masked, 0x00006007)
+#define RV64_VSTORE_MASKED(X) X(vse32_v_masked, 0x00006027)
+#define RV64_VADD_MASKED(X) X(vadd_vv_masked, 0x00000057)
+// E64 needs its own configuration and memory encodings. Add and compare
+// use SEW from vtype, so they share the existing TOPs.
+#define RV64_VSET64(X) X(vsetvli_e64m1, 0x0d807057)
+#define RV64_VLOAD64(X) X(vle64_v, 0x02007007)
+#define RV64_VSTORE64(X) X(vse64_v, 0x02007027)
+#define RV64_VLOAD64_MASKED(X) X(vle64_v_masked, 0x00007007)
+#define RV64_VSTORE64_MASKED(X) X(vse64_v_masked, 0x00007027)
+#define RV64_VECTOR(X) RV64_VSET(X) RV64_VLOAD(X) RV64_VSTORE(X) RV64_VADD(X) \
+  RV64_VMASK(X) RV64_VLOAD_MASKED(X) RV64_VSTORE_MASKED(X) RV64_VADD_MASKED(X) \
+  RV64_VSET64(X) RV64_VLOAD64(X) RV64_VSTORE64(X) RV64_VLOAD64_MASKED(X) RV64_VSTORE64_MASKED(X)
+#define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X)
+#define RV64_TOP(name, bits) TOP_##name,
+
+#endif

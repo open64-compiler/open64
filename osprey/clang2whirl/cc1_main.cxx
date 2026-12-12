@@ -56,6 +56,12 @@
 #include "llvm/Support/raw_ostream.h"
 #include <cstdio>
 
+#ifdef TARG_RISCV64
+#include "clang/Basic/TargetOptions.h"
+#include "clang/Lex/PreprocessorOptions.h"
+#include "../common/com/RISCV64/riscv_scalar_align.h"
+#endif
+
 #ifdef CLANG_HAVE_RLIMITS
 
 #include <sys/resource.h>
@@ -199,6 +205,47 @@ static void ensureSufficientStack() {
 static void ensureSufficientStack() {}
 #endif
 
+#ifdef TARG_RISCV64
+// Publish GCC-compatible extension versions before user macro overrides.
+// The driver supplies the base hardware features separately from the ISA spec.
+static void
+Add_RV64_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihintntl)
+{
+  auto &macros = clang.getPreprocessorOpts().Macros;
+  macros.insert(macros.begin(), std::make_pair("__riscv_arch_test=1", false));
+  const bool old_spec = spec == "2.2";
+  macros.insert(macros.begin(), std::make_pair(old_spec ? "__riscv_i=2000000" :
+                                               "__riscv_i=2001000", false));
+  const char *const names[] = {"m", "a", "f", "d", "c"};
+  const char *const versions[] = {"2000000", "2001000", "2002000", "2002000", "2000000"};
+  const auto &features = clang.getTargetOpts().FeaturesAsWritten;
+  bool has_d = false;
+  for (unsigned index = 0; index < sizeof(names) / sizeof(names[0]); ++index) {
+    for (auto feature = features.rbegin(); feature != features.rend(); ++feature) {
+      const llvm::StringRef flag(*feature);
+      if (flag.size() > 1 && flag.drop_front() == names[index]) {
+        if (flag.front() == '+') {
+          has_d |= flag == "+d";
+          const std::string macro = std::string("__riscv_") + names[index] + "=" +
+              (old_spec ? "2000000" : versions[index]);
+          macros.insert(macros.begin(), std::make_pair(macro, false));
+        }
+        break;
+      }
+    }
+  }
+  if (zihintntl || has_d) {
+    macros.insert(macros.begin(), std::make_pair("__riscv_zicsr=2000000", false));
+    macros.insert(macros.begin(), std::make_pair("__riscv_zifencei=2000000", false));
+  }
+  if (zihintntl) {
+    macros.insert(macros.begin(), std::make_pair("__riscv_zihintntl=1000000", false));
+  }
+}
+#endif
+
+// Parse Clang cc1 arguments and run the frontend. RV64 first translates
+// frontend-owned GCC options and supplies compatible builtin spellings and defaults.
 int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   ensureSufficientStack();
   
@@ -230,12 +277,79 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   IntrusiveRefCntPtr<DiagnosticOptions> DiagOpts = new DiagnosticOptions();
   TextDiagnosticBuffer *DiagsBuffer = new TextDiagnosticBuffer;
   DiagnosticsEngine Diags(DiagID, &*DiagOpts, DiagsBuffer);
+#ifdef TARG_RISCV64
+  llvm::SmallVector<const char *, 32> clang_args;
+  // Reserve a slot for the final common flag before any "--" separator.
+  clang_args.push_back("-fno-common");
+  bool allow_common = false;
+  RV64_SCALAR_ALIGNMENT alignment = RV64_SCALAR_ALIGN_DEFAULT;
+  llvm::StringRef isa_spec;
+  bool zihintntl = false;
+  bool options = true;
+  for (const char *arg : Argv) {
+    llvm::StringRef option(arg);
+    if (options && (option == "-fcommon" || option == "-fno-common")) {
+      allow_common = option == "-fcommon";
+    } else if (options && option == "-mstrict-align") {
+      alignment = RV64_SCALAR_ALIGN_STRICT;
+    } else if (options && option == "-mno-strict-align") {
+      alignment = RV64_SCALAR_ALIGN_RELAXED;
+    } else if (options && option == "-riscv-zihintntl") {
+      zihintntl = true;
+    } else if (options && option.startswith("-misa-spec=")) {
+      isa_spec = option.drop_front(sizeof("-misa-spec=") - 1);
+      if (isa_spec != "2.2" && isa_spec != "20191213") {
+        const unsigned id = Diags.getCustomDiagID(DiagnosticsEngine::Error,
+            "unsupported RISC-V frontend ISA spec '%0'");
+        Diags.Report(id) << isa_spec;
+      }
+    } else if (options && (option == "-fpic" || option == "-fPIC" ||
+                            option == "-fno-pic" || option == "-fno-PIC")) {
+      clang_args.push_back("-pic-level");
+      clang_args.push_back(option == "-fpic" ? "1" : option == "-fPIC" ? "2" : "0");
+    } else if (!options || option != "-mriscv-attribute") {
+      clang_args.push_back(arg);
+    }
+    if (option == "--") {
+      options = false;
+    }
+  }
+  // Clang 11 tests for the presence of -fcommon regardless of option order.
+  clang_args[0] = allow_common ? "-fcommon" : "-fno-common";
+  Argv = clang_args;
+#endif
 #if LLVM_VERSION_MAJOR >= 11
   bool Success = CompilerInvocation::CreateFromArgs(Clang->getInvocation(),
                                                     Argv, Diags, Argv0);
 #else
   bool Success = CompilerInvocation::CreateFromArgs(
     Clang->getInvocation(), Argv.begin(), Argv.end(), Diags);
+#endif
+#ifdef TARG_RISCV64
+  Success = Success && !Diags.hasErrorOccurred();
+  const llvm::Triple triple(Clang->getTargetOpts().Triple);
+  if (Success && triple.getArch() == llvm::Triple::riscv64) {
+    // Place the target default before user -D and -U operations.
+    auto &macros = Clang->getPreprocessorOpts().Macros;
+    macros.insert(macros.begin(), std::make_pair(RV64_Scalar_Alignment_Macro(alignment), false));
+    // GCC's IEC 60559 spellings use the same RV64 formats as float and
+    // double. Let Clang type-check the calls using its existing builtins.
+    static const char *const aliases[] = {
+      "__builtin_fminf32=__builtin_fminf", "__builtin_fminf64=__builtin_fmin",
+      "__builtin_fmaxf32=__builtin_fmaxf", "__builtin_fmaxf64=__builtin_fmax"
+    };
+    for (const char *alias : aliases) {
+      macros.insert(macros.begin(), std::make_pair(alias, false));
+    }
+    if (zihintntl || !isa_spec.empty()) {
+      Add_RV64_Version_Macros(*Clang, isa_spec, zihintntl);
+    }
+    auto &model = Clang->getTargetOpts().CodeModel;
+    if (Clang->getLangOpts().PICLevel != 0 && (model == "default" || model == "small")) {
+      // GCC reports its position-independent code model as medany.
+      model = "medium";
+    }
+  }
 #endif
   // Infer the builtin include path if unspecified.
   if (Clang->getHeaderSearchOpts().UseBuiltinIncludes &&

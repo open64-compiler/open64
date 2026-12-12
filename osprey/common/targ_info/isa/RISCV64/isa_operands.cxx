@@ -1,0 +1,162 @@
+// Describe RV64 register, address, immediate, and predicate operands.
+// Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
+
+#include "topcode.h"
+#include "targ_isa_lits.h"
+#include "targ_isa_registers.h"
+#include "isa_operands_gen.h"
+#include "rv64_ops.h"
+
+// Describe explicit operands, including dependencies on the fixed RVV predicate.
+int main()
+{
+  ISA_Operands_Begin("RISCV64");
+  const OPERAND_VALUE_TYPE gpr = ISA_Reg_Opnd_Type_Create(
+    "gpr", ISA_REGISTER_CLASS_integer, ISA_REGISTER_SUBCLASS_UNDEFINED,
+    64, SIGNED, INVALID);
+  const OPERAND_VALUE_TYPE fpr = ISA_Reg_Opnd_Type_Create(
+    "fpr", ISA_REGISTER_CLASS_float, ISA_REGISTER_SUBCLASS_UNDEFINED,
+    64, SIGNED, INVALID);
+  const OPERAND_VALUE_TYPE vr = ISA_Reg_Opnd_Type_Create(
+    "vr", ISA_REGISTER_CLASS_vector, ISA_REGISTER_SUBCLASS_UNDEFINED,
+    128, UNSIGNED, INVALID);
+  const OPERAND_VALUE_TYPE mask = ISA_Reg_Opnd_Type_Create(
+    "mask", ISA_REGISTER_CLASS_vector, ISA_REGISTER_SUBCLASS_v0,
+    128, UNSIGNED, INVALID);
+  const OPERAND_VALUE_TYPE simm12 =
+    ISA_Lit_Opnd_Type_Create("simm12", 12, SIGNED, LC_simm12);
+  const OPERAND_VALUE_TYPE shamt5 =
+    ISA_Lit_Opnd_Type_Create("shamt5", 5, UNSIGNED, LC_uimm5);
+  const OPERAND_VALUE_TYPE shamt6 =
+    ISA_Lit_Opnd_Type_Create("shamt6", 6, UNSIGNED, LC_uimm6);
+  const OPERAND_VALUE_TYPE uimm20 =
+    ISA_Lit_Opnd_Type_Create("uimm20", 20, UNSIGNED, LC_uimm20);
+  const OPERAND_VALUE_TYPE branch =
+    ISA_Lit_Opnd_Type_Create("branch", 13, PCREL, LC_pcrel13);
+  const OPERAND_VALUE_TYPE jump =
+    ISA_Lit_Opnd_Type_Create("jump", 21, PCREL, LC_pcrel21);
+  const OPERAND_USE_TYPE opnd1 = Create_Operand_Use("opnd1");
+  const OPERAND_USE_TYPE opnd2 = Create_Operand_Use("opnd2");
+  const OPERAND_USE_TYPE base = Create_Operand_Use("base");
+  const OPERAND_USE_TYPE offset = Create_Operand_Use("offset");
+  const OPERAND_USE_TYPE storeval = Create_Operand_Use("storeval");
+  const OPERAND_USE_TYPE target = Create_Operand_Use("target");
+  // Dependence analysis queries for this operand. No RV64IM TOP uses it.
+  Create_Operand_Use("postincr");
+  const OPERAND_USE_TYPE predicate = Create_Operand_Use("predicate");
+
+  Instruction_Group("register ALU", RV64_R(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, opnd1);
+  Operand(1, gpr, opnd2);
+
+  Instruction_Group("floating-point ALU", RV64_FP(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, fpr, opnd1);
+  Operand(1, fpr, opnd2);
+
+  Instruction_Group("immediate ALU", RV64_I(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, opnd1);
+  Operand(1, simm12, opnd2);
+
+  Instruction_Group("XLEN immediate shift", RV64_SHIFT6(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, opnd1);
+  Operand(1, shamt6, opnd2);
+
+  Instruction_Group("word immediate shift", RV64_SHIFT5(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, opnd1);
+  Operand(1, shamt5, opnd2);
+
+  Instruction_Group("load", RV64_LOAD(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, base);
+  Operand(1, simm12, offset);
+  Relocatable(1);
+
+  Instruction_Group("store", RV64_STORE(RV64_TOP) TOP_UNDEFINED);
+  Operand(0, gpr, storeval);
+  Operand(1, gpr, base);
+  Operand(2, simm12, offset);
+  Relocatable(2);
+
+  Instruction_Group("atomic read-modify-write", RV64_ATOMIC(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, storeval);
+  Operand(1, gpr, base);
+
+  Instruction_Group("vector length and type setup", TOP_vsetvli_e32m1, TOP_vsetvli_e64m1,
+                    TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, opnd1);
+
+  Instruction_Group("vector unit-stride load", TOP_vle32_v, TOP_vle64_v, TOP_UNDEFINED);
+  Result(0, vr);
+  Operand(0, gpr, base);
+
+  Instruction_Group("vector unit-stride store", TOP_vse32_v, TOP_vse64_v, TOP_UNDEFINED);
+  Operand(0, vr, storeval);
+  Operand(1, gpr, base);
+
+  Instruction_Group("vector register ALU", TOP_vadd_vv, TOP_UNDEFINED);
+  Result(0, vr);
+  Operand(0, vr, opnd1);
+  Operand(1, vr, opnd2);
+
+  Instruction_Group("vector nonzero predicate", TOP_vmsne_vi_zero, TOP_UNDEFINED);
+  Result(0, mask);
+  Operand(0, vr, opnd1);
+
+  Instruction_Group("masked vector unit-stride load", TOP_vle32_v_masked, TOP_vle64_v_masked,
+                    TOP_UNDEFINED);
+  Result(0, vr);
+  Operand(0, gpr, base);
+  Operand(1, mask, predicate);
+
+  Instruction_Group("masked vector unit-stride store", TOP_vse32_v_masked, TOP_vse64_v_masked,
+                    TOP_UNDEFINED);
+  Operand(0, vr, storeval);
+  Operand(1, gpr, base);
+  Operand(2, mask, predicate);
+
+  Instruction_Group("masked vector register ALU", TOP_vadd_vv_masked, TOP_UNDEFINED);
+  Result(0, vr);
+  Operand(0, vr, opnd1);
+  Operand(1, vr, opnd2);
+  Operand(2, mask, predicate);
+
+  Instruction_Group("conditional branch", RV64_BRANCH(RV64_TOP) TOP_UNDEFINED);
+  Operand(0, gpr, opnd1);
+  Operand(1, gpr, opnd2);
+  Operand(2, branch, target);
+  Relocatable(2);
+
+  Instruction_Group("upper immediate", RV64_U(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, uimm20, opnd1);
+  Relocatable(0);
+
+  Instruction_Group("direct jump", RV64_J(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, jump, target);
+  Relocatable(0);
+
+  Instruction_Group("register jump", RV64_JR(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, base);
+  Operand(1, simm12, offset);
+  Relocatable(1);
+
+  // The stack adjustment is a CG pseudo, expanded after its frame is known.
+  Instruction_Group("stack adjustment pseudo", TOP_spadjust, TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, opnd1);
+  Operand(1, simm12, opnd2);
+
+  Instruction_Group("fixed and dummy", RV64_FIXED(RV64_TOP) RV64_FENCE(RV64_TOP)
+                    RV64_DUMMY_OPS(RV64_TOP) RV64_FIXED_SIMULATED_OPS(RV64_TOP) TOP_UNDEFINED);
+  ISA_Operands_End();
+  return 0;
+}

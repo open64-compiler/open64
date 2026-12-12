@@ -1,0 +1,1 @@
+reject|-march=rv64im_zba|unsupported RISC-V option -march=rv64im_zba

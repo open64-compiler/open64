@@ -32,8 +32,265 @@
 #include "c2w_tracer.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Frontend/ASTConsumers.h"
+#ifdef TARG_RISCV64
+#include "clang/AST/RecursiveASTVisitor.h"
+#include "clang/Basic/TargetInfo.h"
+#endif
 
 namespace wgen {
+
+#ifdef TARG_RISCV64
+// Admit two-byte binary16 globals and the validated LP64D register subset
+// before WHIRL construction. ABI values use an opaque F8 register carrier.
+class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
+  DiagnosticsEngine &_diags;
+  bool _allow_abi;
+  bool _allow_half_store = false;
+
+  // Stop at the first binary16 use outside the supported storage and ABI paths.
+  bool Reject(SourceLocation location) {
+    const unsigned id = _diags.getCustomDiagID(
+        DiagnosticsEngine::Error,
+        "RISC-V clang2whirl supports _Float16 only for standalone globals and "
+        "-O0 LP64D register arguments and returns in scalar leaf or forwarding functions");
+    _diags.Report(location, id);
+    return false;
+  }
+
+  // Check the register-only subset supported by RV64 CG. Limit each register
+  // bank separately so an F8 carrier cannot fall back to an integer or stack slot.
+  bool
+  Is_abi_function(const FunctionDecl *decl) const
+  {
+    const auto *proto = decl->getType()->getAs<FunctionProtoType>();
+    if (!_allow_abi || !proto || proto->isVariadic() || proto->getCallConv() != CC_C ||
+        decl->getStorageClass() == SC_Static || decl->hasAttrs() ||
+        decl->getTemplatedKind() != FunctionDecl::TK_NonTemplate ||
+        (decl->getASTContext().getLangOpts().CPlusPlus && !decl->isExternC()) ||
+        !decl->getReturnType()->isFloat16Type())
+      return false;
+
+    unsigned fp_count = 0, int_count = 0;
+    for (const ParmVarDecl *parm : decl->parameters()) {
+      QualType type = parm->getType();
+      if (type.hasQualifiers() || parm->hasDefaultArg())
+        return false;
+      type = type.getCanonicalType().getUnqualifiedType();
+      if (type->isFloat16Type() || type->isSpecificBuiltinType(BuiltinType::Float) ||
+          type->isSpecificBuiltinType(BuiltinType::Double)) {
+        ++fp_count;
+      } else if (type->isSpecificBuiltinType(BuiltinType::UInt) ||
+                 (type->isIntegerType() && decl->getASTContext().getTypeSize(type) == 64)) {
+        ++int_count;
+      } else {
+        return false;
+      }
+    }
+    return fp_count <= 8 && int_count <= 8;
+  }
+
+  // Recover an unchanged incoming value after parentheses and lvalue conversion.
+  const ParmVarDecl *
+  Read_parameter(const Expr *expr) const
+  {
+    expr = expr->IgnoreParens();
+    if (const auto *cast = dyn_cast<ImplicitCastExpr>(expr)) {
+      if (cast->getCastKind() != CK_LValueToRValue)
+        return nullptr;
+      expr = cast->getSubExpr()->IgnoreParens();
+    }
+    const auto *ref = dyn_cast<DeclRefExpr>(expr);
+    return ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
+  }
+
+  // Admit one unchanged half value or one direct call with the same argument
+  // registers. A literal needs a compile-time binary16 value for boxing.
+  bool
+  Is_abi_return(const FunctionDecl *decl, const Expr *value) const
+  {
+    if (!value || !value->getType()->isFloat16Type())
+      return false;
+    if (const ParmVarDecl *parm = Read_parameter(value))
+      return parm->getDeclContext() == decl && parm->getType()->isFloat16Type();
+    if (const auto *call = dyn_cast<CallExpr>(value->IgnoreParens())) {
+      const FunctionDecl *callee = call->getDirectCallee();
+      if (!callee || !Is_abi_function(callee) ||
+          call->getNumArgs() != decl->getNumParams() ||
+          decl->getType().getCanonicalType() != callee->getType().getCanonicalType())
+        return false;
+      for (unsigned i = 0; i < call->getNumArgs(); ++i) {
+        if (Read_parameter(call->getArg(i)) != decl->getParamDecl(i))
+          return false;
+      }
+      return true;
+    }
+    const Expr *literal = value->IgnoreParenImpCasts();
+    if (const auto *sign = dyn_cast<UnaryOperator>(literal)) {
+      if (sign->getOpcode() != UO_Plus && sign->getOpcode() != UO_Minus)
+        return false;
+      literal = sign->getSubExpr()->IgnoreParenImpCasts();
+    }
+    Expr::EvalResult evaluated;
+    return (isa<FloatingLiteral>(literal) || isa<IntegerLiteral>(literal)) &&
+           value->EvaluateAsRValue(evaluated, decl->getASTContext()) &&
+           !evaluated.HasSideEffects && evaluated.Val.isFloat();
+  }
+
+  // Recognize one operation on two incoming binary16 operands. Arithmetic
+  // results narrow back to binary16, and comparisons return an ordinary int.
+  bool
+  Is_binary16_operation(const FunctionDecl *decl) const
+  {
+    if (!_allow_abi || decl->getNumParams() != 2 || decl->hasAttrs() ||
+        decl->getStorageClass() == SC_Static || isa<CXXMethodDecl>(decl) ||
+        decl->getTemplatedKind() != FunctionDecl::TK_NonTemplate)
+      return false;
+    const auto *proto = decl->getType()->getAs<FunctionProtoType>();
+    if (!proto || proto->isVariadic() || proto->getCallConv() != CC_C)
+      return false;
+    for (const ParmVarDecl *parm : decl->parameters()) {
+      if (!parm->getType()->isFloat16Type() || parm->getType().hasQualifiers() || parm->hasDefaultArg())
+        return false;
+    }
+    const auto *body = dyn_cast_or_null<CompoundStmt>(decl->getBody());
+    if (!body || body->size() != 1)
+      return false;
+    const auto *ret = dyn_cast<ReturnStmt>(*body->body_begin());
+    if (!ret || !ret->getRetValue())
+      return false;
+    const auto *binary = dyn_cast<BinaryOperator>(ret->getRetValue()->IgnoreParenImpCasts());
+    if (!binary)
+      return false;
+    const ParmVarDecl *left = Read_parameter(binary->getLHS());
+    const ParmVarDecl *right = Read_parameter(binary->getRHS());
+    if (!left || !right || left->getDeclContext() != decl || right->getDeclContext() != decl)
+      return false;
+    if (binary->isComparisonOp() && binary->getOpcode() != BO_Cmp)
+      return decl->getReturnType()->isSpecificBuiltinType(BuiltinType::Int);
+    return decl->getReturnType()->isFloat16Type() &&
+           (binary->getOpcode() == BO_Add || binary->getOpcode() == BO_Sub || binary->getOpcode() == BO_Mul);
+  }
+
+public:
+  // Report source diagnostics through the active Clang invocation.
+  RV64_FLOAT16_CHECKER(DiagnosticsEngine &diags, bool allow_abi)
+    : _diags(diags), _allow_abi(allow_abi) {}
+
+  // Validate binary16 register functions and operations as a whole before
+  // bypassing generic type and expression checks.
+  bool TraverseFunctionDecl(FunctionDecl *decl) {
+    if (Is_binary16_operation(decl))
+      return true;
+    if (!decl->getReturnType()->isFloat16Type()) {
+      const bool previous = _allow_half_store;
+      _allow_half_store = _allow_abi && decl->getReturnType()->isVoidType() &&
+          !decl->getASTContext().getLangOpts().CPlusPlus && decl->hasPrototype() && !decl->isVariadic();
+      const bool valid = RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseFunctionDecl(decl);
+      _allow_half_store = previous;
+      return valid;
+    }
+    if (!Is_abi_function(decl))
+      return Reject(decl->getLocation());
+    if (!decl->doesThisDeclarationHaveABody())
+      return true;
+    const auto *body = dyn_cast<CompoundStmt>(decl->getBody());
+    if (!body || body->size() != 1)
+      return Reject(decl->getLocation());
+    const auto *ret = dyn_cast<ReturnStmt>(*body->body_begin());
+    return (ret && Is_abi_return(decl, ret->getRetValue())) ||
+           Reject((*body->body_begin())->getBeginLoc());
+  }
+
+  // Pass a pointer to binary16 storage as an ordinary address. Individual
+  // uses of the pointee are still checked before the mapper sees them.
+  bool
+  TraverseParmVarDecl(ParmVarDecl *decl)
+  {
+    const auto *pointer = decl->getType()->getAs<clang::PointerType>();
+    if (_allow_half_store && pointer && pointer->getPointeeType()->isFloat16Type())
+      return true;
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseParmVarDecl(decl);
+  }
+
+  // Admit a GCC-style single-precision expression built only from indexed
+  // binary16 parameter loads. Visit index expressions with the normal checks.
+  bool
+  Check_half_store_value(Expr *expr)
+  {
+    if (auto *binary = dyn_cast<BinaryOperator>(expr->IgnoreParens())) {
+      if (!binary->getType()->isFloat16Type() ||
+          (binary->getOpcode() != BO_Add && binary->getOpcode() != BO_Sub && binary->getOpcode() != BO_Mul))
+        return false;
+      return Check_half_store_value(binary->getLHS()) && Check_half_store_value(binary->getRHS());
+    }
+    if (auto *unary = dyn_cast<UnaryOperator>(expr->IgnoreParens())) {
+      return unary->getType()->isFloat16Type() &&
+             (unary->getOpcode() == UO_Plus || unary->getOpcode() == UO_Minus) &&
+             Check_half_store_value(unary->getSubExpr());
+    }
+    auto *load = dyn_cast<ImplicitCastExpr>(expr->IgnoreParens());
+    if (!load || load->getCastKind() != CK_LValueToRValue)
+      return false;
+    auto *element = dyn_cast<ArraySubscriptExpr>(load->getSubExpr()->IgnoreParens());
+    return element && element->getType()->isFloat16Type() && Read_parameter(element->getBase()) &&
+           TraverseStmt(element->getBase()) && TraverseStmt(element->getIdx());
+  }
+
+  // Admit a narrow integer conversion or simple half arithmetic stored
+  // through a binary16 pointer parameter. Keep all other uses on the normal checks.
+  bool
+  TraverseBinaryOperator(BinaryOperator *expr)
+  {
+    if (_allow_half_store && expr->getOpcode() == BO_Assign && expr->getType()->isFloat16Type()) {
+      auto *element = dyn_cast<ArraySubscriptExpr>(expr->getLHS()->IgnoreParens());
+      auto *conversion = dyn_cast<CastExpr>(expr->getRHS()->IgnoreParens());
+      const ParmVarDecl *parameter = element ? Read_parameter(element->getBase()) : nullptr;
+      if (parameter) {
+        if (!TraverseStmt(element->getBase()) || !TraverseStmt(element->getIdx()))
+          return false;
+        if (conversion && conversion->getCastKind() == CK_IntegralToFloating) {
+          Expr *input = conversion->getSubExpr();
+          if (input->getType()->isIntegerType() && parameter->getASTContext().getTypeSize(input->getType()) <= 16)
+            return TraverseStmt(input);
+        } else if (Check_half_store_value(expr->getRHS())) {
+          return true;
+        }
+        return Reject(expr->getRHS()->getExprLoc());
+      }
+    }
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseBinaryOperator(expr);
+  }
+
+  // A constant APFloat holds the complete initializer of an admitted global.
+  bool TraverseVarDecl(VarDecl *decl) {
+    if (!decl->getType()->isFloat16Type())
+      return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVarDecl(decl);
+    if (!decl->isFileVarDecl() || decl->isStaticDataMember() ||
+        decl->getTLSKind() != VarDecl::TLS_None)
+      return Reject(decl->getLocation());
+    if (decl->hasInit()) {
+      const APValue *value = decl->evaluateValue();
+      if (!value || !value->isFloat() ||
+          !decl->getInit()->isConstantInitializer(decl->getASTContext(), false))
+        return Reject(decl->getLocation());
+    }
+    return true;
+  }
+
+  // Reject binary16 types outside the explicitly validated declarations above.
+  bool VisitTypeLoc(TypeLoc location) {
+    return !location.getType()->isFloat16Type() || Reject(location.getBeginLoc());
+  }
+
+  // Reject typed binary16 expressions outside the admitted paths. Clang's
+  // dependent parenthesized initializer lists can be untyped; the visitor
+  // still checks their child expressions.
+  bool VisitExpr(Expr *expr) {
+    const QualType type = expr->getType();
+    return type.isNull() || !type->isFloat16Type() || Reject(expr->getExprLoc());
+  }
+};
+#endif
 
 WhirlGenConsumer::WhirlGenConsumer(DiagnosticsEngine &_Diags,
                                    const CodeGenOptions &compopts,
@@ -53,21 +310,56 @@ WhirlGenConsumer::WhirlGenConsumer(DiagnosticsEngine &_Diags,
   Dumper = createASTDumper();
 }
 
+// Release the Clang dumper and any unpublished RV64 WHIRL staging file.
 WhirlGenConsumer::~WhirlGenConsumer() {
   TRACE_FUNC();
+#ifdef TARG_RISCV64
+  if (_pending_output) {
+    Builder.Abort();
+    llvm::consumeError(_pending_output->discard());
+  }
+#endif
   delete Dumper;
 }
 
+// Open the WHIRL stream. RV64 publishes it only after translation succeeds.
 void
 WhirlGenConsumer::Initialize(ASTContext &Context) {
   TRACE_FUNC();
   Builder.SetContext(&Context);
+#ifdef TARG_RISCV64
+  auto pending = llvm::sys::fs::TempFile::create(OutFile + ".%%%%%%");
+  if (!pending) {
+    DiagnosticsEngine &diags = Builder.DiagEngine();
+    const unsigned id = diags.getCustomDiagID(DiagnosticsEngine::Error,
+                                              "cannot stage WHIRL output '%0': %1");
+    diags.Report(id) << OutFile << llvm::toString(pending.takeError());
+    return;
+  }
+  _pending_output.reset(new llvm::sys::fs::TempFile(std::move(*pending)));
+  Builder.Initialize(InFile.c_str(), _pending_output->TmpName.c_str());
+#else
   Builder.Initialize(InFile.c_str(), OutFile.c_str());
+#endif
 }
 
+// Validate RV64 declarations before building WHIRL. Binary16 register values
+// require the admitted LP64D path, while standalone globals use storage rules.
 bool
 WhirlGenConsumer::HandleTopLevelDecl(DeclGroupRef D) {
   TRACE_FUNC();
+#ifdef TARG_RISCV64
+  if (Builder.DiagEngine().hasErrorOccurred())
+    return true;
+  if (Builder.Context()->getTargetInfo().hasFloat16Type()) {
+    RV64_FLOAT16_CHECKER checker(Builder.DiagEngine(), CodeGenOpts.OptimizationLevel == 0 &&
+                               Builder.Context()->getTargetInfo().getABI() == "lp64d");
+    for (Decl *decl : D) {
+      if (!checker.TraverseDecl(decl))
+        return true;
+    }
+  }
+#endif
   //Dumper->HandleTopLevelDecl(D);
   //D->print(llvm::outs())
   return Builder.HandleTopLevelDecl(D);
@@ -83,12 +375,37 @@ WhirlGenConsumer::HandleInterestingDecl(DeclGroupRef D) {
   TRACE_FUNC();
 }
 
+// Finalize the translation unit and publish the RV64 image on success.
+// Leave failed output in the staging file for the consumer to discard.
 void
 WhirlGenConsumer::HandleTranslationUnit(ASTContext &Ctx) {
   TRACE_FUNC();
+#ifdef TARG_RISCV64
+  if (!_pending_output)
+    return;
+  DiagnosticsEngine &diags = Builder.DiagEngine();
+  if (diags.hasErrorOccurred()) {
+    Builder.Abort();
+    return;
+  }
+#endif
   //Dumper->HandleTranslationUnit(Ctx);
   Builder.HandleTranslationUnit(Ctx);
+#ifdef TARG_RISCV64
+  if (diags.hasErrorOccurred()) {
+    Builder.Abort();
+    return;
+  }
+#endif
   Builder.Finalize();
+#ifdef TARG_RISCV64
+  if (llvm::Error error = _pending_output->keep(OutFile)) {
+    const unsigned id = diags.getCustomDiagID(DiagnosticsEngine::Error,
+                                              "cannot publish WHIRL output '%0': %1");
+    diags.Report(id) << OutFile << llvm::toString(std::move(error));
+  }
+  _pending_output.reset();
+#endif
 }
 
 void
@@ -131,9 +448,34 @@ WhirlGenConsumer::HandleDependentLibrary(llvm::StringRef Lib) {
   TRACE_FUNC();
 }
 
+// Finalize the storage of a C tentative definition once Clang knows that
+// there is no initialized definition in the translation unit.
 void
 WhirlGenConsumer::CompleteTentativeDefinition(VarDecl *D) {
   TRACE_FUNC();
+#ifdef TARG_RISCV64
+  if (LangOpts.CPlusPlus || Builder.DiagEngine().hasErrorOccurred() ||
+      !D->hasExternalFormalLinkage())
+    return;
+
+  Builder.DeclBuilder().ConvertVar(D);
+  const ST_IDX st_idx = Builder.SB().GetST(D);
+  Is_True(st_idx != ST_IDX_ZERO, ("missing RV64 tentative definition symbol"));
+  ST *symbol = ST_ptr(st_idx);
+  if (ST_sclass(symbol) != SCLASS_UGLOBAL || ST_is_initialized(symbol))
+    return;
+
+  // Sema can complete an incomplete array bound when it makes the definition.
+  const TY_IDX type = ST_type(symbol);
+  if (TY_is_incomplete(type) && !D->getType()->isIncompleteType())
+    Set_ST_type(symbol, Builder.TB().ConvertType(D->getType()));
+
+  const bool common = D->hasAttr<CommonAttr>() ||
+                      (!CodeGenOpts.NoCommon && !D->hasAttr<NoCommonAttr>());
+  if (common && D->getTLSKind() == VarDecl::TLS_None && !D->hasAttr<SectionAttr>() &&
+      !D->hasAttr<WeakAttr>() && !ST_is_weak_symbol(symbol) && !ST_has_named_section(symbol))
+    Set_ST_sclass(symbol, SCLASS_COMMON);
+#endif
 }
 
 void
@@ -141,6 +483,7 @@ WhirlGenConsumer::AssignInheritanceModel(CXXRecordDecl *RD) {
   TRACE_FUNC();
 }
 
+// Emit an eligible static member definition after RV64 type admission.
 void
 WhirlGenConsumer::HandleCXXStaticMemberVarInstantiation(VarDecl *D) {
   TRACE_FUNC();
@@ -155,6 +498,13 @@ WhirlGenConsumer::HandleCXXStaticMemberVarInstantiation(VarDecl *D) {
     //TODO: should return constant here;
     return;
 
+#ifdef TARG_RISCV64
+  if (Builder.DiagEngine().hasErrorOccurred())
+    return;
+  if (Builder.Context()->getTargetInfo().hasFloat16Type() &&
+      !RV64_FLOAT16_CHECKER(Builder.DiagEngine(), false).TraverseDecl(D))
+    return;
+#endif
   Builder.EmitTopLevelDecl(D);
 }
 

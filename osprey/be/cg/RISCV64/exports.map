@@ -1,0 +1,4 @@
+/* The native backend gets its phase entry points from the CG constructor. */
+{
+  local: *;
+};

@@ -99,6 +99,10 @@ typedef enum {
   ISA_SL         = 18,
   ISA_PPC32	= 19,
   ISA_UWASM      = 20,
+  ISA_RV64IM     = 21,
+  ISA_RV64IMA    = 22,
+  ISA_RV64GC     = 23,
+  ISA_RV64GCV    = 24,
 #ifdef TARG_LOONGSON /* add support for 2e,2f and 3 decoding*/
   ISA_LOONGSON2e =14,
   ISA_LOONGSON2f =15,
@@ -148,6 +152,12 @@ extern void toggle (int *obj, int value);
 
 /* Verify that the target selection is consistent and set defaults: */
 extern void Check_Target ( void );
+#ifdef TARG_RISCV64
+extern void Set_RISCV_Scalar_Alignment(boolean strict);
+extern const char *RISCV_Scalar_Alignment_Flag(void);
+extern char *RISCV_ABI_Option(void);
+extern boolean RISCV_Has_Zihintntl(void);
+#endif
 
 /* process -F option (different for Fortran and C++) */
 extern void dash_F_option(void);

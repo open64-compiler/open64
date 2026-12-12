@@ -1744,10 +1744,12 @@ extern void Generate_Return_Address(void);
   Finalize_Optimized_LRA_And_EBO();
 #endif
   IGLS_Schedule_Region (FALSE /* after register allocation */);
+#ifdef TARG_X8664
   // use cflow to handle branch fusing cmp/jcc for Orochi and greater.
   if (Is_Target_Orochi() && CG_branch_fuse ) {
     CFLOW_Optimize(CFLOW_BR_FUSE, "CFLOW (fifth pass)");
   }
+#endif
 #endif
 #endif
 

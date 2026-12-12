@@ -40,6 +40,9 @@ using namespace clang;
 
 // open64 header files
 #include "open64inc.h"
+#ifdef TARG_RISCV64
+#include "llvm/Support/ErrorHandling.h"
+#endif
 
 namespace wgen {
 
@@ -137,6 +140,8 @@ WhirlTypeBuilder::ConvertBlockPointerType(const BlockPointerType *type) {
   return (TY_IDX) 0;
 }
 
+// Map Clang scalar types to existing WHIRL machine types. For admitted RV64
+// binary16 globals, U2 carries the object representation.
 TY_IDX
 WhirlTypeBuilder::ConvertBuiltinType(const BuiltinType *type) {
   TRACE_FUNC();
@@ -209,6 +214,11 @@ WhirlTypeBuilder::ConvertBuiltinType(const BuiltinType *type) {
       TRACE_WARN(("F2 is not supported, promote to F4"));
       mtype = MTYPE_F4;
       break;
+#ifdef TARG_RISCV64
+    case BuiltinType::Float16:
+      mtype = MTYPE_U2;
+      break;
+#endif
     case BuiltinType::Float:
       mtype = MTYPE_F4;
       break;
@@ -358,6 +368,20 @@ WhirlTypeBuilder::NeedFakeParm(QualType type) {
   return false;
 }
 
+// Represent a validated RV64 binary16 call boundary with a full FPR-width
+// carrier. This type is opaque and is never used for binary16 object storage.
+TY_IDX
+WhirlTypeBuilder::Convert_abi_value_type(QualType type)
+{
+#ifdef TARG_RISCV64
+  if (type->isFloat16Type())
+    return MTYPE_To_TY(MTYPE_F8);
+#endif
+  return ConvertType(type);
+}
+
+// Build and cache a function signature. Named arguments and the result use
+// the ABI value representation so the callee and every call agree.
 TY_IDX
 WhirlTypeBuilder::ConvertFunctionType(const FunctionType *type, const Type *record_type) {
   TY_IDX ty_idx;
@@ -381,7 +405,7 @@ WhirlTypeBuilder::ConvertFunctionType(const FunctionType *type, const Type *reco
       Set_TY_is_varargs(ty_idx);
 
     for (int i = 0, e = FPT->getNumParams(); i < e; ++i) {
-      TY_IDX pty = ConvertType(FPT->getParamType(i));
+      TY_IDX pty = Convert_abi_value_type(FPT->getParamType(i));
       parm_types.push_back(pty);
     }
   } else {
@@ -390,7 +414,7 @@ WhirlTypeBuilder::ConvertFunctionType(const FunctionType *type, const Type *reco
 
   // return type
   TYLIST tylist_idx;
-  TY_IDX rty = ConvertType(type->getReturnType());
+  TY_IDX rty = Convert_abi_value_type(type->getReturnType());
 
   if (record_type) {
     Is_True(_builder->Lang_CPP(), ("Invalid language"));
@@ -549,10 +573,15 @@ WhirlTypeBuilder::ConvertParenType(const ParenType *type) {
   return ConvertType(type->getInnerType());
 }
 
+// Translate supported fixed-size vectors. RV64 exits through the frontend
+// diagnostic handler, which discards the staged WHIRL output.
 TY_IDX
 WhirlTypeBuilder::ConvertVectorType(const VectorType *type) {
   TRACE_FUNC();
-#ifdef TARG_UWASM
+#ifdef TARG_RISCV64
+  llvm::report_fatal_error("RISC-V clang2whirl does not support fixed-size vector types",
+                           /*gen_crash_diag=*/false);
+#elif defined(TARG_UWASM)
   Fail_Assertion(FALSE, "UWASM not support vector type");
   return MTYPE_To_TY(MTYPE_UNKNOWN);
 #else

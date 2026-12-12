@@ -1,0 +1,12 @@
+--- a/lib/Basic/Targets/RISCV.cpp
++++ b/lib/Basic/Targets/RISCV.cpp
+@@ -59,6 +59,9 @@ bool RISCVTargetInfo::validateAsmConstraint(
+   switch (*Name) {
+   default:
+     return false;
++  case 's':
++    // A symbolic address. The WHIRL mapper checks the source expression.
++    return true;
+   case 'I':
+     // A 12-bit signed immediate.
+     Info.setRequiresImmediate(-2048, 2047);

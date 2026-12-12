@@ -125,6 +125,12 @@ ifeq ($(BUILD_TARGET), UWASM)
 HOSTDEFS += -D__MIPS_AND_IA64_ELF_H
 endif
 
+ifeq ($(BUILD_TARGET), RISCV64)
+# LNO links IPL's analysis support. Its legacy ELF writer is built with
+# the same host compatibility declarations as the SimpLight writer.
+HOSTDEFS += -D__MIPS_AND_IA64_ELF_H
+endif
+
 #----------------------------------------------------------------------
 #  List of directories, and source files of interest
 #----------------------------------------------------------------------

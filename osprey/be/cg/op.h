@@ -754,6 +754,9 @@ extern BOOL OP_use_return_value(OP*);
 #define OP_likely(o)		(TOP_is_likely(OP_code(o)))
 #endif
 #define OP_call(o)		(TOP_is_call(OP_code(o)))
+#ifdef TARG_RISCV64
+#define OP_xfer(o)              (TOP_is_xfer(OP_code(o)))
+#endif
 #if defined(TARG_X8664) || defined(TARG_SL) || defined(TARG_NVISA) || defined(TARG_MIPS) || defined(TARG_PPC32) || defined(TARG_LOONGSON) || defined(TARG_UWASM)
 #define OP_xfer(o)		(TOP_is_xfer(OP_code(o)))
 #endif

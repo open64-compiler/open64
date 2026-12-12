@@ -274,9 +274,13 @@ WhirlBuilder::WhirlBuilder(const INPUT_LANG lang, DiagnosticsEngine &diag)
 WhirlBuilder::~WhirlBuilder() {
 }
 
+// Open a mapped WHIRL image for the target and ABI admitted by the frontend action.
 void
 WhirlBuilder::Initialize(const char *infile, const char *outfile) {
   TRACE_FUNC();
+#ifdef TARG_RISCV64
+  TARGET_64BIT = TRUE;
+#else
   if (Context()->getTargetInfo().getPointerWidth(0) == 32) {
     TARGET_64BIT = FALSE;
     ABI_Name = "n32";
@@ -285,6 +289,7 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
     TARGET_64BIT = TRUE;
     ABI_Name = "n64";
   }
+#endif
 
 #ifdef BUILD_MASTIFF
   // initialize use or gen c++ intrinsic
@@ -316,7 +321,16 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
           ("_pu_root/_pu_last already assigned?"));
   Src_File_Name = (char *) infile;
   Irb_File_Name = (char *) outfile;
-  
+
+#ifdef TARG_RISCV64
+  ISA_Name = "rv64gc";
+  if (Context()->getTargetInfo().getABI() == "lp64") {
+    ABI_Name = "lp64";
+  } else {
+    ABI_Name = "lp64d";
+  }
+#endif
+
   Preconfigure();
   Init_Controls_Tbl();
   Configure();
@@ -336,6 +350,23 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
   WhirlExprBuilder::InitializeBuiltinTable();
 }
 
+#ifdef TARG_RISCV64
+// End the current reader/writer session without finalizing an invalid image.
+// The caller discards the staging file.
+void
+WhirlBuilder::Abort() {
+  if (!Irb_Output_File)
+    return;
+  WN_close_file(Irb_Output_File);
+  Irb_Output_File = NULL;
+  Irb_File_Name = NULL;
+  Restore_Cmd_Line_Ctrls();
+  Set_Error_Phase(_saved_error_phase);
+  IR_reader_finish();
+}
+#endif
+
+// Commit the successfully built WHIRL tables to their mapped image.
 void
 WhirlBuilder::Finalize() {
   TRACE_FUNC();
@@ -354,6 +385,10 @@ WhirlBuilder::Finalize() {
   Set_Error_Phase(_saved_error_phase);
   Write_Global_Info(_pu_root);
   Close_Output_Info();
+#ifdef TARG_RISCV64
+  Irb_Output_File = NULL;
+  Irb_File_Name = NULL;
+#endif
   IR_reader_finish();
 //    MEM_POOL_Pop(&_phase_pool);
 

@@ -133,6 +133,7 @@ static BOOL large_asm_clobber_set[ISA_REGISTER_CLASS_MAX+1];
 
 /* regs that need to be saved at prolog and restored at epilog: */
 static REGISTER_SET Callee_Saved_Regs_Used[ISA_REGISTER_CLASS_MAX+1];
+static BOOL Leaf_Without_Callee_Saves;
 
 /* Data structure to keep a list of available registers in each 
  * register class.
@@ -1982,8 +1983,8 @@ Get_Avail_Reg (ISA_REGISTER_CLASS regclass,
   }
 #endif
 
-  /* if not running GRA, try to get additional callee save registers */
-  if (CG_localize_tns) {
+  /* For a full localized procedure, entry/exit can save additional registers. */
+  if (CG_localize_tns && !Leaf_Without_Callee_Saves) {
     REGISTER_SET unused_callees = REGISTER_SET_Difference (
                                       REGISTER_CLASS_callee_saves(regclass), 
                                       Callee_Saved_Regs_Used[regclass]);
@@ -2359,7 +2360,7 @@ Assign_Registers_For_OP (OP *op, INT opnum, TN **spill_tn, BB *bb)
     }
     fprintf (TFile, "\n");
 
-#if !defined(TARG_SL)
+#if !defined(TARG_SL) && !defined(TARG_RISCV64)
     fprintf (TFile, "Avail fp registers: ");
     for (reg = REGISTER_MIN; reg <= REGISTER_MAX; reg++) {
       if (avail_regs[ISA_REGISTER_CLASS_float].reg[reg])
@@ -5005,18 +5006,22 @@ static void Detect_large_asm_clobber (BB*);
 #endif /* TARG_X8664 */
 
 /* ======================================================================
- * Alloc_Regs_For_BB
+ * Allocate_BB
  *
- * Do local register allocation for a basic block.
+ * Allocate a basic block. Spill and reschedule only when the caller
+ * has provided the full procedure allocation environment.
  * ======================================================================*/
-void Alloc_Regs_For_BB (BB *bb, HB_Schedule *Sched)
+template <BOOL allow_spills>
+static void Allocate_BB(BB *bb, HB_Schedule *Sched)
 {
   BOOL lra_done;
   TN *tn;
   BOOL redundant_code = FALSE;
 
   MEM_POOL_Initialize (&lra_pool, "LRA_pool", FALSE);
-  CGSPILL_Reset_Local_Spills ();
+  if (allow_spills) {
+    CGSPILL_Reset_Local_Spills();
+  }
   Init_Avail_Set (bb);
 #ifdef TARG_IA64
   Init_Nat_Regs(bb);
@@ -5104,7 +5109,10 @@ void Alloc_Regs_For_BB (BB *bb, HB_Schedule *Sched)
 
     lra_done = Assign_Registers (bb, &tn, &redundant_code);
     if (!lra_done) {
-      Fix_LRA_Blues (bb, tn, Sched);
+      FmtAssert(allow_spills, ("local allocation exceeded the leaf register budget"));
+      if (allow_spills) {
+        Fix_LRA_Blues(bb, tn, Sched);
+      }
     }
     MEM_POOL_Pop (&lra_pool);
   } while (!lra_done);
@@ -5135,6 +5143,36 @@ void Alloc_Regs_For_BB (BB *bb, HB_Schedule *Sched)
   }
 
 }
+
+// Ordinary procedure allocation may retry with spilling or rescheduling.
+void Alloc_Regs_For_BB(BB *bb, HB_Schedule *sched)
+{
+  Allocate_BB<TRUE>(bb, sched);
+}
+
+#ifdef TARG_RISCV64
+// Prepare the per-block LRA state for a leaf with no frame or spills.
+void LRA_Allocate_Leaf_BB(BB *bb)
+{
+  ISA_REGISTER_CLASS rclass;
+  FmtAssert(CG_localize_tns && !BB_call(bb), ("leaf allocation requires local TNs"));
+  FOR_ALL_ISA_REGISTER_CLASS(rclass) {
+    unused_tn_def[rclass] = NULL;
+    last_assigned_reg[rclass] = REGISTER_UNDEFINED;
+    Callee_Saved_Regs_Used[rclass] = REGISTER_SET_EMPTY_SET;
+  }
+  unused_tn_def[TN_register_class(Zero_TN)] = Zero_TN;
+  global_spills = 0;
+  Trace_LRA = Get_Trace(TP_ALLOC, 1);
+  Trace_LRA_Detail = Get_Trace(TP_ALLOC, 2);
+  Trace_LRA_Spill = FALSE;
+  Trace_LRA_Entry_Exit = FALSE;
+  Trace_Move_GRA_Spills = FALSE;
+  Leaf_Without_Callee_Saves = TRUE;
+  Allocate_BB<FALSE>(bb, NULL);
+  Leaf_Without_Callee_Saves = FALSE;
+}
+#endif
 
 
 /******************* Save/restore of Callee Saved Regs ********************/

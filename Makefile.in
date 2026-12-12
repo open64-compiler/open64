@@ -290,7 +290,11 @@ $(NATIVE_BUILD_DIR)/be/be be: be.so
 $(NATIVE_BUILD_DIR)/be/be.so be.so: include libiberty targ_info
 	$(MAKE) -C $(NATIVE_BUILD_DIR)/be
 
+ifeq ($(BUILD_TARGET), RISCV64)
+$(NATIVE_BUILD_DIR)/cg/cg.so cg.so: be.so
+else
 $(NATIVE_BUILD_DIR)/cg/cg.so cg.so: be.so libelf libelfutil libdwarf libunwindP
+endif
 	$(MAKE) -C $(NATIVE_BUILD_DIR)/cg
 
 $(NATIVE_BUILD_DIR)/vsa/vsa.so vsa.so: be.so wopt.so
@@ -300,7 +304,7 @@ $(NATIVE_BUILD_DIR)/wopt/wopt.so wopt.so: be.so
 	$(MAKE) -C $(NATIVE_BUILD_DIR)/wopt
 
 $(NATIVE_BUILD_DIR)/lno/lno.so lno.so: wopt.so ipl.so
-	$(MAKE) -C $(NATIVE_BUILD_DIR)/lno
+	$(MAKE) -C $(NATIVE_BUILD_DIR)/lno default
 
 $(NATIVE_BUILD_DIR)/ipa/ipa.so ipa.so: ipl.so
 	$(MAKE) -C $(NATIVE_BUILD_DIR)/ipa
@@ -365,8 +369,20 @@ $(NATIVE_BUILD_DIR)/orc_intel/orc_intel.so orc_intel.so: cg.so
 $(NATIVE_BUILD_DIR)/targ_info/itanium.so itanium.so: targ_info
 endif
 
-$(NATIVE_BUILD_DIR)/ir_tools/ir_b2a ir_b2a: be libcomutil libjson
+ifeq ($(BUILD_TARGET), RISCV64)
+# The standalone RV64 mapped-WHIRL tools link without backend phases.
+$(NATIVE_BUILD_DIR)/ir_tools/ir_b2a ir_b2a: include
+else
+$(NATIVE_BUILD_DIR)/ir_tools/ir_b2a ir_b2a: be
+endif
+$(NATIVE_BUILD_DIR)/ir_tools/ir_b2a ir_b2a: libcomutil libjson
 	$(MAKE) -C $(NATIVE_BUILD_DIR)/ir_tools
+
+ifeq ($(BUILD_TARGET), RISCV64)
+.PHONY: riscv64_whirl_fixture
+riscv64_whirl_fixture: ir_b2a
+	$(MAKE) -C $(NATIVE_BUILD_DIR)/ir_tools riscv64_whirl_fixture
+endif
 
 $(NATIVE_BUILD_DIR)/crayf90/sgi/mfef95 mfef95: libcomutil libcif arith
 	$(MAKE) -C $(NATIVE_BUILD_DIR)/crayf90

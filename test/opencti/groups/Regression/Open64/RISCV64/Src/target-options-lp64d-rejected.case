@@ -1,0 +1,1 @@
+reject|-mabi=lp64d|RISC-V LP64D requires RV64GC

@@ -1,0 +1,1 @@
+accept-gc|-march=rv64gc -mabi=lp64d -OPT:wn_simp=off|-OPT:wn_simp=off

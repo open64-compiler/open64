@@ -1,0 +1,91 @@
+#!/bin/sh
+# Verify the LP64D register convention with an independent assembly peer.
+set -eu
+export LC_ALL=C
+ulimit -c 0
+
+case_name=${1##*/}
+stem=${case_name%.case}
+frontend=${OPEN64_RV64_CLANG_FRONTEND:-mapclang}
+driver=${OPEN64_RV64_DRIVER:-/opt/open64-rv64/bin/opencc}
+phase=${OPEN64_RV64_PHASE_DIR:-/opt/open64-rv64/libexec}
+inspector=${OPEN64_RV64_IR_TOOLS:-/opt/open64-rv64/bin}/ir_b2a
+cross=${OPEN64_RV64_CROSS_PREFIX:-riscv64-linux-gnu-}
+qemu=${OPEN64_QEMU_RISCV64:-qemu-riscv64}
+source=$(readlink -f abi.c)
+start=$(readlink -f abi-start.s)
+export LD_LIBRARY_PATH="$phase${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" LD_BIND_NOW=1
+language=c
+if [ "$stem" = asm-abi-cxx ]; then
+    language=c++
+fi
+
+# Preserve the invocation and any failure diagnostics in the case directory.
+run_stage()
+{
+    log=$1
+    shift
+    printf '%s\n' "$*" > "$log"
+    if ! "$@" >> "$log" 2>&1; then
+        cat "$log" >&2
+        exit 1
+    fi
+}
+
+mkdir "$stem.artifacts"
+cd "$stem.artifacts"
+run_stage frontend.log "$frontend" -cc1 -emit-llvm -O0 -triple riscv64-unknown-linux-gnu \
+    -target-abi lp64d -target-feature +m -target-feature +a -target-feature +f \
+    -target-feature +d -target-feature +c -x "$language" "$source" -o abi.B.pending
+mv abi.B.pending abi.B
+compile_status=0
+(run_stage compile.log "$driver" -show -O0 -S -fno-inline -x whirl "-Yb,$phase" \
+    -march=rv64gc -mabi=lp64d -Wb,-tt14:0xffffffff,-tt39:1,-tt41:3,-tt54:3 abi.B -o abi.s) ||
+    compile_status=$?
+if [ -f abi.t ]; then
+    mv abi.t abi.cg.t
+fi
+run_stage inspect.log "$inspector" -st -src abi.B abi.T
+test "$compile_status" -eq 0
+grep -Fq 'return oracle_half(tag, first, second);' abi.T
+grep -Eq 'F8PARM.*by_value' abi.T
+grep -Eq 'F8CALL.*oracle_half' abi.T
+grep -Fq 'F8TAS' abi.T
+grep -Fq '0xffffffffffff8000' abi.T
+grep -Fq '0xffffffffffff0001' abi.T
+
+run_stage assemble.log "${cross}as" -march=rv64gc -mabi=lp64d -mno-relax -o abi.o abi.s
+run_stage elf.log "${cross}readelf" -hAr abi.o
+run_stage disassembly.log "${cross}objdump" -dr -M no-aliases abi.o
+grep -Fq 'double-float ABI' elf.log
+grep -Eq 'R_RISCV_CALL(_PLT)?[[:space:]].*oracle_half' elf.log
+grep -Eq 'fsgnj\.d[[:space:]]+fa0,fa1,fa1' abi.s
+grep -Eq 'fsgnj\.d[[:space:]]+fa0,fa7,fa7' abi.s
+grep -Eq 'fmv\.d\.x[[:space:]]+fa0,t0' abi.s
+awk '
+    /^half_forward:/ { in_forward = 1 }
+    in_forward && $1 == "addi" && $2 ~ /^sp,sp,/ {
+        split($2, operands, ",")
+        size = operands[3] + 0
+        if (size < 0 && size % 16 == 0) frame = -size
+        if (size > 0 && size == frame) restored = 1
+    }
+    in_forward && /\.cfi_endproc/ { in_forward = 0 }
+    END { if (frame == 0 || !restored) exit 1 }
+' abi.s
+
+if [ "$stem" = qemu-abi ]; then
+    run_stage start-as.log "${cross}as" -march=rv64gc -mabi=lp64d -mno-relax \
+        -o start.o "$start"
+    run_stage link.log "${cross}ld" -m elf64lriscv --no-relax -static -e _start \
+        -o abi.elf start.o abi.o
+    run_stage executable-elf.log "${cross}readelf" -hA abi.elf
+    status=0
+    printf 'timeout -k 2s 10s %s ./abi.elf\n' "$qemu" > qemu.log
+    timeout -k 2s 10s "$qemu" ./abi.elf >> qemu.log 2>&1 || status=$?
+    printf 'QEMU exit status: %s\n' "$status" >> qemu.log
+    if [ "$status" -ne 0 ]; then
+        cat qemu.log >&2
+        exit 1
+    fi
+fi

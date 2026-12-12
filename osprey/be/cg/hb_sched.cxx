@@ -1271,6 +1271,7 @@ HB_Schedule::Compute_BBSCH (BB *bb, BBSCH *bbsch)
   BBSCH_block_parallelism (bbsch) =  (INT)(VECTOR_count(_sched_vector) != 0) ?
     (mINT16)ceil(VECTOR_count(_sched_vector) / (critical_length + 1.)) : -1;
 
+#ifndef TARG_RISCV64
  if (Cur_Gcm_Type & GCM_MINIMIZE_REGS) {
 
    GTN_SET *local_set =  GTN_SET_Intersection(BB_live_in(bb), BB_live_out(bb),
@@ -1281,6 +1282,7 @@ HB_Schedule::Compute_BBSCH (BB *bb, BBSCH *bbsch)
 
    BBSCH_global_regcost (bbsch) = GTN_SET_Alloc_Size(local_set);
  }
+#endif
 
 }
 
@@ -3100,6 +3102,8 @@ HB_Schedule::Init(std::list<BB*> bblist, HBS_TYPE hbs_type, mINT8 *regs_avail)
 #endif
 }
 
+// Schedule one block using its dependence graph. RV64 prints allocated OPs
+// directly and consumes schedule traces through TP_SCHED.
 void
 HB_Schedule::Schedule_BB (BB *bb, BBSCH *bbsch, int scheduling_algorithm)
 {
@@ -3198,7 +3202,9 @@ HB_Schedule::Schedule_BB (BB *bb, BBSCH *bbsch, int scheduling_algorithm)
     }
     Set_BB_scheduled (bb);
     Set_BB_scheduled_hbs (bb);  // scheduled from hbs
+#ifndef TARG_RISCV64
     if (Assembly) Add_Scheduling_Note (bb, (void*) bbsch);
+#endif
   }
   
   Invoke_Post_HBS_Phase(bb);

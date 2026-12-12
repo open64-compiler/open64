@@ -1,0 +1,22 @@
+// Generate membership of RV64 TOPs in each admitted ISA profile.
+// Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
+
+#include "topcode.h"
+#include "isa_subset_gen.h"
+#include "rv64_ops.h"
+
+int main()
+{
+  ISA_Subset_Begin("RISCV64");
+  // The generated membership table walks from an extension to its base ISA.
+  ISA_SUBSET rv64im = ISA_Subset_Create(0, "rv64im");
+  ISA_SUBSET rv64ima = ISA_Subset_Create(rv64im, "rv64ima");
+  ISA_SUBSET rv64gc = ISA_Subset_Create(rv64ima, "rv64gc");
+  ISA_SUBSET rv64gcv = ISA_Subset_Create(rv64gc, "rv64gcv");
+  Instruction_Group(rv64im, RV64_IM_OPS(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(rv64ima, RV64_ATOMIC(RV64_TOP) RV64_FENCE(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(rv64gc, RV64_FP(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(rv64gcv, RV64_VECTOR(RV64_TOP) TOP_UNDEFINED);
+  ISA_Subset_End();
+  return 0;
+}

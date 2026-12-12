@@ -108,7 +108,10 @@
 #include "driver_util.h"	    /* for Process_Command_Line() */
 #include "timing.h"		    /* for Reset_Timer(), etc. */
 #include "glob.h"		    /* for Show_Progress */
-#include "stab.h"		    /* for ir_bread.h */
+#include "stab.h"            /* for ir_bread.h */
+#ifdef TARG_RISCV64
+#include "targ_sim.h"
+#endif
 #include "pu_info.h"		    /* for PU_Info */
 #include "ir_bread.h"		    /* for Read_Global_Info() */
 #include "ir_bwrite.h"		    /* for Write_Global_Info(), etc. */
@@ -142,6 +145,9 @@ extern const WOPT_DSL_NORMALIZATION_DRIVER_API *WOPT_DSL_normalization_driver_ap
 #include "data_layout.h"	    /* for Initialize_Stack_Frame() */
 #include "opt_alias_interface.h"    /* for ALIAS_MANAGER stuff */
 #include "wn_lower.h"		    /* for WN_Lower() */
+#ifdef TARG_RISCV64
+#include "wn_util.h"
+#endif
 #include "cgdriver.h"		    /* for CG_Init, etc. */
 #include "optimizer.h"		    /* for alias manager, etc. */
 #include "ori.h"		    /* for Olimit_Region_Insertion */
@@ -2118,8 +2124,162 @@ BOOL Walk_And_Insert_Init_Buf(WN* wn, WN* block)
 }
 #endif
 
-/* Driver establishes one active PU. Explicit LN4 host extraction validates its
- * high-level ABI here, before ordinary return lowering; no cross-PU inference. */
+#ifdef TARG_RISCV64
+// Recognize the contiguous sync and C/C++ atomic intrinsic
+// families in intrn_entry.def. The WHIRL IDs survive frontend spelling changes.
+static bool
+RV64_Atomic_Intrinsic(INTRINSIC intrinsic)
+{
+  return (intrinsic >= INTRN_ADD_AND_FETCH_I1 && intrinsic <= INTRN_SYNCHRONIZE) ||
+         (intrinsic >= INTRN_ATOM_XCHG_1 && intrinsic <= INTRN_ATOM_LOCK_FREE);
+}
+
+// Test both components of the machine-type class because complex values can
+// appear in a return signature or as intermediate expression operands.
+static bool
+RV64_Floating_Mtype(TYPE_ID mtype)
+{
+  return MTYPE_is_float(mtype) || MTYPE_is_complex(mtype);
+}
+
+// Diagnose types outside the scalar and aggregate subset of the selected ABI.
+static const char *
+RV64_ABI_Value_Rejection(TY_IDX type)
+{
+  if (RV64_Floating_Mtype(TY_mtype(type)) && !RV64_Real_Registers_Enabled(TY_mtype(type))) {
+    return "RV64 CG does not support floating-point or complex values";
+  }
+  const INT words = RV64_LP64_Integer_Struct_Words(type);
+  if (words == 1 || words == 2) {
+    return NULL;
+  }
+  if (!Is_Simple_Type(Ty_Table[type]) || TY_size(type) > 8) {
+    return "RV64 CG does not support aggregate or wide calling conventions";
+  }
+  return NULL;
+}
+
+// Validate the declared ABI and available FP argument registers before shared lowering.
+// The legacy no-prototype type for zero-formal definitions is still admitted.
+static const char *
+RV64_Prototype_Rejection(TY_IDX type, bool call)
+{
+  const bool variadic = TY_is_varargs(type);
+  if (variadic && (!TY_has_prototype(type) || Tylist_Table[TY_parms(type)] == 0 ||
+                   TY_mtype(TY_ret_type(type)) != MTYPE_U8)) {
+    return "RV64 CG does not support variadic calling conventions";
+  }
+  if ((call && !TY_has_prototype(type)) || TY_has_optional_args(type)) {
+    return "RV64 CG requires fixed, prototyped scalar calls";
+  }
+  const TY_IDX result = TY_ret_type(type);
+  if (TY_return_to_param(type) || TY_return_in_mem(result)) {
+    return "RV64 CG does not support aggregate or wide calling conventions";
+  }
+  if (RV64_LP64_Integer_Struct_Words(result) != 3) {
+    if (const char *reason = RV64_ABI_Value_Rejection(result)) {
+      return reason;
+    }
+  }
+  INT float_params = 0;
+  for (TYLIST_IDX parm = TY_parms(type); Tylist_Table[parm] != 0; ++parm) {
+    if (variadic && TY_mtype(Tylist_Table[parm]) != MTYPE_U8) {
+      return "RV64 CG does not support variadic calling conventions";
+    }
+    if (const char *reason = RV64_ABI_Value_Rejection(Tylist_Table[parm])) {
+      return reason;
+    }
+    if (RV64_LP64D_Real(TY_mtype(Tylist_Table[parm])) &&
+        ++float_params > MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
+      return "RV64 LP64D CG does not support floating-point arguments outside fa0-fa7";
+    }
+  }
+  return NULL;
+}
+
+// Inspect one mapped node while its original opcode and call type are intact.
+// Admit the supported sync operations on A profiles and scalar F/D on RV64GC/V.
+static const char *
+RV64_Node_Rejection(const WN *wn)
+{
+  switch (WN_operator(wn)) {
+    case OPR_FUNC_ENTRY:
+      if (ST_asm_function_st(*WN_st(wn))) {
+        return "RV64 CG does not support inline assembly";
+      }
+      return RV64_Prototype_Rejection(ST_pu_type(WN_st(wn)), false);
+    case OPR_ASM_STMT:
+    case OPR_ASM_EXPR:
+      return "RV64 CG does not support inline assembly";
+    case OPR_INTRINSIC_CALL:
+    case OPR_INTRINSIC_OP:
+      if (RV64_Atomic_Intrinsic(WN_intrinsic(wn))) {
+        if (Target_ISA == TARGET_ISA_rv64im) {
+          return "RV64 CG does not support atomic operations under RV64IM";
+        }
+        if (WN_operator(wn) != OPR_INTRINSIC_CALL ||
+            (WN_intrinsic(wn) != INTRN_FETCH_AND_ADD_I8 && WN_intrinsic(wn) != INTRN_FETCH_AND_XOR_I8 &&
+             WN_intrinsic(wn) != INTRN_SYNCHRONIZE)) {
+          return "RV64 CG does not support this atomic intrinsic";
+        }
+      }
+      break;
+    case OPR_CALL:
+    case OPR_PICCALL: {
+      const TY_IDX type = ST_pu_type(WN_st(wn));
+      if (TY_is_varargs(type)) {
+        for (INT index = 0; index < WN_kid_count(wn); ++index) {
+          const WN *parm = WN_kid(wn, index);
+          if (WN_operator(parm) != OPR_PARM || TY_mtype(WN_ty(parm)) != MTYPE_U8) {
+            return "RV64 CG does not support variadic calling conventions";
+          }
+        }
+      }
+      return RV64_Prototype_Rejection(type, true);
+    }
+    case OPR_ICALL:
+      if (TY_is_varargs(WN_ty(wn))) {
+        return "RV64 CG does not support variadic calling conventions";
+      }
+      return RV64_Prototype_Rejection(WN_ty(wn), true);
+    case OPR_PARM:
+      return RV64_ABI_Value_Rejection(WN_ty(wn));
+    case OPR_IDNAME:
+      if (ST_sclass(WN_st(wn)) == SCLASS_FORMAL_REF) {
+        return "RV64 CG does not support by-reference formal parameters";
+      }
+      break;
+    default:
+      break;
+  }
+  if ((RV64_Floating_Mtype(WN_rtype(wn)) && !RV64_Real_Registers_Enabled(WN_rtype(wn))) ||
+      (RV64_Floating_Mtype(WN_desc(wn)) && !RV64_Real_Registers_Enabled(WN_desc(wn)))) {
+    return "RV64 CG does not support floating-point or complex values";
+  }
+  return NULL;
+}
+
+// Reject unsupported RV64 input without mutating it or starting lowering.
+// Release the iterator before issuing the fatal, source-positioned diagnostic.
+static void
+Check_RV64_CG_Admission(WN *pu)
+{
+  for (WN_ITER *iter = WN_WALK_TreeIter(pu); iter != NULL; iter = WN_WALK_TreeNext(iter)) {
+    const WN *wn = WN_ITER_wn(iter);
+    if (const char *reason = RV64_Node_Rejection(wn)) {
+      const SRCPOS position = WN_Get_Linenum(wn);
+      WN_WALK_Abort(iter);
+      Set_Error_Phase("RV64 admission");
+      ErrMsgSrcpos(EC_Misc_User_Abort, position, reason);
+      return;
+    }
+  }
+}
+#endif
+
+/* Establish the active PU, check RV64 input before shared lowering, and
+ * validate explicit LN4 host extraction before return lowering. Both
+ * checks are local to the active PU. */
 static WN *
 Preprocess_PU (PU_Info *current_pu)
 {
@@ -2262,6 +2422,12 @@ Preprocess_PU (PU_Info *current_pu)
   }
 
   Check_for_IR_Dump(TP_IR_READ,pu,"IR_READ");
+
+#ifdef TARG_RISCV64
+  if (Run_cg) {
+    Check_RV64_CG_Admission(pu);
+  }
+#endif
 
   if (Show_Progress) {
     fprintf(stderr, "Compiling %s(%d)",

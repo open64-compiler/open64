@@ -1,0 +1,81 @@
+// Provide RV64 target hooks for shared backend layout and lowering.
+// Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
+
+#include "defs.h"
+#include "wn.h"
+#include "betarget.h"
+#include "w2op.h"
+
+BOOL Targ_Lower_Float_To_Unsigned = FALSE;
+BOOL Targ_Lower_Unsigned_To_Float = FALSE;
+
+// The load/store displacement is a signed 12-bit immediate.
+INT Max_Small_Frame_Offset = 2047;
+
+// Identify the shared pseudo-ops with an exact RV64 TOP. Instruction
+// selection owns expansions and operand-dependent instruction choices.
+TOP OPCODE_To_TOP(OPCODE opcode)
+{
+  switch (OPCODE_operator(opcode)) {
+    case OPR_FORWARD_BARRIER: return TOP_fwd_bar;
+    case OPR_BACKWARD_BARRIER: return TOP_bwd_bar;
+    case OPR_INTRINSIC_CALL: return TOP_intrncall;
+    case OPR_PARM: return TOP_noop;
+    default: return TOP_UNDEFINED;
+  }
+}
+
+// Same-width integer type assertions do not change the register value.
+TOP TAS_To_TOP(WN *tas)
+{
+  const TYPE_ID source = WN_rtype(WN_kid0(tas));
+  const TYPE_ID result = WN_rtype(tas);
+  if (MTYPE_is_integral(source) && MTYPE_is_integral(result) &&
+      MTYPE_byte_size(source) == MTYPE_byte_size(result)) {
+    return TOP_noop;
+  }
+  return TOP_UNDEFINED;
+}
+
+// Keep copy widths within the known alignment even for byte-aligned data.
+INT Copy_Quantum_Ratio(void)
+{
+  return 8;
+}
+
+// The generic processor does not specify a shift/add profitability model.
+INT Multiply_Limit(BOOL, INT64)
+{
+  return 0;
+}
+
+// The generic processor uses the M extension for integer division.
+INT Divide_Limit(BOOL)
+{
+  return 0;
+}
+
+// No multiply-by-constant expansion is promised by this target hook.
+BOOL Can_Do_Fast_Multiply(TYPE_ID, INT64)
+{
+  return FALSE;
+}
+
+// No divide-by-constant expansion is promised by this target hook.
+BOOL Can_Do_Fast_Divide(TYPE_ID, INT64)
+{
+  return FALSE;
+}
+
+// No remainder-by-constant expansion is promised by this target hook.
+BOOL Can_Do_Fast_Remainder(TYPE_ID, INT64)
+{
+  return FALSE;
+}
+
+// Leave immediate selection to the instruction expander until it can
+// guarantee that the literal fits the selected instruction and operand.
+BOOL Can_Be_Immediate(OPERATOR, INT64, TYPE_ID, INT, ST *)
+{
+  return FALSE;
+}

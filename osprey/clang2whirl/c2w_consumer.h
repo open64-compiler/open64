@@ -37,6 +37,9 @@
 #include "llvm/Support/Timer.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/LLVMContext.h"
+#ifdef TARG_RISCV64
+#include "llvm/Support/FileSystem.h"
+#endif
 // WhirlBuilder
 #include "c2w_builder.h"
 // std
@@ -60,6 +63,9 @@ class WhirlGenConsumer : public ASTConsumer {
   //
   WhirlBuilder Builder;
   ASTConsumer *Dumper;
+#ifdef TARG_RISCV64
+  std::unique_ptr<llvm::sys::fs::TempFile> _pending_output;
+#endif
 
 public:
   WhirlGenConsumer(DiagnosticsEngine &_Diags,

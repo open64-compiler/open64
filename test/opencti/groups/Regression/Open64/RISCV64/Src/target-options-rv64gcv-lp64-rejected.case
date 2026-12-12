@@ -1,0 +1,1 @@
+reject|-march=rv64gcv -mabi=lp64|RV64GCV requires LP64D

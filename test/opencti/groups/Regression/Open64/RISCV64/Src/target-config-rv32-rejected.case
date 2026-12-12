@@ -1,0 +1,1 @@
+x86_64-unknown-linux-gnu|riscv32-unknown-linux-gnu|reject|open64 is not supported on riscv32-unknown-linux-gnu

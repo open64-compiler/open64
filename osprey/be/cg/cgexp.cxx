@@ -110,6 +110,8 @@ static BOOL Separate_FP_Expansion = TRUE;
  *  1)	A machine operator requires no further expansion.
  *
  *  2)  An OP_* operator is expanded into a sequence of TOP_* instructions.
+ *      The RV64 scalar path dispatches real operands to the target's FP
+ *      expander before selecting integer instructions.
  *
  * ====================================================================
  */
@@ -117,6 +119,35 @@ static BOOL Separate_FP_Expansion = TRUE;
 static void
 Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant, OPS *ops)
 {
+#ifdef TARG_RISCV64
+  // Real operations use the target FP expander. Integer ADD may also
+  // use the signed immediate form.
+  const TYPE_ID type = OPCODE_rtype(opcode);
+  if (type == MTYPE_F4 || type == MTYPE_F8) {
+    Expand_Flop(opcode, result, op1, op2, op3, ops);
+    return;
+  }
+  FmtAssert(type == MTYPE_I8 || type == MTYPE_U8,
+            ("RV64 shared expansion requires XLEN arithmetic"));
+  const bool signed_type = type == MTYPE_I8;
+  TOP top = TOP_UNDEFINED;
+  switch (OPCODE_operator(opcode)) {
+    case OPR_ADD:
+      Expand_Add(result, op1, op2, type, ops);
+      return;
+    case OPR_SUB: top = TOP_sub; break;
+    case OPR_MPY: top = TOP_mul; break;
+    case OPR_DIV: top = signed_type ? TOP_div : TOP_divu; break;
+    case OPR_REM: top = signed_type ? TOP_rem : TOP_remu; break;
+    case OPR_BAND: top = TOP_and; break;
+    case OPR_BIOR: top = TOP_or; break;
+    case OPR_BXOR: top = TOP_xor; break;
+    default: FmtAssert(FALSE, ("RV64 shared expansion cannot lower %s", OPCODE_name(opcode)));
+  }
+  FmtAssert(TN_is_register(op1) && TN_is_register(op2),
+            ("RV64 integer operation requires two registers"));
+  Build_OP(top, result, op1, op2, ops);
+#else
   TYPE_ID desc = OPCODE_desc(opcode);
   TYPE_ID rtype = OPCODE_rtype(opcode);
 
@@ -550,6 +581,7 @@ Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant
     Exp_Immediate( result_hi, Gen_Literal_TN(0,4), FALSE, ops );
   }
 #endif // TARG_X8664
+#endif // TARG_RISCV64
 }
 
 

@@ -198,6 +198,34 @@ Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty) 
   return st;
 }
 
+#ifdef TARG_RISCV64
+// Append a fixed-prototype binary16 runtime conversion and read its typed result.
+// For a binary16 endpoint, F8 carries the boxed bits at the LP64D boundary.
+WN *
+RV64_Emit_Binary16_Conversion(WN *argument, bool widen, SRCPOS position)
+{
+  static ST *extend = NULL;
+  static ST *truncate = NULL;
+  ST *&helper = widen ? extend : truncate;
+  const TYPE_ID result_type = widen ? MTYPE_F4 : MTYPE_F8;
+  const TYPE_ID argument_type = widen ? MTYPE_F8 : MTYPE_F4;
+  const TY_IDX result_ty = MTYPE_To_TY(result_type);
+  const TY_IDX argument_ty = MTYPE_To_TY(argument_type);
+  if (!helper) {
+    helper = Create_function(widen ? "__extendhfsf2" : "__truncsfhf2",
+                             result_ty, argument_ty, TY_IDX_ZERO);
+    Set_TY_has_prototype(ST_pu_type(helper));
+  }
+  WN *call = WN_Create(OPR_CALL, result_type, MTYPE_V, 1);
+  WN_st_idx(call) = ST_st_idx(helper);
+  WN_Set_Call_Default_Flags(call);
+  WN_Set_Linenum(call, position);
+  WN_kid0(call) = WGEN_CreateParm(argument_type, argument, argument_ty);
+  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), call);
+  return WN_Ldid(result_type, -1, Return_Val_Preg, result_ty);
+}
+#endif
+
 static ST_IDX
 Emit_cxa_atexit(SRCPOS spos) {
   const char *cxa_atexit = "__cxa_atexit";

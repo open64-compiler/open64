@@ -963,6 +963,23 @@ Allocate_Result_TN (WN *wn, TN **opnd_tn)
 }
 
 
+// Expand a binary expression after its caller has bound both operands.
+// The returned result belongs to the current CG region.
+TN *Convert_WHIRL_Binary_To_OPs(const WN *expr, TN *first, TN *second,
+                               TN *result, OPS *ops)
+{
+  const OPCODE opcode = WN_opcode(expr);
+  if (result == NULL && OPCODE_is_expression(opcode)) {
+    result = Build_TN_Of_Mtype(OPCODE_rtype(opcode));
+  }
+  if (Get_Trace(TP_CGEXP, 2)) {
+    fprintf(TFile, "WHIRL expression input to Convert_WHIRL_Binary_To_OPs: %s\n",
+            OPCODE_name(opcode));
+  }
+  Exp_OP2(opcode, result, first, second, ops);
+  return result;
+}
+
 /* set the op2wn mappings for memory ops
  */
 #if !defined(TARG_SL) && !defined(TARG_PPC32) && !defined(KEY)
@@ -5577,7 +5594,7 @@ Expand_Expr (WN *expr, WN *parent, TN *result)
       Exp_OP1 (opcode, result, opnd_tn[0], &New_OPs);
       break;
     case 2:
-      Exp_OP2 (opcode, result, opnd_tn[0], opnd_tn[1], &New_OPs);
+      Convert_WHIRL_Binary_To_OPs(expr, opnd_tn[0], opnd_tn[1], result, &New_OPs);
       break;
     case 3:
       Exp_OP3 (opcode, result, opnd_tn[0], opnd_tn[1], opnd_tn[2], &New_OPs);
