@@ -82,10 +82,22 @@ int main()
   Operand(2, simm12, offset);
   Relocatable(2);
 
-  Instruction_Group("atomic read-modify-write", RV64_ATOMIC(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("atomic read-modify-write or store conditional",
+                    RV64_ATOMIC(RV64_TOP) RV64_SC(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, gpr, storeval);
   Operand(1, gpr, base);
+
+  Instruction_Group("load reserved", RV64_LR(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, base);
+
+  Instruction_Group("reservation loop", RV64_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);  // Old memory value
+  Result(1, gpr);  // Early-clobber computation and SC status
+  Operand(0, gpr, storeval);
+  Operand(1, gpr, base);
+  Operand(2, shamt5, opnd2);  // Memory order carried to the late expansion
 
   Instruction_Group("vector length and type setup", TOP_vsetvli_e32m1, TOP_vsetvli_e64m1,
                     TOP_UNDEFINED);

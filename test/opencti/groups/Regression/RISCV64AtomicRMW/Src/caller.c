@@ -30,7 +30,16 @@ struct shared_counter {
     unsigned observed[2][UPDATES];
 };
 
-/* On the Open64 run, the parent uses its AMO while Clang owns the child AMO. */
+#ifdef CHECK_NAND
+unsigned fetch_nand32_relaxed(unsigned *, unsigned);
+unsigned nand_fetch32_release(unsigned *, unsigned);
+unsigned long fetch_nand64_acquire(unsigned long *, unsigned long);
+unsigned long fetch_nand64_acqrel(unsigned long *, unsigned long);
+unsigned long nand_fetch64_seq(unsigned long *, unsigned long);
+void nand_discard(unsigned *, unsigned);
+#endif
+
+/* On the Open64 run, the parent uses candidate code and Clang owns the child update. */
 static int check_shared_counter(void)
 {
     enum { LINUX_MMAP = 222, LINUX_CLONE = 220, LINUX_WAIT4 = 260, LINUX_EXIT = 93 };
@@ -49,19 +58,42 @@ static int check_shared_counter(void)
     if (pid == 0) {
         __c11_atomic_store(&shared->ready, 1, __ATOMIC_RELEASE);
         for (unsigned i = 0; i < UPDATES; ++i)
+#ifdef CHECK_NAND
+            shared->observed[1][i] = __atomic_fetch_nand((unsigned *)&shared->count, ~0U, __ATOMIC_RELAXED);
+#else
             shared->observed[1][i] = __c11_atomic_fetch_add(&shared->count, 1, __ATOMIC_ACQ_REL);
+#endif
         system_call(LINUX_EXIT, 0, 0, 0, 0, 0, 0);
         __builtin_unreachable();
     }
 
     while (!__c11_atomic_load(&shared->ready, __ATOMIC_ACQUIRE)) {}
     for (unsigned i = 0; i < UPDATES; ++i)
+#ifdef CHECK_NAND
+        shared->observed[0][i] = fetch_nand32_relaxed((unsigned *)&shared->count, ~0U);
+#else
         shared->observed[0][i] = c11_add_acq_rel(&shared->count, 1);
+#endif
     int status = -1;
-    if (system_call(LINUX_WAIT4, pid, (long)&status, 0, 0, 0, 0) != pid ||
-        status != 0 || __c11_atomic_load(&shared->count, __ATOMIC_RELAXED) != 2 * UPDATES)
+    if (system_call(LINUX_WAIT4, pid, (long)&status, 0, 0, 0, 0) != pid || status != 0)
         return 13;
-
+#ifdef CHECK_NAND
+    if (__c11_atomic_load(&shared->count, __ATOMIC_RELAXED) != 0)
+        return 14;
+    unsigned inverted = 0;
+    for (unsigned row = 0; row < 2; ++row) {
+        for (unsigned i = 0; i < UPDATES; ++i) {
+            unsigned value = shared->observed[row][i];
+            if (value != 0 && value != ~0U)
+                return 15;
+            inverted += value == ~0U;
+        }
+    }
+    if (inverted != UPDATES)
+        return 16;
+#else
+    if (__c11_atomic_load(&shared->count, __ATOMIC_RELAXED) != 2 * UPDATES)
+        return 13;
     unsigned char seen[2 * UPDATES];
     for (unsigned i = 0; i < 2 * UPDATES; ++i)
         seen[i] = 0;
@@ -73,11 +105,39 @@ static int check_shared_counter(void)
             seen[value] = 1;
         }
     }
+#endif
     return 0;
 }
 
 int check_atomic_rmw(void)
 {
+#ifdef CHECK_NAND
+    unsigned word[] = {0x76543210U, 0xf1f2e3c4U, 0xaaaabbbbU};
+    unsigned long xlen[] = {0xa9876543210fedcbUL, 0xf0f0eeee11112222UL, 0xffee88773645abcdUL};
+    unsigned initial_word = word[1];
+    unsigned expected_word = ~(initial_word & 0x7654e3d2U);
+    if (fetch_nand32_relaxed(&word[1], 0x7654e3d2U) != initial_word || word[1] != expected_word)
+        return 1;
+    expected_word = ~(expected_word & 0xabcdeabbU);
+    if (nand_fetch32_release(&word[1], 0xabcdeabbU) != expected_word || word[1] != expected_word)
+        return 2;
+    nand_discard(&word[1], ~0U);
+    if (word[1] != ~expected_word || word[0] != 0x76543210U || word[2] != 0xaaaabbbbU)
+        return 3;
+
+    unsigned long initial_xlen = xlen[1];
+    unsigned long expected_xlen = ~(initial_xlen & 0x1122101011113333UL);
+    if (fetch_nand64_acquire(&xlen[1], 0x1122101011113333UL) != initial_xlen ||
+        xlen[1] != expected_xlen)
+        return 4;
+    if (fetch_nand64_acqrel(&xlen[1], ~0UL) != expected_xlen || xlen[1] != ~expected_xlen)
+        return 5;
+    expected_xlen = ~(~expected_xlen & 0xabcde90213209987UL);
+    if (nand_fetch64_seq(&xlen[1], 0xabcde90213209987UL) != expected_xlen ||
+        xlen[1] != expected_xlen || xlen[0] != 0xa9876543210fedcbUL ||
+        xlen[2] != 0xffee88773645abcdUL)
+        return 6;
+#else
     _Atomic unsigned c11_word;
     unsigned word[] = {0x12345678U, 0xfffffffeU, 0x76543210U};
     unsigned long xlen[] = {0x0123456789abcdefUL, 1, 0x8877665544332211UL};
@@ -107,5 +167,6 @@ int check_atomic_rmw(void)
     if (word[0] != 0x12345678U || word[2] != 0x76543210U ||
         xlen[0] != 0x0123456789abcdefUL || xlen[2] != 0x8877665544332211UL)
         return 9;
+#endif
     return check_shared_counter();
 }

@@ -10,10 +10,12 @@ llvm=${OPEN64_RV64_LLVM_BIN:?set the standalone LLVM tools directory}
 qemu=${OPEN64_QEMU_RISCV64:-qemu-riscv64}
 export LD_LIBRARY_PATH="$phase${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 source=$(readlink -f rmw.c)
+nand_source=$(readlink -f nand.c)
 reject=$(readlink -f reject.c)
 caller=$(readlink -f caller.c)
 start=$(readlink -f start.s)
 verify=$(readlink -f match-amos.py)
+verify_reservations=$(readlink -f verify-reservations.py)
 stem=${1%.case}
 
 clang_rv64()
@@ -30,9 +32,8 @@ open64()
 mkdir "$stem.artifacts"
 cd "$stem.artifacts"
 case "$stem" in
-    reject-nand|reject-cas|reject-dynamic)
+    reject-cas|reject-dynamic)
         case "$stem" in
-            reject-nand) flag=-DNAND ;;
             reject-cas) flag=-DCAS ;;
             reject-dynamic) flag=-DDYNAMIC_ORDER ;;
         esac
@@ -50,28 +51,35 @@ case "$stem" in
         "$tools/ir_b2a" -st -src reject.B reject.T > inspector.log 2>&1
         exit 0
         ;;
-    rmw) ;;
+    rmw) set -- ;;
+    nand) source=$nand_source; set -- -DCHECK_NAND ;;
     *) exit 2 ;;
 esac
 
-open64 "$source" -o rmw.s > compile.log 2>&1
-mv rmw.t rmw.cg.t
-"$tools/ir_b2a" -st -src rmw.B rmw.T > inspector.log 2>&1
-grep -Eq 'U4INTRINSIC_CALL .*FETCH_AND_ADD_I4' rmw.T
-grep -Eq 'U8INTRINSIC_CALL .*LOCK_TEST_AND_SET_I8' rmw.T
-grep -Fq 'FETCH_AND_ADD_I4 -> amoadd_w_aqrl' rmw.cg.t
-
+open64 "$source" -o "$stem.s" > compile.log 2>&1
+mv "$stem.t" "$stem.cg.t"
+"$tools/ir_b2a" -st -src "$stem.B" "$stem.T" > inspector.log 2>&1
 clang_rv64 -O0 -S "$source" -o clang-reference.s
 clang_rv64 -O0 -S -emit-llvm "$source" -o clang-reference.ll
-grep -Eq 'atomicrmw add .* acq_rel, align 4' clang-reference.ll
-grep -Eq 'atomicrmw xchg .* seq_cst, align 8' clang-reference.ll
-python3 "$verify" rmw.s clang-reference.s > sequences.txt
+if test "$stem" = rmw; then
+    grep -Eq 'U4INTRINSIC_CALL .*FETCH_AND_ADD_I4' rmw.T
+    grep -Eq 'U8INTRINSIC_CALL .*LOCK_TEST_AND_SET_I8' rmw.T
+    grep -Fq 'FETCH_AND_ADD_I4 -> amoadd_w_aqrl' rmw.cg.t
+    grep -Eq 'atomicrmw add .* acq_rel, align 4' clang-reference.ll
+    grep -Eq 'atomicrmw xchg .* seq_cst, align 8' clang-reference.ll
+    python3 "$verify" rmw.s clang-reference.s > sequences.txt
+else
+    grep -Eq 'U4INTRINSIC_CALL .*FETCH_AND_NAND_I4' nand.T
+    grep -Eq 'U8INTRINSIC_CALL .*NAND_AND_FETCH_I8' nand.T
+    grep -Fq 'FETCH_AND_NAND_I4 -> nand_rmw_w' nand.cg.t
+    grep -Eq 'atomicrmw nand .* seq_cst, align 8' clang-reference.ll
+fi
 
-clang_rv64 -O0 -ffreestanding -c "$caller" -o caller.o
+clang_rv64 -O0 -ffreestanding "$@" -c "$caller" -o caller.o
 clang_rv64 -c "$start" -o start.o
-for name in rmw clang-reference; do
+for name in "$stem" clang-reference; do
     clang_rv64 -c "$name.s" -o "$name.o"
-    "$llvm/llvm-objdump" -dr "$name.o" > "$name.disassembly.txt"
+    "$llvm/llvm-objdump" -dr -M no-aliases "$name.o" > "$name.disassembly.txt"
     "$llvm/llvm-nm" --undefined-only "$name.o" > "$name.undefined.txt"
     test ! -s "$name.undefined.txt"
     "$llvm/ld.lld" -m elf64lriscv --no-relax -static -e _start \
@@ -81,3 +89,6 @@ for name in rmw clang-reference; do
     printf '%s\n' "$status" > "$name.qemu.exit"
     test "$status" -eq 0
 done
+if test "$stem" = nand; then
+    python3 "$verify_reservations" nand.s clang-reference.s nand.disassembly.txt > reservation-sequences.txt
+fi

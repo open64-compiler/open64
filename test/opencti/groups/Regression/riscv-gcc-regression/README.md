@@ -215,8 +215,9 @@ QEMU.
 The [RMW OpenCTI unit](../RISCV64AtomicRMW/Src/check.sh) compares the native
 word and doubleword AMOs with Clang at `-O0`. It tests old and new values,
 integer wraparound, discarded returns, a formal home and shared-memory
-contention under QEMU. NAND, compare-exchange and dynamic order are
-tracked through diagnostic checks until their respective paths are added.
+contention under QEMU. A separate NAND case checks constrained LR/SC expansion with LLVM
+order bits and runs the shared-memory caller. Compare-exchange and
+dynamic order have diagnostic coverage in this increment.
 
 ## Implicit C11 atomics
 

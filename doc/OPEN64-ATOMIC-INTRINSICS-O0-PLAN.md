@@ -74,8 +74,17 @@ value and the original operand. Discarded results still execute the AMO.
 Clang selects plain, `.aq`, `.rl`, or `.aqrl` according to the source
 ordering and uses `.aqrl` for sequentially consistent RMWs. OpenCTI checks
 the assembled sequence and runs a shared-memory counter with a Clang
-worker and the candidate worker. NAND and compare-exchange require the
-separate reservation-loop path. [Native RMW checks](../test/opencti/groups/Regression/RISCV64AtomicRMW/Src/check.sh)
+worker and the candidate worker. The separate reservation-loop path handles word and doubleword NAND. [Native RMW checks](../test/opencti/groups/Regression/RISCV64AtomicRMW/Src/check.sh)
+
+### Completed word and doubleword NAND increment
+
+A NAND pseudo models the observed value and a separate early-clobber
+scratch. Local allocation keeps both distinct from its value and address
+inputs. After allocation the emitter produces one LR, two integer ALU
+instructions, one SC and the status retry branch. The word and XLEN
+forms match LLVM's order suffixes for each admitted constant order.
+OpenCTI decodes the five instruction window and runs mixed-compiler
+shared-memory updates under QEMU. [Reservation checks](../test/opencti/groups/Regression/RISCV64AtomicRMW/Src/verify-reservations.py)
 
 ### Completed implicit C11 increment
 

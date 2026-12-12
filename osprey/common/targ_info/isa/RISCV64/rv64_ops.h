@@ -71,6 +71,15 @@
 #define RV64_ATOMIC_WORD(X) RV64_RMW_FUNCTIONS(RV64_AMO_WORD, X)
 #define RV64_ATOMIC_XLEN(X) RV64_RMW_FUNCTIONS(RV64_AMO_XLEN, X)
 #define RV64_ATOMIC(X) RV64_ATOMIC_WORD(X) RV64_ATOMIC_XLEN(X)
+// Keep LR and SC separate from the AMOs because LR has no rs2 operand.
+#define RV64_LR(X) \
+  X(lr_w, 0x1000202f) X(lr_w_aq, 0x1400202f) X(lr_w_aqrl, 0x1600202f) \
+  X(lr_d, 0x1000302f) X(lr_d_aq, 0x1400302f) X(lr_d_aqrl, 0x1600302f)
+#define RV64_SC(X) \
+  X(sc_w, 0x1800202f) X(sc_w_rl, 0x1a00202f) \
+  X(sc_d, 0x1800302f) X(sc_d_rl, 0x1a00302f)
+// Allocated before expansion into a constrained reservation loop.
+#define RV64_RESERVATION_PSEUDOS(X) X(nand_rmw_w, 0) X(nand_rmw_d, 0)
 // A6S data fences. The fm field is nonzero for the TSO fence.
 #define RV64_FENCE(X) \
   X(fence_rw_rw, 0x0330000f) X(fence_r_rw, 0x0230000f) \
@@ -104,7 +113,8 @@
 #define RV64_VECTOR(X) RV64_VSET(X) RV64_VLOAD(X) RV64_VSTORE(X) RV64_VADD(X) \
   RV64_VMASK(X) RV64_VLOAD_MASKED(X) RV64_VSTORE_MASKED(X) RV64_VADD_MASKED(X) \
   RV64_VSET64(X) RV64_VLOAD64(X) RV64_VSTORE64(X) RV64_VLOAD64_MASKED(X) RV64_VSTORE64_MASKED(X)
-#define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X)
+#define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_LR(X) RV64_SC(X) \
+  RV64_RESERVATION_PSEUDOS(X) RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X)
 #define RV64_TOP(name, bits) TOP_##name,
 
 #endif

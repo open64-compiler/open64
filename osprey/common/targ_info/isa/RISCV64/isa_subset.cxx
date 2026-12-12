@@ -14,7 +14,8 @@ int main()
   ISA_SUBSET rv64gc = ISA_Subset_Create(rv64ima, "rv64gc");
   ISA_SUBSET rv64gcv = ISA_Subset_Create(rv64gc, "rv64gcv");
   Instruction_Group(rv64im, RV64_IM_OPS(RV64_TOP) TOP_UNDEFINED);
-  Instruction_Group(rv64ima, RV64_ATOMIC(RV64_TOP) RV64_FENCE(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(rv64ima, RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_SC(RV64_TOP)
+                    RV64_RESERVATION_PSEUDOS(RV64_TOP) RV64_FENCE(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(rv64gc, RV64_FP(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(rv64gcv, RV64_VECTOR(RV64_TOP) TOP_UNDEFINED);
   ISA_Subset_End();

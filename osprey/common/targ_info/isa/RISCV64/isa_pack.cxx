@@ -49,7 +49,12 @@ int main()
   Result(0, 7, 5);
   Operand(0, 0, 20, 5);
   Operand(1, 0, 15, 5);
-  Instruction_Pack_Group(format, RV64_ATOMIC(RV64_PACK) TOP_UNDEFINED);
+  Instruction_Pack_Group(format, RV64_ATOMIC(RV64_PACK) RV64_SC(RV64_PACK) TOP_UNDEFINED);
+
+  format = ISA_Pack_Type_Create("load reserved");
+  Result(0, 7, 5);
+  Operand(0, 0, 15, 5);
+  Instruction_Pack_Group(format, RV64_LR(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("vector configuration and load");
   Result(0, 7, 5);
