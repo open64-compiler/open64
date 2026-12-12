@@ -2198,7 +2198,8 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
 }
 
 // Inspect one mapped node while its original opcode and call type are intact.
-// Admit the supported sync operations on A profiles and scalar F/D on RV64GC/V.
+// Admit supported atomic intrinsic IDs on A profiles and scalar F/D on RV64GC/V.
+// CG validates each atomic intrinsic's operands, ordering and lowering scope.
 static const char *
 RV64_Node_Rejection(const WN *wn)
 {
@@ -2219,7 +2220,8 @@ RV64_Node_Rejection(const WN *wn)
         }
         if (WN_operator(wn) != OPR_INTRINSIC_CALL ||
             (WN_intrinsic(wn) != INTRN_FETCH_AND_ADD_I8 && WN_intrinsic(wn) != INTRN_FETCH_AND_XOR_I8 &&
-             WN_intrinsic(wn) != INTRN_SYNCHRONIZE)) {
+             WN_intrinsic(wn) != INTRN_SYNCHRONIZE &&
+             WN_intrinsic(wn) != INTRN_ATOM_STORE_N_4 && WN_intrinsic(wn) != INTRN_ATOM_STORE_N_8)) {
           return "RV64 CG does not support this atomic intrinsic";
         }
       }

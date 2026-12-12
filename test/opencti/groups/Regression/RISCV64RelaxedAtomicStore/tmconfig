@@ -1,0 +1,7 @@
+UNIT_DRIVER=script-driver.pl
+SCRIPT_TEST_COLLECTION_HOOK=collect-riscv.sh
+SCRIPT_TEST_INVOKER=./check.sh
+TEST_AUXFILES=check.sh variants.c rejected.c caller.c start.s
+RUN_TESTS_CHECK_EXIT=true
+OUTPUT_MASTER_EMPTY=true
+TIME_LIMIT=10

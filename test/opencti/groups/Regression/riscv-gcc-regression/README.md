@@ -173,6 +173,27 @@ Independent functions exercise pointer arguments in different ABI registers
 and reading `tp` as an integer. This covers the builtin register read and
 pointer leaf ABI. Native TLS symbol access has its own coverage.
 
+## RV64 relaxed atomic stores
+
+Replay the unchanged `pr89835.c` at `-O0` under RV64GC/LP64D.
+
+```sh
+python3 regression.py run /path/to/new/pr89835 --pattern gcc.target/riscv/pr89835.c
+```
+
+The [focused OpenCTI unit](../RISCV64RelaxedAtomicStore/Src/check.sh) checks
+mapped `ATOM_STORE_N_4` and `ATOM_STORE_N_8`, the selected `sw` and `sd`, and
+the lack of an AMO or fence. QEMU compares both Open64 and standalone Clang
+with guard words, aliased destinations, and later reads of address-taken
+formals. The rejection cases cover release and dynamic ordering, computed
+addresses, and RV64IM.
+
+The RV64 lowering admits a sequence of aligned by-value relaxed integer
+stores in a void leaf at `-O0`. The supported destinations are register
+pointer formals and the frame homes of integer formals. Sources are
+register-bound integer formals or signed 12-bit constants. This group uses a
+freestanding single-hart caller to verify access width and source order.
+
 ## LLVM toolchain transition
 
 Use Clang and LLVM headers and runtimes for the RV64 toolchain. Imported GCC
