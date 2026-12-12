@@ -10,8 +10,8 @@ void store(int *ptr, int value, int order)
     __atomic_store_n(ptr, value, order);
 }
 #elif defined(COMPUTED_ADDRESS)
-void store(int *ptr, int value)
+void store(int *ptr, int value, int index)
 {
-    __atomic_store_n(ptr + 1, value, __ATOMIC_RELAXED);
+    __atomic_store_n(ptr + index, value, __ATOMIC_RELAXED);
 }
 #endif

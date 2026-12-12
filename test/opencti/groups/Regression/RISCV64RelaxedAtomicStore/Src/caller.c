@@ -1,6 +1,7 @@
 /* Freestanding Clang caller with guard words around the tested writes. */
 void foo(int, int);
 void store_word(unsigned int *, unsigned int);
+void store_word_at_offset(unsigned int *, unsigned int);
 void store_xlen(unsigned long, volatile unsigned long *);
 void forward_updated_word(int, int *, int);
 void forward_updated_xlen(unsigned long *, unsigned long, unsigned long,
@@ -35,5 +36,10 @@ int check_stores(void)
         return 4;
 
     store_order(&output, &output);
-    return output == -127 ? 0 : 5;
+    if (output != -127)
+        return 5;
+
+    store_word_at_offset(word, 0x89abcdefU);
+    return word[0] == 0x12345678U && word[1] == 0x89abcdefU &&
+           word[2] == 0xaabbccddU ? 0 : 7;
 }

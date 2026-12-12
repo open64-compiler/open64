@@ -115,6 +115,9 @@ for name in "$stem" clang-reference; do
     test -s "$name.isa.txt"
 done
 cmp "$stem.isa.txt" clang-reference.isa.txt
+if test "$stem" = variants; then
+    grep -Eq '[[:space:]]sw[[:space:]][^,]+,[[:space:]]*(0x)?4\(' "$stem.disassembly.txt"
+fi
 
 clang_rv64 -O0 -ffreestanding -c "$companion" -o companion.o
 clang_rv64 -O0 -ffreestanding -c "$caller" -o caller.o

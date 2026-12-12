@@ -5,6 +5,11 @@ void store_word(unsigned int *dest, unsigned int value)
     __atomic_store_n(dest, value, __ATOMIC_RELAXED);
 }
 
+void store_word_at_offset(unsigned int *dest, unsigned int value)
+{
+    __atomic_store_n(dest + 1, value, __ATOMIC_RELAXED);
+}
+
 void store_xlen(unsigned long value, volatile unsigned long *dest)
 {
     __atomic_store_n(dest, value, __ATOMIC_RELAXED);
