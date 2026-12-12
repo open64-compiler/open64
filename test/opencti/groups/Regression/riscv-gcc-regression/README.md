@@ -227,7 +227,9 @@ assembled reservation window, executes a freestanding QEMU caller against
 both compilers, and checks the diagnostics for dynamic orders and a
 release failure order. The separate
 [mapped-WHIRL unit](../RISCV64AtomicCompareExchange/Src/check.sh) checks
-the frontend contract.
+the frontend contract. A separate native case verifies preserving
+addressable local scalars and evaluating only the chosen arm of a
+conditional expression at `-O0`.
 
 The [masked RMW unit](../RISCV64MaskedAtomicRMW/Src/check.sh) compares
 aligned byte and halfword operands with LLVM's masked word AMOs and

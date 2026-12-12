@@ -14,7 +14,7 @@ start=$(readlink -f start.s)
 verify=$(readlink -f verify-cas.py)
 stem=${1%.case}
 case "$stem" in
-    masked) caller=$(readlink -f masked-caller.c) ;;
+    masked|locals) caller=$(readlink -f "$stem-caller.c") ;;
     *) caller=$(readlink -f caller.c) ;;
 esac
 fixture=$(readlink -f "$stem.c")
@@ -51,7 +51,7 @@ case "$stem" in
         "$tools/ir_b2a" -st -src reject.B reject.T > inspector.log 2>&1
         exit 0
         ;;
-    cas|masked) ;;
+    cas|masked|locals) ;;
     *) exit 2 ;;
 esac
 
@@ -67,6 +67,13 @@ if test "$stem" = masked; then
     grep -Fq 'COMPARE_AND_SWAP_I2 -> cmpxchg_masked_w' masked.cg.t
     grep -Eq 'cmpxchg .* seq_cst acquire, align 1' clang-reference.ll
     grep -Eq 'cmpxchg weak .* monotonic monotonic, align 2' clang-reference.ll
+elif test "$stem" = locals; then
+    grep -Eq 'U4INTRINSIC_CALL .*COMPARE_AND_SWAP_I4' locals.T
+    grep -Eq 'U4STID .*expected' locals.T
+    grep -Fq 'CSELECT' locals.T
+    grep -Fq 'COMPARE_AND_SWAP_I4 -> cmpxchg_rmw_w' locals.cg.t
+    grep -Eq 'cmpxchg .* monotonic monotonic, align 4' clang-reference.ll
+    grep -Eq 'cmpxchg .* acq_rel acquire, align 4' clang-reference.ll
 else
     grep -Eq 'U4INTRINSIC_CALL .*COMPARE_AND_SWAP_I4' cas.T
     grep -Eq 'U8INTRINSIC_CALL .*COMPARE_AND_SWAP_I8' cas.T

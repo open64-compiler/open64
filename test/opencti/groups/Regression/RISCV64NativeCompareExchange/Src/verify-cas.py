@@ -10,6 +10,10 @@ WORD_OR_XLEN = {
     "cas_indirect": ("lr.w.aq", "sc.w"),
     "cas_formals": ("lr.w.aq", "sc.w.rl"),
 }
+SCALAR_LOCALS = {
+    "cas_local_word": ("lr.w", "sc.w"),
+    "cas_conditional_word": ("lr.w.aq", "sc.w.rl"),
+}
 BYTE_OR_HALFWORD = {
     "cas_byte": ("lr.w.aqrl", "sc.w.rl"),
     "cas_half": ("lr.w", "sc.w"),
@@ -45,8 +49,11 @@ def branch_offset(bits):
     return offset - (1 << 13) if offset & (1 << 12) else offset
 
 
-masked = sys.argv[1] == "masked"
-expected_procedures = BYTE_OR_HALFWORD if masked else WORD_OR_XLEN
+mode = sys.argv[1]
+masked = mode == "masked"
+expected_procedures = {
+    "locals": SCALAR_LOCALS, "masked": BYTE_OR_HALFWORD, "cas": WORD_OR_XLEN,
+}[mode]
 for path in map(Path, sys.argv[2:4]):
     procedures = read_assembly(path)
     for name, pair in expected_procedures.items():

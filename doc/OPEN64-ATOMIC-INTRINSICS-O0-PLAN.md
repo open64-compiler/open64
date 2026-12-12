@@ -122,8 +122,26 @@ OpenCTI verifies the encoded branches, register interactions, word and
 XLEN values, and GNU by-address and discarded-result forms. Open64 and
 Clang pass the same freestanding QEMU caller. Fourteen upstream
 compare-exchange inputs pass the RV64GC compile screen, including cases
-named Ztso screened for baseline RV64GC. The `pr114130.c` case still
-requires scalar automatic variables in this CFG path. [Native CAS checks](../test/opencti/groups/Regression/RISCV64NativeCompareExchange/Src/check.sh) · [LLVM RISC-V atomics](https://github.com/llvm/llvm-project/blob/main/llvm/docs/RISCVUsage.md#atomics-abis)
+named Ztso screened for baseline RV64GC. The `pr114130.c` case was
+closed by the scalar-local increment below. [Native CAS checks](../test/opencti/groups/Regression/RISCV64NativeCompareExchange/Src/check.sh) · [LLVM RISC-V atomics](https://github.com/llvm/llvm-project/blob/main/llvm/docs/RISCVUsage.md#atomics-abis)
+
+### Scalar locals around compare-exchange
+
+The RV64 O0 CAS CFG path now reserves existing automatic scalar
+symbols in the normal frame allocator and preserves their stored
+widths. A lowered conditional expression evaluates only the chosen
+arm at runtime and joins at a common result register. This is semantic
+lowering with the same mapped WHIRL and no cross-block optimization.
+
+OpenCTI passes the original `pr114130.c` compile screen at RV64GC/LP64.
+A separate LLVM/QEMU fixture verifies by-address values, failure
+writeback to a scalar local, both conditional arms, and a null pointer
+in the unselected arm. The replay of the 33 saved atomic admission
+inputs has 16 compile passes and 17 remaining failures. The failures
+include ten pointer-to-integer inputs that Clang also rejects, six
+legacy or mixed-body atomic cases, and one interrupt-handler case
+whose upstream skip rule mentions O0.
+[OpenCTI local CAS checks](../test/opencti/groups/Regression/RISCV64NativeCompareExchange/Src/check.sh)
 
 ### Completed byte and halfword compare-exchange increment
 

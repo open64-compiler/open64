@@ -2521,15 +2521,16 @@ static RV64_ATOMIC_ACCESS Bind_Atomic_Access(const WN *node, const RV64_Formals 
 
 typedef std::map<ST_IDX, INT64> RV64_ATOMIC_HOME_OFFSETS;
 
-// Allocate homes using the shared fixed-frame layout and translate their slots
-// to adjusted-SP displacements. Incoming register values initialize the slots.
+// Allocate scalar formals and automatic symbols in the shared fixed-frame
+// layout and translate them to adjusted-SP offsets. Callers initialize each
+// formal slot from its incoming register.
 static INT64 Allocate_Atomic_Homes(RV64_ATOMIC_HOME_OFFSETS &homes)
 {
   if (homes.empty()) {
     return 0;
   }
   if (Current_PU_Stack_Model != SMODEL_SMALL && Current_PU_Stack_Model != SMODEL_LARGE) {
-    Reject_Leaf("RV64 CG atomic formal homes require a fixed frame");
+    Reject_Leaf("RV64 CG atomic scalar homes require a fixed frame");
   }
   for (RV64_ATOMIC_HOME_OFFSETS::const_iterator home = homes.begin(); home != homes.end(); ++home) {
     Allocate_Object(&St_Table[home->first]);
@@ -2537,7 +2538,7 @@ static INT64 Allocate_Atomic_Homes(RV64_ATOMIC_HOME_OFFSETS &homes)
   const INT64 frame_size = Finalize_Stack_Frame();
   if (frame_size <= 0 || frame_size % 16 != 0 ||
       !ISA_LC_Value_In_Class(frame_size, LC_simm12)) {
-    Reject_Leaf("RV64 CG atomic formal homes require an encodable aligned frame");
+    Reject_Leaf("RV64 CG atomic scalar homes require an encodable aligned frame");
   }
   for (RV64_ATOMIC_HOME_OFFSETS::iterator home = homes.begin(); home != homes.end(); ++home) {
     ST *symbol = &St_Table[home->first];
@@ -4232,7 +4233,7 @@ static TOP CFG_Binary_TOP(OPERATOR op, TYPE_ID type)
 // The narrow word path retains sign extension when WOPT promotes an I4 value.
 struct RV64_CFG_Expression {
   const RV64_Preg_Homes &homes;
-  const RV64_ATOMIC_HOME_OFFSETS &formal_homes;
+  const RV64_ATOMIC_HOME_OFFSETS &fixed_homes;
   INT64 frame;
   const char *sp;
   const char *zero;
@@ -4241,7 +4242,7 @@ struct RV64_CFG_Expression {
 
   RV64_CFG_Expression(const RV64_Preg_Homes &slots, const RV64_ATOMIC_HOME_OFFSETS &inputs,
                       INT64 size, const char *zero_reg)
-    : homes(slots), formal_homes(inputs), frame(size),
+    : homes(slots), fixed_homes(inputs), frame(size),
       sp(ABI_PROPERTY_Reg_Name(ISA_REGISTER_CLASS_integer, 2)), zero(zero_reg)
   {
     const INT registers[] = {6, 7, 28, 29, 30, 31};
@@ -4253,7 +4254,7 @@ struct RV64_CFG_Expression {
 };
 
 // Emit a lowered scalar expression with temporary registers local to the
-// statement. Mutable PREGs and formal values are read from their frame homes.
+// statement. Mutable PREGs, scalar locals and formals are read from their frame homes.
 static const char *Emit_CFG_Value(const WN *value, const RV64_CFG_Expression &cfg, unsigned depth)
 {
   if (depth >= sizeof(cfg.scratch) / sizeof(cfg.scratch[0]) || !CFG_Integer_Type(WN_rtype(value))) {
@@ -4268,9 +4269,9 @@ static const char *Emit_CFG_Value(const WN *value, const RV64_CFG_Expression &cf
     Emit_Constant(dest, cfg.zero, word ? INT32(literal) : literal);
   } else if (op == OPR_LDA && type == Pointer_type && WN_field_id(value) == 0 &&
              WN_lda_offset(value) == 0) {
-    const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = cfg.formal_homes.find(WN_st_idx(value));
-    if (home == cfg.formal_homes.end()) {
-      Reject_Leaf("RV64 CG CFG address requires a fixed scalar formal home");
+    const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = cfg.fixed_homes.find(WN_st_idx(value));
+    if (home == cfg.fixed_homes.end()) {
+      Reject_Leaf("RV64 CG CFG address requires a fixed scalar home");
     }
     Emit_Immediate(TOP_addi, dest, cfg.sp, home->second);
   } else if (op == OPR_LDID && WN_field_id(value) == 0 &&
@@ -4290,9 +4291,9 @@ static const char *Emit_CFG_Value(const WN *value, const RV64_CFG_Expression &cf
                           Stack_Displacement(home->second, 0, cfg.frame));
       }
     } else {
-      const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = cfg.formal_homes.find(WN_st_idx(value));
-      if (home == cfg.formal_homes.end() || WN_load_offset(value) != 0) {
-        Reject_Leaf("RV64 CG CFG expression requires a direct formal value");
+      const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = cfg.fixed_homes.find(WN_st_idx(value));
+      if (home == cfg.fixed_homes.end() || WN_load_offset(value) != 0) {
+        Reject_Leaf("RV64 CG CFG expression requires a fixed scalar value");
       }
       Emit_Stack_Access(cfg.sp, cfg.zero, Atomic_Load_TOP(WN_desc(value)), dest, home->second);
     }
@@ -4305,6 +4306,26 @@ static const char *Emit_CFG_Value(const WN *value, const RV64_CFG_Expression &cf
     const INT displacement = Legalize_Displacement(base, WN_load_offset(value),
                                                   MTYPE_byte_size(desc), cfg.zero);
     Emit_Immediate(Atomic_Load_TOP(desc), dest, base, displacement);
+  } else if (op == OPR_CSELECT) {
+    const char *condition = Emit_CFG_Value(WN_kid0(value), cfg, depth);
+    // Keep the conditional transfer short and evaluate only the chosen arm.
+    char true_label[48], false_label[48], done[48];
+    const unsigned label = next_local_label++;
+    snprintf(true_label, sizeof(true_label), ".Lrv64_select_true_%u", label);
+    snprintf(false_label, sizeof(false_label), ".Lrv64_select_false_%u", label);
+    snprintf(done, sizeof(done), ".Lrv64_select_done_%u", label);
+    const char *test[] = {condition, cfg.zero, true_label};
+    Emit_Selected(TOP_bne, NULL, test);
+    const char *no[] = {false_label};
+    const char *jump_result[] = {cfg.zero};
+    Emit_Selected(TOP_jal, jump_result, no);
+    fprintf(assembly_stream, "%s:\n", true_label);
+    Emit_CFG_Value(WN_kid1(value), cfg, depth);
+    const char *exit[] = {done};
+    Emit_Selected(TOP_jal, jump_result, exit);
+    fprintf(assembly_stream, "%s:\n", false_label);
+    Emit_CFG_Value(WN_kid2(value), cfg, depth);
+    fprintf(assembly_stream, "%s:\n", done);
   } else if ((op == OPR_EQ || op == OPR_NE) && CFG_Integer_Type(WN_desc(value))) {
     const char *first = Emit_CFG_Value(WN_kid0(value), cfg, depth);
     const char *second = Emit_CFG_Value(WN_kid1(value), cfg, depth + 1);
@@ -4470,22 +4491,31 @@ static void Emit_CFG_Compare_Exchange(const WN *stmt, const RV64_CFG_Expression 
   Emit_Leaf_Block(bb, &ops, false);
 }
 
-// Emit the lowered scalar CFG. Reserve register homes and verify all
-// branch targets before emission. At O0, ordinary CFG statements around
-// an ordered compare-exchange preserve its existing failure writeback.
+// Identify an automatic integer or pointer object whose scalar storage can
+// be allocated by this CFG path. Ignore dedicated and virtual PREG symbols.
+static bool Is_CFG_Scalar_Local(const ST *symbol)
+{
+  return ST_class(symbol) == CLASS_VAR && ST_sclass(symbol) == SCLASS_AUTO &&
+         CFG_Integer_Type(TY_mtype(ST_type(symbol))) &&
+         (TY_kind(ST_type(symbol)) == KIND_SCALAR || TY_kind(ST_type(symbol)) == KIND_POINTER);
+}
+
+// Emit the lowered scalar CFG. Reserve virtual-PREG and addressable
+// scalar homes and verify branch targets before emission. At O0,
+// the ordinary CFG preserves existing statements and failure writeback.
 static void Emit_Lowered_Control_Flow(WN *body, const RV64_Formals &formals,
                                      const char *result, const char *zero,
                                      const char *return_address, bool compare_exchange)
 {
   RV64_Preg_Homes homes;
-  RV64_ATOMIC_HOME_OFFSETS formal_homes;
+  RV64_ATOMIC_HOME_OFFSETS fixed_homes;
   for (INT index = 0; index < formals.count; ++index) {
     const RV64_Formal &formal = formals.bindings[index];
     if (formal.reg == NULL || !CFG_Integer_Type(TY_mtype(formal.type))) {
       Reject_Leaf("RV64 CG control flow requires integer or pointer register inputs");
     }
     if (compare_exchange) {
-      formal_homes[formal.symbol] = 0;
+      fixed_homes[formal.symbol] = 0;
     } else {
       if (formal.promoted_preg == 0)
         Reject_Leaf("RV64 CG optimized control flow requires promoted integer register inputs");
@@ -4506,6 +4536,11 @@ static void Emit_Lowered_Control_Flow(WN *body, const RV64_Formals &formals,
     }
     switch (op) {
       case OPR_STID:
+        if (compare_exchange && Is_CFG_Scalar_Local(WN_st(stmt)) &&
+            WN_field_id(stmt) == 0 && WN_store_offset(stmt) == 0 &&
+            WN_desc(stmt) == TY_mtype(ST_type(WN_st(stmt)))) {
+          break;
+        }
         if (ST_class(WN_st(stmt)) != CLASS_PREG || WN_field_id(stmt) != 0 ||
             !CFG_Integer_Type(WN_desc(stmt))) {
           Reject_Leaf("RV64 CG control flow supports only integer PREG assignments");
@@ -4539,6 +4574,12 @@ static void Emit_Lowered_Control_Flow(WN *body, const RV64_Formals &formals,
         Reject_Leaf("RV64 CG cannot emit this control-flow statement");
     }
     for (WN_ITER *iter = WN_WALK_TreeIter(stmt); iter != NULL; iter = WN_WALK_TreeNext(iter)) {
+      const WN *node = WN_ITER_wn(iter);
+      const OPERATOR node_op = WN_operator(node);
+      if (compare_exchange && (node_op == OPR_STID || node_op == OPR_LDID || node_op == OPR_LDA) &&
+          Is_CFG_Scalar_Local(WN_st(node))) {
+        fixed_homes[WN_st_idx(node)] = 0;
+      }
       size_bound += bytes_per_node;
       if (!ISA_LC_Value_In_Class(size_bound, LC_pcrel21)) {
         WN_WALK_Abort(iter);
@@ -4552,15 +4593,15 @@ static void Emit_Lowered_Control_Flow(WN *body, const RV64_Formals &formals,
   if (!std::includes(labels.begin(), labels.end(), targets.begin(), targets.end())) {
     Reject_Leaf("RV64 CG control flow branches outside the procedure");
   }
-  const INT64 frame = formal_homes.empty() ? Finalize_Stack_Frame() : Allocate_Atomic_Homes(formal_homes);
-  const RV64_CFG_Expression cfg(homes, formal_homes, frame, zero);
+  const INT64 frame = fixed_homes.empty() ? Finalize_Stack_Frame() : Allocate_Atomic_Homes(fixed_homes);
+  const RV64_CFG_Expression cfg(homes, fixed_homes, frame, zero);
   Adjust_Stack(cfg.sp, zero, -frame);
   for (INT index = 0; index < formals.count; ++index) {
     const RV64_Formal &formal = formals.bindings[index];
     if (compare_exchange) {
       const INT width = TY_size(formal.type);
       const char *base = cfg.sp;
-      const INT offset = Legalize_Displacement(base, formal_homes.find(formal.symbol)->second, width, zero);
+      const INT offset = Legalize_Displacement(base, fixed_homes.find(formal.symbol)->second, width, zero);
       Emit_Store(Atomic_Store_TOP(width), formal.reg, base, offset);
     } else {
       Emit_Stack_Access(cfg.sp, zero, TOP_sd, formal.reg,
@@ -4573,6 +4614,14 @@ static void Emit_Lowered_Control_Flow(WN *body, const RV64_Formals &formals,
     const OPERATOR op = WN_operator(stmt);
     if (op == OPR_STID) {
       const char *reg = Emit_CFG_Value(WN_kid0(stmt), cfg, 0);
+      if (ST_class(WN_st(stmt)) != CLASS_PREG) {
+        const INT width = MTYPE_byte_size(WN_desc(stmt));
+        const char *base = cfg.sp;
+        const INT displacement = Legalize_Displacement(base, fixed_homes.find(WN_st_idx(stmt))->second,
+                                                     width, zero);
+        Emit_Store(Atomic_Store_TOP(width), reg, base, displacement);
+        continue;
+      }
       if (WN_desc(stmt) == MTYPE_I4 && WN_rtype(WN_kid0(stmt)) != MTYPE_I4) {
         Emit_Immediate(TOP_addiw, reg, reg, 0);
       }
