@@ -77,6 +77,17 @@ the assembled sequence and runs a shared-memory counter with a Clang
 worker and the candidate worker. NAND and compare-exchange require the
 separate reservation-loop path. [Native RMW checks](../test/opencti/groups/Regression/RISCV64AtomicRMW/Src/check.sh)
 
+### Completed implicit C11 increment
+
+On RV64, Clang-to-WHIRL preserves sequential consistency for implicit
+integer atomic reads, assignments and the supported increment/decrement
+and compound updates. The frontend uses the existing typed intrinsic IDs.
+A used assignment expression yields the captured value sent to the store.
+Integer compound operations that require compare-exchange remain diagnosed
+until that lowering is available. The C11 forms share the native access
+and RMW routes described above. The assignment value currently has a
+mapped-WHIRL check. [Implicit atomic checks](../test/opencti/groups/Regression/RISCV64ImplicitAtomics/Src/check.sh)
+
 ## Implementation order and file ownership
 
 | Step | Files | Change and review gate |

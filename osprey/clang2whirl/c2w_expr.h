@@ -264,7 +264,19 @@ private:
   Result Convert_Ordered_Compare_Exchange(const clang::AtomicExpr *expr, TY_IDX ptr_ty,
                                           INTRINSIC intrinsic, BOOL retv);
 
+  // Lower Clang's explicit atomic builtin with its typed operand and order contract.
   Result ConvertAtomicExpr(const clang::AtomicExpr *expr, BOOL retv);
+
+  // Append a call to a new COMMA block when its result is used. Save an
+  // intrinsic result in a PREG so subsequent calls cannot overwrite it.
+  Result Atomic_Call_Result(WN *call, TY_IDX value_ty, BOOL retv, BOOL save);
+
+#ifdef TARG_RISCV64
+  // Lower one implicit C11 lvalue access using the existing ordered intrinsic
+  // convention. The base ID denotes the byte form of an integer store or RMW.
+  Result Convert_Implicit_Atomic(const clang::Expr *lvalue, INTRINSIC intrinsic,
+                                 WN *value, BOOL retv);
+#endif
 
   Result ConvertSizeOfPackExpr(const clang::SizeOfPackExpr *expr);
 

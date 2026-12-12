@@ -1655,25 +1655,30 @@ WhirlExprBuilder::ConvertAtomicExpr(const AtomicExpr *expr, BOOL retv) {
       WN_kid(call_wn, i) = parm[i];
     }
   }
-  WN_Set_Linenum(call_wn, GetSrcPos());
-  Is_True(call_wn != NULL, ("call_wn not set"));
+  return Atomic_Call_Result(call_wn, rtype_idx, retv && !val_ty->isVoidType(),
+                            iopc != INTRINSIC_NONE);
+}
 
-  if (!retv || val_ty->isVoidType())
-    return Result::nwNode(call_wn, rtype_idx);
+// Keep call result transport uniform for the explicit and implicit forms.
+Result
+WhirlExprBuilder::Atomic_Call_Result(WN *call, TY_IDX value_ty, BOOL retv, BOOL save)
+{
+  Is_True(call != NULL, ("atomic call is missing"));
+  WN_Set_Linenum(call, GetSrcPos());
+  if (!retv)
+    return Result::nwNode(call, value_ty);
 
-  WN *blk = WN_CreateBlock();
-  WN_INSERT_BlockLast(blk, call_wn);
-
-  WN *ret = WN_Ldid(TY_mtype(rtype_idx), -1, Return_Val_Preg, rtype_idx);
-  if (iopc != INTRINSIC_NONE) {
-    WN *stid = WGEN_StidTemp(rtype_idx, ret, "intrn.ret");
-    WN_INSERT_BlockLast(blk, stid);
+  WN *block = WN_CreateBlock();
+  WN_INSERT_BlockLast(block, call);
+  const TYPE_ID type = TY_mtype(value_ty);
+  WN *result = WN_Ldid(type, -1, Return_Val_Preg, value_ty);
+  if (save) {
+    WN *stid = WGEN_StidTemp(value_ty, result, "intrn.ret");
     WN_Set_Linenum(stid, GetSrcPos());
-    ret = WN_Ldid(TY_mtype(rtype_idx), WN_offset(stid), WN_st(stid), rtype_idx);
+    WN_INSERT_BlockLast(block, stid);
+    result = WN_Ldid(type, WN_offset(stid), WN_st(stid), value_ty);
   }
-  WN *comma = WGEN_CreateComma(WN_rtype(ret), blk, ret);
-
-  return Result::nwNode(comma, rtype_idx);
+  return Result::nwNode(WGEN_CreateComma(WN_rtype(result), block, result), value_ty);
 }
 
 } // namespace wgen

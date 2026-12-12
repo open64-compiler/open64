@@ -218,6 +218,16 @@ integer wraparound, discarded returns, a formal home and shared-memory
 contention under QEMU. NAND, compare-exchange and dynamic order are
 tracked through diagnostic checks until their respective paths are added.
 
+## Implicit C11 atomics
+
+The [implicit atomic unit](../RISCV64ImplicitAtomics/Src/check.sh) verifies
+that direct scalar reads, assignments, increment/decrement and supported
+integer compound assignments generate sequentially consistent WHIRL on
+RV64. It compares the admitted native leaves with Clang under QEMU. The
+used assignment value is verified at the mapped-WHIRL boundary. Compound
+operators requiring a compare-exchange loop receive a frontend diagnostic
+in this increment.
+
 ## LLVM toolchain transition
 
 Use Clang and LLVM headers and runtimes for the RV64 toolchain. Imported GCC
