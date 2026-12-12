@@ -9,8 +9,15 @@
 static const char *RV64_Asm_Name(TOP top)
 {
   switch (top) {
-    case TOP_amoadd_d_aqrl: return "amoadd.d.aqrl";
-    case TOP_amoxor_d_aqrl: return "amoxor.d.aqrl";
+#define RV64_AMO_ASM(op, width) \
+    case TOP_##op##_##width: return #op "." #width; \
+    case TOP_##op##_##width##_aq: return #op "." #width ".aq"; \
+    case TOP_##op##_##width##_rl: return #op "." #width ".rl"; \
+    case TOP_##op##_##width##_aqrl: return #op "." #width ".aqrl";
+#define RV64_AMO_ASM_FOR(unused, op, bits) RV64_AMO_ASM(op, w) RV64_AMO_ASM(op, d)
+    RV64_RMW_FUNCTIONS(RV64_AMO_ASM_FOR, unused)
+#undef RV64_AMO_ASM_FOR
+#undef RV64_AMO_ASM
     case TOP_fence_rw_rw: return "fence rw,rw";
     case TOP_fence_r_rw: return "fence r,rw";
     case TOP_fence_rw_w: return "fence rw,w";

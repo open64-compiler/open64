@@ -1,0 +1,49 @@
+// Classify existing WHIRL IDs for native integer read-modify-write expansion.
+// See doc/OPEN64-ATOMIC-INTRINSICS-O0-PLAN.md for operands and target ownership.
+
+#ifndef OPEN64_ATOMIC_RMW_H
+#define OPEN64_ATOMIC_RMW_H
+
+#include "wintrinsic.h"
+
+enum ATOMIC_RMW_OPERATOR {
+  ATOMIC_RMW_EXCHANGE,
+  ATOMIC_RMW_ADD,
+  ATOMIC_RMW_SUBTRACT,
+  ATOMIC_RMW_AND,
+  ATOMIC_RMW_OR,
+  ATOMIC_RMW_XOR
+};
+
+struct ATOMIC_RMW_FORM {
+  ATOMIC_RMW_OPERATOR operation;
+  int width;
+  bool return_new;
+};
+
+// Fill the operation, width and result contract for a word or doubleword ID.
+// The caller validates the operand count, address, value, and memory order.
+inline bool ATOMIC_Decode_RMW(INTRINSIC intrinsic, ATOMIC_RMW_FORM &form)
+{
+#define ATOMIC_RMW_PAIR(id, action, new_result) \
+    case id##_I4: form.operation = action; form.width = 4; form.return_new = new_result; return true; \
+    case id##_I8: form.operation = action; form.width = 8; form.return_new = new_result; return true
+
+  switch (intrinsic) {
+    ATOMIC_RMW_PAIR(INTRN_LOCK_TEST_AND_SET, ATOMIC_RMW_EXCHANGE, false);
+    ATOMIC_RMW_PAIR(INTRN_FETCH_AND_ADD, ATOMIC_RMW_ADD, false);
+    ATOMIC_RMW_PAIR(INTRN_ADD_AND_FETCH, ATOMIC_RMW_ADD, true);
+    ATOMIC_RMW_PAIR(INTRN_FETCH_AND_SUB, ATOMIC_RMW_SUBTRACT, false);
+    ATOMIC_RMW_PAIR(INTRN_SUB_AND_FETCH, ATOMIC_RMW_SUBTRACT, true);
+    ATOMIC_RMW_PAIR(INTRN_FETCH_AND_AND, ATOMIC_RMW_AND, false);
+    ATOMIC_RMW_PAIR(INTRN_AND_AND_FETCH, ATOMIC_RMW_AND, true);
+    ATOMIC_RMW_PAIR(INTRN_FETCH_AND_OR, ATOMIC_RMW_OR, false);
+    ATOMIC_RMW_PAIR(INTRN_OR_AND_FETCH, ATOMIC_RMW_OR, true);
+    ATOMIC_RMW_PAIR(INTRN_FETCH_AND_XOR, ATOMIC_RMW_XOR, false);
+    ATOMIC_RMW_PAIR(INTRN_XOR_AND_FETCH, ATOMIC_RMW_XOR, true);
+    default: return false;
+  }
+#undef ATOMIC_RMW_PAIR
+}
+
+#endif

@@ -58,8 +58,19 @@
 
 #define RV64_FIXED_SIMULATED_OPS(X) X(intrncall, 0) X(asm, 0)
 #define RV64_SIMULATED_OPS(X) RV64_FIXED_SIMULATED_OPS(X) X(spadjust, 0)
-// The aq and rl bits are fixed for the sequentially consistent AMO.
-#define RV64_ATOMIC(X) X(amoadd_d_aqrl, 0x0600302f) X(amoxor_d_aqrl, 0x2600302f)
+// Native RMW functions and the four architectural aq/rl combinations.
+#define RV64_RMW_FUNCTIONS(ADAPT, X) \
+  ADAPT(X, amoadd, 0x00000000) ADAPT(X, amoswap, 0x08000000) \
+  ADAPT(X, amoxor, 0x20000000) ADAPT(X, amoor, 0x40000000) \
+  ADAPT(X, amoand, 0x60000000)
+#define RV64_AMO_ORDERS(X, op, width, bits) \
+  X(op##_##width, (bits)) X(op##_##width##_aq, ((bits) | 0x04000000)) \
+  X(op##_##width##_rl, ((bits) | 0x02000000)) X(op##_##width##_aqrl, ((bits) | 0x06000000))
+#define RV64_AMO_WORD(X, op, bits) RV64_AMO_ORDERS(X, op, w, ((bits) | 0x202f))
+#define RV64_AMO_XLEN(X, op, bits) RV64_AMO_ORDERS(X, op, d, ((bits) | 0x302f))
+#define RV64_ATOMIC_WORD(X) RV64_RMW_FUNCTIONS(RV64_AMO_WORD, X)
+#define RV64_ATOMIC_XLEN(X) RV64_RMW_FUNCTIONS(RV64_AMO_XLEN, X)
+#define RV64_ATOMIC(X) RV64_ATOMIC_WORD(X) RV64_ATOMIC_XLEN(X)
 // A6S data fences. The fm field is nonzero for the TSO fence.
 #define RV64_FENCE(X) \
   X(fence_rw_rw, 0x0330000f) X(fence_r_rw, 0x0230000f) \

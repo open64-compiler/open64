@@ -204,6 +204,14 @@ procedure's memory instruction sequence must match the reference after
 excluding frame traffic. The same Clang caller runs both linked objects
 under QEMU.
 
+## RV64 native atomic read-modify-write
+
+The [RMW OpenCTI unit](../RISCV64AtomicRMW/Src/check.sh) compares the native
+word and doubleword AMOs with Clang at `-O0`. It tests old and new values,
+integer wraparound, discarded returns, a formal home and shared-memory
+contention under QEMU. NAND, compare-exchange and dynamic order are
+tracked through diagnostic checks until their respective paths are added.
+
 ## LLVM toolchain transition
 
 Use Clang and LLVM headers and runtimes for the RV64 toolchain. Imported GCC

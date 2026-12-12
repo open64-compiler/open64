@@ -43,7 +43,7 @@ inline BOOL CGTARG_Is_OP_Barrier(OP *op)
   return top == TOP_fwd_bar || top == TOP_bwd_bar || top == TOP_fence_rw_rw ||
          top == TOP_fence_r_rw || top == TOP_fence_rw_w || top == TOP_fence_tso ||
          top == TOP_vsetvli_e32m1 || top == TOP_vsetvli_e64m1 ||
-         top == TOP_amoadd_d_aqrl || top == TOP_amoxor_d_aqrl || top == TOP_ecall || top == TOP_ebreak;
+         TOP_is_atomic_rmw(top) || top == TOP_ecall || top == TOP_ebreak;
 }
 
 // The intrinsic-call pseudo remains distinguishable from real instructions.

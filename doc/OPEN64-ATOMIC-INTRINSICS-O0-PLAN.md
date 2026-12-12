@@ -62,6 +62,21 @@ Open64 and Clang objects under QEMU. The single-hart harness covers value
 representation and guard words. The instruction comparison verifies the
 A6S ordering. [Ordered access check](../test/opencti/groups/Regression/RISCV64OrderedAtomics/Src/check.sh)
 
+### Completed native RMW increment
+
+The RV64 `-O0` leaf path now supports naturally aligned word and doubleword
+exchange, add, subtract, AND, OR, and XOR with constant orders. It decodes
+the old-value and new-value WHIRL forms through the same header used by
+admission. Subtraction uses AMOADD with an operand negated at the access
+width. A new-value operation computes its result from the returned old
+value and the original operand. Discarded results still execute the AMO.
+
+Clang selects plain, `.aq`, `.rl`, or `.aqrl` according to the source
+ordering and uses `.aqrl` for sequentially consistent RMWs. OpenCTI checks
+the assembled sequence and runs a shared-memory counter with a Clang
+worker and the candidate worker. NAND and compare-exchange require the
+separate reservation-loop path. [Native RMW checks](../test/opencti/groups/Regression/RISCV64AtomicRMW/Src/check.sh)
+
 ## Implementation order and file ownership
 
 | Step | Files | Change and review gate |

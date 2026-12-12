@@ -52,6 +52,8 @@ int main()
   Instruction_Group(ISA_Property_Create("access_reg_bank"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("var_opnds"), TOP_asm, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("call"), TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("atomic_rmw"), RV64_ATOMIC(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("atomic_word"), RV64_ATOMIC_WORD(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("side_effects"), RV64_ATOMIC(RV64_TOP) RV64_FENCE(RV64_TOP)
                     RV64_VSET(RV64_TOP) RV64_VSET64(RV64_TOP) TOP_ecall, TOP_ebreak, TOP_UNDEFINED);
   // IEEE arithmetic accrues flags without taking a trap, and integer

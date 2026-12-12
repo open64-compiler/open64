@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "defs.h"
+#include "atomic_rmw.h"
 #include "cgir.h"
 #include "cgexp.h"
 #include "cg_flags.h"
@@ -2359,6 +2360,32 @@ static void Record_Atomic_Homes(const RV64_ATOMIC_ACCESS &access, RV64_ATOMIC_HO
   }
 }
 
+// Reserve the fixed frame and copy each addressed incoming formal to its home.
+static void Expand_Atomic_Frame_Entry(const RV64_Formals &formals,
+                                      const RV64_ATOMIC_HOME_OFFSETS &homes, INT64 frame_size, OPS *ops)
+{
+  if (frame_size != 0) {
+    Build_OP(TOP_addi, SP_TN, SP_TN, Gen_Literal_TN(-frame_size, 4), ops);
+    for (INT index = 0; index < formals.count; ++index) {
+      const RV64_Formal &formal = formals.bindings[index];
+      const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = homes.find(formal.symbol);
+      if (home != homes.end()) {
+        const INT width = TY_size(formal.type);
+        Build_OP(width == 4 ? TOP_sw : TOP_sd, Bound_Preg_TN(formal.preg, width), SP_TN,
+                 Gen_Literal_TN(home->second, 4), ops);
+      }
+    }
+  }
+}
+
+// Restore the incoming SP after accessing a fixed atomic frame.
+static void Expand_Atomic_Frame_Exit(INT64 frame_size, OPS *ops)
+{
+  if (frame_size != 0) {
+    Build_OP(TOP_addi, SP_TN, SP_TN, Gen_Literal_TN(frame_size, 4), ops);
+  }
+}
+
 // Validate the entire straight-line atomic body before allocating its frame.
 // Expand a discarded load as an effectful OP with the zero destination.
 static void Emit_Ordered_Atomic_Leaf(const WN *stmt, TYPE_ID result_type, const RV64_Formals &formals)
@@ -2398,18 +2425,7 @@ static void Emit_Ordered_Atomic_Leaf(const WN *stmt, TYPE_ID result_type, const 
   const INT64 frame_size = Allocate_Atomic_Homes(homes);
   BB *bb = Begin_Leaf_Block();
   OPS ops = OPS_EMPTY;
-  if (frame_size != 0) {
-    Build_OP(TOP_addi, SP_TN, SP_TN, Gen_Literal_TN(-frame_size, 4), &ops);
-    for (INT index = 0; index < formals.count; ++index) {
-      const RV64_Formal &formal = formals.bindings[index];
-      const RV64_ATOMIC_HOME_OFFSETS::const_iterator home = homes.find(formal.symbol);
-      if (home != homes.end()) {
-        const INT width = TY_size(formal.type);
-        Build_OP(width == 4 ? TOP_sw : TOP_sd, Bound_Preg_TN(formal.preg, width), SP_TN,
-                 Gen_Literal_TN(home->second, 4), &ops);
-      }
-    }
-  }
+  Expand_Atomic_Frame_Entry(formals, homes, frame_size, &ops);
   for (size_t index = 0; index < accesses.size(); ++index) {
     TN *destination = return_load && index + 1 == accesses.size()
                       ? Bound_Preg_TN(First_Int_Preg_Return_Offset) : Zero_TN;
@@ -2421,9 +2437,134 @@ static void Emit_Ordered_Atomic_Leaf(const WN *stmt, TYPE_ID result_type, const 
     Build_OP(width == 4 ? TOP_addiw : TOP_addi, Bound_Preg_TN(First_Int_Preg_Return_Offset),
              value, Gen_Literal_TN(0, 4), &ops);
   }
-  if (frame_size != 0) {
-    Build_OP(TOP_addi, SP_TN, SP_TN, Gen_Literal_TN(frame_size, 4), &ops);
+  Expand_Atomic_Frame_Exit(frame_size, &ops);
+  Exp_Return(RA_TN, &ops);
+  Emit_Leaf_Block(bb, &ops, false);
+}
+
+// Verify direct use of a lowered RMW result PREG, or its explicit local copy.
+static bool Is_RMW_Result_Read(const WN *value, TYPE_ID type, PREG_NUM preg, const ST *symbol)
+{
+  return WN_operator(value) == OPR_LDID && WN_rtype(value) == type && WN_desc(value) == type &&
+         WN_field_id(value) == 0 && ST_class(WN_st(value)) == CLASS_PREG &&
+         (symbol == NULL || WN_st(value) == symbol) && WN_load_offset(value) == preg;
+}
+
+// Select one generated AMO for each width and pair of architectural order bits.
+// RISC-V has no AMOSUB. Use AMOADD with a negated value.
+static TOP Native_RMW_Opcode(const ATOMIC_RMW_FORM &form, RV64_ATOMIC_ORDER order)
+{
+  const bool acquire = order == RV64_ATOMIC_CONSUME || order == RV64_ATOMIC_ACQUIRE ||
+                       order == RV64_ATOMIC_ACQ_REL || order == RV64_ATOMIC_SEQ_CST;
+  const bool release = order == RV64_ATOMIC_RELEASE || order == RV64_ATOMIC_ACQ_REL ||
+                       order == RV64_ATOMIC_SEQ_CST;
+  const INT index = (acquire ? 1 : 0) + (release ? 2 : 0);
+
+#define RV64_RMW_ORDER_SET(op, width) \
+  { TOP_##op##_##width, TOP_##op##_##width##_aq, TOP_##op##_##width##_rl, TOP_##op##_##width##_aqrl }
+  const TOP opcodes[][2][4] = {
+    { RV64_RMW_ORDER_SET(amoswap, w), RV64_RMW_ORDER_SET(amoswap, d) },
+    { RV64_RMW_ORDER_SET(amoadd, w), RV64_RMW_ORDER_SET(amoadd, d) },
+    { RV64_RMW_ORDER_SET(amoadd, w), RV64_RMW_ORDER_SET(amoadd, d) },
+    { RV64_RMW_ORDER_SET(amoand, w), RV64_RMW_ORDER_SET(amoand, d) },
+    { RV64_RMW_ORDER_SET(amoor, w), RV64_RMW_ORDER_SET(amoor, d) },
+    { RV64_RMW_ORDER_SET(amoxor, w), RV64_RMW_ORDER_SET(amoxor, d) },
+  };
+#undef RV64_RMW_ORDER_SET
+  return opcodes[form.operation][form.width == 4 ? 0 : 1][index];
+}
+
+// Lower one ordered intrinsic and its result transport through the ABI.
+// An unused result still performs the operation, while a new-value result
+// is computed from the old value and original operand without another read.
+static void Emit_Native_RMW(const WN *call, TYPE_ID result_type, const RV64_Formals &formals)
+{
+  if (Opt_Level != 0) {
+    Reject_Leaf("RV64 CG native ordered RMW lowering currently requires -O0");
   }
+  ATOMIC_RMW_FORM form;
+  FmtAssert(ATOMIC_Decode_RMW(WN_intrinsic(call), form), ("unexpected RV64 native RMW intrinsic"));
+  Check_Atomic_Parms(call, 3);
+  const RV64_ATOMIC_ORDER order = Bind_Atomic_Order(WN_kid2(call));
+  const RV64_ATOMIC_ADDRESS address = Bind_Atomic_Address(WN_kid0(call), form.width, true, formals);
+  const RV64_ATOMIC_VALUE value = Bind_Atomic_Value(WN_kid0(WN_kid1(call)), form.width, formals);
+  const TYPE_ID type = WN_rtype(call);
+  if (MTYPE_byte_size(type) != form.width || !MTYPE_is_integral(type)) {
+    Reject_Leaf("RV64 CG atomic RMW result does not match the access width");
+  }
+
+  const WN *next = WN_next(call);
+  PREG_NUM preg = First_Int_Preg_Return_Offset;
+  const ST *preg_symbol = NULL;
+  if (next != NULL && WN_operator(next) == OPR_STID &&
+      ST_class(WN_st(next)) == CLASS_PREG && !Preg_Is_Dedicated(WN_store_offset(next)) &&
+      WN_desc(next) == type && WN_field_id(next) == 0 &&
+      Is_RMW_Result_Read(WN_kid0(next), type, preg, NULL)) {
+    preg = WN_store_offset(next);
+    preg_symbol = WN_st(next);
+    next = WN_next(next);
+  }
+  const bool discard = result_type == MTYPE_V;
+  if (discard) {
+    if (next != NULL && WN_operator(next) == OPR_EVAL &&
+        Is_RMW_Result_Read(WN_kid0(next), type, preg, preg_symbol)) {
+      next = WN_next(next);
+    }
+    if (next == NULL || WN_operator(next) != OPR_RETURN || WN_next(next) != NULL) {
+      Reject_Leaf("RV64 CG atomic RMW requires a terminal void return for a discarded result");
+    }
+  } else if (result_type != type ||
+             !Is_RMW_Result_Read(Terminal_Return_Value(next, result_type), type, preg, preg_symbol)) {
+    Reject_Leaf("RV64 CG atomic RMW requires a direct return of the lowered result");
+  }
+
+  const TOP opcode = Native_RMW_Opcode(form, order);
+  if (!ISA_SUBSET_Member(ISA_SUBSET_Value, opcode)) {
+    Reject_Leaf("RV64 CG requires an A-extension ISA for atomic RMW expansion");
+  }
+  RV64_ATOMIC_HOME_OFFSETS homes;
+  if (address.stack_home) {
+    homes[address.formal->symbol] = 0;
+  }
+  const INT64 frame_size = Allocate_Atomic_Homes(homes);
+  BB *bb = Begin_Leaf_Block();
+  OPS ops = OPS_EMPTY;
+  Expand_Atomic_Frame_Entry(formals, homes, frame_size, &ops);
+  TN *operand = Expand_Atomic_Value(value, form.width, homes, &ops);
+  TN *offset;
+  TN *base = Atomic_Memory_Base(address, homes, &offset);
+  if (TN_value(offset) != 0) {
+    TN *adjusted = Build_TN_Of_Mtype(Pointer_type);
+    Build_OP(TOP_addi, adjusted, base, offset, &ops);
+    base = adjusted;
+  }
+  const bool word = form.width == 4;
+  TN *update = operand;
+  if (form.operation == ATOMIC_RMW_SUBTRACT) {
+    update = Build_TN_Of_Mtype(type);
+    Build_OP(word ? TOP_subw : TOP_sub, update, Zero_TN, operand, &ops);
+  }
+  TN *result = discard ? Zero_TN : Bound_Preg_TN(First_Int_Preg_Return_Offset);
+  TN *old_value = !discard && form.return_new ? Build_TN_Of_Mtype(type) : result;
+  Build_OP(opcode, old_value, update, base, &ops);
+  Set_OP_volatile(OPS_last(&ops));
+  if (Get_Trace(TP_CGEXP, 2)) {
+    fprintf(TFile, "RV64 atomic RMW: %s -> %s\n", get_intrinsic_name(WN_intrinsic(call)), TOP_Name(opcode));
+  }
+  if (!discard && form.return_new) {
+    TOP finish = TOP_UNDEFINED;
+    switch (form.operation) {
+      case ATOMIC_RMW_ADD: finish = word ? TOP_addw : TOP_add; break;
+      case ATOMIC_RMW_SUBTRACT: finish = word ? TOP_subw : TOP_sub; break;
+      case ATOMIC_RMW_AND: finish = TOP_and; break;
+      case ATOMIC_RMW_OR: finish = TOP_or; break;
+      case ATOMIC_RMW_XOR: finish = TOP_xor; break;
+      case ATOMIC_RMW_EXCHANGE: break;
+    }
+    FmtAssert(finish != TOP_UNDEFINED, ("missing arithmetic for RV64 new-value RMW"));
+    Build_OP(finish, result, old_value, operand, &ops);
+  }
+  Expand_Atomic_Frame_Exit(frame_size, &ops);
   Exp_Return(RA_TN, &ops);
   Emit_Leaf_Block(bb, &ops, false);
 }
@@ -3864,7 +4005,7 @@ static void Emit_Source_Line(const WN *body)
 }
 
 // Emit admitted scalar and RVV procedures after shared lowering and ABI binding.
-// At -O0, straight-line atomic leaves use the same typed ABI entry and return bindings.
+// At -O0, ordered accesses and native RMW leaves use the typed ABI entry and return bindings.
 // An admitted C fallthrough leaf also emits a terminal return.
 // Pointer leaf results and 32-bit literal results use the integer ABI.
 // The front-end preamble marker has no machine effect once the inputs are bound.
@@ -3937,7 +4078,13 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   const bool c_fallthrough = terminal_return && Opt_Level == 0 && mtype == MTYPE_I4 &&
                             formal_count == 0 && PU_c_lang(procedure) &&
                             !PU_is_mainpu(procedure) && !PU_has_attr_noreturn(procedure);
-  if (scalar_stores && body != NULL && WN_operator(body) == OPR_ISTORE &&
+  ATOMIC_RMW_FORM atomic_form;
+  const bool native_rmw = body != NULL && WN_operator(body) == OPR_INTRINSIC_CALL &&
+                          WN_kid_count(body) == 3 && ATOMIC_Decode_RMW(WN_intrinsic(body), atomic_form);
+  if (native_rmw && !pointer_result && (void_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
+                                       mtype == MTYPE_I8 || mtype == MTYPE_U8)) {
+    Emit_Native_RMW(body, mtype, formals);
+  } else if (scalar_stores && body != NULL && WN_operator(body) == OPR_ISTORE &&
       Find_Store_Address_Formal(body, formals) != NULL) {
     Emit_Word_Store_Leaf(body, formals);
   } else if ((void_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||

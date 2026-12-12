@@ -5,7 +5,7 @@
 #include "isa_pack_gen.h"
 #include "rv64_ops.h"
 
-#define RV64_PACK(name, bits) TOP_##name, bits##ULL,
+#define RV64_PACK(name, bits) TOP_##name, static_cast<unsigned long long>(bits),
 
 // Generate fixed fields and operand placements for shared target-info
 // consumers. Object emission and symbol relocations belong to the assembler.

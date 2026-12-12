@@ -111,6 +111,9 @@
 #include "stab.h"            /* for ir_bread.h */
 #ifdef TARG_RISCV64
 #include "targ_sim.h"
+#ifdef TARG_RISCV64
+#include "atomic_rmw.h"
+#endif
 #endif
 #include "pu_info.h"		    /* for PU_Info */
 #include "ir_bread.h"		    /* for Read_Global_Info() */
@@ -2227,7 +2230,10 @@ RV64_Node_Rejection(const WN *wn)
                            intrinsic == INTRN_ATOM_STORE_N_4 || intrinsic == INTRN_ATOM_STORE_N_8 ||
                            intrinsic == INTRN_ATOM_THREAD_FENCE ||
                            intrinsic == INTRN_ATOM_SIGNAL_FENCE);
-        if (!load && !call) {
+        ATOMIC_RMW_FORM form;
+        const bool native_rmw = WN_operator(wn) == OPR_INTRINSIC_CALL && WN_kid_count(wn) == 3 &&
+                                ATOMIC_Decode_RMW(intrinsic, form);
+        if (!load && !call && !native_rmw) {
           return "RV64 CG does not support this atomic intrinsic";
         }
       }
