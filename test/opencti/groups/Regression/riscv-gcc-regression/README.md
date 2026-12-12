@@ -25,9 +25,9 @@ Use `run --frontend-only` to enroll applicable fixtures through
 `ir_b2a -st -src`. Each receipt records `coverage=frontend-whirl`.
 
 The default profiles are RV64GC/LP64D for scalar cases and RV64GCV/LP64D
-for vector cases. The screen accepts explicit RV64IMAFDC with LP64D or LP64
-and defaults it to `-O0` even for sources under `rvv/`. The screen also selects
-explicit LP64 for RV64GC and
+for vector cases. The screen accepts explicit RV64IMAFDC and RV64GZK with
+LP64D or LP64 and defaults them to `-O0` even for sources under `rvv/`.
+The screen also selects explicit LP64 for RV64GC and
 accepts `rv64gc_zihintntl` or `rv64gc_zihintntl1p0` with either scalar
 ABI through mapped WHIRL inspection. The report records this scope as
 `coverage=frontend-whirl`. For full compile profiles, the screen forwards
@@ -125,6 +125,22 @@ ELF ISA and ABI against Clang, and the call and return under QEMU. Set
 `OPEN64_GCC_RISCV_TESTSUITE` to the imported GCC testsuite directory and
 `OPEN64_RV64_LLVM_BIN` to the standalone Clang and LLVM tools directory.
 The unit also checks that a void body with a store reports a diagnostic.
+
+## RV64GZK scalar C fallthrough
+
+Replay the unchanged GCC fixture using its explicit RV64GZK/LP64 options.
+
+```sh
+python3 regression.py run /path/to/new/pr102957-2 --pattern gcc.target/riscv/pr102957-2.c
+```
+
+The [focused OpenCTI unit](../RISCV64GZK/Src/check.sh) uses the same environment
+as the RV64IMAFDC unit. It inspects mapped WHIRL and uses standalone Clang
+as the reference for the warning, ELF attributes, and call behavior.
+The QEMU caller discards the function result. The two rejection checks cover
+an effectful fallthrough and a request for compressed encoding on this ISA.
+Coverage includes target selection, ELF metadata, and ordinary scalar code.
+Zk-specific intrinsics and instruction selection require separate coverage.
 
 ## LLVM toolchain transition
 

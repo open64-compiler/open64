@@ -92,8 +92,8 @@ static OPTION_GROUP rv64_cg_groups[] = {
 };
 
 // Select CG-owned output options after the backend initializes the tuple.
-// Accept standard optimization levels and reject unsupported output modes. The selected
-// assembly path is borrowed from the backend for the duration of compilation.
+// Accept standard optimization levels and reject unsupported output modes or
+// encodings. The assembly path is borrowed from the backend during compilation.
 void CG_Process_Command_Line(INT argc, char **argv, INT, char **)
 {
   FmtAssert(PROCESSOR_Value == PROCESSOR_generic &&
@@ -129,6 +129,9 @@ void CG_Process_Command_Line(INT argc, char **argv, INT, char **)
   }
   if ((rv64_compressed || rv64_link_relax) && ABI_PROPERTIES_ABI_Value != ABI_PROPERTIES_ABI_lp64d) {
     Reject_Leaf("RV64 CG compressed instructions and linker relaxation require LP64D");
+  }
+  if (rv64_compressed && Target_ISA == TARGET_ISA_rv64gzk) {
+    Reject_Leaf("RV64 CG compressed instructions require an ISA with the C extension");
   }
 }
 
@@ -852,18 +855,15 @@ static void Emit_Shared_Integer_Return(const WN *value, const RV64_Formals &form
   Emit_Leaf_Block(bb, &ops, true);
 }
 
-// Emit a terminal void leaf after ABI entry copies have been consumed. Reject
-// other statements before allocating OPs so effects cannot disappear.
-static void Emit_Shared_Void_Return(const WN *body)
+// Emit the return for a leaf whose caller verified a sole terminal RETURN.
+// Leave the result register alone and allocate the return through shared CG.
+static void Emit_Shared_Leaf_Return(const char *kind)
 {
-  if (body == NULL || WN_operator(body) != OPR_RETURN || WN_next(body) != NULL) {
-    Reject_Leaf("RV64 CG requires a terminal void return without other statements");
-  }
   BB *bb = Begin_Leaf_Block();
   OPS ops = OPS_EMPTY;
   Exp_Return(RA_TN, &ops);
   if (Get_Trace(TP_CGEXP, 2)) {
-    fprintf(TFile, "RV64 shared void return: RETURN -> %s\n", TOP_Name(OP_code(OPS_last(&ops))));
+    fprintf(TFile, "RV64 shared %s: RETURN -> %s\n", kind, TOP_Name(OP_code(OPS_last(&ops))));
   }
   Emit_Leaf_Block(bb, &ops, false);
 }
@@ -3291,8 +3291,8 @@ static void Emit_Source_Line(const WN *body)
 }
 
 // Emit admitted scalar and RVV procedures after shared lowering and ABI binding.
-// Void leaves emit a terminal return. A 32-bit literal leaf uses the
-// existing integer return register.
+// Void leaves and admitted C fallthrough leaves emit a terminal return.
+// A 32-bit literal leaf uses the existing integer return register.
 // The front-end preamble marker has no machine effect once the inputs are bound.
 static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
 {
@@ -3352,8 +3352,19 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   Emit_Source_Line(body);
   const WN *wide_call = Wide_Call_After_Copies(body);
   const WN *call = Call_After_Copies(body);
-  if (void_result) {
-    Emit_Shared_Void_Return(body);
+  const bool terminal_return = body != NULL && WN_operator(body) == OPR_RETURN &&
+                               WN_next(body) == NULL;
+  // C permits falling through when the caller discards the result. Main has
+  // a defined implicit result, and a noreturn function cannot return.
+  PU &procedure = Pu_Table[ST_pu(symbol)];
+  const bool c_fallthrough = terminal_return && Opt_Level == 0 && mtype == MTYPE_I4 &&
+                            formal_count == 0 && PU_c_lang(procedure) &&
+                            !PU_is_mainpu(procedure) && !PU_has_attr_noreturn(procedure);
+  if (void_result || c_fallthrough) {
+    if (!terminal_return) {
+      Reject_Leaf("RV64 CG requires a terminal void return without other statements");
+    }
+    Emit_Shared_Leaf_Return(void_result ? "void return" : "C fallthrough");
   } else if (mtype == MTYPE_I4 || mtype == MTYPE_U4) {
     const WN *next;
     const WN *value = Return_Value(body, mtype, next);

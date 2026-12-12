@@ -92,7 +92,7 @@ def describe_source(source, project_targets=False, *, default_optimization=None)
     vector = "rvv" in relative.parts or relative.parts[:3] == ("gcc.dg", "vect", "costmodel")
     march = "rv64gcv" if vector else "rv64gc"
     supported_arches = (PROJECTED_ARCHES if project_targets else
-                       PROJECTED_ARCHES | ZIHINTNTL_ARCHES | {"rv64imafdc"})
+                       PROJECTED_ARCHES | ZIHINTNTL_ARCHES | {"rv64imafdc", "rv64gzk"})
     abi = SCREEN_ABI
     code_model = None
     optimize = default_optimization or None
@@ -154,8 +154,8 @@ def describe_source(source, project_targets=False, *, default_optimization=None)
             else:
                 omitted.append(option)
     if optimize is None:
-        # An explicit RV64IMAFDC profile in the RVV directory is scalar.
-        optimize = "-O3" if vector and march != "rv64imafdc" else "-O0"
+        # Explicit scalar profiles can appear in the RVV directory.
+        optimize = "-O3" if vector and march not in {"rv64imafdc", "rv64gzk"} else "-O0"
     required_march = next((flag for flag in reversed(targets) if flag.startswith("-march=")),
                           f"-march={march}")
     required_abi = next((flag for flag in reversed(targets) if flag.startswith("-mabi=")),
@@ -257,12 +257,15 @@ def compile_source(case, directory):
     abi = case.get("abi", SCREEN_ABI)
     frontend = [env["OPEN64_RV64_CLANG_FRONTEND"], "-cc1", "-emit-llvm",
                 "-triple", "riscv64-unknown-linux-gnu", "-target-abi", abi]
-    for extension in ("m", "a", "f", "d", "c"):
+    extensions = ("m", "a", "f", "d") if case["march"] == "rv64gzk" else ("m", "a", "f", "d", "c")
+    for extension in extensions:
         frontend.extend(("-target-feature", f"+{extension}"))
     if case["march"] == "rv64gcv":
         frontend.extend(("-target-feature", "+v"))
     if case["march"] == "rv64imafdc":
         frontend.extend(("-D__riscv_zicsr=2000000", "-U__riscv_zifencei"))
+    elif case["march"] == "rv64gzk":
+        frontend.extend(("-D__riscv_zicsr=2000000", "-D__riscv_zifencei=2000000"))
     if case["march"] in ZIHINTNTL_ARCHES:
         frontend.append("-riscv-zihintntl")
     expected_error = case.get("coverage") == "frontend-diagnostic"
