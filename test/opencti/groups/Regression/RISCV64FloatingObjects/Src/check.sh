@@ -22,14 +22,17 @@ case "$stem" in
     reject-complex-half) source=$(readlink -f rejected.c) ;;
     reject-complex-long-double) source=$(readlink -f rejected.c); set -- -DTEST_LONG_DOUBLE ;;
     complex-components) source=$(readlink -f complex-components.c) ;;
+    complex-arithmetic) source=$(readlink -f complex-arithmetic.c) ;;
     complex-globals) source=$(readlink -f complex-globals.c) ;;
+    complex-half-globals) source=$(readlink -f complex-half-globals.c) ;;
     complex-memory) source=$(readlink -f complex-memory.c) ;;
     complex-registers) source=$(readlink -f complex-registers.c) ;;
-    reject-complex-multiply) source=$(readlink -f complex-memory.c); set -- -DTEST_MULTIPLY ;;
+    reject-complex-multiply) source=$(readlink -f complex-memory.c); abi=lp64; set -- -DTEST_MULTIPLY ;;
     reject-complex-by-value) source=$(readlink -f complex-memory.c); abi=lp64; set -- -DTEST_BY_VALUE ;;
     reject-complex-mixed) source=$(readlink -f complex-memory.c); set -- -DTEST_MIXED_REAL ;;
     reject-complex-volatile) source=$(readlink -f complex-memory.c); set -- -DTEST_VOLATILE ;;
     half-copy) source=$(readlink -f copy-half.c) ;;
+    half-arithmetic) source=$(readlink -f half-arithmetic.c) ;;
     *) exit 2 ;;
 esac
 
@@ -84,7 +87,28 @@ case "$stem" in
         grep -Fq 'C8ADD' "$object.T"
         grep -Eq '^[[:space:]]*fadd\.d[[:space:]]' "$object.s"
         grep -Eq '^[[:space:]]*fsgnj\.s[[:space:]]' "$object.s"
+        grep -Eq '^[[:space:]]*call[[:space:]]+gcc_add_c8' "$object.s"
+        grep -Eq '^[[:space:]]*jalr[[:space:]]+ra,' "$object.s"
+        grep -Eq '^[[:space:]]*addiw[[:space:]]+a0,.*,[[:space:]]*0' "$object.s"
         set -- -DCHECK_COMPLEX_REGISTERS
+        ;;
+    half-arithmetic)
+        test "$(grep -c 'F4CALL.*__extendhfsf2' "$object.T")" -eq 8
+        test "$(grep -c 'F8CALL.*__truncsfhf2' "$object.T")" -eq 4
+        for op in add sub mul div; do
+            grep -Eq "^[[:space:]]*f$op\\.s[[:space:]]" "$object.s"
+        done
+        set -- -DCHECK_HALF_ARITHMETIC
+        ;;
+    complex-arithmetic)
+        for op in C4MPY C4DIV C8MPY C8DIV; do
+            grep -Fq "$op" "$object.T"
+        done
+        for helper in mulsc3 open64_divsc3 muldc3 open64_divdc3; do
+            grep -Eq "^[[:space:]]*call[[:space:]]+__$helper" "$object.s"
+            grep -Eq "F[48](PIC)?CALL.*__$helper" "$object.cg.t"
+        done
+        set -- -DCHECK_COMPLEX_ARITHMETIC
         ;;
     reject-*)
         test "$status" -eq 2
@@ -124,6 +148,15 @@ case "$stem" in
         grep -Fq '.size c4_data,8' "$object.s"
         grep -Fq '.size c8_data,16' "$object.s"
         ;;
+    complex-half-globals)
+        grep -Fq '.rv64.complex_binary16' "$object.T"
+        grep -Fq '.size c2_data,4' "$object.s"
+        grep -Fq '.size c2_const,4' "$object.s"
+        grep -Fq '.size c2_bss,4' "$object.s"
+        grep -Fq '.2byte 0x8000' "$object.s"
+        grep -Fq '.2byte 0x0001' "$object.s"
+        set -- -DCHECK_COMPLEX_HALF_GLOBALS
+        ;;
     half-copy)
         grep -Fq 'out[index] = in[index]' "$object.T"
         test "$(grep -Ec 'U(4|8)U2ILOAD' "$object.T")" -eq 3
@@ -142,23 +175,46 @@ clang_rv64()
 
 clang_rv64 -fintegrated-as -c "$object.s" -o "$object.o" > assemble.log 2>&1
 clang_rv64 -fintegrated-as -c "$start" -o start.o > start.log 2>&1
-if [ "$stem" = complex-registers ]; then
+if [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
+   [ "$stem" = complex-arithmetic ] || [ "$stem" = complex-half-globals ]; then
     gcc=${OPEN64_RV64_GCC_ORACLE:?set the GCC executable for the ABI oracle}
     "$gcc" -O0 -ffreestanding -fno-stack-protector -march=rv64gc -mabi=lp64d \
         "$@" -c "$oracle" -o oracle.o > oracle.log 2>&1
-    "$gcc" -O0 -ffreestanding -fno-stack-protector -march=rv64gc -mabi=lp64d \
+    "$gcc" -O0 -ffreestanding -fno-stack-protector -fexcess-precision=standard -march=rv64gc -mabi=lp64d \
         -S "$source" -o gcc-reference.s > gcc-reference.log 2>&1
     clang_rv64 -fintegrated-as -c gcc-reference.s -o gcc-reference.o
+    set --
+    case "$stem" in
+        half-arithmetic)
+            runtime=${OPEN64_RV64_COMPILER_RT:?set the LLVM LP64D compiler-rt objects directory}
+            set -- "$runtime/extendhfsf2.o" "$runtime/truncsfhf2.o"
+            ;;
+        complex-arithmetic)
+            # Only the independent GCC reference executable uses libgcc.
+            set -- "$("$gcc" -print-libgcc-file-name)"
+            ;;
+    esac
     "$llvm/ld.lld" -m elf64lriscv --no-relax -static -e _start \
-        start.o oracle.o gcc-reference.o -o gcc-reference.elf
+        start.o oracle.o gcc-reference.o "$@" -o gcc-reference.elf
     timeout 10s "$qemu" gcc-reference.elf > gcc-qemu.log 2>&1
+    if [ "$stem" = half-arithmetic ]; then
+        runtime=${OPEN64_RV64_COMPILER_RT:?set the LLVM LP64D compiler-rt objects directory}
+        set -- "$runtime/extendhfsf2.o" "$runtime/truncsfhf2.o"
+    elif [ "$stem" = complex-arithmetic ]; then
+        runtime=${OPEN64_RV64_COMPLEX_COMPILER_RT:?set the LLVM complex compiler-rt objects directory}
+        wide=${OPEN64_RV64_DIVISION_RUNTIME:?set the Open64 complex division object}
+        quad=${OPEN64_RV64_QUAD_COMPILER_RT:?set the RV64 LLVM compiler-rt binary128 archive}
+        set -- "$runtime/lp64d-mulsc3.o" "$runtime/lp64d-divsc3.o" \
+            "$runtime/lp64d-muldc3.o" "$runtime/lp64d-divdc3.o" "$wide" "$quad"
+    fi
 else
     clang_rv64 -O0 -ffreestanding -fno-stack-protector "$@" -c "$oracle" -o oracle.o > oracle.log 2>&1
+    set --
 fi
 "$llvm/llvm-readelf" -h -A -s "$object.o" > object.elf.txt
 grep -Eq 'Flags:.*double-float ABI' object.elf.txt
 "$llvm/ld.lld" -m elf64lriscv --no-relax -static -e _start \
-    start.o oracle.o "$object.o" -o "$object.elf" > link.log 2>&1
+    start.o oracle.o "$object.o" "$@" -o "$object.elf" > link.log 2>&1
 "$llvm/llvm-nm" --undefined-only "$object.elf" > undefined.txt
 test ! -s undefined.txt
 status=0

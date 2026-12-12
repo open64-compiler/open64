@@ -223,12 +223,13 @@ two-byte objects. Returning a literal sets the upper 48 bits to ones.
 Register copies and forwarding preserve the full NaN-boxed value, including
 its binary16 payload. See the [RISC-V LP64D calling convention](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html).
 
-At `-O0` the LP64D frontend also accepts a single add, subtract, multiply,
-or comparison of two incoming binary16 operands. C and C++ definitions
-use the compiler runtime helper `__extendhfsf2` and, for a binary16 result,
-`__truncsfhf2` around the F4 operation. The mapped-WHIRL check verifies the
-call signatures. Executable coverage still requires CG lowering and a
-runtime that provides these entry points with the LP64D calling convention.
+At `-O0` a single add, subtract, multiply, or divide of two incoming
+LP64D binary16 values can reach assembly. The mapper widens with
+`__extendhfsf2`, computes in F4, and narrows with `__truncsfhf2`.
+Link these helpers from LLVM compiler-rt built for RV64 LP64D with
+`COMPILER_RT_HAS_FLOAT16` so the half operand or result uses an FPR.
+The mapper also accepts a comparison of two incoming half operands;
+that path is covered at the mapped-WHIRL boundary.
 Fixed-prototype C procedures at `-O0` can also store through an indexed
 binary16 pointer parameter. Indexed inputs are loaded as two-byte payloads.
 A direct copy stores those bits without a floating-point conversion. For
@@ -255,6 +256,40 @@ phase, GNU RISC-V binutils, and QEMU user mode. They check ELF symbol
 sizes and sections, exact binary16 bytes, and zero-filled writable storage.
 The ABI cases inspect the generated code and use a separate RISC-V assembly
 caller and callee under QEMU to verify the argument and return register bits.
+
+RV64 complex values at `-O0`
+----------------------------
+
+In the LP64D register case, `_Complex float` and `_Complex double` retain
+`C4` and `C8` in mapped WHIRL. Shared lowering assigns their real and
+imaginary components to consecutive FPRs and produces both result lanes in
+`fa0` and `fa1`. Straight-line direct and indirect callers use fixed frame
+homes for values live across the call. Soft-float and register-pressure
+fallback require separate ABI lowering.
+
+Complex multiplication uses LLVM compiler-rt. Finite complex division
+uses binary64 intermediates for binary32 components and IEEE binary128
+intermediates for binary64 components. The target runtime source is
+`osprey/libopen64rt/RISCV64/complex_div.c`. Compile it for
+`--target=riscv64-linux-gnu -march=rv64gc -mabi=lp64d -ffreestanding -ffp-contract=off`
+and link it with LLVM compiler-rt for that target. This is the external link
+step for Open64's assembly output. The runtime delegates nonfinite operands
+and zero denominators to LLVM's complex division helpers.
+
+Standalone file-scope `_Complex _Float16` objects use an existing WHIRL
+structure with two `U2` fields at offsets 0 and 2. The emitter writes the
+four-byte object with two-byte alignment. Complex binary16 expressions and
+by-value use still receive a frontend diagnostic.
+
+`Regression/RISCV64FloatingObjects` compares its ABI and arithmetic probes
+with the GCC executable selected by `OPEN64_RV64_GCC_ORACLE`. The
+Open64 side links using LLVM. Set `OPEN64_RV64_COMPILER_RT` to the
+directory containing the LP64D half conversion objects,
+`OPEN64_RV64_COMPLEX_COMPILER_RT` to the directory containing the LLVM
+`lp64d-mulsc3.o`, `lp64d-muldc3.o`, `lp64d-divsc3.o`, and
+`lp64d-divdc3.o` objects, `OPEN64_RV64_DIVISION_RUNTIME` to the
+compiled `complex_div.o`, and `OPEN64_RV64_QUAD_COMPILER_RT` to the
+matching LLVM binary128 builtins archive.
 
 RV64 C tentative definitions
 ----------------------------

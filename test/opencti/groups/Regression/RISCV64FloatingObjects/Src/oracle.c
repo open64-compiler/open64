@@ -5,6 +5,25 @@ typedef _Complex double cd;
 extern cf swap_c4(cf);
 extern cd add_c8(cd, cd);
 extern cd pair_c8(long, double, float, double);
+extern cd call_c8(cd, cd);
+extern cf indirect_c4(cf (*)(cf), cf);
+extern cd call_tagged_c8(unsigned, cd);
+
+cd gcc_add_c8(cd left, cd right)
+{
+    /* Distinct coefficients reveal an outgoing argument swap. */
+    return left + right + right;
+}
+
+static cf gcc_swap_c4(cf value)
+{
+    return __builtin_complex(__imag__ value, __real__ value);
+}
+
+cd gcc_tagged_c8(unsigned tag, cd value)
+{
+    return tag == 0xffffffffU ? value : __builtin_complex(0.0, 0.0);
+}
 
 int check(void)
 {
@@ -20,6 +39,130 @@ int check(void)
     cd pair = pair_c8(71, 15.0, 81.0f, 10.0);
     if (__real__ pair != 15.0 || __imag__ pair != 10.0)
         return 3;
+    cd live = call_c8(__builtin_complex(1.5, -4.0), __builtin_complex(-5.5, 2.0));
+    if (__real__ live != -1.0 || __imag__ live != -10.0)
+        return 4;
+    swapped.value = indirect_c4(gcc_swap_c4, single.value);
+    if (swapped.bits[0] != single.bits[1] || swapped.bits[1] != single.bits[0])
+        return 5;
+    pair = call_tagged_c8(0xffffffffU, pair);
+    if (__real__ pair != 15.0 || __imag__ pair != 10.0)
+        return 6;
+    return 0;
+}
+#elif defined(CHECK_COMPLEX_ARITHMETIC)
+typedef _Complex float cf;
+typedef _Complex double cd;
+
+extern cf mul_c4(cf, cf), div_c4(cf, cf);
+extern cd mul_c8(cd, cd), div_c8(cd, cd);
+extern void mul_c8_memory(cd *, const cd *, const cd *);
+
+int check(void)
+{
+    const cf a = __builtin_complex(1.0f, 2.0f);
+    const cf b = __builtin_complex(3.0f, 4.0f);
+    cf product = mul_c4(a, b);
+    if (__real__ product != -5.0f || __imag__ product != 10.0f)
+        return 1;
+    cf ratio = div_c4(product, b);
+    if (__real__ ratio != 1.0f || __imag__ ratio != 2.0f)
+        return 2;
+    const cd x = __builtin_complex(1.0, 2.0);
+    const cd y = __builtin_complex(3.0, 4.0);
+    cd result = mul_c8(x, y);
+    if (__real__ result != -5.0 || __imag__ result != 10.0)
+        return 3;
+    result = div_c8(result, y);
+    if (__real__ result != 1.0 || __imag__ result != 2.0)
+        return 4;
+    const double inf = __builtin_inf();
+    result = mul_c8(__builtin_complex(inf, inf), __builtin_complex(0.0, 1.0));
+    if (__real__ result != -inf || __imag__ result != inf)
+        return 5;
+    result = div_c8(x, __builtin_complex(0.0, 0.0));
+    if (__real__ result != inf || __imag__ result != inf)
+        return 6;
+    result = x;
+    mul_c8_memory(&result, &result, &y);
+    if (__real__ result != -5.0 || __imag__ result != 10.0)
+        return 7;
+    const float max_f = 0x1.fffffep127f;
+    const cf large_f = __builtin_complex(max_f, max_f);
+    ratio = div_c4(large_f, large_f);
+    if (__real__ ratio != 1.0f || __imag__ ratio != 0.0f)
+        return 8;
+    const double max_d = 0x1.fffffffffffffp1023;
+    const cd large_d = __builtin_complex(max_d, max_d);
+    result = div_c8(large_d, large_d);
+    if (__real__ result != 1.0 || __imag__ result != 0.0)
+        return 9;
+    const cd tiny = __builtin_complex(0x1p-1074, 0x1p-1074);
+    result = div_c8(tiny, tiny);
+    if (__real__ result != 1.0 || __imag__ result != 0.0)
+        return 10;
+    return 0;
+}
+#elif defined(CHECK_COMPLEX_HALF_GLOBALS)
+_Static_assert(sizeof(_Complex _Float16) == 4, "two binary16 components");
+_Static_assert(_Alignof(_Complex _Float16) == 2, "binary16 alignment");
+
+extern _Complex _Float16 c2_data;
+extern const _Complex _Float16 c2_const;
+extern _Complex _Float16 c2_bss;
+
+int check(void)
+{
+    unsigned short bits[2];
+    if (((unsigned long)&c2_data | (unsigned long)&c2_const | (unsigned long)&c2_bss) & 1)
+        return 1;
+    __builtin_memcpy(bits, &c2_data, sizeof(bits));
+    if (bits[0] != 0x8000 || bits[1] != 1)
+        return 2;
+    __builtin_memcpy(bits, &c2_const, sizeof(bits));
+    if (bits[0] != 0x3e00 || bits[1] != 0xc000)
+        return 3;
+    __builtin_memcpy(bits, &c2_bss, sizeof(bits));
+    if (bits[0] != 0 || bits[1] != 0)
+        return 4;
+    return 0;
+}
+#elif defined(CHECK_HALF_ARITHMETIC)
+extern _Float16 half_add(_Float16, _Float16);
+extern _Float16 half_sub(_Float16, _Float16);
+extern _Float16 half_mul(_Float16, _Float16);
+extern _Float16 half_div(_Float16, _Float16);
+
+static _Float16 half(unsigned short bits)
+{
+    union { unsigned short bits; _Float16 value; } data;
+    data.bits = bits;
+    return data.value;
+}
+
+static unsigned short bits(_Float16 value)
+{
+    union { unsigned short bits; _Float16 value; } data;
+    data.value = value;
+    return data.bits;
+}
+
+int check(void)
+{
+    if (bits(half_add(half(0x3c00), half(0x1000))) != 0x3c00)
+        return 1;
+    if (bits(half_add(half(1), half(1))) != 2)
+        return 2;
+    if (bits(half_add(half(0x8000), half(0x8000))) != 0x8000)
+        return 3;
+    if (bits(half_sub(half(0x4200), half(0x4000))) != 0x3c00)
+        return 4;
+    if (bits(half_mul(half(0x7bff), half(0x4000))) != 0x7c00)
+        return 5;
+    if (bits(half_div(half(0x3c00), half(0x4200))) != 0x3555)
+        return 6;
+    if (bits(half_div(half(0x3c00), half(0x8000))) != 0xfc00)
+        return 7;
     return 0;
 }
 #elif defined(CHECK_COPY)

@@ -1992,6 +1992,68 @@ static WN *Load_Leaf(const LEAF &leaf)
   /*NOTREACHED*/
 }
 
+#ifdef TARG_RISCV64
+// Obtain a prototype for a four-component runtime call. This is target
+// symbol-table data and creates no link dependency from the host backend.
+static ST *rv64_complex_runtime(const char *name, TYPE_ID complex, TYPE_ID component)
+{
+  TY_IDX index;
+  TY &type = New_TY(index);
+  TY_Init(type, 0, KIND_FUNCTION, MTYPE_UNKNOWN, 0);
+  Set_TY_align(index, 1);
+  Set_TY_has_prototype(index);
+  TYLIST_IDX param;
+  Set_TYLIST_type(New_TYLIST(param), MTYPE_To_TY(complex));
+  Set_TY_tylist(type, param);
+  for (INT lane = 0; lane < 4; ++lane) {
+    Set_TYLIST_type(New_TYLIST(param), MTYPE_To_TY(component));
+  }
+  Set_TYLIST_type(New_TYLIST(param), TY_IDX_ZERO);
+  const TY_IDX canonical = TY_is_unique(index);
+  if (canonical != index) {
+    Tylist_Table.Delete_last(6);
+    Ty_tab.Delete_last();
+  }
+  return Gen_Intrinsic_Function(canonical, name);
+}
+
+// Consume a complex multiply or divide and lower one target call for its
+// four real arguments. Snapshot both outputs before further lowering can
+// insert another call that overwrites the ABI result registers.
+static void lower_rv64_complex_runtime(WN *block, WN *tree, LOWER_ACTIONS actions,
+                                       WN **realpart, WN **imagpart)
+{
+  const TYPE_ID complex = WN_rtype(tree);
+  const TYPE_ID component = Mtype_complex_to_real(complex);
+  const bool multiply = WN_operator(tree) == OPR_MPY;
+  const char *name = complex == MTYPE_C4 ? (multiply ? "__mulsc3" : "__open64_divsc3")
+                                        : (multiply ? "__muldc3" : "__open64_divdc3");
+  LEAF args[4];
+  for (INT index = 0; index < 2; ++index) {
+    WN *real;
+    WN *imag;
+    lower_complex_expr(block, WN_kid(tree, index), actions, &real, &imag);
+    args[2 * index] = Make_Leaf(block, real, component);
+    args[2 * index + 1] = Make_Leaf(block, imag, component);
+  }
+  ST *callee = rv64_complex_runtime(name, complex, component);
+  WN *call = WN_Call(complex, MTYPE_V, 4, callee);
+  WN_Set_Call_Default_Flags(call);
+  WN_Set_Linenum(call, WN_Get_Linenum(tree));
+  for (INT index = 0; index < 4; ++index) {
+    WN_kid(call, index) = WN_CreateParm(component, Load_Leaf(args[index]),
+                                      MTYPE_To_TY(component), WN_PARM_BY_VALUE);
+  }
+  WN_INSERT_BlockLast(block, lower_call(block, call, actions));
+  const RETURN_INFO abi = Get_Return_Info(MTYPE_To_TY(complex), No_Simulated);
+  *realpart = WN_LdidPreg(component, AssignExpr(block,
+      WN_LdidPreg(component, RETURN_INFO_preg(abi, 0)), component));
+  *imagpart = WN_LdidPreg(component, AssignExpr(block,
+      WN_LdidPreg(component, RETURN_INFO_preg(abi, 1)), component));
+  WN_Delete(tree);
+}
+#endif
+
 /* ====================================================================
  *
  * void lower_complex_expr(WN *block, WN *tree, LOWER_ACTIONS actions,
@@ -2001,7 +2063,8 @@ static WN *Load_Leaf(const LEAF &leaf)
  * imaginary parts.  <actions> must include LOWER_COMPLEX.  Note that
  * like the other lowering functions, this one destroys <tree>.  Upon
  * return, *<realpart> points to the real part, and *<imagpart> points
- * to the imaginary part.
+ * to the imaginary part. RV64 CG lowering may insert a target runtime call
+ * and fresh PREG definitions into <block> for general multiply and divide.
  *
  * ==================================================================== */
 
@@ -2020,6 +2083,15 @@ static void lower_complex_expr(WN *block, WN *tree, LOWER_ACTIONS actions,
 	   OPCODE_name(WN_opcode(tree))));
 #endif
   type = Mtype_complex_to_real(WN_rtype(tree));
+
+#ifdef TARG_RISCV64
+  if (Action(LOWER_TO_CG) && Opt_Level == 0 && RV64_LP64D_Complex(WN_rtype(tree)) &&
+      (WN_operator(tree) == OPR_MPY || WN_operator(tree) == OPR_DIV) &&
+      WN_rtype(WN_kid0(tree)) == WN_rtype(tree) && WN_rtype(WN_kid1(tree)) == WN_rtype(tree)) {
+    lower_rv64_complex_runtime(block, tree, actions, realpart, imagpart);
+    return;
+  }
+#endif
 
  /*
   *  Complex Arithmetic Notation
@@ -11435,6 +11507,28 @@ static WN *take_out_special_ia32_ops(WN *block, WN *tree)
  *
  * ==================================================================== */
 
+#ifdef TARG_RISCV64
+// Move both components of a lowered hard-float complex actual into the
+// output locations selected for that parameter. The caller owns the actual
+// and retains its call metadata. The component reads become block children.
+static void lower_rv64_complex_actual(WN *block, WN *actual, TY_IDX type,
+                                     PLOC location, LOWER_ACTIONS actions)
+{
+  const TYPE_ID component = Mtype_complex_to_real(TY_mtype(type));
+  WN *real;
+  WN *imag;
+  lower_complex_expr(block, WN_COPY_Tree(actual), actions, &real, &imag);
+  const PLOC first = First_Output_PLOC_Reg(location, type);
+  const PLOC second = Next_Output_PLOC_Reg(first);
+  FmtAssert(PLOC_is_nonempty(second) && !PLOC_on_stack(first) && !PLOC_on_stack(second),
+            ("RV64 hard-float complex argument requires paired FP registers"));
+  lower_actual(block, real, component, PLOC_reg(first));
+  lower_actual(block, imag, component, PLOC_reg(second));
+}
+#endif
+
+// Lower a call's operands and explicit ABI transfers into the surrounding
+// block. The call retains its logical parameter metadata for later phases.
 static WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
 {
   INT16	       i;
@@ -11728,6 +11822,13 @@ static WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
     ty =  TY_Of_Parameter(parm);
     ploc = Get_Output_Parameter_Location( ty );
 
+#ifdef TARG_RISCV64
+    if (RV64_LP64D_Complex(parmType) && !PU_ftn_lang(Get_Current_PU())) {
+      lower_rv64_complex_actual(callblock, actual, ty, ploc, actions);
+      continue;
+    }
+#endif
+
     if (MTYPE_is_m(parmType) ||
 #if defined(TARG_IA64)
 	(parmType == MTYPE_F10 &&
@@ -11920,6 +12021,12 @@ static WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
     {
       itree = WN_Icall( rtype, desc, n, WN_ty(tree));
     }
+#ifdef TARG_RISCV64
+    else if (WN_operator_is(tree, OPR_PICCALL))
+    {
+      itree = WN_Piccall(rtype, desc, n, WN_st(tree));
+    }
+#endif
     WN_Set_Linenum(itree, srcpos);
     WN_Set_Flags(tree, itree);
 

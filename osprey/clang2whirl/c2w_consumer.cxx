@@ -33,6 +33,7 @@
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Frontend/ASTConsumers.h"
 #ifdef TARG_RISCV64
+#include "c2w_utils.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/Basic/TargetInfo.h"
 #if LLVM_VERSION_MAJOR >= 19
@@ -61,7 +62,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     return false;
   }
 
-  // Only binary32 and binary64 complex values have a mapped RV64 layout.
+  // General complex expressions require binary32 or binary64 components.
+  // TraverseVarDecl checks the separately admitted binary16 global objects.
   // Wait until instantiation to check a dependent component type.
   bool
   Check_Complex_Component(QualType type, SourceLocation location)
@@ -193,7 +195,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     if (binary->isComparisonOp() && binary->getOpcode() != BO_Cmp)
       return decl->getReturnType()->isSpecificBuiltinType(BuiltinType::Int);
     return decl->getReturnType()->isFloat16Type() &&
-           (binary->getOpcode() == BO_Add || binary->getOpcode() == BO_Sub || binary->getOpcode() == BO_Mul);
+           (binary->getOpcode() == BO_Add || binary->getOpcode() == BO_Sub ||
+            binary->getOpcode() == BO_Mul || binary->getOpcode() == BO_Div);
   }
 
 public:
@@ -292,18 +295,22 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseBinaryOperator(expr);
   }
 
-  // A constant APFloat holds the complete initializer of an admitted global.
+  // A file-scope binary16 object may have an exact constant initializer.
+  // Complex objects have two APFloat components in real/imaginary order.
   bool TraverseVarDecl(VarDecl *decl) {
-    if (!decl->getType()->isFloat16Type())
+    const bool complex_half = RV64_Is_Complex_Binary16(decl->getType());
+    if (!complex_half && !decl->getType()->isFloat16Type())
       return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVarDecl(decl);
     if (!decl->isFileVarDecl() || decl->isStaticDataMember() ||
         decl->getTLSKind() != VarDecl::TLS_None)
-      return Reject(decl->getLocation());
+      return complex_half ? Check_Complex_Component(decl->getType(), decl->getLocation())
+                          : Reject(decl->getLocation());
     if (decl->hasInit()) {
       const APValue *value = decl->evaluateValue();
-      if (!value || !value->isFloat() ||
+      if (!value || (complex_half ? !value->isComplexFloat() : !value->isFloat()) ||
           !decl->getInit()->isConstantInitializer(decl->getASTContext(), false))
-        return Reject(decl->getLocation());
+        return complex_half ? Check_Complex_Component(decl->getType(), decl->getLocation())
+                            : Reject(decl->getLocation());
     }
     return true;
   }

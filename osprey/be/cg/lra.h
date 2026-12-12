@@ -121,9 +121,9 @@ extern INT LRA_Register_Request (BB *bb,  ISA_REGISTER_CLASS cl);
 extern void Assign_Temp_Regs (OPS *ops, BB *bb);
 
 #ifdef TARG_RISCV64
-// Allocate a localized, call-free block with no spill slots. The caller
-// supplies ABI TNs and owns the BB. Register exhaustion is diagnosed.
-extern void LRA_Allocate_Leaf_BB(BB *bb);
+// Allocate a localized, call-free block without spills. The caller owns the
+// BB and can reserve ABI registers whose values cross block boundaries.
+extern void LRA_Allocate_Leaf_BB(BB *bb, BOOL preserve_abi_registers = FALSE);
 #endif
 
 #ifdef TARG_X8664

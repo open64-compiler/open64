@@ -2180,9 +2180,6 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
     return "RV64 CG requires fixed, prototyped scalar calls";
   }
   const TY_IDX result = TY_ret_type(type);
-  if (call && RV64_LP64D_Complex(TY_mtype(result))) {
-    return "RV64 CG complex calls require outgoing pair lowering";
-  }
   if (TY_return_to_param(type) || TY_return_in_mem(result)) {
     return "RV64 CG does not support aggregate or wide calling conventions";
   }
@@ -2201,9 +2198,6 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
     }
     const TYPE_ID mtype = TY_mtype(Tylist_Table[parm]);
     if (RV64_LP64D_Complex(mtype)) {
-      if (call) {
-        return "RV64 CG complex calls require outgoing pair lowering";
-      }
       float_params += 2;
     } else if (RV64_LP64D_Real(mtype)) {
       ++float_params;
@@ -2215,8 +2209,8 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
   return NULL;
 }
 
-// Admit local C4/C8 memory expressions for mandatory shared lowering.
-// The prototype gate still owns complex parameters, calls, and results.
+// Admit C4/C8 expressions and automatic storage for mandatory shared
+// lowering. The prototype gate checks parameter and result register capacity.
 static bool
 RV64_Complex_Object_Node(const WN *wn)
 {
@@ -2230,6 +2224,8 @@ RV64_Complex_Object_Node(const WN *wn)
   switch (WN_operator(wn)) {
     case OPR_ADD:
     case OPR_SUB:
+    case OPR_MPY:
+    case OPR_DIV:
       // An implicit promotion can construct a PAIR with a zero lane.
       // This mapped form cannot distinguish it from a source complex value.
       return WN_rtype(WN_kid0(wn)) == mtype && WN_rtype(WN_kid1(wn)) == mtype &&
@@ -2237,6 +2233,9 @@ RV64_Complex_Object_Node(const WN *wn)
     case OPR_ILOAD:
     case OPR_ISTORE:
       return !WN_Is_Volatile_Mem(wn);
+    case OPR_STID:
+      return ST_sclass(WN_st(wn)) == SCLASS_AUTO && !WN_Is_Volatile_Mem(wn);
+    case OPR_COMMA:
     case OPR_LDID:
     case OPR_RETURN_VAL:
     case OPR_PAIR:

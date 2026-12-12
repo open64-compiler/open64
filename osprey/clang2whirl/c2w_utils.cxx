@@ -201,6 +201,14 @@ Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty) 
 }
 
 #ifdef TARG_RISCV64
+// Identify the source type before either storage or ABI mapping takes place.
+bool
+RV64_Is_Complex_Binary16(clang::QualType type)
+{
+  const auto *complex = type.isNull() ? nullptr : type->getAs<clang::ComplexType>();
+  return complex && complex->getElementType()->isFloat16Type();
+}
+
 // Append a fixed-prototype binary16 runtime conversion and read its typed result.
 // For a binary16 endpoint, F8 carries the boxed bits at the LP64D boundary.
 WN *

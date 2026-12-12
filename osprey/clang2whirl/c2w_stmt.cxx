@@ -2949,6 +2949,7 @@ Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder
     case BO_Add: value = WN_Add(MTYPE_F4, left, right); break;
     case BO_Sub: value = WN_Sub(MTYPE_F4, left, right); break;
     case BO_Mul: value = WN_Mpy(MTYPE_F4, left, right); break;
+    case BO_Div: value = WN_Div(MTYPE_F4, left, right); break;
     default: FmtAssert(FALSE, ("unsupported admitted RV64 binary16 operation")); return NULL;
   }
   return RV64_Emit_Binary16_Conversion(value, false, position);
