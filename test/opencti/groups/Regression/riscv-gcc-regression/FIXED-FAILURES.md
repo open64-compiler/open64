@@ -49,6 +49,12 @@ from acceptance of the original program.
 | `pr115554.c` reached mapped WHIRL and then failed assembly generation. | CG finalization required a procedure or a global definition. This input contains declarations only. | Publish the target attributes and empty text section for definition-free units. The original passes OpenCTI through LLVM assembly. The frontend still diagnoses the ignored per-function target attributes. |
 | Modern integer compare-exchange reached mapped WHIRL without writing the observed value back through `expected` on failure. | Clang-to-WHIRL emitted a Boolean legacy CAS with only the loaded expected value. The value returned by the atomic read was unavailable for writeback. | Stage the value-returning CAS with separate success and failure orders. Save the expected address and write the observed value at object width only on failure, including for discarded results. Four OpenCTI checks pass through `ir_b2a -st -src`. The RV64 CG admission failure remains open. [Compare-exchange checks](../RISCV64AtomicCompareExchange/Src/check.sh) |
 
+## Verified diagnostic coverage
+
+| Symptom | Root cause | Fix and verification |
+| --- | --- | --- |
+| The campaign counted the rejection of `target-attr-bad-04.c` among compile failures. | The fixture passes an integer to `target`, which requires a string. The compile-only preset did not verify the expected source diagnostic. | Enroll a frontend diagnostic check under RV64GC/LP64 at `-O2`. OpenCTI checks exit status 1, the error at line 6, and no pending or published mapped WHIRL image. [Diagnostic run](README.md#expected-frontend-diagnostics) |
+
 ## Compile-screen fixes
 
 The exclusions below correct how the screen reports these cases. Their

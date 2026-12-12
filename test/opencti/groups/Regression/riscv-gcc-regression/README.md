@@ -94,6 +94,21 @@ review. Expected errors are tracked as diagnostic coverage. A compile-screen
 candidate still needs a replay to establish the compiler result.
 [GCC testsuite directives](https://gcc.gnu.org/onlinedocs/gccint/Directives.html)
 
+## Expected frontend diagnostics
+
+Use the diagnostic run for the registered negative fixtures. It uses the
+original target, ABI, and optimization level, and retains the frontend and
+diagnostic logs. The OpenCTI result uses `coverage=frontend-diagnostic`.
+
+```sh
+python3 regression.py run /path/to/new/target-attribute-check --expected-errors \
+    --pattern gcc.target/riscv/target-attr-bad-04.c
+```
+
+The check for `target-attr-bad-04.c` requires exit status 1, the
+string-argument diagnostic at the original declaration, and no pending
+or published mapped WHIRL image.
+
 ## LLVM toolchain transition
 
 Use Clang and LLVM headers and runtimes for the RV64 toolchain. Imported GCC

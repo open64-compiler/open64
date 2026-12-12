@@ -32,14 +32,16 @@ OBJECT_GATE = "RV64 driver does not produce object files from compiler input; us
 PROJECTED_ARCHES = {"rv64gc", "rv64gcv"}
 ZIHINTNTL_ARCHES = {"rv64gc_zihintntl", "rv64gc_zihintntl1p0"}
 SCREEN_ABI = "lp64d"
+EXPECTED_ERRORS = {
+    "gcc.target/riscv/target-attr-bad-04.c": (6, "'target' attribute requires a string"),
+}
 XLEN_SELECTOR = re.compile(r"^\s*\{\s*target\s+(?:\{\s*(rv32|rv64)\s*\}|(rv32|rv64))\s*\}")
 SKIP_O0 = re.compile(r'\bdg-skip-if\s+"[^"]*"\s*\{\s*\*-\*-\*\s*\}\s*'
                      r'\{[^}]*"-O0"[^}]*\}\s*(?:\{\s*""\s*\}\s*)?$')
-TOOLS = (
-    "CTI_HOME", "OPEN64_RV64_CLANG_FRONTEND", "OPEN64_RV64_DRIVER",
-    "OPEN64_RV64_PHASE_DIR", "OPEN64_RV64_IR_TOOLS", "OPEN64_RV64_SYSROOT",
-    "OPEN64_CLANG_RESOURCE_DIR",
+FRONTEND_TOOLS = (
+    "CTI_HOME", "OPEN64_RV64_CLANG_FRONTEND", "OPEN64_RV64_SYSROOT", "OPEN64_CLANG_RESOURCE_DIR",
 )
+COMPILE_TOOLS = ("OPEN64_RV64_DRIVER", "OPEN64_RV64_PHASE_DIR", "OPEN64_RV64_IR_TOOLS")
 
 
 def import_suite(archive):
@@ -212,8 +214,26 @@ def inspect_image(directory, image):
     return compile_step(directory, "inspection", [ir_tool, "-st", "-src", image, trace]) == 0 and valid_output(trace)
 
 
+def check_expected_error(source, directory, status, pending, image):
+    """Accept one fixture-specific frontend error without publishing partial WHIRL."""
+    line, message = EXPECTED_ERRORS[str(source.relative_to(TESTSUITE))]
+    expected = rf"{re.escape(str(source))}:{line}:\d+: error: {re.escape(message)}"
+    log = (directory / "frontend.log").read_text(errors="replace")
+    errors = re.findall(r"^(?:.*?:\d+(?::\d+)?: )?(?:fatal )?error: .+$", log, re.M)
+    has_output = pending.exists() or image.exists()
+    match = len(errors) == 1 and re.fullmatch(expected, errors[0]) is not None
+    (directory / "diagnostic.log").write_text(
+        f"Expected {source.name}:{line}: {message}\n"
+        f"Exit status: {status}\n"
+        f"Errors found: {len(errors)}\n"
+        f"Expected diagnostic matched: {match}\n"
+        f"Mapped WHIRL or pending image exists: {has_output}\n"
+    )
+    return ("pass" if status == 1 and match and not has_output else "diagnostic"), "not-attempted"
+
+
 def compile_source(case, directory):
-    """Compile with Open64 and verify its assembly with LLVM, retaining each stage."""
+    """Check a frontend diagnostic or compile normally, retaining each stage."""
     env = os.environ
     source = TESTSUITE / case["source"]
     stem = source.stem
@@ -239,7 +259,8 @@ def compile_source(case, directory):
         frontend.extend(("-target-feature", "+v"))
     if case["march"] in ZIHINTNTL_ARCHES:
         frontend.append("-riscv-zihintntl")
-    frontend.extend(("-O0", "-x", language))
+    expected_error = case.get("coverage") == "frontend-diagnostic"
+    frontend.extend((case["optimization"] if expected_error else "-O0", "-x", language))
     if language == "c++":
         frontend.extend(("-isystem", env["OPEN64_RV64_LIBCXX_INCLUDE_DIR"]))
     frontend.extend(("-isystem", Path(env["OPEN64_CLANG_RESOURCE_DIR"]) / "include"))
@@ -254,7 +275,10 @@ def compile_source(case, directory):
     alignment = case.get("scalar_alignment")
     if alignment:
         frontend.append(alignment)
-    if compile_step(directory, "frontend", [*frontend, source, "-o", pending]) or not valid_output(pending):
+    status = compile_step(directory, "frontend", [*frontend, source, "-o", pending])
+    if expected_error:
+        return check_expected_error(source, directory, status, pending, image)
+    if status or not valid_output(pending):
         pending.unlink(missing_ok=True)
         return "frontend", "not-reached"
     pending.replace(image)
@@ -357,14 +381,18 @@ def export_results(run, enrolled):
     print("Native -c:", dict(Counter(row["native_object"] for row in rows)))
 
 
-def run_sources(run, jobs, sources, project_targets=False, frontend_only=False):
+def run_sources(run, jobs, sources, project_targets=False, frontend_only=False, *, expected_errors=False):
     """Validate the tools needed for the selected stages before enrolling cases."""
     selected, excluded = [], []
     for index, source in enumerate(sources, 1):
         label = re.sub(r"[^A-Za-z0-9_-]", "-", source.stem)[:80]
         filename = f"{index:05d}-{label}.case"
         case = describe_source(source, project_targets)
-        if frontend_only:
+        if expected_errors:
+            if case["source"] not in EXPECTED_ERRORS:
+                raise ValueError(f"No expected frontend diagnostic registered for {source}")
+            case["coverage"] = "frontend-diagnostic"
+        elif frontend_only:
             case["coverage"] = "frontend-whirl"
         if case["screen_exclusions"] and not project_targets:
             excluded.append(dict(id=Path(filename).stem, **case))
@@ -372,7 +400,7 @@ def run_sources(run, jobs, sources, project_targets=False, frontend_only=False):
             selected.append((filename, case))
     env = os.environ.copy()
     if selected:
-        for variable in TOOLS:
+        for variable in FRONTEND_TOOLS + (() if expected_errors else COMPILE_TOOLS):
             if not env.get(variable):
                 raise ValueError(f"Set {variable} before starting OpenCTI")
         builtin_header = Path(env["OPEN64_CLANG_RESOURCE_DIR"]) / "include/stddef.h"
@@ -402,7 +430,7 @@ def run_sources(run, jobs, sources, project_targets=False, frontend_only=False):
                OUTPUT_MASTER_SUFFIX="out", OUTPUT_COMPARE_SCRIPT="outDiff.pl",
                LIMIT=f'/bin/bash {env["CTI_HOME"]}/Scripts/limit -q -p ',
                LD_BIND_NOW="1",
-               LD_LIBRARY_PATH=":".join(filter(None, [env["OPEN64_RV64_PHASE_DIR"],
+               LD_LIBRARY_PATH=":".join(filter(None, [env.get("OPEN64_RV64_PHASE_DIR"),
                                                        env.get("LD_LIBRARY_PATH")])))
     env.pop("CTI_ENUMFILE", None)
     shards = [f"part{index + 1:02d}" for index in range(min(jobs, len(selected)))]
@@ -423,14 +451,18 @@ def run_sources(run, jobs, sources, project_targets=False, frontend_only=False):
     export_results(run, enrolled)
 
 
-def run_suite(run, jobs, pattern, project_targets=False, frontend_only=False):
-    """Discover pinned sources and pass the matching inputs to the compile screen."""
-    sources = sorted(path for suite in SUITES for path in (TESTSUITE / suite).rglob("*")
-                     if path.suffix in CXX | {".c"} and path.is_file()
-                     and path.relative_to(TESTSUITE).match(pattern))
+def run_suite(run, jobs, pattern, project_targets=False, frontend_only=False, *, expected_errors=False):
+    """Discover pinned sources or select registered expected diagnostic fixtures."""
+    if expected_errors:
+        sources = sorted(TESTSUITE / name for name in EXPECTED_ERRORS
+                         if Path(name).match(pattern) and (TESTSUITE / name).is_file())
+    else:
+        sources = sorted(path for suite in SUITES for path in (TESTSUITE / suite).rglob("*")
+                         if path.suffix in CXX | {".c"} and path.is_file()
+                         and path.relative_to(TESTSUITE).match(pattern))
     if not sources:
         raise ValueError(f"No sources matched {pattern} under {TESTSUITE}")
-    run_sources(run, jobs, sources, project_targets, frontend_only)
+    run_sources(run, jobs, sources, project_targets, frontend_only, expected_errors=expected_errors)
 
 
 def main():
@@ -450,13 +482,18 @@ def main():
                          help="reproduce the historical RV64 projection of incompatible cases")
     execute.add_argument("--frontend-only", action="store_true",
                          help="stop after frontend translation and mapped WHIRL inspection")
+    execute.add_argument("--expected-errors", action="store_true",
+                         help="run only registered negative frontend diagnostic checks")
     args = parser.parse_args()
     if args.command == "import":
         import_suite(args.archive)
     elif args.jobs < 1:
         parser.error("--jobs must be positive")
+    elif args.expected_errors and (args.project_targets or args.frontend_only):
+        parser.error("--expected-errors uses the original target and its own frontend coverage")
     else:
-        run_suite(args.output.resolve(), args.jobs, args.pattern, args.project_targets, args.frontend_only)
+        run_suite(args.output.resolve(), args.jobs, args.pattern, args.project_targets,
+                  args.frontend_only, expected_errors=args.expected_errors)
     return 0
 
 
