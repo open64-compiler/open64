@@ -933,13 +933,25 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, "-target-feature");
         add_string(args, "+a");
       }
-      if (isa == ISA_RV64GC || isa == ISA_RV64GCV) {
+      const boolean has_c = isa == ISA_RV64IMAFDC || isa == ISA_RV64GC || isa == ISA_RV64GCV;
+      if (has_c || isa == ISA_RV64GZK) {
         add_string(args, "-target-feature");
         add_string(args, "+f");
         add_string(args, "-target-feature");
         add_string(args, "+d");
+      }
+      if (has_c) {
         add_string(args, "-target-feature");
         add_string(args, "+c");
+      }
+      if (isa == ISA_RV64IMAFDC) {
+        // Match the exact extension set before forwarding user macro options.
+        add_string(args, "-D__riscv_zicsr=2000000");
+        add_string(args, "-U__riscv_zifencei");
+      } else if (isa == ISA_RV64GZK) {
+        // Expose the scalar G predefines to the legacy frontend.
+        add_string(args, "-D__riscv_zicsr=2000000");
+        add_string(args, "-D__riscv_zifencei=2000000");
       }
       const char *alignment = RISCV_Scalar_Alignment_Flag();
       if (alignment != NULL) {

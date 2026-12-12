@@ -58,10 +58,38 @@
 
 #define RV64_FIXED_SIMULATED_OPS(X) X(intrncall, 0) X(asm, 0)
 #define RV64_SIMULATED_OPS(X) RV64_FIXED_SIMULATED_OPS(X) X(spadjust, 0)
-// The aq and rl bits are fixed for the sequentially consistent AMO.
-#define RV64_ATOMIC(X) X(amoadd_d_aqrl, 0x0600302f) X(amoxor_d_aqrl, 0x2600302f)
-// The full data fence orders prior reads and writes before later reads and writes.
-#define RV64_FENCE(X) X(fence_rw_rw, 0x0330000f)
+// Native RMW functions and the four architectural aq/rl combinations.
+#define RV64_RMW_FUNCTIONS(ADAPT, X) \
+  ADAPT(X, amoadd, 0x00000000) ADAPT(X, amoswap, 0x08000000) \
+  ADAPT(X, amoxor, 0x20000000) ADAPT(X, amoor, 0x40000000) \
+  ADAPT(X, amoand, 0x60000000)
+#define RV64_AMO_ORDERS(X, op, width, bits) \
+  X(op##_##width, (bits)) X(op##_##width##_aq, ((bits) | 0x04000000)) \
+  X(op##_##width##_rl, ((bits) | 0x02000000)) X(op##_##width##_aqrl, ((bits) | 0x06000000))
+#define RV64_AMO_WORD(X, op, bits) RV64_AMO_ORDERS(X, op, w, ((bits) | 0x202f))
+#define RV64_AMO_XLEN(X, op, bits) RV64_AMO_ORDERS(X, op, d, ((bits) | 0x302f))
+#define RV64_ATOMIC_WORD(X) RV64_RMW_FUNCTIONS(RV64_AMO_WORD, X)
+#define RV64_ATOMIC_XLEN(X) RV64_RMW_FUNCTIONS(RV64_AMO_XLEN, X)
+#define RV64_ATOMIC(X) RV64_ATOMIC_WORD(X) RV64_ATOMIC_XLEN(X)
+// Keep LR and SC separate from the AMOs because LR has no rs2 operand.
+#define RV64_LR(X) \
+  X(lr_w, 0x1000202f) X(lr_w_aq, 0x1400202f) X(lr_w_aqrl, 0x1600202f) \
+  X(lr_d, 0x1000302f) X(lr_d_aq, 0x1400302f) X(lr_d_aqrl, 0x1600302f)
+#define RV64_SC(X) \
+  X(sc_w, 0x1800202f) X(sc_w_rl, 0x1a00202f) \
+  X(sc_d, 0x1800302f) X(sc_d_rl, 0x1a00302f)
+// Allocated before expansion into a constrained reservation loop.
+#define RV64_DIRECT_RESERVATION_PSEUDOS(X) \
+  X(nand_rmw_w, 0) X(nand_rmw_d, 0) X(cmpxchg_rmw_w, 0) X(cmpxchg_rmw_d, 0)
+
+#define RV64_MASKED_RESERVATION_PSEUDOS(X) X(masked_rmw_w, 0) X(cmpxchg_masked_w, 0)
+
+#define RV64_RESERVATION_PSEUDOS(X) \
+  RV64_DIRECT_RESERVATION_PSEUDOS(X) RV64_MASKED_RESERVATION_PSEUDOS(X)
+// A6S data fences. The fm field is nonzero for the TSO fence.
+#define RV64_FENCE(X) \
+  X(fence_rw_rw, 0x0330000f) X(fence_r_rw, 0x0230000f) \
+  X(fence_rw_w, 0x0310000f) X(fence_tso, 0x8330000f)
 // Scalar arithmetic uses the dynamic rounding mode. Sign injection copies
 // a value when both inputs are the same register and preserves its payload.
 #define RV64_FP_ARITH(X) \
@@ -91,7 +119,8 @@
 #define RV64_VECTOR(X) RV64_VSET(X) RV64_VLOAD(X) RV64_VSTORE(X) RV64_VADD(X) \
   RV64_VMASK(X) RV64_VLOAD_MASKED(X) RV64_VSTORE_MASKED(X) RV64_VADD_MASKED(X) \
   RV64_VSET64(X) RV64_VLOAD64(X) RV64_VSTORE64(X) RV64_VLOAD64_MASKED(X) RV64_VSTORE64_MASKED(X)
-#define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X)
+#define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_LR(X) RV64_SC(X) \
+  RV64_RESERVATION_PSEUDOS(X) RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X)
 #define RV64_TOP(name, bits) TOP_##name,
 
 #endif

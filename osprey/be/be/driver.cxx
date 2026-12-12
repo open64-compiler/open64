@@ -111,6 +111,9 @@
 #include "stab.h"            /* for ir_bread.h */
 #ifdef TARG_RISCV64
 #include "targ_sim.h"
+#ifdef TARG_RISCV64
+#include "atomic_rmw.h"
+#endif
 #endif
 #include "pu_info.h"		    /* for PU_Info */
 #include "ir_bread.h"		    /* for Read_Global_Info() */
@@ -2198,7 +2201,8 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
 }
 
 // Inspect one mapped node while its original opcode and call type are intact.
-// Admit the supported sync operations on A profiles and scalar F/D on RV64GC/V.
+// Admit supported atomic intrinsic IDs on A profiles and scalar F/D on RV64GC/V.
+// CG validates each atomic intrinsic's operands, ordering and lowering scope.
 static const char *
 RV64_Node_Rejection(const WN *wn)
 {
@@ -2217,9 +2221,23 @@ RV64_Node_Rejection(const WN *wn)
         if (Target_ISA == TARGET_ISA_rv64im) {
           return "RV64 CG does not support atomic operations under RV64IM";
         }
-        if (WN_operator(wn) != OPR_INTRINSIC_CALL ||
-            (WN_intrinsic(wn) != INTRN_FETCH_AND_ADD_I8 && WN_intrinsic(wn) != INTRN_FETCH_AND_XOR_I8 &&
-             WN_intrinsic(wn) != INTRN_SYNCHRONIZE)) {
+        const INTRINSIC intrinsic = WN_intrinsic(wn);
+        const bool read = WN_operator(wn) == OPR_INTRINSIC_OP &&
+                          (intrinsic == INTRN_ATOM_LOAD_N ||
+                           (intrinsic == INTRN_ATOM_LOCK_FREE && WN_kid_count(wn) == 1));
+        const bool call = WN_operator(wn) == OPR_INTRINSIC_CALL &&
+                          (intrinsic == INTRN_FETCH_AND_ADD_I8 || intrinsic == INTRN_FETCH_AND_XOR_I8 ||
+                           intrinsic == INTRN_SYNCHRONIZE || intrinsic == INTRN_ATOM_LOAD ||
+                           (intrinsic >= INTRN_ATOM_STORE_1 && intrinsic <= INTRN_ATOM_STORE_N_8) ||
+                           intrinsic == INTRN_ATOM_THREAD_FENCE ||
+                           intrinsic == INTRN_ATOM_SIGNAL_FENCE ||
+                           (WN_kid_count(wn) == 4 && ATOMIC_Address_Exchange_Width(intrinsic) != 0));
+        ATOMIC_RMW_FORM form;
+        const bool native_rmw = WN_operator(wn) == OPR_INTRINSIC_CALL && WN_kid_count(wn) == 3 &&
+                                ATOMIC_Decode_RMW(intrinsic, form);
+        const bool compare_exchange = WN_operator(wn) == OPR_INTRINSIC_CALL &&
+                                      ATOMIC_Ordered_CAS_Width(intrinsic, WN_kid_count(wn)) != 0;
+        if (!read && !call && !native_rmw && !compare_exchange) {
           return "RV64 CG does not support this atomic intrinsic";
         }
       }

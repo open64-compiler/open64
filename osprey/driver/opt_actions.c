@@ -474,7 +474,7 @@ RISCV_ABI_Option(void)
 boolean
 RISCV_Has_Zihintntl(void)
 {
-  return riscv_zihintntl;
+  return isa == ISA_RV64GC && riscv_zihintntl;
 }
 
 /* Match GCC's last-option-wins rule for the two alignment spellings. */
@@ -513,8 +513,12 @@ Select_RISCV_ISA(const char *value, size_t length)
     toggle(&isa, ISA_RV64IM);
   } else if (length == sizeof("rv64ima") - 1 && strncmp(value, "rv64ima", length) == 0) {
     toggle(&isa, ISA_RV64IMA);
+  } else if (length == sizeof("rv64imafdc") - 1 && strncmp(value, "rv64imafdc", length) == 0) {
+    toggle(&isa, ISA_RV64IMAFDC);
   } else if (length == sizeof("rv64gc") - 1 && strncmp(value, "rv64gc", length) == 0) {
     toggle(&isa, ISA_RV64GC);
+  } else if (length == sizeof("rv64gzk") - 1 && strncmp(value, "rv64gzk", length) == 0) {
+    toggle(&isa, ISA_RV64GZK);
   } else if (length == sizeof("rv64gcv") - 1 && strncmp(value, "rv64gcv", length) == 0) {
     toggle(&isa, ISA_RV64GCV);
   } else {
@@ -534,7 +538,7 @@ Parse_RISCV_March(const char *value)
     return;
   }
   if (value == NULL || !Select_RISCV_ISA(value, strlen(value))) {
-    error("unsupported RISC-V option -march=%s (supported: rv64im, rv64ima, rv64gc, rv64gc_zihintntl, rv64gcv)",
+    error("unsupported RISC-V option -march=%s (supported: rv64im, rv64ima, rv64imafdc, rv64gc, rv64gc_zihintntl, rv64gcv, rv64gzk)",
           value ? value : "");
   } else {
     riscv_zihintntl = FALSE;
@@ -573,7 +577,7 @@ Validate_RISCV_Targ_Token(const char *token)
 
   if (strncasecmp(token, "isa=", 4) == 0) {
     if (!Select_RISCV_ISA(token + 4, token_length - 4)) {
-      error("unsupported RISC-V -TARG option '%.*s' (supported: isa=rv64im, isa=rv64ima, isa=rv64gc, isa=rv64gcv)",
+      error("unsupported RISC-V -TARG option '%.*s' (supported: isa=rv64im, isa=rv64ima, isa=rv64imafdc, isa=rv64gc, isa=rv64gcv, isa=rv64gzk)",
             (int)token_length, token);
     }
     return;
@@ -874,12 +878,13 @@ Check_Target ( void )
   if (isa == UNDEFINED) {
     isa = ISA_RV64IM;
   }
-  const boolean hard_float = isa == ISA_RV64GC || isa == ISA_RV64GCV;
+  const boolean has_fd = isa == ISA_RV64IMAFDC || isa == ISA_RV64GC ||
+                         isa == ISA_RV64GCV || isa == ISA_RV64GZK;
   if (riscv_abi == UNDEFINED) {
-    riscv_abi = hard_float ? RISCV_ABI_LP64D : RISCV_ABI_LP64;
+    riscv_abi = has_fd ? RISCV_ABI_LP64D : RISCV_ABI_LP64;
   }
-  if (!hard_float && riscv_abi == RISCV_ABI_LP64D) {
-    error("RISC-V LP64D requires RV64GC or RV64GCV");
+  if (!has_fd && riscv_abi == RISCV_ABI_LP64D) {
+    error("RISC-V LP64D requires RV64GC, RV64GCV, RV64IMAFDC, or RV64GZK");
     return;
   }
   if (isa == ISA_RV64GCV && riscv_abi != RISCV_ABI_LP64D) {
@@ -889,6 +894,13 @@ Check_Target ( void )
   target_cpu = "generic";
   if (isa == ISA_RV64GCV) {
     add_option_seen(add_string_option(O_TARG_, "isa=rv64gcv:abi=lp64d:processor=generic"));
+  } else if (isa == ISA_RV64IMAFDC) {
+    add_option_seen(add_string_option(O_TARG_, riscv_abi == RISCV_ABI_LP64D
+        ? "isa=rv64imafdc:abi=lp64d:processor=generic"
+        : "isa=rv64imafdc:abi=lp64:processor=generic"));
+  } else if (isa == ISA_RV64GZK) {
+    add_option_seen(add_string_option(O_TARG_, riscv_abi == RISCV_ABI_LP64D
+        ? "isa=rv64gzk:abi=lp64d:processor=generic" : "isa=rv64gzk:abi=lp64:processor=generic"));
   } else if (isa == ISA_RV64GC) {
     add_option_seen(add_string_option(O_TARG_, riscv_abi == RISCV_ABI_LP64D
         ? "isa=rv64gc:abi=lp64d:processor=generic" : "isa=rv64gc:abi=lp64:processor=generic"));

@@ -33,6 +33,8 @@
 #define Last_Float_Preg_Param_Offset (Target_ABI == ABI_lp64d ? RV64_LAST_FP_PARAM_PREG : 0)
 #define Stack_Pointer_Preg_Offset 3
 #define Frame_Pointer_Preg_Offset 9
+// The ABI reserves x4 for the current thread's TLS pointer.
+#define Thread_Pointer_Preg_Offset (Int_Preg_Min_Offset + 4)
 #define Static_Link_Preg_Offset 0
 
 #define MAX_NUMBER_OF_REGISTERS_FOR_RETURN 2
@@ -46,8 +48,7 @@
 // F/D arithmetic depends on the ISA, independently of the calling convention.
 static inline BOOL RV64_Real_Registers_Enabled(TYPE_ID mtype)
 {
-    return (Target_ISA == TARGET_ISA_rv64gc || Target_ISA == TARGET_ISA_rv64gcv) &&
-           (mtype == MTYPE_F4 || mtype == MTYPE_F8);
+    return RV64_Has_FD(Target_ISA) && (mtype == MTYPE_F4 || mtype == MTYPE_F8);
 }
 
 // The implemented hard-float scalar widths fit the LP64D ABI_FLEN.

@@ -125,11 +125,21 @@ WhirlTypeBuilder::Finalize() {
   TRACE_FUNC();
 }
 
+// Represent supported atomic storage using the underlying WHIRL value type.
+// Atomic expression lowering preserves the operations. Refuse wider RV64
+// types before the scalar mapper could replace their storage width.
 TY_IDX
 WhirlTypeBuilder::ConvertAtomicType(const AtomicType *type) {
   TRACE_FUNC();
+  QualType value_type = type->getValueType();
+#ifdef TARG_RISCV64
+  if (_builder->Context()->getTypeSize(value_type) > 64) {
+    llvm::report_fatal_error("RISC-V clang2whirl does not support atomic objects wider than 64 bits",
+                            /*gen_crash_diag=*/false);
+  }
+#endif
   TRACE_WARN(("AtomicType is not supported, discard atomic"));
-  return ConvertType(type->getValueType());
+  return ConvertType(value_type);
 }
 
 TY_IDX

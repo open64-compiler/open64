@@ -82,10 +82,51 @@ int main()
   Operand(2, simm12, offset);
   Relocatable(2);
 
-  Instruction_Group("atomic read-modify-write", RV64_ATOMIC(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("atomic read-modify-write or store conditional",
+                    RV64_ATOMIC(RV64_TOP) RV64_SC(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, gpr, storeval);
   Operand(1, gpr, base);
+
+  Instruction_Group("load reserved", RV64_LR(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, base);
+
+  Instruction_Group("NAND reservation loop", TOP_nand_rmw_w, TOP_nand_rmw_d, TOP_UNDEFINED);
+  Result(0, gpr);  // Old memory value
+  Result(1, gpr);  // Early-clobber computation and SC status
+  Operand(0, gpr, storeval);
+  Operand(1, gpr, base);
+  Operand(2, shamt5, opnd2);  // Memory order carried to the late expansion
+
+  Instruction_Group("compare-exchange reservation loop", TOP_cmpxchg_rmw_w, TOP_cmpxchg_rmw_d,
+                    TOP_UNDEFINED);
+  Result(0, gpr);  // Observed value on success or mismatch
+  Result(1, gpr);  // Early-clobber SC status
+  Operand(0, gpr, opnd1);
+  Operand(1, gpr, storeval);
+  Operand(2, gpr, base);
+  Operand(3, shamt5, opnd2);  // Success order
+  Operand(4, shamt5, opnd2);  // Failure order
+
+  Instruction_Group("masked word reservation loop", TOP_masked_rmw_w, TOP_UNDEFINED);
+  Result(0, gpr);  // Old containing word
+  Result(1, gpr);  // Early-clobber merged word and SC status
+  Operand(0, gpr, storeval);  // Shifted update
+  Operand(1, gpr, base);      // Aligned containing-word address
+  Operand(2, gpr, opnd1);     // Shifted lane mask
+  Operand(3, shamt5, opnd2);  // Memory order
+  Operand(4, shamt5, opnd2);  // RMW action
+
+  Instruction_Group("masked compare-exchange reservation loop", TOP_cmpxchg_masked_w, TOP_UNDEFINED);
+  Result(0, gpr);  // Observed containing word
+  Result(1, gpr);  // Early-clobber comparison, merged word and SC status
+  Operand(0, gpr, opnd1);     // Shifted and masked expected lane
+  Operand(1, gpr, storeval);  // Shifted desired lane
+  Operand(2, gpr, base);      // Aligned containing-word address
+  Operand(3, gpr, opnd1);     // Shifted lane mask
+  Operand(4, shamt5, opnd2);  // Success order
+  Operand(5, shamt5, opnd2);  // Failure order
 
   Instruction_Group("vector length and type setup", TOP_vsetvli_e32m1, TOP_vsetvli_e64m1,
                     TOP_UNDEFINED);

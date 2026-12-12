@@ -30,6 +30,7 @@
 
 #include "clanginc.h"
 #include <clang/AST/VTableBuilder.h>
+#include "llvm/Support/ErrorHandling.h"
 #include "c2w_expr.h"
 #include "c2w_builder.h"
 #include "c2w_stmt.h"
@@ -1040,8 +1041,78 @@ RV64_Widen_Half_Store_Value(WhirlExprBuilder &builder, const Expr *expr, SRCPOS 
 }
 #endif
 
-// Build a binary operator or assignment. Validated RV64 half stores narrow
-// their computed value to the existing U2 storage representation.
+#ifdef TARG_RISCV64
+// Use the source lvalue as an address exactly once. Clang gives ordinary
+// C11 loads, assignments and updates sequentially consistent ordering.
+Result
+WhirlExprBuilder::Convert_Implicit_Atomic(const Expr *lvalue, INTRINSIC intrinsic,
+                                         WN *value, BOOL retv)
+{
+  const AtomicType *atomic = lvalue->getType()->getAs<AtomicType>();
+  Is_True(atomic != NULL, ("expected an atomic lvalue"));
+  const QualType value_type = atomic->getValueType();
+  if (!value_type->isIntegralOrEnumerationType() ||
+      _builder->Context()->getTypeSize(value_type) > 64) {
+    llvm::report_fatal_error("RISC-V clang2whirl implicit atomics require an integer of at most 64 bits",
+                             /*gen_crash_diag=*/false);
+  }
+  const TY_IDX value_ty = _builder->TB().ConvertType(value_type);
+  const TYPE_ID type = TY_mtype(value_ty);
+  const TYPE_ID promoted = Mtype_comparison(type);
+  Result object = ConvertExpr(lvalue);
+  if (object.FieldId() != 0) {
+    llvm::report_fatal_error("RISC-V clang2whirl does not support an implicit atomic field access",
+                             /*gen_crash_diag=*/false);
+  }
+  const TY_IDX address_ty = (object.IsDeref() || object.IsRef()) ? object.Ty()
+                              : Make_Pointer_Type(value_ty);
+  WN *address = object.GetLValue();
+  WN *order = WGEN_CreateParm(MTYPE_I4, WN_Intconst(MTYPE_I4, 5), MTYPE_To_TY(MTYPE_I4));
+  WN *args[3] = { WGEN_CreateParm(Pointer_Mtype, address, address_ty), order, NULL };
+  if (intrinsic == INTRN_ATOM_LOAD_N) {
+    WN *load = WN_Create_Intrinsic(OPR_INTRINSIC_OP, promoted, MTYPE_V, intrinsic, 2, args);
+    WN_Set_Linenum(load, GetSrcPos());
+    return Result::nwNode(load, value_ty);
+  }
+
+  // The existing integer store and RMW families order their four widths
+  // as one, two, four and eight bytes.
+  const bool store = intrinsic == INTRN_ATOM_STORE_N_1;
+  switch (MTYPE_byte_size(type)) {
+    case 1: break;
+    case 2: intrinsic = static_cast<INTRINSIC>(intrinsic + 1); break;
+    case 4: intrinsic = static_cast<INTRINSIC>(intrinsic + 2); break;
+    case 8: intrinsic = static_cast<INTRINSIC>(intrinsic + 3); break;
+    default: FmtAssert(FALSE, ("invalid admitted implicit atomic width"));
+  }
+  value = WN_Type_Conversion(value, type);
+  WN *block = NULL;
+  WN *result = NULL;
+  if (store && retv) {
+    // The assignment value is the one written, even if another thread
+    // changes the object before the caller uses the expression result.
+    block = WN_CreateBlock();
+    WN *saved = WGEN_StidTemp(value_ty, value, "atomic.assignment");
+    WN_Set_Linenum(saved, GetSrcPos());
+    WN_INSERT_BlockLast(block, saved);
+    value = WN_Ldid(type, WN_offset(saved), WN_st(saved), value_ty);
+    result = WN_COPY_Tree(value);
+  }
+  args[1] = WGEN_CreateParm(promoted, value, value_ty);
+  args[2] = order;
+  WN *call = WN_Create_Intrinsic(OPR_INTRINSIC_CALL, store ? MTYPE_V : promoted,
+                                 MTYPE_V, intrinsic, 3, args);
+  if (block != NULL) {
+    WN_Set_Linenum(call, GetSrcPos());
+    WN_INSERT_BlockLast(block, call);
+    return Result::nwNode(WGEN_CreateComma(promoted, block, result), value_ty);
+  }
+  return Atomic_Call_Result(call, store ? MTYPE_To_TY(MTYPE_V) : value_ty, retv && !store, true);
+}
+#endif
+
+// Build a binary operator or assignment. RV64 atomic assignments preserve
+// sequential consistency, and half stores use the existing U2 storage type.
 Result
 WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1065,6 +1136,13 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
 
   BinaryOperatorKind opcode = expr->getOpcode();
   if (opcode == clang::BO_Assign) {
+#ifdef TARG_RISCV64
+    if (lhs_type->isAtomicType()) {
+      WN *value = ConvertToNode(rhs_expr);
+      SetSrcPos(getLocation(expr));
+      return Convert_Implicit_Atomic(lhs_expr, INTRN_ATOM_STORE_N_1, value, rv != R_NVALUE);
+    }
+#endif
     // assign is special, handle it here
     Result lhs_r = ConvertExpr(lhs_expr);
     Result rhs_r = Result::nwNone();
@@ -1578,9 +1656,35 @@ WhirlExprBuilder::ConvertConvertVectorExpr(const ConvertVectorExpr *expr) {
   return Result::nwNode(dst, ty_idx);
 }
 
+// Build scalar compound assignment or an indivisible C11 integer update.
 Result
 WhirlExprBuilder::ConvertCompoundAssignOperator(const CompoundAssignOperator *expr, BOOL retv) {
   TRACE_FUNC();
+
+#ifdef TARG_RISCV64
+  if (expr->getLHS()->getType()->isAtomicType()) {
+    INTRINSIC operation = INTRINSIC_NONE;
+    switch (expr->getOpcode()) {
+      case BO_AddAssign: operation = INTRN_ADD_AND_FETCH_I1; break;
+      case BO_SubAssign: operation = INTRN_SUB_AND_FETCH_I1; break;
+      case BO_AndAssign: operation = INTRN_AND_AND_FETCH_I1; break;
+      case BO_OrAssign: operation = INTRN_OR_AND_FETCH_I1; break;
+      case BO_XorAssign: operation = INTRN_XOR_AND_FETCH_I1; break;
+      default: break;
+    }
+    if (operation == INTRINSIC_NONE ||
+        !expr->getComputationResultType()->isIntegralOrEnumerationType() ||
+        !expr->getRHS()->getType()->isIntegralOrEnumerationType() ||
+        _builder->Context()->getTypeSize(expr->getComputationResultType()) > 64 ||
+        _builder->Context()->getTypeSize(expr->getRHS()->getType()) > 64) {
+      llvm::report_fatal_error("RISC-V clang2whirl does not support this implicit atomic compound assignment",
+                               /*gen_crash_diag=*/false);
+    }
+    WN *value = ConvertToNode(expr->getRHS());
+    SetSrcPos(getLocation(expr));
+    return Convert_Implicit_Atomic(expr->getLHS(), operation, value, GetRV(expr, retv) != R_NVALUE);
+  }
+#endif
 
   TY_IDX ty_idx = _builder->TB().ConvertType(expr->getType());
   TYPE_ID mtyp = TY_mtype(ty_idx);
@@ -4750,10 +4854,15 @@ WhirlExprBuilder::ConvertLambdaExpr(const LambdaExpr *expr, Result dest) {
   return Result::nwSym(lambda_st, ty_idx);
 }
 
-// Load an lvalue as a WHIRL rvalue. RV64 binary16 indexed objects use their
-// two-byte storage type. Named register formals keep the full ABI carrier.
+// Load an lvalue as a WHIRL rvalue. RV64 preserves implicit atomic loads
+// and uses the two-byte storage type for indexed binary16 objects.
 Result
 WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
+#ifdef TARG_RISCV64
+  if (expr->getType()->isAtomicType()) {
+    return Convert_Implicit_Atomic(expr, INTRN_ATOM_LOAD_N, NULL, TRUE);
+  }
+#endif
   Result r = ConvertExpr(expr);
   Is_True(r.isNode() || r.isSym() || r.isIntConst(),
           ("invalid lvalue to rvalue convert"));
@@ -5392,6 +5501,8 @@ WhirlExprBuilder::ConvertPrePostIncDec(
   }
 }
 
+// Convert unary syntax, preserving an implicit C11 increment or decrement
+// as one ordered read-modify-write rather than a separate load and store.
 Result
 WhirlExprBuilder::ConvertUnaryOperator(const UnaryOperator *expr, BOOL retv) {
   TRACE_FUNC();
@@ -5438,6 +5549,20 @@ WhirlExprBuilder::ConvertUnaryOperator(const UnaryOperator *expr, BOOL retv) {
       expr->getOpcode() == UO_PostDec ||
       expr->getOpcode() == UO_PreInc ||
       expr->getOpcode() == UO_PreDec) {
+#ifdef TARG_RISCV64
+    if (expr->getSubExpr()->getType()->isAtomicType()) {
+      INTRINSIC operation;
+      switch (expr->getOpcode()) {
+        case UO_PostInc: operation = INTRN_FETCH_AND_ADD_I1; break;
+        case UO_PostDec: operation = INTRN_FETCH_AND_SUB_I1; break;
+        case UO_PreInc: operation = INTRN_ADD_AND_FETCH_I1; break;
+        default: operation = INTRN_SUB_AND_FETCH_I1; break;
+      }
+      SetSrcPos(getLocation(expr));
+      return Convert_Implicit_Atomic(expr->getSubExpr(), operation, WN_Intconst(MTYPE_I4, 1),
+                                     GetRV(expr, retv) != R_NVALUE);
+    }
+#endif
     Result r = ConvertExpr(expr->getSubExpr());
     r = r.ConvertToRValue(dst_ty);
     RV rv = GetRV(expr, retv);

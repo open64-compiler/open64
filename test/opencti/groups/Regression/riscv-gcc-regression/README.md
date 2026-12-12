@@ -25,7 +25,9 @@ Use `run --frontend-only` to enroll applicable fixtures through
 `ir_b2a -st -src`. Each receipt records `coverage=frontend-whirl`.
 
 The default profiles are RV64GC/LP64D for scalar cases and RV64GCV/LP64D
-for vector cases. The screen also selects explicit LP64 for RV64GC and
+for vector cases. The screen accepts explicit RV64IMAFDC and RV64GZK with
+LP64D or LP64 and defaults them to `-O0` even for sources under `rvv/`.
+The screen also selects explicit LP64 for RV64GC and
 accepts `rv64gc_zihintntl` or `rv64gc_zihintntl1p0` with either scalar
 ABI through mapped WHIRL inspection. The report records this scope as
 `coverage=frontend-whirl`. For full compile profiles, the screen forwards
@@ -73,6 +75,181 @@ Start with the `-O0` frontend failures. Check the [fix log](FIXED-FAILURES.md)
 and [verified case index](fixed-cases.csv) before drawing cases from an older
 run, then replay each draw on the current build. Record the symptom, root
 cause, and fix with the OpenCTI evidence before closing a failure.
+
+## Qualify a retained `-O0` campaign
+
+Use the pinned GCC 14.3.0 source import with the saved OpenCTI triage CSV.
+The qualifier evaluates each recorded `-O0` command against the source's
+options and writes a separate qualification directory.
+
+```sh
+python3 qualify_campaign.py /path/to/triage/cases.csv /path/to/new/qualification
+```
+
+`qualification.csv` keeps the original case, diagnostic, and evidence links
+alongside source hashes, missing options, and qualification reasons. `p0.csv`
+contains the priority-zero subset. `summary.json` counts the outcomes.
+The qualifier resolves simple RV32/RV64 constraints and simple skip rules with
+include and exclude options. Target predicates outside that subset, omitted
+compiler options, and projected preprocess, link, or runtime coverage go to
+review. Expected errors are tracked as diagnostic coverage. A compile-screen
+candidate still needs a replay to establish the compiler result.
+[GCC testsuite directives](https://gcc.gnu.org/onlinedocs/gccint/Directives.html)
+
+## Expected frontend diagnostics
+
+Use the diagnostic run for the registered negative fixtures. It uses the
+original target, ABI, and optimization level, and retains the frontend and
+diagnostic logs. The OpenCTI result uses `coverage=frontend-diagnostic`.
+
+```sh
+python3 regression.py run /path/to/new/target-attribute-check --expected-errors \
+    --pattern gcc.target/riscv/target-attr-bad-04.c
+```
+
+The check for `target-attr-bad-04.c` requires exit status 1, the
+string-argument diagnostic at the original declaration, and no pending
+or published mapped WHIRL image.
+
+## RV64IMAFDC void leaf
+
+Replay the unchanged GCC fixture with its explicit RV64IMAFDC/LP64D options.
+
+```sh
+python3 regression.py run /path/to/new/pr109092 --pattern gcc.target/riscv/rvv/base/pr109092.c
+```
+
+The [focused OpenCTI unit](../RISCV64IMAFDC/Src/check.sh) also checks both driver
+ISA spellings, source-interleaved WHIRL, the shared return expansion, the exact
+ELF ISA and ABI against Clang, and the call and return under QEMU. Set
+`OPEN64_GCC_RISCV_TESTSUITE` to the imported GCC testsuite directory and
+`OPEN64_RV64_LLVM_BIN` to the standalone Clang and LLVM tools directory.
+The unit also checks that a void body with a store reports a diagnostic.
+
+## RV64GZK scalar C fallthrough
+
+Replay the unchanged GCC fixture using its explicit RV64GZK/LP64 options.
+
+```sh
+python3 regression.py run /path/to/new/pr102957-2 --pattern gcc.target/riscv/pr102957-2.c
+```
+
+The [focused OpenCTI unit](../RISCV64GZK/Src/check.sh) uses the same environment
+as the RV64IMAFDC unit. It inspects mapped WHIRL and uses standalone Clang
+as the reference for the warning, ELF attributes, and call behavior.
+The QEMU caller discards the function result. The two rejection checks cover
+an effectful fallthrough and a request for compressed encoding on this ISA.
+Coverage includes target selection, ELF metadata, and ordinary scalar code.
+Zk-specific intrinsics and instruction selection require separate coverage.
+
+## Signed word division and remainder
+
+Replay the unchanged `divmod-1.c` fixture at `-O0` under RV64GC/LP64D.
+
+```sh
+python3 regression.py run /path/to/new/divmod-1 --pattern gcc.target/riscv/divmod-1.c
+```
+
+The [focused OpenCTI unit](../RISCV64Divmod/Src/check.sh) uses the same
+environment as the RV64IMAFDC unit. It checks mapped WHIRL, one `divw` and one
+`remw`, and the order of the two word stores. It compares ELF metadata with
+Clang and runs the same QEMU harness against both assemblies. The harness
+covers signed results, guard words around both destinations, and matching
+output pointers. A separate case verifies clean rejection when a void leaf
+contains an additional unsupported store.
+
+## RV64 thread pointer and pointer returns
+
+Replay the unchanged `read-thread-pointer.c` at `-O0` under RV64GC/LP64D.
+
+```sh
+python3 regression.py run /path/to/new/read-thread-pointer --pattern gcc.target/riscv/read-thread-pointer.c
+```
+
+The [focused OpenCTI unit](../RISCV64ThreadPointer/Src/check.sh) checks the
+dedicated register read in WHIRL and in the assembled object. It uses Clang
+as the reference and tests the result for two values of `tp` under QEMU.
+Independent functions exercise pointer arguments in different ABI registers
+and reading `tp` as an integer. This covers the builtin register read and
+pointer leaf ABI. Native TLS symbol access has its own coverage.
+
+## RV64 relaxed atomic stores
+
+Replay the unchanged `pr89835.c` at `-O0` under RV64GC/LP64D.
+
+```sh
+python3 regression.py run /path/to/new/pr89835 --pattern gcc.target/riscv/pr89835.c
+```
+
+The [focused OpenCTI unit](../RISCV64RelaxedAtomicStore/Src/check.sh) checks
+mapped `ATOM_STORE_N_4` and `ATOM_STORE_N_8`, the selected `sw` and `sd`, and
+the lack of an AMO or fence. QEMU compares both Open64 and standalone Clang
+with guard words, an aligned constant offset, aliased destinations, and
+later reads of address-taken formals. The rejection cases cover acquire
+ordering on stores, dynamic ordering, runtime-computed addresses, and RV64IM.
+
+The RV64 lowering admits a sequence of aligned by-value relaxed integer
+stores in a void leaf at `-O0`. The supported destinations are register
+pointer formals with an optional naturally aligned constant displacement
+and the frame homes of integer formals. Sources are
+register-bound integer formals or signed 12-bit constants. This group uses a
+freestanding single-hart caller to verify access width and source order.
+
+## RV64 ordered atomic accesses
+
+The [ordered-access OpenCTI unit](../RISCV64OrderedAtomics/Src/check.sh) compares
+word and doubleword loads and stores against Clang at `-O0` with RV64GC/LP64D.
+It covers legal constant orders, C11 by-value operands, GNU address operands,
+read results discarded by the source, and thread and signal fences. Each
+procedure's memory instruction sequence must match the reference after
+excluding frame traffic. The same Clang caller runs both linked objects
+under QEMU.
+
+The [subword-access unit](../RISCV64SubwordAtomics/Src/check.sh) covers byte
+and halfword natural alignment, guard bytes, by-address copies, and signed
+or unsigned values returned in the full LP64 register. It compares widths
+and fence sequences with Clang and checks the returned register bits in
+QEMU.
+
+## RV64 native atomic read-modify-write
+
+The [RMW OpenCTI unit](../RISCV64AtomicRMW/Src/check.sh) compares the native
+word and doubleword AMOs with Clang at `-O0`. It tests old and new values,
+integer wraparound, discarded returns, a formal home and shared-memory
+contention under QEMU. A separate NAND case checks constrained LR/SC
+expansion with LLVM order bits and runs the shared-memory caller. The
+dynamic-order case verifies a diagnostic.
+
+The [native compare-exchange unit](../RISCV64NativeCompareExchange/Src/check.sh)
+verifies byte, halfword, word and doubleword compare-exchange, effective
+addresses of formals, and failure writeback with the LLVM RISC-V A6S
+order mapping. It checks the
+assembled reservation window, executes a freestanding QEMU caller against
+both compilers, and checks the diagnostics for dynamic orders and a
+release failure order. The separate
+[mapped-WHIRL unit](../RISCV64AtomicCompareExchange/Src/check.sh) checks
+the frontend contract. A separate native case verifies preserving
+addressable local scalars and evaluating only the chosen arm of a
+conditional expression at `-O0`.
+
+The [masked RMW unit](../RISCV64MaskedAtomicRMW/Src/check.sh) compares
+aligned byte and halfword operands with LLVM's masked word AMOs and
+LR/SC sequences. It checks neighboring lanes, promotion into the full
+LP64 result register, and the old/new/discarded result forms.
+
+The [by-address exchange unit](../RISCV64AddressExchange/Src/check.sh)
+verifies byte, halfword, word and XLEN exchange with an output address,
+including input/output aliasing and the LLVM order suffixes.
+
+## Implicit C11 atomics
+
+The [implicit atomic unit](../RISCV64ImplicitAtomics/Src/check.sh) verifies
+that direct scalar reads, assignments, increment/decrement and supported
+integer compound assignments generate sequentially consistent WHIRL on
+RV64. It compares the admitted native leaves with Clang under QEMU. The
+used assignment value is verified at the mapped-WHIRL boundary. Compound
+operators requiring a compare-exchange loop receive a frontend diagnostic
+in this increment.
 
 ## LLVM toolchain transition
 

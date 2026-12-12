@@ -2647,6 +2647,20 @@ Assign_Registers_For_OP (OP *op, INT opnum, TN **spill_tn, BB *bb)
     REGISTER prefer_reg = LR_prefer_reg (clr);
     ISA_REGISTER_CLASS regclass = TN_register_class(tn);
     REGISTER_SET must_use = Usable_Registers(tn, clr);
+#ifdef TARG_RISCV64
+    // A reservation pseudo models both the old value and its scratch as
+    // early clobbers. Neither result may share an input's register.
+    if (OP_uniq_res(op) && nresults > 1) {
+      for (INT result_index = 0; result_index < nresults; ++result_index) {
+        TN *result = OP_result(op, result_index);
+        const REGISTER assigned = LRA_TN_register(result);
+        if (TN_register_class(result) == regclass &&
+            assigned >= REGISTER_MIN && assigned <= REGISTER_MAX) {
+          must_use = REGISTER_SET_Difference1(must_use, assigned);
+        }
+      }
+    }
+#endif
 #ifdef KEY
  // If ASM uses a callee-saved register, then add the register to
  // Callee_Saved_ Regs_Used. Bug 13100.
