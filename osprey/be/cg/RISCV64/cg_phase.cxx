@@ -1199,6 +1199,8 @@ static TN *Expand_Framed_Integer_Bits(const WN *value, const RV64_Formals &forma
                                       unsigned depth, OPS *ops, const RV64_Call_Frame &frame);
 
 // Recursively expand admitted scalar operations into region-owned TNs.
+// An FP comparison checks its operands against the WHIRL descriptor and
+// returns an integer Boolean through shared expansion.
 // Loads may read a register-bound formal, the fixed thread pointer, or a
 // naturally aligned halfword or FP value through a scalar address expression.
 // The emitter supplies leaf temporary TNs or fixed homes for non-leaf values.
@@ -1289,15 +1291,19 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
     Build_OP(TOP_addi, result, Zero_TN, Gen_Literal_TN(WN_const_val(value), 4), ops);
     return result;
   }
-  const OPERATOR op = WN_operator(value);
-  const bool integer = word ? op == OPR_DIV || op == OPR_REM
-                            : Select_Binary_TOP(op, type) != TOP_UNDEFINED;
-  if (real ? (op != OPR_ADD && op != OPR_SUB && op != OPR_MPY && op != OPR_DIV)
-           : !integer) {
-    Reject_Leaf("RV64 CG requires an admitted scalar arithmetic expression");
+  const OPCODE opcode = WN_opcode(value);
+  const OPERATOR op = OPCODE_operator(opcode);
+  const bool fp_compare = OPCODE_is_compare(opcode) && desc == MTYPE_F4 &&
+      (frame != NULL ? RV64_Real_Registers_Enabled(desc) : RV64_LP64D_Real(desc));
+  const bool supported = real || fp_compare ? RV64_Floating_Binary_TOP(opcode) != TOP_UNDEFINED
+      : word ? op == OPR_DIV || op == OPR_REM : Select_Binary_TOP(op, type) != TOP_UNDEFINED;
+  if (!supported) {
+    Reject_Leaf("RV64 CG requires an admitted scalar arithmetic or comparison expression");
   }
-  if ((real || word) && (WN_rtype(WN_kid0(value)) != type || WN_rtype(WN_kid1(value)) != type)) {
-    Reject_Leaf("RV64 CG requires equal-width arithmetic operands");
+  const TYPE_ID operand_type = fp_compare ? desc : type;
+  if ((real || word || fp_compare) &&
+      (WN_rtype(WN_kid0(value)) != operand_type || WN_rtype(WN_kid1(value)) != operand_type)) {
+    Reject_Leaf("RV64 CG requires the declared scalar operand types");
   }
   TN *first = Expand_Leaf_Expression(WN_kid0(value), formals, depth + 1, ops, values, frame);
   TN *second = Expand_Leaf_Expression(WN_kid1(value), formals, depth + 1, ops, values, frame);

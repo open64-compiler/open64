@@ -120,7 +120,8 @@ static BOOL Separate_FP_Expansion = TRUE;
  */
 
 // Expand an opcode whose target needs more information than OPCODE_To_TOP.
-// RV64 leaf memory operations arrive with a checked register base and offset.
+// RV64 leaf memory operations use a checked register base and offset.
+// F4 comparisons carry the operand width in the descriptor and an integer result.
 static void
 Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant, OPS *ops)
 {
@@ -159,7 +160,8 @@ Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant
   }
 
   const TYPE_ID type = OPCODE_rtype(opcode);
-  if (type == MTYPE_F4 || type == MTYPE_F8) {
+  if (type == MTYPE_F4 || type == MTYPE_F8 ||
+      (OPCODE_is_compare(opcode) && OPCODE_desc(opcode) == MTYPE_F4)) {
     Expand_Flop(opcode, result, op1, op2, op3, ops);
     return;
   }

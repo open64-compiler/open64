@@ -43,12 +43,12 @@ int main()
   Instruction_Group(ISA_Property_Create("uniq_res"), RV64_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("predicated"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("defs_fpu_int"), TOP_UNDEFINED);
-  // Shared dependence analysis uses FCR properties for the dynamic rounding
-  // mode and accrued exception flags of the arithmetic instructions.
   Instruction_Group(ISA_Property_Create("unalign_ld"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("unalign_store"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("defs_fcc"), TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("defs_fcr"), RV64_FP_ARITH(RV64_TOP) TOP_UNDEFINED);
+  // Comparisons can accrue the invalid flag and use no rounding mode.
+  Instruction_Group(ISA_Property_Create("defs_fcr"), RV64_FP_ARITH(RV64_TOP)
+                    RV64_FP_COMPARE(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("refs_fcr"), RV64_FP_ARITH(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("flop"), RV64_FP_ARITH(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("branch_predict"), TOP_UNDEFINED);

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Verify RV64 mapped complex values and exact floating object storage.
+# Verify RV64 floating values, comparisons, ABI and exact object storage.
 set -eu
 export LC_ALL=C
 ulimit -c 0
@@ -39,6 +39,15 @@ case "$stem" in
     reject-complex-volatile) source=$(readlink -f complex-memory.c); set -- -DTEST_VOLATILE ;;
     half-copy) source=$(readlink -f copy-half.c) ;;
     half-arithmetic) source=$(readlink -f half-arithmetic.c) ;;
+    half-compare)
+        source=$(readlink -f half-compare.c); oracle=$(readlink -f half-compare-oracle.c)
+        ;;
+    half-compare-original)
+        suite=${OPEN64_GCC_RISCV_TESTSUITE:?set the GCC testsuite path}
+        source=$(readlink -f "$suite/g++.target/riscv/_Float16.C")
+        oracle=$(readlink -f half-compare-oracle.c)
+        set -- -fno-exceptions
+        ;;
     *) exit 2 ;;
 esac
 
@@ -80,7 +89,8 @@ llvm=${OPEN64_RV64_LLVM_BIN:?set the standalone Clang and LLVM tools directory}
 qemu=${OPEN64_QEMU_RISCV64:-qemu-riscv64}
 export LD_LIBRARY_PATH="$phase${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
-object=$(basename "$source" .c)
+filename=${source##*/}
+object=${filename%.*}
 status=0
 "$driver" -show -clang "$opt" -fno-inline -S -keep -march="$isa" -mabi="$abi" \
     "-Yf,$(dirname "$frontend")" "-Yb,$phase" -Wb,-tt14:1 -Wb,-tt41:2 \
@@ -105,6 +115,25 @@ case "$stem" in
             grep -Eq "^[[:space:]]*f$op\\.s[[:space:]]" "$object.s"
         done
         set -- -DCHECK_HALF_ARITHMETIC
+        ;;
+    half-compare-original)
+        grep -Fq 'return a > b;' "$object.T"
+        grep -Fq 'I4F4GT' "$object.T"
+        # Shared lowering can reverse the operands and express GT as LT.
+        grep -Eq 'Convert_WHIRL_Binary_To_OPs: OPC_I4F4(GT|LT)' "$object.cg.t"
+        grep -Eq '^[[:space:]]*flt\.s[[:space:]]' "$object.s"
+        set -- -DCHECK_ORIGINAL_FLOAT16
+        ;;
+    half-compare)
+        for op in EQ NE LT LE GT GE; do
+            grep -Fq "I4F4$op" "$object.T"
+            grep -Fq "Convert_WHIRL_Binary_To_OPs: OPC_I4F4$op" "$object.cg.t"
+        done
+        for op in feq flt fle; do
+            test "$(grep -Ec "^[[:space:]]*$op\\.s[[:space:]]" "$object.s")" -eq 2
+        done
+        grep -Eq '^[[:space:]]*xori[[:space:]].*,1$' "$object.s"
+        set --
         ;;
     complex-arithmetic)
         for op in C4MPY C4DIV C8MPY C8DIV; do
@@ -199,19 +228,33 @@ clang_rv64()
 }
 
 clang_rv64 -fintegrated-as -c "$object.s" -o "$object.o" > assemble.log 2>&1
+case "$stem" in
+    half-compare|half-compare-original)
+        "$llvm/llvm-objdump" -d "$object.o" > "$object.disassembly.txt"
+        grep -Eq '[[:space:]]f(lt|gt)\.s[[:space:]]' "$object.disassembly.txt"
+        ;;
+esac
 clang_rv64 -fintegrated-as -c "$start" -o start.o > start.log 2>&1
 if [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
+   [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] ||
    [ "$stem" = complex-arithmetic ] || [ "$stem" = complex-half-globals ] ||
    [ "$stem" = complex-int-abi ] || [ "$stem" = complex-pressure-abi ] ||
    [ "$stem" = complex-half-int ] || [ "$stem" = complex-half-values ]; then
     gcc=${OPEN64_RV64_GCC_ORACLE:?set the GCC executable for the ABI oracle}
     "$gcc" -O0 -ffreestanding -fno-stack-protector -march="$isa" -mabi="$abi" \
         "$@" -c "$oracle" -o oracle.o > oracle.log 2>&1
+    if [ "$stem" = half-compare-original ]; then
+        set -- "$@" -fno-exceptions
+    fi
     "$gcc" -O0 -ffreestanding -fno-stack-protector -fexcess-precision=standard -march="$isa" -mabi="$abi" \
         "$@" -S "$source" -o gcc-reference.s > gcc-reference.log 2>&1
     clang_rv64 -fintegrated-as -c gcc-reference.s -o gcc-reference.o
     set --
     case "$stem" in
+        half-compare|half-compare-original)
+            runtime=${OPEN64_RV64_COMPILER_RT:?set the LLVM LP64D compiler-rt objects directory}
+            set -- "$runtime/extendhfsf2.o" "$runtime/truncsfhf2.o"
+            ;;
         half-arithmetic|complex-half-values|complex-half-int)
             if [ "$abi" = lp64d ]; then
                 runtime=${OPEN64_RV64_COMPILER_RT:?set the LLVM LP64D compiler-rt objects directory}
@@ -231,7 +274,10 @@ if [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
     esac
     "$llvm/ld.lld" -m elf64lriscv --no-relax -static -e _start \
         start.o oracle.o gcc-reference.o "$@" -o gcc-reference.elf
-    timeout 10s "$qemu" gcc-reference.elf > gcc-qemu.log 2>&1
+    status=0
+    timeout 10s "$qemu" gcc-reference.elf > gcc-qemu.log 2>&1 || status=$?
+    printf '%s\n' "$status" > gcc-qemu.exit
+    test "$status" -eq 0
     if [ "$stem" = complex-half-values ] || [ "$stem" = complex-half-int ]; then
         if [ "$abi" = lp64d ]; then
             wide=${OPEN64_RV64_DIVISION_RUNTIME:?set the Open64 LP64D complex division object}

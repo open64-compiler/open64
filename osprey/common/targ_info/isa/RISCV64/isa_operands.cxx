@@ -7,7 +7,8 @@
 #include "isa_operands_gen.h"
 #include "rv64_ops.h"
 
-// Describe explicit operands, including dependencies on the fixed RVV predicate.
+// Describe explicit operands, including mixed register classes for FP
+// comparisons and dependencies on the fixed RVV predicate.
 int main()
 {
   ISA_Operands_Begin("RISCV64");
@@ -52,6 +53,11 @@ int main()
 
   Instruction_Group("floating-point ALU", RV64_FP(RV64_TOP) TOP_UNDEFINED);
   Result(0, fpr);
+  Operand(0, fpr, opnd1);
+  Operand(1, fpr, opnd2);
+
+  Instruction_Group("floating-point comparison", RV64_FP_COMPARE(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
   Operand(0, fpr, opnd1);
   Operand(1, fpr, opnd2);
 

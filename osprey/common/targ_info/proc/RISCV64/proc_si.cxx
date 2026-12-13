@@ -18,8 +18,9 @@ int main()
   RESOURCE issue = RESOURCE_Create("issue", 1);
   Instruction_Group("scalar", RV64_REAL_OPS(RV64_TOP)
                     RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_SC(RV64_TOP)
-                    RV64_FENCE(RV64_TOP) RV64_FP(RV64_TOP) RV64_FP_MEMORY(RV64_TOP) RV64_VECTOR(RV64_TOP)
-                    RV64_SIMULATED_OPS(RV64_TOP) TOP_UNDEFINED);
+                    RV64_FENCE(RV64_TOP) RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
+                    RV64_FP_MEMORY(RV64_TOP) RV64_VECTOR(RV64_TOP) RV64_SIMULATED_OPS(RV64_TOP)
+                    TOP_UNDEFINED);
   Any_Operand_Access_Time(0);
   Any_Result_Available_Time(1);
   Resource_Requirement(issue, 0);

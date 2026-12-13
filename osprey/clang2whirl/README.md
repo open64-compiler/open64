@@ -228,8 +228,13 @@ LP64D binary16 values can reach assembly. The mapper widens with
 `__extendhfsf2`, computes in F4, and narrows with `__truncsfhf2`.
 Link these helpers from LLVM compiler-rt built for RV64 LP64D with
 `COMPILER_RT_HAS_FLOAT16` so the half operand or result uses an FPR.
-The mapper also accepts a comparison of two incoming half operands;
-that path is covered at the mapped-WHIRL boundary.
+All six C comparison predicates on two incoming half operands return
+an integer Boolean through the same widening path. RV64GC selects
+`feq.s`, `flt.s`, or `fle.s` from the F4 WHIRL operand descriptor.
+`Regression/RISCV64FloatingObjects` replays GCC's original `_Float16.C`
+with `-fno-exceptions` and checks NaNs, signed zeros, infinities, and
+subnormals under QEMU. Set `OPEN64_GCC_RISCV_TESTSUITE` to the imported
+GCC testsuite directory for the original fixture.
 Fixed-prototype C procedures at `-O0` can also store through an indexed
 binary16 pointer parameter. Indexed inputs are loaded as two-byte payloads.
 A direct copy stores those bits without a floating-point conversion. For
