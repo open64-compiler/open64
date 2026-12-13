@@ -1,10 +1,7 @@
 _Float16 half_global = 1.5;
 
 #if defined(TEST_ABI)
-_Float16 half_variadic(_Float16 value, ...)
-{
-    return value;
-}
+_Float16 half_unprototyped();
 #elif defined(TEST_ABI_VOLATILE)
 _Float16 half_volatile(_Float16 value)
 {

@@ -2166,15 +2166,30 @@ RV64_ABI_Value_Rejection(TY_IDX type)
   return NULL;
 }
 
+// Variadic scalar values fit in a single XLEN slot. Preserve the existing
+// U8-only profile at higher optimization levels.
+static bool
+RV64_Variadic_Value(TY_IDX type)
+{
+  if (Opt_Level != 0) {
+    return TY_mtype(type) == MTYPE_U8;
+  }
+  const TYPE_ID mtype = TY_mtype(type);
+  return TY_kind(type) == KIND_POINTER ||
+         (TY_kind(type) == KIND_SCALAR && TY_size(type) <= 8 && TY_align(type) <= 8 &&
+          (MTYPE_is_integral(mtype) || RV64_Real_Registers_Enabled(mtype)));
+}
+
 // Validate the declared ABI before shared lowering. The -O0 path supports
-// integer fallback for named FP arguments.
+// integer fallback for named FP arguments and one-slot variadic scalars.
 // The legacy no-prototype type for zero-formal definitions is still admitted.
 static const char *
 RV64_Prototype_Rejection(TY_IDX type, bool call)
 {
   const bool variadic = TY_is_varargs(type);
   if (variadic && (!TY_has_prototype(type) || Tylist_Table[TY_parms(type)] == 0 ||
-                   TY_mtype(TY_ret_type(type)) != MTYPE_U8)) {
+                   (!RV64_Variadic_Value(TY_ret_type(type)) &&
+                    !(Opt_Level == 0 && TY_mtype(TY_ret_type(type)) == MTYPE_V)))) {
     return "RV64 CG does not support variadic calling conventions";
   }
   if ((call && !TY_has_prototype(type)) || TY_has_optional_args(type)) {
@@ -2191,7 +2206,7 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
   }
   INT float_params = 0;
   for (TYLIST_IDX parm = TY_parms(type); Tylist_Table[parm] != 0; ++parm) {
-    if (variadic && TY_mtype(Tylist_Table[parm]) != MTYPE_U8) {
+    if (variadic && !RV64_Variadic_Value(Tylist_Table[parm])) {
       return "RV64 CG does not support variadic calling conventions";
     }
     if (const char *reason = RV64_ABI_Value_Rejection(Tylist_Table[parm])) {
@@ -2291,23 +2306,23 @@ RV64_Node_Rejection(const WN *wn)
       }
       break;
     case OPR_CALL:
-    case OPR_PICCALL: {
-      const TY_IDX type = ST_pu_type(WN_st(wn));
+    case OPR_PICCALL:
+    case OPR_ICALL: {
+      const bool indirect = WN_operator(wn) == OPR_ICALL;
+      const TY_IDX type = indirect ? WN_ty(wn) : ST_pu_type(WN_st(wn));
       if (TY_is_varargs(type)) {
-        for (INT index = 0; index < WN_kid_count(wn); ++index) {
-          const WN *parm = WN_kid(wn, index);
-          if (WN_operator(parm) != OPR_PARM || TY_mtype(WN_ty(parm)) != MTYPE_U8) {
+        if (indirect && Opt_Level != 0) {
+          return "RV64 CG does not support variadic calling conventions";
+        }
+        for (INT index = 0; index < WN_num_actuals(wn); ++index) {
+          const WN *parm = WN_actual(wn, index);
+          if (WN_operator(parm) != OPR_PARM || !RV64_Variadic_Value(WN_ty(parm))) {
             return "RV64 CG does not support variadic calling conventions";
           }
         }
       }
       return RV64_Prototype_Rejection(type, true);
     }
-    case OPR_ICALL:
-      if (TY_is_varargs(WN_ty(wn))) {
-        return "RV64 CG does not support variadic calling conventions";
-      }
-      return RV64_Prototype_Rejection(WN_ty(wn), true);
     case OPR_PARM:
       return RV64_ABI_Value_Rejection(WN_ty(wn));
     case OPR_IDNAME:

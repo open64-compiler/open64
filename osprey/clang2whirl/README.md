@@ -268,6 +268,29 @@ sizes and sections, exact binary16 bytes, and zero-filled writable storage.
 The ABI cases inspect the generated code and use a separate RISC-V assembly
 caller and callee under QEMU to verify the argument and return register bits.
 
+RV64 binary16 variadic calls at `-O0`
+-------------------------------------
+
+The RV64GC LP64 and LP64D scalar variadic path preserves unnamed
+`_Float16` values as binary16. Each unnamed argument in the supported
+one-slot profile uses the integer calling convention. A named binary16
+argument still uses the selected ABI's named argument rules, including
+NaN-boxing in a floating register under LP64D.
+
+The RISC-V `va_list` is a pointer. `va_start` points it at the first
+unnamed integer register save or the first unnamed incoming stack slot.
+`va_arg(ap, _Float16)` loads the two-byte payload and advances the cursor by
+eight bytes. The existing WHIRL scalar representation handles storage, and
+the existing boxed value representation handles fixed arguments and returns.
+Variadic values that require multiple slots or aggregate classification are
+outside this path.
+
+`Regression/RISCV64FloatingObjects` assembles both ABIs and checks both call
+directions against GCC-built code with QEMU. Fixtures cover direct and
+indirect calls, registers, the save-area/stack boundary, and named arguments
+already occupying the stack. They check exact signed-zero, subnormal, and
+NaN payload bits alongside integer arguments.
+
 RV64 complex values at `-O0`
 ----------------------------
 

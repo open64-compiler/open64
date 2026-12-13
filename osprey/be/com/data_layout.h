@@ -139,6 +139,11 @@ extern void Reset_UPFORMAL_Segment(void );
 /* get vararg symbol that corresponds to ploc value */
 extern ST* Get_Vararg_Symbol (PLOC);
 
+#ifdef TARG_RISCV64
+// Incoming-SP-relative first unnamed argument of the current procedure.
+extern INT RV64_Vararg_Start_Offset(void);
+#endif
+
 /* get the symbol corresponding to the upformal area */
 extern ST* Get_Upformal_Segment(void);
 /* 

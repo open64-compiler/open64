@@ -6303,22 +6303,53 @@ Gen_x8664_va_arg_2_float(WN *ap_wn, TY_IDX ty_idx, SRCPOS spos)
   return WN_Ldid(Pointer_Mtype, 0, arg_temp_st, Make_Pointer_Type(ty_idx));
 }
 
+// Consume one argument from the target va_list, updating its cursor before
+// exposing the old slot's value to the enclosing expression.
 Result
 WhirlExprBuilder::ConvertVAArgExpr(const VAArgExpr *expr) {
   TRACE_FUNC();
   QualType type = expr->getType();
-  WN *ap_wn, *wn, *wn0, *wn1;
-
   if (type->isVariablyModifiedType())
     Is_True(false, ("unsupported ConvertVAArgExpr"));
 
   SRCPOS spos = SetSrcPos(getLocation(expr));
-  ap_wn = ConvertToNode(expr->getSubExpr());
-
   TY_IDX ty_idx = _builder->TB().ConvertType(expr->getType());
   //TODO: Fix_TY_mtype here?
   TYPE_ID mtype = TY_mtype(ty_idx);
-#ifdef TARG_X8664
+#if defined(TARG_RISCV64)
+  // The cursor itself is a pointer. Capture a computed lvalue address once.
+  // The payload has its storage width, including two bytes for binary16.
+  WN *ap = ConvertExpr(expr->getSubExpr()).GetLValue();
+  const TY_IDX ap_type = _builder->TB().ConvertType(expr->getSubExpr()->getType());
+  WN *block = WhirlBlockUtil::getCurrentBlock();
+  ST *cursor = NULL;
+  WN_OFFSET offset = 0;
+  if (WN_operator(ap) == OPR_LDA) {
+    cursor = WN_st(ap);
+    offset = WN_offset(ap);
+  } else {
+    WN *save = WGEN_StidTemp(Make_Pointer_Type(ap_type), ap, ".va_list_addr");
+    WN_INSERT_BlockLast(block, save);
+    WN_Set_Linenum(save, spos);
+    ap = WN_Ldid(Pointer_Mtype, WN_store_offset(save), WN_st(save), WN_ty(save));
+  }
+  WN *current = cursor ? WN_Ldid(Pointer_Mtype, offset, cursor, ap_type)
+                       : WN_Iload(Pointer_Mtype, 0, ap_type, ap);
+  WN *save = WGEN_StidTemp(ap_type, current, ".va_arg_slot");
+  WN_INSERT_BlockLast(block, save);
+  WN_Set_Linenum(save, spos);
+  WN *old = WN_Ldid(Pointer_Mtype, WN_store_offset(save), WN_st(save), ap_type);
+  WN *next = WN_Add(Pointer_Mtype, WN_COPY_Tree(old),
+                    WN_Intconst(Pointer_Mtype, MTYPE_byte_size(Pointer_Mtype)));
+  WN *advance = cursor ? WN_Stid(Pointer_Mtype, offset, cursor, ap_type, next)
+                       : WN_Istore(Pointer_Mtype, 0, Make_Pointer_Type(ap_type),
+                                   WN_COPY_Tree(ap), next);
+  WN_INSERT_BlockLast(block, advance);
+  WN_Set_Linenum(advance, spos);
+  return Result::nwNode(WN_Iload(mtype, 0, ty_idx, old), ty_idx);
+#elif defined(TARG_X8664)
+  WN *ap_wn = ConvertToNode(expr->getSubExpr());
+  WN *wn, *wn0, *wn1;
   if (mtype != MTYPE_F10 && mtype != MTYPE_M &&
       !MTYPE_is_complex(mtype)) {
     wn = Gen_x8664_va_arg(ap_wn, MTYPE_float(mtype), ty_idx, FALSE, spos);

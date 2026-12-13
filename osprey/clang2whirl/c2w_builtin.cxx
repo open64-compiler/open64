@@ -606,6 +606,20 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
 
   case Builtin::BI__builtin_va_start:
     Is_True(expr->getNumArgs() == 2, ("wrong arg num for va_start"));
+#ifdef TARG_RISCV64
+    {
+      // The backend obtains the first unnamed slot from the fixed prototype.
+      // The source's last named argument is checked by Clang and never read.
+      Result list = ConvertExpr(expr->getArg(0));
+      TY_IDX address_type = Make_Pointer_Type(list.Ty());
+      WN *address = list.GetLValue();
+      WN *arg = WGEN_CreateParm(Pointer_Mtype, address, address_type);
+      WN *start = WN_Create_Intrinsic(OPR_INTRINSIC_CALL, MTYPE_V, MTYPE_V,
+                                      INTRN_VA_START, 1, &arg);
+      WN_Set_Linenum(start, GetSrcPos());
+      return Result::nwNode(start, ty);
+    }
+#else
     if (TARGET_64BIT) {
       iopc = INTRN_VA_START;
       intrinsic_call = TRUE;
@@ -618,6 +632,7 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
       return Result::nwNode(wn, ty);
     }
     break;
+#endif
 
   case Builtin::BI__builtin_va_end:
     {

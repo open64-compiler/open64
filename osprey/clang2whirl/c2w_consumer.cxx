@@ -48,6 +48,7 @@ namespace wgen {
 // Admit supported complex component types and the validated binary16 subset
 // before constructing WHIRL. Scalar binary16 uses U2 storage and F8 ABI carriers.
 class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
+  ASTContext &_context;
   DiagnosticsEngine &_diags;
   bool _allow_abi;
   bool _allow_complex_half;
@@ -59,7 +60,7 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     const unsigned id = _diags.getCustomDiagID(
         DiagnosticsEngine::Error,
         "RISC-V clang2whirl does not support this _Float16 use "
-        "in the -O0 fixed-prototype scalar profile");
+        "in the -O0 prototyped scalar profile");
     _diags.Report(location, id);
     return false;
   }
@@ -110,7 +111,7 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
         decl->getTemplatedKind() != FunctionDecl::TK_NonTemplate)
       return false;
     const auto *proto = decl->getType()->getAs<FunctionProtoType>();
-    if (!proto || proto->isVariadic() || proto->getCallConv() != CC_C)
+    if (!proto || proto->getCallConv() != CC_C)
       return false;
     for (const ParmVarDecl *parm : decl->parameters()) {
       if (!parm->getType()->isFloat16Type() || parm->getType().hasQualifiers() || parm->hasDefaultArg())
@@ -137,9 +138,10 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   }
 
 public:
-  // Report source diagnostics through the active Clang invocation.
-  RV64_FLOAT16_CHECKER(DiagnosticsEngine &diags, bool allow_abi, bool allow_complex_half = false)
-    : _diags(diags), _allow_abi(allow_abi), _allow_complex_half(allow_complex_half) {}
+  // Use the active Clang context for type layout and source diagnostics.
+  RV64_FLOAT16_CHECKER(ASTContext &context, bool allow_abi, bool allow_complex_half = false)
+    : _context(context), _diags(context.getDiagnostics()), _allow_abi(allow_abi),
+      _allow_complex_half(allow_complex_half) {}
 
   // A system prototype without a definition can stay in Clang's tables.
   // Other prototypes and bodies check scalar half values in their own scope.
@@ -154,7 +156,7 @@ public:
     const bool previous_store = _allow_half_store;
     const bool previous_value = _allow_half_value;
     const auto *proto = decl->getType()->getAs<FunctionProtoType>();
-    _allow_half_value = _allow_abi && proto && !proto->isVariadic() &&
+    _allow_half_value = _allow_abi && proto &&
                         proto->getCallConv() == CC_C && !isa<CXXMethodDecl>(decl) &&
                         decl->getTemplatedKind() == FunctionDecl::TK_NonTemplate;
     _allow_half_store = _allow_half_value && decl->getReturnType()->isVoidType() &&
@@ -320,7 +322,7 @@ public:
       if (type->isPointerType())
         type = type->getPointeeType();
       const auto *proto = type->getAs<FunctionProtoType>();
-      if (!_allow_half_value || !proto || proto->isVariadic() || proto->getCallConv() != CC_C)
+      if (!_allow_half_value || !proto || proto->getCallConv() != CC_C)
         return Reject(expr->getExprLoc());
     }
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseCallExpr(expr);
@@ -341,6 +343,23 @@ public:
         return false;
     }
     return true;
+  }
+
+  // The RV64 pointer cursor supports scalar arguments occupying one XLEN slot.
+  bool VisitVAArgExpr(VAArgExpr *expr) {
+    const QualType type = expr->getType();
+    if (type->isDependentType())
+      return true;
+    if (_allow_abi && !type.isVolatileQualified() &&
+        (type->isIntegerType() || type->isPointerType() ||
+         type->isFloat16Type() || type->isSpecificBuiltinType(BuiltinType::Double)) &&
+        expr->getSubExpr()->isLValue() && _context.getTypeSize(type) <= 64 &&
+        _context.getTypeAlign(type) <= 64)
+      return true;
+    const unsigned id = _diags.getCustomDiagID(
+        DiagnosticsEngine::Error, "RISC-V clang2whirl supports only one-slot scalar va_arg at -O0");
+    _diags.Report(expr->getExprLoc(), id);
+    return false;
   }
 
   // Check both floating representations on typed expressions. Clang's
@@ -415,7 +434,7 @@ public:
                 isa<FloatingLiteral>(sign->getSubExpr()->IgnoreParenImpCasts())) ||
                Reject(expr->getExprLoc());
       }
-      return isa<FloatingLiteral, CallExpr, ArraySubscriptExpr, MemberExpr>(value) ||
+      return isa<FloatingLiteral, CallExpr, ArraySubscriptExpr, MemberExpr, VAArgExpr>(value) ||
              Reject(expr->getExprLoc());
     }
     return Check_Complex_Component(type, expr->getExprLoc()) &&
@@ -553,7 +572,7 @@ WhirlGenConsumer::HandleTopLevelDecl(DeclGroupRef D) {
   const TargetInfo &target = Builder.Context()->getTargetInfo();
   const bool scalar_half_abi = target.getABI() == "lp64d" ||
       (target.getABI() == "lp64" && target.hasFeature("f") && target.hasFeature("d"));
-  RV64_FLOAT16_CHECKER checker(Builder.DiagEngine(), unoptimized && scalar_half_abi, unoptimized);
+  RV64_FLOAT16_CHECKER checker(*Builder.Context(), unoptimized && scalar_half_abi, unoptimized);
   for (Decl *decl : D) {
     if (!checker.TraverseDecl(decl))
       return true;
@@ -707,7 +726,7 @@ WhirlGenConsumer::HandleCXXStaticMemberVarInstantiation(VarDecl *D) {
       !RV64_RVV_CHECKER(Builder.DiagEngine()).TraverseDecl(D))
     return;
 #endif
-  if (!RV64_FLOAT16_CHECKER(Builder.DiagEngine(), false).TraverseDecl(D))
+  if (!RV64_FLOAT16_CHECKER(*Builder.Context(), false).TraverseDecl(D))
     return;
 #endif
   Builder.EmitTopLevelDecl(D);

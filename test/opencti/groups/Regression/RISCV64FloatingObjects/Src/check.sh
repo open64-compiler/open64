@@ -57,6 +57,12 @@ case "$stem" in
             set -- -DTEST_HALF_LP64
         fi
         ;;
+    half-variadic-*)
+        source=$(readlink -f half-variadic.c); oracle=$(readlink -f half-variadic-oracle.c)
+        case "$stem" in half-variadic-lp64-*) abi=lp64 ;; esac
+        standalone=${OPEN64_RV64_LLVM_BIN:?set the standalone LLVM tools directory}
+        set -- -isystem "$("$standalone/clang" --print-resource-dir)/include"
+        ;;
     half-compare)
         source=$(readlink -f half-compare.c); oracle=$(readlink -f half-compare-oracle.c)
         ;;
@@ -164,6 +170,18 @@ case "$stem" in
         grep -Eq '^[[:space:]]*lhu[[:space:]]' "$object.s"
         grep -Eq '^[[:space:]]*jalr[[:space:]]+ra,' "$object.s"
         grep -Eq '^[[:space:]]*call[[:space:]]+oracle_half_stack' "$object.s"
+        ;;
+    half-variadic-*)
+        test "$status" -eq 0
+        grep -Fq 'va_arg(args, _Float16)' "$object.T"
+        test "$(grep -Ec 'U(4|8)U2ILOAD' "$object.T")" -eq 5
+        grep -Eq '^[[:space:]]*lhu[[:space:]]' "$object.s"
+        grep -Eq '^[[:space:]]*add(i|iw)[[:space:]].*,8$' "$object.s"
+        grep -Eq '^[[:space:]]*sd[[:space:]]+a7,[[:digit:]]+\(sp\)' "$object.s"
+        grep -Eq '^[[:space:]]*jalr[[:space:]]+ra,' "$object.s"
+        grep -Eq '^[[:space:]]*call[[:space:]]+gcc_variadic_mixed' "$object.s"
+        grep -Eq '^[[:space:]]*call[[:space:]]+gcc_variadic_stack' "$object.s"
+        set --
         ;;
     half-compare-original)
         grep -Fq 'return a > b;' "$object.T"
@@ -295,8 +313,20 @@ case "$stem" in
         grep -Eq '[[:space:]]f(lt|gt)\.s[[:space:]]' "$object.disassembly.txt"
         ;;
 esac
+case "$stem" in
+    half-variadic-*-asm)
+        "$llvm/llvm-readelf" -h -A "$object.o" > object.elf.txt
+        "$llvm/llvm-objdump" -d "$object.o" > "$object.disassembly.txt"
+        if [ "$abi" = lp64d ]; then
+            grep -Eq 'Flags:.*double-float ABI' object.elf.txt
+        else
+            grep -Eq 'Flags:.*0x[01]([,[:space:]]|$)' object.elf.txt
+        fi
+        exit
+        ;;
+esac
 clang_rv64 -fintegrated-as -c "$start" -o start.o > start.log 2>&1
-if [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
+if [ "$stem" != "${stem#half-variadic-}" ] || [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
    [ "$stem" = half-record-pointer ] || [ "$stem" = half-record-pic ] || [ "$stem" = complex-control-flow ] || [ "$stem" = complex-mixed ] || [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] || [ "$stem" = half-storage-calls ] || [ "$stem" = half-storage-lp64 ] ||
    [ "$stem" = complex-arithmetic ] || [ "$stem" = complex-half-globals ] ||
    [ "$stem" = complex-int-abi ] || [ "$stem" = complex-pressure-abi ] ||

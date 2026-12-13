@@ -38,6 +38,8 @@ INT Formal_Save_Area_Size = 64;
 INT Stack_Offset_Adjustment = 0;
 BOOL Is_Caller_Save_GP = FALSE;
 static INT next_float_param;
+static INT named_params_remaining;
+static bool variadic_parameters;
 
 // Recognize the dedicated a0/a1 return pseudos.
 BOOL Is_Int_Return_Preg(PREG_NUM preg)
@@ -153,25 +155,39 @@ void Get_Return_Pregs(TYPE_ID first_type, TYPE_ID second_type, PREG_NUM *first, 
               second_type == MTYPE_V ? 0 : First_Int_Preg_Return_Offset + 1;
 }
 
-// Reset integer locations and the independent floating register sequence.
-static PLOC Setup_Parameter_Locations(TY_IDX)
+// Reset both register banks and count the fixed prototype arguments
+// separately from their register slots.
+static PLOC Setup_Parameter_Locations(TY_IDX type)
 {
     Current_Param_Num = -1;
     Last_Param_Offset = 0;
     next_float_param = 0;
+    named_params_remaining = 0;
+    variadic_parameters = TY_kind(type) == KIND_FUNCTION && TY_is_varargs(type);
+    if (variadic_parameters) {
+        for (TYLIST_IDX parm = TY_parms(type); Tylist_Table[parm] != 0; ++parm) {
+            ++named_params_remaining;
+        }
+    }
     return PLOC();
 }
 
-// Select the FP bank only if the entire named argument fits. Complex
-// fallback occupies one or two integer slots and may straddle a7 and stack.
+// Select the FP bank only if the entire named argument fits. Unnamed
+// arguments use integer slots. Complex fixed arguments that fall back to
+// integer slots may straddle a7 and stack.
 static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
 {
+    const bool named = named_params_remaining > 0;
+    if (named) {
+        --named_params_remaining;
+    }
     PLOC location = {};
     const TYPE_ID mtype = TY_mtype(type);
     const bool complex = RV64_Complex_Enabled(mtype);
     const bool pair = complex || RV64_Complex_Half_Value(type);
     const INT fp_slots = pair ? 2 : 1;
-    if ((RV64_LP64D_Real(mtype) || (pair && Target_ABI == ABI_lp64d)) &&
+    if ((!variadic_parameters || named) &&
+        (RV64_LP64D_Real(mtype) || (pair && Target_ABI == ABI_lp64d)) &&
         next_float_param + fp_slots <= MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
         PLOC_reg(location) = First_Float_Preg_Param_Offset + next_float_param;
         PLOC_offset(location) = 8 * next_float_param;
