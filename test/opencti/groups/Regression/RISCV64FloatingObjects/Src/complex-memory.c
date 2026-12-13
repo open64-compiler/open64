@@ -11,11 +11,6 @@ cd identity_c8(cd value)
 {
     return value;
 }
-#elif defined(TEST_MIXED_REAL)
-void add_mixed_c8(cd *out, const cd *left, double right)
-{
-    *out = *left + right;
-}
 #elif defined(TEST_VOLATILE)
 void read_volatile_c8(cd *out, const volatile cd *in)
 {

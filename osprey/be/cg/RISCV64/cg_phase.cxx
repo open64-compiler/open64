@@ -453,6 +453,15 @@ static void Emit_Immediate(TOP top, const char *destination, const char *source,
   Emit_Instruction(top, destination, source, literal);
 }
 
+// Split out the signed immediate without overflowing at the signed extrema.
+static INT64 Split_RV64_Constant(INT64 value, INT &low)
+{
+  low = static_cast<UINT64>(value) & 0xfff;
+  if (low >= 2048)
+    low -= 4096;
+  return value / 4096 + (value % 4096 - low) / 4096;
+}
+
 // Count the instructions for a constant and optionally emit them. Signed
 // 32-bit values use LUI/ADDIW. Wider bit patterns build on signed 12-bit chunks.
 // Split with quotient and remainder so the signed extrema never overflow.
@@ -465,11 +474,8 @@ static INT Emit_Constant(const char *result, const char *zero, INT64 value, bool
     return 1;
   }
 
-  INT low = static_cast<UINT64>(value) & 0xfff;
-  if (low >= 2048) {
-    low -= 4096;
-  }
-  const INT64 upper = value / 4096 + (value % 4096 - low) / 4096;
+  INT low;
+  const INT64 upper = Split_RV64_Constant(value, low);
   const bool fits_word = value >= INT32_MIN && value <= INT32_MAX;
   INT count = 1;
   if (fits_word) {
@@ -1198,12 +1204,35 @@ static TN *Expand_Framed_Bit_Transfer(TN *source, TYPE_ID type, const RV64_Call_
 static TN *Expand_Framed_Integer_Bits(const WN *value, const RV64_Formals &formals,
                                       unsigned depth, OPS *ops, const RV64_Call_Frame &frame);
 
+// Build the exact integer bit pattern as allocated CGIR, using the same
+// signed immediate split as the fixed-register scalar constant emitter.
+static void Expand_Framed_Constant(TN *result, INT64 value, OPS *ops)
+{
+  if (ISA_LC_Value_In_Class(value, LC_simm12)) {
+    Build_OP(TOP_addi, result, Zero_TN, Gen_Literal_TN(value, 4), ops);
+    return;
+  }
+  INT low;
+  const INT64 upper = Split_RV64_Constant(value, low);
+  const bool word = INT32(value) == value;
+  if (word) {
+    Build_OP(TOP_lui, result, Gen_Literal_TN(upper & 0xfffff, 4), ops);
+  } else {
+    Expand_Framed_Constant(result, upper, ops);
+    Build_OP(TOP_slli, result, result, Gen_Literal_TN(12, 4), ops);
+  }
+  if (low != 0) {
+    Build_OP(word ? TOP_addiw : TOP_addi, result, result, Gen_Literal_TN(low, 4), ops);
+  }
+}
+
 // Recursively expand admitted scalar operations into region-owned TNs.
 // An FP comparison checks its operands against the WHIRL descriptor and
 // returns an integer Boolean through shared expansion.
 // Loads may read a register-bound formal, the fixed thread pointer, or a
 // naturally aligned halfword or FP value through a scalar address expression.
-// The emitter supplies leaf temporary TNs or fixed homes for non-leaf values.
+// The emitter supplies leaf TNs or fixed homes. A framed scalar constant
+// is materialized from its exact floating bit pattern.
 static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
                                   unsigned depth, OPS *ops,
                                   const RV64_Leaf_Values *values = NULL,
@@ -1219,6 +1248,13 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
   if (frame != NULL && WN_operator(value) == OPR_TAS) {
     TN *source = Expand_Leaf_Expression(WN_kid0(value), formals, depth + 1, ops, values, frame);
     return Expand_Framed_Bit_Transfer(source, type, *frame, ops);
+  }
+  if (frame != NULL && real && WN_operator(value) == OPR_CONST) {
+    const TCON &constant = ST_tcon_val(WN_st(value));
+    const bool single = type == MTYPE_F4;
+    TN *bits = Build_TN_Of_Mtype(single ? MTYPE_U4 : MTYPE_U8);
+    Expand_Framed_Constant(bits, single ? INT64(INT32(TCON_uval(constant))) : TCON_i0(constant), ops);
+    return Expand_Framed_Bit_Transfer(bits, type, *frame, ops);
   }
   if (frame != NULL && !real) {
     if (TN *bits = Expand_Framed_Integer_Bits(value, formals, depth, ops, *frame)) {
@@ -1324,21 +1360,8 @@ static TN *Expand_Framed_Integer_Bits(const WN *value, const RV64_Formals &forma
   }
   if (op == OPR_INTCONST) {
     const INT64 literal = word ? INT64(INT32(WN_const_val(value))) : WN_const_val(value);
-    if (INT64(INT32(literal)) != literal) {
-      return NULL;
-    }
     TN *result = Build_TN_Of_Mtype(type);
-    if (ISA_LC_Value_In_Class(literal, LC_simm12)) {
-      Build_OP(TOP_addi, result, Zero_TN, Gen_Literal_TN(literal, 4), ops);
-    } else {
-      const INT64 low = (literal + 2048) % 4096;
-      const INT64 signed_low = (low < 0 ? low + 4096 : low) - 2048;
-      const INT64 upper = ((literal - signed_low) >> 12) & 0xfffff;
-      Build_OP(TOP_lui, result, Gen_Literal_TN(upper, 4), ops);
-      if (signed_low != 0) {
-        Build_OP(TOP_addiw, result, result, Gen_Literal_TN(signed_low, 4), ops);
-      }
-    }
+    Expand_Framed_Constant(result, literal, ops);
     return result;
   }
   if (op == OPR_CVT || op == OPR_CVTL) {
@@ -1399,11 +1422,33 @@ static BB *Begin_Leaf_Block()
   return Gen_BB();
 }
 
+// Emit a local JAL after the caller has checked the procedure's size.
+static void Emit_Local_Jump(const char *target, const char *zero)
+{
+  const char *results[] = {zero};
+  const char *destination[] = {target};
+  Emit_Selected(TOP_jal, results, destination);
+}
+
+// Invert the relation to skip a single JAL. The branch itself stays in range,
+// while the caller ensures that the forward or backward JAL also fits.
+static void Emit_Local_Conditional_Jump(TOP inverse, const char *first, const char *second,
+                                        const char *target, const char *zero)
+{
+  char fallthrough[48];
+  snprintf(fallthrough, sizeof(fallthrough), ".Lrv64_opt_skip_%u", next_local_label++);
+  const char *compare[] = {first, second, fallthrough};
+  Emit_Selected(inverse, NULL, compare);
+  Emit_Local_Jump(target, zero);
+  fprintf(assembly_stream, "%s:\n", fallthrough);
+}
+
 // Transfer operations to the block, allocate registers, optionally schedule,
 // print using the requested encoding mode, and release the block storage.
 // Preserve externally live ABI registers when emitting part of a non-leaf PU.
+// A local target consumes the final allocated inverse branch and its sources.
 static void Emit_Leaf_Block(BB *bb, OPS *ops, bool schedule, bool compressed = false,
-                            bool preserve_abi_registers = false)
+                            bool preserve_abi_registers = false, const char *local_target = NULL)
 {
   BB_Append_Ops(bb, ops);
   LRA_Allocate_Leaf_BB(bb, preserve_abi_registers);
@@ -1422,7 +1467,14 @@ static void Emit_Leaf_Block(BB *bb, OPS *ops, bool schedule, bool compressed = f
   }
   OP *op;
   FOR_ALL_BB_OPs_FWD(bb, op) {
-    Emit_Allocated_OP(op, compressed);
+    if (local_target != NULL && op == BB_last_op(bb)) {
+      Is_True(OP_cond(op) && OP_opnds(op) == 3, ("invalid RV64 framed branch"));
+      Emit_Local_Conditional_Jump(OP_code(op), Allocated_Register(OP_opnd(op, 0)),
+                                 Allocated_Register(OP_opnd(op, 1)), local_target,
+                                 Allocated_Register(Zero_TN));
+    } else {
+      Emit_Allocated_OP(op, compressed);
+    }
   }
   OP_MAP_Finish();
   Free_BB_Memory();
@@ -4606,8 +4658,8 @@ static void Emit_Register_Aggregate_Return(const WN *body, TY_IDX result_type,
   Emit_Immediate(TOP_jalr, zero, return_address, 0);
 }
 
-// Detect a lowered control-flow graph made by the shared optimizer.
-static bool Has_Optimized_Control_Flow(const WN *body)
+// Detect branch or label statements after shared lowering.
+static bool Has_Lowered_Control_Flow(const WN *body)
 {
   for (const WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
     const OPERATOR op = WN_operator(stmt);
@@ -4815,14 +4867,7 @@ static void Emit_CFG_Branch(const WN *stmt, const char *target, const RV64_CFG_E
   }
   const char *first = Emit_CFG_Value(WN_kid0(test), cfg, 0);
   const char *second = Emit_CFG_Value(WN_kid1(test), cfg, 1);
-  char fallthrough[48];
-  snprintf(fallthrough, sizeof(fallthrough), ".Lrv64_opt_skip_%u", next_local_label++);
-  const char *compare[] = {swap ? second : first, swap ? first : second, fallthrough};
-  Emit_Selected(top, NULL, compare);
-  const char *results[] = {cfg.zero};
-  const char *destination[] = {target};
-  Emit_Selected(TOP_jal, results, destination);
-  fprintf(assembly_stream, "%s:\n", fallthrough);
+  Emit_Local_Conditional_Jump(top, swap ? second : first, swap ? first : second, target, cfg.zero);
 }
 
 // Decode value-returning CAS by width and its five-operand ordered contract.
@@ -5090,9 +5135,7 @@ static void Emit_Lowered_Control_Flow(WN *body, const RV64_Formals &formals,
       if (op == OPR_LABEL) {
         fprintf(assembly_stream, "%s:\n", label);
       } else if (op == OPR_GOTO) {
-        const char *results[] = {zero};
-        const char *destination[] = {label};
-        Emit_Selected(TOP_jal, results, destination);
+        Emit_Local_Jump(label, zero);
       } else {
         Emit_CFG_Branch(stmt, label, cfg);
       }
@@ -5240,12 +5283,13 @@ static bool Has_Framed_Floating_Call(const WN *body)
   return false;
 }
 
-// Halfword local stores use the scalar frame and its typed storage homes.
-static bool Has_Halfword_Local_Store(const WN *body)
+// Halfword and split complex locals use typed storage in the scalar frame.
+static bool Has_Framed_Local_Store(const WN *body)
 {
   for (const WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
-    if (WN_operator(stmt) == OPR_STID && WN_desc(stmt) == MTYPE_U2 &&
-        ST_class(WN_st(stmt)) == CLASS_VAR && ST_sclass(WN_st(stmt)) == SCLASS_AUTO) {
+    if (WN_operator(stmt) == OPR_STID &&
+        ST_class(WN_st(stmt)) == CLASS_VAR && ST_sclass(WN_st(stmt)) == SCLASS_AUTO &&
+        (WN_desc(stmt) == MTYPE_U2 || RV64_Complex_Enabled(TY_mtype(ST_type(WN_st(stmt)))))) {
       return true;
     }
   }
@@ -5314,10 +5358,39 @@ static TOP Framed_Store_TOP(TYPE_ID type)
                          : Atomic_Store_TOP(MTYPE_byte_size(type));
 }
 
-// Emit straight-line scalar and complex code using the ABI writes already
-// materialized by shared WHIRL lowering. Save entry values, boxed half
-// fallback copies, and virtual PREGs in frame homes. Allocation reserves the hardware
-// argument/result registers used by the adjacent statements.
+// Expand the inverse of a lowered branch using the scalar frame operands.
+// The label TN records the branch operands through allocation. The emitter
+// prints the final local skip and JAL using the verified WHIRL label.
+static void Expand_Framed_Branch(const WN *stmt, const RV64_Formals &formals,
+                                 const RV64_Call_Frame &frame, OPS *ops)
+{
+  const WN *test = WN_kid0(stmt);
+  const bool inverse_when_true = WN_operator(stmt) == OPR_FALSEBR;
+  bool swap;
+  const TOP relation = CFG_Branch_TOP(test, inverse_when_true, swap);
+  TOP inverse;
+  TN *first;
+  TN *second;
+  if (relation != TOP_UNDEFINED && CFG_Integer_Type(WN_desc(test))) {
+    first = Expand_Leaf_Expression(WN_kid0(test), formals, 0, ops, NULL, &frame);
+    second = Expand_Leaf_Expression(WN_kid1(test), formals, 0, ops, NULL, &frame);
+    inverse = relation;
+  } else {
+    if (!CFG_Integer_Type(WN_rtype(test))) {
+      Reject_Leaf("RV64 framed branch requires an integer condition");
+    }
+    first = Expand_Leaf_Expression(test, formals, 0, ops, NULL, &frame);
+    second = Zero_TN;
+    inverse = inverse_when_true ? TOP_bne : TOP_beq;
+    swap = false;
+  }
+  Build_OP(inverse, swap ? second : first, swap ? first : second,
+           Gen_Label_TN(WN_label_number(stmt), 0), ops);
+}
+
+// Emit the scalar and complex statements materialized by shared lowering.
+// Formal and virtual PREG homes survive calls and incoming control-flow edges.
+// Branches use verified local labels and returns share the frame epilogue.
 static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
                                  const char *zero, const char *ra)
 {
@@ -5344,6 +5417,12 @@ static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
       frame.objects[formal.symbol] = 0;
     }
   }
+  const bool control_flow = Has_Lowered_Control_Flow(body);
+  std::set<LABEL_IDX> labels;
+  std::set<LABEL_IDX> targets;
+  OPERATOR last = OPR_COMMENT;
+  const INT64 bytes_per_node = 16 * RV64_INSTRUCTION_BYTES;
+  INT64 size_bound = (formals.count + 4) * bytes_per_node;
   for (WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
     const OPERATOR op = WN_operator(stmt);
     if (op == OPR_STID && WN_field_id(stmt) == 0) {
@@ -5360,15 +5439,31 @@ static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
                  frame.incoming.count(WN_st_idx(stmt)) == 0) {
         Reject_Leaf("RV64 hard-float calls cannot store to this symbol");
       }
+    } else if (op == OPR_LABEL) {
+      if (!labels.insert(WN_label_number(stmt)).second)
+        Reject_Leaf("RV64 framed procedure has a duplicate label");
+    } else if (op == OPR_GOTO || op == OPR_TRUEBR || op == OPR_FALSEBR) {
+      targets.insert(WN_label_number(stmt));
     } else if (op != OPR_CALL && op != OPR_PICCALL && op != OPR_ICALL &&
-               op != OPR_ISTORE && op != OPR_COMMENT &&
-               (op != OPR_RETURN || WN_next(stmt) != NULL)) {
-      Reject_Leaf("RV64 hard-float calls require a straight-line body");
+               op != OPR_ISTORE && op != OPR_COMMENT && op != OPR_RETURN) {
+      Reject_Leaf("RV64 CG cannot emit this framed floating statement");
     }
-    if (WN_next(stmt) == NULL && op != OPR_RETURN) {
-      Reject_Leaf("RV64 hard-float calls require a terminal return");
+    if (op != OPR_COMMENT)
+      last = op;
+    if (control_flow) {
+      for (WN_ITER *iter = WN_WALK_TreeIter(stmt); iter != NULL; iter = WN_WALK_TreeNext(iter)) {
+        size_bound += bytes_per_node;
+        if (!ISA_LC_Value_In_Class(size_bound, LC_pcrel21)) {
+          WN_WALK_Abort(iter);
+          Reject_Leaf("RV64 framed control flow exceeds the local JAL range");
+        }
+      }
     }
   }
+  if (last != OPR_RETURN && last != OPR_GOTO)
+    Reject_Leaf("RV64 framed procedure falls through its boundary");
+  if (!std::includes(labels.begin(), labels.end(), targets.begin(), targets.end()))
+    Reject_Leaf("RV64 framed control flow branches outside the procedure");
   Allocate_Call_Homes(frame);
   frame.transfer = Stack_Displacement(transfer, 0, frame.size);
   const char *sp = ABI_PROPERTY_Reg_Name(ISA_REGISTER_CLASS_integer, 2);
@@ -5427,6 +5522,9 @@ static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
   }
   Emit_Leaf_Block(entry, &saves, false, false, true);
 
+  const unsigned label_group = next_local_label++;
+  char epilogue[48];
+  snprintf(epilogue, sizeof(epilogue), ".Lrv64_frame_exit_%u", label_group);
   for (const WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
     const OPERATOR op = WN_operator(stmt);
     if (op == OPR_CALL || op == OPR_PICCALL) {
@@ -5435,7 +5533,27 @@ static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
       fprintf(assembly_stream, " call %s%s\n", ST_name(callee), plt);
       continue;
     }
-    if (op == OPR_RETURN || op == OPR_COMMENT) {
+    if (op == OPR_RETURN) {
+      if (WN_next(stmt) != NULL) {
+        Emit_Local_Jump(epilogue, zero);
+      }
+      continue;
+    }
+    if (op == OPR_COMMENT)
+      continue;
+    if (op == OPR_LABEL || op == OPR_GOTO || op == OPR_TRUEBR || op == OPR_FALSEBR) {
+      char target[48];
+      snprintf(target, sizeof(target), ".Lrv64_frame_%u_%u", label_group, WN_label_number(stmt));
+      if (op == OPR_LABEL) {
+        fprintf(assembly_stream, "%s:\n", target);
+      } else if (op == OPR_GOTO) {
+        Emit_Local_Jump(target, zero);
+      } else {
+        BB *bb = Begin_Leaf_Block();
+        OPS ops = OPS_EMPTY;
+        Expand_Framed_Branch(stmt, formals, frame, &ops);
+        Emit_Leaf_Block(bb, &ops, false, false, true, target);
+      }
       continue;
     }
     BB *bb = Begin_Leaf_Block();
@@ -5484,6 +5602,7 @@ static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
     }
     Emit_Leaf_Block(bb, &ops, false, false, true);
   }
+  fprintf(assembly_stream, "%s:\n", epilogue);
   Emit_Stack_Access(sp, zero, TOP_ld, ra, ra_offset);
   fputs(" .cfi_restore 1\n", assembly_stream);
   Adjust_Stack(sp, zero, frame.size);
@@ -5590,7 +5709,8 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   formals.count = formal_count;
   WN *body = WN_first(WN_func_body(pu));
   const bool floating_call = Opt_Level == 0 && Has_Framed_Floating_Call(body);
-  const bool halfword_locals = Opt_Level == 0 && Has_Halfword_Local_Store(body);
+  const bool framed_locals = Opt_Level == 0 && Has_Framed_Local_Store(body);
+  const bool complex_flow = (complex_result || half_complex_result) && Has_Lowered_Control_Flow(body);
   bool framed_formals = false;
   const bool ordered_cas = Has_Ordered_CAS(body);
   if (ordered_cas && Opt_Level != 0) {
@@ -5600,7 +5720,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
     const bool fp_leaf = Opt_Level == 0 && RV64_LP64D_Real(mtype);
     body = Bind_Formals(pu, body, formals, vector_array,
                         scalar_stores || fp_leaf || complex_result || pointer_result ||
-                        ordered_cas || floating_call || halfword_locals);
+                        ordered_cas || floating_call || framed_locals);
     for (INT index = 0; index < formals.count; ++index) {
       const RV64_Formal &formal = formals.bindings[index];
       const TYPE_ID arg = TY_mtype(formal.type);
@@ -5659,7 +5779,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   } else if (native_rmw && !pointer_result && (void_result || narrow_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
                                        mtype == MTYPE_I8 || mtype == MTYPE_U8)) {
     Emit_Ordered_RMW(body, mtype, formals);
-  } else if (floating_call || framed_formals || halfword_locals || half_complex_result ||
+  } else if (floating_call || framed_formals || framed_locals || half_complex_result || complex_flow ||
              (complex_result && Target_ABI == ABI_lp64)) {
     Emit_Framed_Floating(body, formals, zero, return_address);
   } else if (store != NULL && (WN_desc(store) == MTYPE_U2 ||
@@ -5729,7 +5849,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
     } else {
       Emit_Atomic_Update(body, mtype, formals);
     }
-  } else if (Opt_Level >= 2 && Has_Optimized_Control_Flow(body)) {
+  } else if (Opt_Level >= 2 && Has_Lowered_Control_Flow(body)) {
     Emit_Lowered_Control_Flow(body, formals, result, zero, return_address, false);
   } else if (formal_count > 2 || formals.has_aggregate) {
     Emit_Stack_Argument_Return(body, mtype, formals, result, zero, return_address);

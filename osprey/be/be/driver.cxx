@@ -2208,8 +2208,8 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
   return NULL;
 }
 
-// Admit C4/C8 expressions and automatic storage for mandatory shared
-// lowering. The ABI classifier supplies the physical argument locations.
+// Admit C4/C8 expressions and procedure-local stores for mandatory
+// lowering. Writable by-value formals have the same local value semantics.
 static bool
 RV64_Complex_Object_Node(const WN *wn)
 {
@@ -2233,7 +2233,8 @@ RV64_Complex_Object_Node(const WN *wn)
     case OPR_ISTORE:
       return !WN_Is_Volatile_Mem(wn);
     case OPR_STID:
-      return ST_sclass(WN_st(wn)) == SCLASS_AUTO && !WN_Is_Volatile_Mem(wn);
+      return (ST_sclass(WN_st(wn)) == SCLASS_AUTO || ST_sclass(WN_st(wn)) == SCLASS_FORMAL) &&
+             !WN_Is_Volatile_Mem(wn);
     case OPR_COMMA:
     case OPR_LDID:
     case OPR_RETURN_VAL:

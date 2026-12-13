@@ -24,6 +24,9 @@ case "$stem" in
     reject-complex-half) source=$(readlink -f rejected.c); opt=-O1 ;;
     reject-complex-long-double) source=$(readlink -f rejected.c); set -- -DTEST_LONG_DOUBLE ;;
     complex-components) source=$(readlink -f complex-components.c) ;;
+    complex-control-flow)
+        source=$(readlink -f complex-control-flow.c); oracle=$(readlink -f complex-control-oracle.c)
+        ;;
     complex-arithmetic) source=$(readlink -f complex-arithmetic.c) ;;
     complex-globals) source=$(readlink -f complex-globals.c) ;;
     complex-half-globals) source=$(readlink -f complex-half-globals.c) ;;
@@ -35,7 +38,9 @@ case "$stem" in
     complex-pressure-abi) source=$(readlink -f complex-fallback.c); set -- -DTEST_PRESSURE ;;
     reject-complex-multiply) source=$(readlink -f complex-memory.c); opt=-O1; set -- -DTEST_MULTIPLY ;;
     reject-complex-by-value) source=$(readlink -f complex-memory.c); opt=-O1; set -- -DTEST_BY_VALUE ;;
-    reject-complex-mixed) source=$(readlink -f complex-memory.c); set -- -DTEST_MIXED_REAL ;;
+    complex-mixed)
+        source=$(readlink -f complex-mixed.c); oracle=$(readlink -f complex-mixed-oracle.c)
+        ;;
     reject-complex-volatile) source=$(readlink -f complex-memory.c); set -- -DTEST_VOLATILE ;;
     half-copy) source=$(readlink -f copy-half.c) ;;
     half-arithmetic) source=$(readlink -f half-arithmetic.c) ;;
@@ -118,6 +123,21 @@ case "$stem" in
             grep -Eq "^[[:space:]]*f$op\\.s[[:space:]]" "$object.s"
         done
         set -- -DCHECK_HALF_ARITHMETIC
+        ;;
+    complex-mixed)
+        grep -Fq 'return z + real;' "$object.T"
+        grep -Fq 'F8ADD' "$object.T"
+        for op in fadd fsub fmul fdiv; do
+            grep -Eq "^[[:space:]]*$op\\.d[[:space:]]" "$object.s"
+        done
+        grep -Eq '^[[:space:]]*call[[:space:]]+__open64_divdc3' "$object.s"
+        ;;
+    complex-control-flow)
+        grep -Fq 'WHILE_DO' "$object.T"
+        grep -Fq 'return oracle_complex(value);' "$object.T"
+        grep -Eq '^[[:space:]]*call[[:space:]]+oracle_complex' "$object.s"
+        grep -Eq '^[[:space:]]*b(eq|ne)[[:space:]].*\.Lrv64_opt_skip_' "$object.s"
+        grep -Eq '^[[:space:]]*jal[[:space:]].*\.Lrv64_frame_' "$object.s"
         ;;
     half-storage-calls)
         grep -Fq '.rv64.binary16_value' "$object.T"
@@ -248,7 +268,7 @@ case "$stem" in
 esac
 clang_rv64 -fintegrated-as -c "$start" -o start.o > start.log 2>&1
 if [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
-   [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] || [ "$stem" = half-storage-calls ] ||
+   [ "$stem" = complex-control-flow ] || [ "$stem" = complex-mixed ] || [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] || [ "$stem" = half-storage-calls ] ||
    [ "$stem" = complex-arithmetic ] || [ "$stem" = complex-half-globals ] ||
    [ "$stem" = complex-int-abi ] || [ "$stem" = complex-pressure-abi ] ||
    [ "$stem" = complex-half-int ] || [ "$stem" = complex-half-values ]; then
@@ -279,7 +299,7 @@ if [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
                 set -- "$@" "$complex_rt/$abi-mulsc3.o" "$complex_rt/$abi-divsc3.o"
             fi
             ;;
-        complex-arithmetic)
+        complex-arithmetic|complex-mixed)
             # Only the independent GCC reference executable uses libgcc.
             set -- "$("$gcc" -print-libgcc-file-name)"
             ;;
@@ -299,7 +319,7 @@ if [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
             quad=${OPEN64_RV64_LP64_QUAD_COMPILER_RT:?set the RV64 LP64 LLVM binary128 archive}
         fi
         set -- "$@" "$complex_rt/$abi-divdc3.o" "$wide" "$quad"
-    elif [ "$stem" = complex-arithmetic ]; then
+    elif [ "$stem" = complex-arithmetic ] || [ "$stem" = complex-mixed ]; then
         runtime=${OPEN64_RV64_COMPLEX_COMPILER_RT:?set the LLVM complex compiler-rt objects directory}
         wide=${OPEN64_RV64_DIVISION_RUNTIME:?set the Open64 complex division object}
         quad=${OPEN64_RV64_QUAD_COMPILER_RT:?set the RV64 LLVM compiler-rt binary128 archive}

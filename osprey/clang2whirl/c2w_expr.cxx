@@ -1213,9 +1213,97 @@ WhirlExprBuilder::Convert_Implicit_Atomic(const Expr *lvalue, INTRINSIC intrinsi
 }
 #endif
 
+#ifdef TARG_RISCV64
+// Recover the real operand directly or through its implicit complex promotion.
+static const Expr *
+RV64_Real_Complex_Operand(const Expr *expr)
+{
+  if (expr->getType()->isRealFloatingType())
+    return expr;
+  const auto *conversion = dyn_cast<CastExpr>(expr->IgnoreParens());
+  return conversion && conversion->getCastKind() == CK_FloatingRealToComplex
+      ? conversion->getSubExpr() : NULL;
+}
+
+// Expand the mixed operators for real and complex operands of the same
+// precision. Each source is evaluated once before shared complex splitting.
+static WN *
+RV64_Mixed_Complex(WhirlExprBuilder &builder, const BinaryOperator *expr,
+                    TYPE_ID type, SRCPOS position)
+{
+  const BinaryOperatorKind op = expr->getOpcode();
+  if ((type != MTYPE_C4 && type != MTYPE_C8) ||
+      (op != BO_Add && op != BO_Sub && op != BO_Mul && op != BO_Div)) {
+    return NULL;
+  }
+  const Expr *input[] = {expr->getLHS(), expr->getRHS()};
+  const Expr *real[] = {RV64_Real_Complex_Operand(input[0]), RV64_Real_Complex_Operand(input[1])};
+  if ((real[0] == NULL) == (real[1] == NULL))
+    return NULL;
+  const INT scalar_index = real[0] ? 0 : 1;
+  const INT pair_index = 1 - scalar_index;
+  const TYPE_ID component = Mtype_complex_to_real(type);
+  const TY_IDX scalar_type = MTYPE_To_TY(component);
+  const TY_IDX pair_type = MTYPE_To_TY(type);
+  ST *homes[2];
+  for (INT index = 0; index < 2; ++index) {
+    const TY_IDX value_type = index == scalar_index ? scalar_type : pair_type;
+    WN *value = builder.ConvertToNode(index == scalar_index ? real[index] : input[index]);
+    homes[index] = Create_tmp_sym(value_type, ".complex.mixed", position);
+    WN *save = WN_Stid(TY_mtype(value_type), 0, homes[index], value_type, value);
+    WN_Set_Linenum(save, position);
+    WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
+  }
+  WN *scalar = WN_Ldid(component, 0, homes[scalar_index], scalar_type);
+  WN *pair = WN_Ldid(type, 0, homes[pair_index], pair_type);
+  if (op == BO_Div && scalar_index == 0) {
+    WN *numerator = WN_Binary(OPR_PAIR, type, scalar, Gen_null_const(scalar_type));
+    ST *home = Create_tmp_sym(pair_type, ".complex.numerator", position);
+    WN *save = WN_Stid(type, 0, home, pair_type, numerator);
+    WN_Set_Linenum(save, position);
+    WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
+    return WN_Div(type, WN_Ldid(type, 0, home, pair_type), pair);
+  }
+
+  WN *real_part = WN_Realpart(component, pair);
+  WN *imag_part = WN_Imagpart(component, WN_Ldid(type, 0, homes[pair_index], pair_type));
+  WN *left = scalar_index == 0 ? scalar : real_part;
+  WN *right = scalar_index == 0 ? real_part : scalar;
+  WN *result = NULL;
+  switch (op) {
+    case BO_Add:
+      result = WN_Add(component, left, right);
+      break;
+    case BO_Sub:
+      result = WN_Sub(component, left, right);
+      if (scalar_index == 0) {
+        const TYPE_ID carrier = component == MTYPE_F4 ? MTYPE_U4 : MTYPE_U8;
+        const INT64 sign = component == MTYPE_F4 ? INT32_MIN : INT64_MIN;
+        WN *bits = WN_Tas(carrier, MTYPE_To_TY(carrier), imag_part);
+        imag_part = WN_Tas(component, scalar_type, WN_Bxor(carrier, bits, WN_Intconst(carrier, sign)));
+      }
+      break;
+    case BO_Mul:
+      result = WN_Mpy(component, left, right);
+      imag_part = scalar_index == 0
+          ? WN_Mpy(component, WN_COPY_Tree(scalar), imag_part)
+          : WN_Mpy(component, imag_part, WN_COPY_Tree(scalar));
+      break;
+    case BO_Div:
+      result = WN_Div(component, real_part, scalar);
+      imag_part = WN_Div(component, imag_part, WN_COPY_Tree(scalar));
+      break;
+    default:
+      FmtAssert(FALSE, ("invalid mixed complex operator"));
+  }
+  return WN_Binary(OPR_PAIR, type, result, imag_part);
+}
+#endif
+
+
 // Build a binary operator or assignment. RV64 atomic assignments preserve
-// sequential consistency. Binary16 stores consume the low payload bits
-// of ABI values and use the existing halfword storage layout.
+// sequential consistency. Binary16 stores retain the halfword payload.
+// Mixed scalar and complex operations preserve the untouched component.
 Result
 WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1295,6 +1383,13 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
     Result asgn = EmitAssignNode(lhs_r, rhs_r, ty_idx, rv);
     return asgn;
   }
+
+#ifdef TARG_RISCV64
+  if (_builder->Context()->getTargetInfo().hasFeature("d")) {
+    if (WN *mixed = RV64_Mixed_Complex(*this, expr, mtyp, spos))
+      return Result::nwNode(mixed, ty_idx);
+  }
+#endif
 
   BOOL lhs_retv = opcode == clang::BO_Comma ? FALSE : TRUE;
   WN *lhs = ConvertToNode(lhs_expr, Result::nwNone(), lhs_retv);

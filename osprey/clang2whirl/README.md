@@ -275,7 +275,11 @@ a `_Complex double` in `a7` and the second on the stack. The remaining
 floating-point register stays available for a subsequent scalar argument.
 LP64 uses the integer convention for all complex arguments and returns.
 LP64D returns both components in `fa0` and `fa1`. Straight-line direct and
-indirect callers use fixed frame homes for values live across calls.
+indirect callers use fixed frame homes for values live across calls and
+lowered local control flow. Mixed real and complex operators keep the
+real operand scalar. This preserves an untouched imaginary component
+in addition, including a negative zero. Real divided by complex uses
+the existing typed complex division path.
 
 Complex multiplication uses LLVM compiler-rt. Finite complex division
 uses binary64 intermediates for binary32 components and IEEE binary128
