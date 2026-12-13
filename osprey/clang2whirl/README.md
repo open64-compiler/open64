@@ -242,7 +242,8 @@ arithmetic on indexed half inputs, widen
 the operands with `__extendhfsf2`, compute in F4, and narrow once before
 the two-byte store. An indexed store can also narrow an integer of up to
 16 bits after exact conversion to F4.
-Nonvolatile scalar locals use two-byte stores and loads. Fixed-prototype
+Nonvolatile scalar locals and naturally aligned record fields use two-byte
+stores and loads. Fixed-prototype
 direct and indirect calls pass the boxed value after loading it from storage.
 Once LP64D exhausts its FPR arguments, the integer calling convention supplies
 the 16-bit payload in a GPR or on the stack. The callee builds the canonical NaN
@@ -291,7 +292,8 @@ step for Open64's assembly output. The runtime delegates nonfinite operands
 and zero denominators to LLVM's complex division helpers.
 
 `_Complex _Float16` objects use an existing WHIRL structure with two
-`U2` fields at offsets 0 and 2. Fixed-prototype by-value arguments and
+`U2` fields at offsets 0 and 2. Indirect loads, stores, and copies preserve
+both payloads using independent halfword accesses. Fixed-prototype arguments and
 returns use a named `U4` value carrier with the real payload in the low
 16 bits. LP64D uses two NaN-boxed FPRs when a pair is available. LP64 and
 the LP64D fallback transfer the packed value through the integer

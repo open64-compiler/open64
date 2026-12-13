@@ -1183,7 +1183,24 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
 }
 
 // Check_Aligned_Scalar_Access validates the pointed object and displacement.
-static void Check_Aligned_Scalar_Access(TY_IDX address_type, TYPE_ID desc, WN_OFFSET offset);
+static void Check_Aligned_Scalar_Access(TY_IDX address_type, TYPE_ID desc, WN_OFFSET offset,
+                                        UINT field_id = 0);
+
+// Recognize one ordinary U2 field or one lane of an explicitly laid-out pair.
+static bool Is_Aligned_Halfword_Field(TY_IDX object, WN_OFFSET offset, UINT field_id)
+{
+  if (TY_kind(object) != KIND_STRUCT || TY_is_volatile(object) || TY_align(object) < 2 ||
+      TY_size(object) < 2 || offset < 0 || offset % 2 != 0 ||
+      static_cast<UINT64>(offset) > TY_size(object) - 2) {
+    return false;
+  }
+  if (field_id == 0)
+    return RV64_Complex_Half_Object(object) && (offset == 0 || offset == 2);
+  UINT current = 0;
+  const FLD_HANDLE field = FLD_get_to_field(object, field_id, current);
+  return !field.Is_Null() && !FLD_is_bit_field(field) &&
+         TY_mtype(FLD_type(field)) == MTYPE_U2 && !TY_is_volatile(FLD_type(field));
+}
 
 typedef std::map<PREG_NUM, TN *> RV64_Leaf_Values;
 
@@ -1268,11 +1285,11 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
     const WN_OFFSET offset = WN_load_offset(value);
     const WN *address = WN_kid0(value);
     if (TY_kind(address_type) != KIND_POINTER || WN_rtype(address) != Pointer_type ||
-        WN_field_id(value) != 0 || WN_Is_Volatile_Mem(value) ||
+        (WN_field_id(value) != 0 && desc != MTYPE_U2) || WN_Is_Volatile_Mem(value) ||
         !ISA_LC_Value_In_Class(offset, LC_simm12)) {
       Reject_Leaf("RV64 CG requires a nonvolatile scalar load with an encodable offset");
     }
-    Check_Aligned_Scalar_Access(address_type, desc, offset);
+    Check_Aligned_Scalar_Access(address_type, desc, offset, WN_field_id(value));
     TN *base = Expand_Leaf_Expression(address, formals, depth + 1, ops, values, frame);
     return Convert_WHIRL_Binary_To_OPs(value, base, Gen_Literal_TN(offset, 4), NULL, ops);
   }
@@ -1827,10 +1844,13 @@ static const char *Memory_Address_Formal(const WN *base, TY_IDX address_type,
   return formals.bindings[0].reg;
 }
 
-// Verify that a validated pointer type names an aligned, nonvolatile scalar.
-static void Check_Aligned_Scalar_Access(TY_IDX address_type, TYPE_ID desc, WN_OFFSET offset)
+// Verify the declared scalar object or halfword field and alignment.
+static void Check_Aligned_Scalar_Access(TY_IDX address_type, TYPE_ID desc, WN_OFFSET offset,
+                                        UINT field_id)
 {
   const TY_IDX object = TY_pointed(address_type);
+  if (desc == MTYPE_U2 && Is_Aligned_Halfword_Field(object, offset, field_id))
+    return;
   const INT width = MTYPE_byte_size(desc);
   if (TY_kind(object) != KIND_SCALAR || TY_mtype(object) != desc || TY_is_volatile(object) ||
       TY_size(object) != width || TY_align(object) < width || offset % width != 0) {
@@ -5228,7 +5248,9 @@ static TN *Expand_Framed_Read(const WN *value, const RV64_Call_Frame &frame, OPS
   const TYPE_ID desc = WN_desc(value);
   const WN_OFFSET offset = WN_load_offset(value);
   const bool widened_halfword = desc == MTYPE_U2 && type == MTYPE_U8;
-  if (WN_field_id(value) != 0 || (Mtype_comparison(desc) != type && !widened_halfword)) {
+  if ((WN_field_id(value) != 0 && (desc != MTYPE_U2 ||
+       !Is_Aligned_Halfword_Field(ST_type(WN_st(value)), offset, WN_field_id(value)))) ||
+      (Mtype_comparison(desc) != type && !widened_halfword)) {
     Reject_Leaf("RV64 call sequence requires a typed scalar load");
   }
   if (ST_class(WN_st(value)) == CLASS_PREG && Preg_Is_Dedicated(offset)) {
@@ -5283,10 +5305,14 @@ static bool Has_Framed_Floating_Call(const WN *body)
   return false;
 }
 
-// Halfword and split complex locals use typed storage in the scalar frame.
-static bool Has_Framed_Local_Store(const WN *body)
+// Halfword and split complex objects use typed storage in the scalar frame.
+static bool Has_Framed_Storage(const WN *body)
 {
   for (const WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
+    if (WN_operator(stmt) == OPR_ISTORE && WN_desc(stmt) == MTYPE_U2 &&
+        TY_kind(WN_ty(stmt)) == KIND_POINTER && TY_kind(TY_pointed(WN_ty(stmt))) == KIND_STRUCT) {
+      return true;
+    }
     if (WN_operator(stmt) == OPR_STID &&
         ST_class(WN_st(stmt)) == CLASS_VAR && ST_sclass(WN_st(stmt)) == SCLASS_AUTO &&
         (WN_desc(stmt) == MTYPE_U2 || RV64_Complex_Enabled(TY_mtype(ST_type(WN_st(stmt)))))) {
@@ -5425,7 +5451,9 @@ static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
   INT64 size_bound = (formals.count + 4) * bytes_per_node;
   for (WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
     const OPERATOR op = WN_operator(stmt);
-    if (op == OPR_STID && WN_field_id(stmt) == 0) {
+    if (op == OPR_STID && (WN_field_id(stmt) == 0 ||
+        (WN_desc(stmt) == MTYPE_U2 && Is_Aligned_Halfword_Field(ST_type(WN_st(stmt)),
+                                                              WN_store_offset(stmt), WN_field_id(stmt))))) {
       const ST *symbol = WN_st(stmt);
       if (ST_class(symbol) == CLASS_PREG) {
         if (!Preg_Is_Dedicated(WN_store_offset(stmt))) {
@@ -5433,7 +5461,7 @@ static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
         }
       } else if (ST_class(symbol) == CLASS_VAR && ST_sclass(symbol) == SCLASS_AUTO &&
                  (TY_kind(ST_type(symbol)) == KIND_SCALAR || TY_kind(ST_type(symbol)) == KIND_POINTER ||
-                  RV64_Complex_Half_Object(ST_type(symbol)))) {
+                  WN_desc(stmt) == MTYPE_U2 || RV64_Complex_Half_Object(ST_type(symbol)))) {
         frame.objects[WN_st_idx(stmt)] = 0;
       } else if (symbol != SP_Sym && frame.objects.count(WN_st_idx(stmt)) == 0 &&
                  frame.incoming.count(WN_st_idx(stmt)) == 0) {
@@ -5580,11 +5608,11 @@ static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
       if (op == OPR_ISTORE) {
         const TY_IDX address_type = WN_ty(stmt);
         if (TY_kind(address_type) != KIND_POINTER || TY_is_const(TY_pointed(address_type)) ||
-            WN_rtype(WN_kid1(stmt)) != Pointer_type || WN_field_id(stmt) != 0 ||
-            WN_Is_Volatile_Mem(stmt) || !ISA_LC_Value_In_Class(offset, LC_simm12)) {
+            WN_rtype(WN_kid1(stmt)) != Pointer_type ||
+            (WN_field_id(stmt) != 0 && desc != MTYPE_U2) || WN_Is_Volatile_Mem(stmt) || !ISA_LC_Value_In_Class(offset, LC_simm12)) {
           Reject_Leaf("RV64 hard-float calls require an aligned scalar indirect store");
         }
-        Check_Aligned_Scalar_Access(address_type, desc, offset);
+        Check_Aligned_Scalar_Access(address_type, desc, offset, WN_field_id(stmt));
         TN *address = Expand_Leaf_Expression(WN_kid1(stmt), formals, 0, &ops, NULL, &frame);
         Build_OP(Framed_Store_TOP(desc), value, address, Gen_Literal_TN(offset, 4), &ops);
       } else if (word_argument) {
@@ -5690,6 +5718,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   const INT aggregate_words = RV64_LP64_Integer_Struct_Words(result_type);
   const bool complex_result = Opt_Level == 0 && RV64_Complex_Enabled(mtype);
   const bool half_complex_result = Opt_Level == 0 && RV64_Complex_Half_Value(result_type);
+  const bool scalar_half = Opt_Level == 0 && RV64_Scalar_Half_Value(result_type);
   if (!void_result && !pointer_result && !narrow_result && !complex_result && aggregate_words == 0 &&
       (result_type == 0 || TY_kind(result_type) != KIND_SCALAR ||
        (mtype != MTYPE_I8 && mtype != MTYPE_U8 && mtype != MTYPE_I4 && mtype != MTYPE_U4 &&
@@ -5709,7 +5738,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   formals.count = formal_count;
   WN *body = WN_first(WN_func_body(pu));
   const bool floating_call = Opt_Level == 0 && Has_Framed_Floating_Call(body);
-  const bool framed_locals = Opt_Level == 0 && Has_Framed_Local_Store(body);
+  const bool framed_locals = Opt_Level == 0 && Has_Framed_Storage(body);
   const bool complex_flow = (complex_result || half_complex_result) && Has_Lowered_Control_Flow(body);
   bool framed_formals = false;
   const bool ordered_cas = Has_Ordered_CAS(body);
@@ -5728,6 +5757,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
                         (RV64_Complex_Enabled(arg) || RV64_LP64D_Real(arg) ||
                          RV64_Scalar_Half_Value(formal.type));
       framed_formals |= Opt_Level == 0 && RV64_Complex_Half_Value(formal.type);
+      framed_formals |= scalar_half && TY_kind(formal.type) == KIND_POINTER;
     }
   }
   if (Opt_Level >= 2) {

@@ -260,6 +260,20 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseTypedefDecl(decl);
   }
 
+  // A non-union record may contain an ordinary aligned halfword field.
+  // By-value record classification remains a separate ABI contract.
+  bool TraverseFieldDecl(FieldDecl *decl) {
+    if (decl->getType()->isFloat16Type() && _allow_abi && !decl->getParent()->isUnion() &&
+        !decl->isBitField() && !decl->getType().isVolatileQualified()) {
+      const bool previous = _allow_half_value;
+      _allow_half_value = true;
+      const bool valid = RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseFieldDecl(decl);
+      _allow_half_value = previous;
+      return valid;
+    }
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseFieldDecl(decl);
+  }
+
   // Admit scalar binary16 type locations in the validated source scope.
   bool VisitTypeLoc(TypeLoc location) {
     const QualType type = location.getType();
@@ -348,8 +362,13 @@ public:
         return true;
       if (const auto *binary = dyn_cast<BinaryOperator>(value)) {
         const auto op = binary->getOpcode();
-        if (op == BO_Assign)
-          return isa<DeclRefExpr>(binary->getLHS()->IgnoreParens()) || Reject(expr->getExprLoc());
+        if (op == BO_Assign) {
+          const Expr *lhs = binary->getLHS()->IgnoreParens();
+          const auto *indirect = dyn_cast<UnaryOperator>(lhs);
+          return isa<DeclRefExpr>(lhs) ||
+                 (indirect && indirect->getOpcode() == UO_Deref && !lhs->getType().isVolatileQualified()) ||
+                 Reject(expr->getExprLoc());
+        }
         return ((op == BO_Add || op == BO_Sub || op == BO_Mul || op == BO_Div) &&
                 RV64_Is_Complex_Binary16(binary->getLHS()->getType()) &&
                 RV64_Is_Complex_Binary16(binary->getRHS()->getType())) ||
@@ -357,7 +376,9 @@ public:
       }
       if (const auto *unary = dyn_cast<UnaryOperator>(value)) {
         const auto op = unary->getOpcode();
-        return (op == UO_Plus || op == UO_Minus || op == UO_Not) || Reject(expr->getExprLoc());
+        return (op == UO_Plus || op == UO_Minus || op == UO_Not ||
+                (op == UO_Deref && !unary->getType().isVolatileQualified())) ||
+               Reject(expr->getExprLoc());
       }
       return Reject(expr->getExprLoc());
     }
@@ -384,11 +405,13 @@ public:
                 !Read_parameter(binary->getLHS())) || Reject(expr->getExprLoc());
       }
       if (const auto *sign = dyn_cast<UnaryOperator>(value)) {
+        if (sign->getOpcode() == UO_Deref)
+          return true;
         return ((sign->getOpcode() == UO_Minus || sign->getOpcode() == UO_Plus) &&
                 isa<FloatingLiteral>(sign->getSubExpr()->IgnoreParenImpCasts())) ||
                Reject(expr->getExprLoc());
       }
-      return isa<FloatingLiteral, CallExpr, ArraySubscriptExpr>(value) ||
+      return isa<FloatingLiteral, CallExpr, ArraySubscriptExpr, MemberExpr>(value) ||
              Reject(expr->getExprLoc());
     }
     return Check_Complex_Component(type, expr->getExprLoc()) &&

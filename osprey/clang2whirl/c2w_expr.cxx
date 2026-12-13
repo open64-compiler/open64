@@ -1303,7 +1303,8 @@ RV64_Mixed_Complex(WhirlExprBuilder &builder, const BinaryOperator *expr,
 
 // Build a binary operator or assignment. RV64 atomic assignments preserve
 // sequential consistency. Binary16 stores retain the halfword payload.
-// Mixed scalar and complex operations preserve the untouched component.
+// Mixed real operations preserve the untouched complex component. An
+// indirect binary16 pair store evaluates its address and packed value once.
 Result
 WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1329,7 +1330,22 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
   if (opcode == clang::BO_Assign) {
 #ifdef TARG_RISCV64
     if (RV64_Is_Complex_Binary16(lhs_type)) {
-      const auto *decl = cast<DeclRefExpr>(lhs_expr->IgnoreParens())->getDecl();
+      const Expr *lvalue = lhs_expr->IgnoreParens();
+      if (const auto *indirect = dyn_cast<UnaryOperator>(lvalue)) {
+        const Expr *address = indirect->getSubExpr();
+        const TY_IDX pointer = _builder->TB().ConvertType(address->getType());
+        const PREG_NUM base = RV64_Save_Half_Operand(ConvertToNode(address), Pointer_Mtype, spos);
+        const PREG_NUM packed = RV64_Save_Half_Operand(ConvertToNode(rhs_expr), MTYPE_U4, spos);
+        for (INT lane = 0; lane < 2; ++lane) {
+          WN *payload = RV64_Half_Pair_Lane(WN_LdidPreg(MTYPE_U4, packed), lane != 0);
+          WN *store = WN_Istore(MTYPE_U2, lane * 2, pointer, WN_LdidPreg(Pointer_Mtype, base), payload);
+          WN_Set_Linenum(store, spos);
+          WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), store);
+        }
+        return retv ? Result::nwNode(WN_LdidPreg(MTYPE_U4, packed), MTYPE_To_TY(MTYPE_U4))
+                    : Result::nwNone();
+      }
+      const auto *decl = cast<DeclRefExpr>(lvalue)->getDecl();
       ST *symbol = ST_ptr(_builder->Get_decl_st(decl));
       WN *value = ConvertToNode(rhs_expr);
       PREG_NUM saved = 0;
@@ -6655,7 +6671,8 @@ WhirlExprBuilder::ConvertAddrLabelExpr(const AddrLabelExpr *expr) {
 }
 
 // Convert source expressions and preserve the packed binary16 payload
-// across conversions and calls. Ordinary storage retains the two U2 lanes.
+// across conversions and calls. Indirect half-complex objects are read
+// as two halfwords through one evaluated address.
 Result
 WhirlExprBuilder::ConvertExpr(const Expr *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -6704,6 +6721,15 @@ WhirlExprBuilder::ConvertExpr(const Expr *expr, Result dest, BOOL retv) {
       return Result::nwNode(RV64_Compute_Half_Pair(binary->getOpcode(), left, right, position), type);
     }
     if (const auto *unary = dyn_cast<UnaryOperator>(value)) {
+      if (unary->getOpcode() == UO_Deref) {
+        const Expr *address = unary->getSubExpr();
+        const TY_IDX pointer = _builder->TB().ConvertType(address->getType());
+        const PREG_NUM base = RV64_Save_Half_Operand(ConvertToNode(address), Pointer_Mtype, position);
+        const TY_IDX object = TY_pointed(pointer);
+        WN *real = WN_Iload(MTYPE_U2, 0, object, WN_LdidPreg(Pointer_Mtype, base));
+        WN *imag = WN_Iload(MTYPE_U2, 2, object, WN_LdidPreg(Pointer_Mtype, base));
+        return Result::nwNode(RV64_Pack_Half_Pair(real, imag), type);
+      }
       WN *pair = ConvertToNode(unary->getSubExpr());
       if (unary->getOpcode() == UO_Plus)
         return Result::nwNode(pair, type);
