@@ -242,9 +242,11 @@ arithmetic on indexed half inputs, widen
 the operands with `__extendhfsf2`, compute in F4, and narrow once before
 the two-byte store. An indexed store can also narrow an integer of up to
 16 bits after exact conversion to F4.
-Local half storage, aggregates, variadic and indirect calls, and
-integer-register or stack fallback for half arguments require separate
-lowering. These uses currently receive a frontend diagnostic.
+Nonvolatile scalar locals use two-byte stores and loads. Fixed-prototype
+direct and indirect calls pass the boxed value after loading it from storage.
+Once LP64D exhausts its FPR arguments, the integer calling convention supplies
+the 16-bit payload in a GPR or on the stack. The callee builds the canonical NaN
+box when it copies the payload into a local formal home.
 
 Use a Clang build that enables the RISC-V `_Float16` language type. For the
 LLVM 11 build above, apply `clang-11-riscv-float16.patch` from this directory

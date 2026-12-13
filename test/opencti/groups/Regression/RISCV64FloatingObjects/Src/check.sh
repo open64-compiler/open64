@@ -39,6 +39,9 @@ case "$stem" in
     reject-complex-volatile) source=$(readlink -f complex-memory.c); set -- -DTEST_VOLATILE ;;
     half-copy) source=$(readlink -f copy-half.c) ;;
     half-arithmetic) source=$(readlink -f half-arithmetic.c) ;;
+    half-storage-calls)
+        source=$(readlink -f half-storage-calls.c); oracle=$(readlink -f half-storage-oracle.c)
+        ;;
     half-compare)
         source=$(readlink -f half-compare.c); oracle=$(readlink -f half-compare-oracle.c)
         ;;
@@ -115,6 +118,15 @@ case "$stem" in
             grep -Eq "^[[:space:]]*f$op\\.s[[:space:]]" "$object.s"
         done
         set -- -DCHECK_HALF_ARITHMETIC
+        ;;
+    half-storage-calls)
+        grep -Fq '.rv64.binary16_value' "$object.T"
+        grep -Fq 'U2STID' "$object.T"
+        grep -Eq 'U(4|8)U2LDID' "$object.T"
+        grep -Eq '^[[:space:]]*sh[[:space:]]' "$object.s"
+        grep -Eq '^[[:space:]]*lhu[[:space:]]' "$object.s"
+        grep -Eq '^[[:space:]]*jalr[[:space:]]+ra,' "$object.s"
+        grep -Eq '^[[:space:]]*call[[:space:]]+oracle_half_stack' "$object.s"
         ;;
     half-compare-original)
         grep -Fq 'return a > b;' "$object.T"
@@ -236,7 +248,7 @@ case "$stem" in
 esac
 clang_rv64 -fintegrated-as -c "$start" -o start.o > start.log 2>&1
 if [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
-   [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] ||
+   [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] || [ "$stem" = half-storage-calls ] ||
    [ "$stem" = complex-arithmetic ] || [ "$stem" = complex-half-globals ] ||
    [ "$stem" = complex-int-abi ] || [ "$stem" = complex-pressure-abi ] ||
    [ "$stem" = complex-half-int ] || [ "$stem" = complex-half-values ]; then

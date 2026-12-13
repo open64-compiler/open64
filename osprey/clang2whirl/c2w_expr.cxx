@@ -1007,6 +1007,31 @@ RV64_Narrow_To_Half_Storage(WN *value, SRCPOS position)
   return WN_CreateCvtl(OPR_CVTL, MTYPE_U4, MTYPE_V, 16, word);
 }
 
+// Map a scalar source literal in its exact boxed representation. Only
+// literal conversions are evaluated, so ordinary expressions keep their order.
+static WN *
+RV64_Half_Literal(const Expr *expr, ASTContext &context)
+{
+  const Expr *value = expr->IgnoreParenImpCasts();
+  if (const auto *sign = dyn_cast<UnaryOperator>(value)) {
+    if (sign->getOpcode() != UO_Minus && sign->getOpcode() != UO_Plus)
+      return NULL;
+    value = sign->getSubExpr()->IgnoreParenImpCasts();
+  }
+  if (!isa<FloatingLiteral, IntegerLiteral>(value))
+    return NULL;
+  Expr::EvalResult evaluated;
+  if (!expr->EvaluateAsRValue(evaluated, context) || evaluated.HasSideEffects || !evaluated.Val.isFloat())
+    return NULL;
+  const llvm::APInt payload = evaluated.Val.getFloat().bitcastToAPInt();
+  if (payload.getBitWidth() != 16)
+    return NULL;
+  WN *box = WN_Create(OPR_TAS, MTYPE_F8, MTYPE_V, 1);
+  WN_set_ty(box, MTYPE_To_TY(MTYPE_F8));
+  WN_kid0(box) = WN_Intconst(MTYPE_U8, INT64(payload.getZExtValue()) - 65536);
+  return box;
+}
+
 // Read one component of a packed complex binary16 expression as a U2 payload.
 static WN *
 RV64_Half_Pair_Lane(WN *pair, bool imaginary)
@@ -1189,8 +1214,8 @@ WhirlExprBuilder::Convert_Implicit_Atomic(const Expr *lvalue, INTRINSIC intrinsi
 #endif
 
 // Build a binary operator or assignment. RV64 atomic assignments preserve
-// sequential consistency. Binary16 stores transfer a scalar or packed
-// payload into the existing halfword storage layout.
+// sequential consistency. Binary16 stores consume the low payload bits
+// of ABI values and use the existing halfword storage layout.
 Result
 WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1256,6 +1281,12 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
              isa<BinaryOperator, UnaryOperator>(rhs_expr->IgnoreParens())) {
       WN *value = RV64_Widen_Half_Store_Value(*this, rhs_expr, spos);
       rhs_r = Result::nwNode(RV64_Narrow_To_Half_Storage(value, spos), ty_idx);
+    }
+#endif
+#ifdef TARG_RISCV64
+    else if (lhs_type->isFloat16Type()) {
+      WN *payload = RV64_Binary16_Payload(ConvertToNode(rhs_expr));
+      rhs_r = Result::nwNode(payload, lhs_ty);
     }
 #endif
     else {
@@ -1417,7 +1448,8 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
 }
 
 // Fill the call's by-value parameter nodes with the same ABI types as the
-// callee's signature and advance the caller's insertion index.
+// callee's signature and advance the caller's insertion index. A scalar
+// binary16 object supplies its boxed value at this ABI boundary.
 void
 WhirlExprBuilder::SetCallParm(const clang::CallExpr *expr, WN *wn, int &start_offset) {
   int parm_idx = start_offset;
@@ -1425,6 +1457,10 @@ WhirlExprBuilder::SetCallParm(const clang::CallExpr *expr, WN *wn, int &start_of
   for (const Expr *args : expr->arguments()) {
     int i = parm_idx - start_offset;
     WN *arg_wn = ConvertToNode(args);
+#ifdef TARG_RISCV64
+    if (args->getType()->isFloat16Type())
+      arg_wn = RV64_Box_Binary16(arg_wn);
+#endif
     TY_IDX arg_ty_idx = _builder->TB().Convert_abi_value_type(args->getType());
     Is_True(arg_ty_idx != (TY_IDX) 0 && arg_wn != NULL, ("arg is null"));
 
@@ -4961,7 +4997,8 @@ WhirlExprBuilder::ConvertLambdaExpr(const LambdaExpr *expr, Result dest) {
 }
 
 // Load an lvalue as a WHIRL rvalue. RV64 preserves implicit atomic loads
-// and uses the two-byte storage type for indexed binary16 objects.
+// and uses two-byte storage for binary16 objects. Parameters denote
+// incoming ABI values until they are copied into a storage object.
 Result
 WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
 #ifdef TARG_RISCV64
@@ -4977,8 +5014,10 @@ WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
     return r;
   }
 #ifdef TARG_RISCV64
-  if (expr->getType()->isFloat16Type() && r.IsArray()) {
-    return r.ConvertToRValue(_builder->TB().ConvertType(expr->getType()));
+  if (expr->getType()->isFloat16Type()) {
+    const auto *ref = dyn_cast<DeclRefExpr>(expr->IgnoreParens());
+    if (!ref || !isa<ParmVarDecl>(ref->getDecl()))
+      return r.ConvertToRValue(_builder->TB().ConvertType(expr->getType()));
   }
 #endif
   TY_IDX rty = _builder->TB().Convert_abi_value_type(expr->getType());
@@ -6526,6 +6565,10 @@ Result
 WhirlExprBuilder::ConvertExpr(const Expr *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
 #ifdef TARG_RISCV64
+  if (retv && !expr->getType().isNull() && expr->getType()->isFloat16Type() && !expr->isGLValue()) {
+    if (WN *literal = RV64_Half_Literal(expr, *_builder->Context()))
+      return Result::nwNode(literal, _builder->TB().Convert_abi_value_type(expr->getType()));
+  }
   if ((retv || isa<CallExpr>(expr)) && RV64_Is_Complex_Binary16(expr->getType())) {
     const Expr *value = expr->IgnoreParenImpCasts();
     const SRCPOS position = SetSrcPos(getLocation(expr));

@@ -209,6 +209,30 @@ RV64_Is_Complex_Binary16(clang::QualType type)
   return complex && complex->getElementType()->isFloat16Type();
 }
 
+// Transfer halfword bits into the existing NaN-boxed value representation.
+WN *
+RV64_Box_Binary16(WN *value)
+{
+  if (WN_rtype(value) == MTYPE_F8)
+    return value;
+  const TYPE_ID type = WN_rtype(value);
+  WN *bits = type == MTYPE_U8 ? value : WN_Cvt(type, MTYPE_U8, value);
+  WN *payload = WN_Band(MTYPE_U8, bits, WN_Intconst(MTYPE_U8, 65535));
+  return WN_Tas(MTYPE_F8, MTYPE_To_TY(MTYPE_F8),
+                WN_Bior(MTYPE_U8, payload, WN_Intconst(MTYPE_U8, -65536)));
+}
+
+// Transfer the low 16 bits of a boxed value to a halfword store.
+WN *
+RV64_Binary16_Payload(WN *value)
+{
+  if (WN_rtype(value) != MTYPE_F8)
+    return value;
+  WN *bits = WN_Tas(MTYPE_U8, MTYPE_To_TY(MTYPE_U8), value);
+  WN *word = WN_Cvt(MTYPE_U8, MTYPE_U4, bits);
+  return WN_CreateCvtl(OPR_CVTL, MTYPE_U4, MTYPE_V, 16, word);
+}
+
 // Append a fixed-prototype binary16 runtime conversion and read its typed result.
 // For a binary16 endpoint, F8 carries the boxed bits at the LP64D boundary.
 WN *

@@ -2371,8 +2371,8 @@ WN *WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
   return NULL;
 }
 
-// Initialize a variable in its storage representation. Complex binary16
-// automatic objects receive their two component payloads in memory order.
+// Initialize an automatic binary16 object with one halfword or a packed
+// pair, using the same storage representation as the C/C++ object type.
 WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
   WN *ret = NULL;
   const Expr *init = decl->getInit();
@@ -2380,11 +2380,15 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
   SRCPOS spos = _builder->SetSrcPos(decl->getLocation());
 
 #ifdef TARG_RISCV64
-  if (decl->hasLocalStorage() && RV64_Is_Complex_Binary16(decl->getType())) {
+  const bool scalar_half = decl->getType()->isFloat16Type();
+  if (decl->hasLocalStorage() && (scalar_half || RV64_Is_Complex_Binary16(decl->getType()))) {
     ST *symbol = ST_ptr(_builder->Get_var_st(decl));
     WhirlExprBuilder expr_builder(_builder);
     WN *value = expr_builder.ConvertToNode(init);
-    WN *store = WN_Stid(MTYPE_U4, 0, symbol, MTYPE_To_TY(MTYPE_U4), value);
+    const TYPE_ID storage = scalar_half ? MTYPE_U2 : MTYPE_U4;
+    if (scalar_half)
+      value = RV64_Binary16_Payload(value);
+    WN *store = WN_Stid(storage, 0, symbol, MTYPE_To_TY(storage), value);
     WN_Set_Linenum(store, spos);
     return store;
   }
@@ -2943,13 +2947,15 @@ static WN *
 Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder, SRCPOS position)
 {
   WhirlExprBuilder expr_builder(builder);
-  WN *left = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getLHS()), true, position);
+  WN *left = RV64_Emit_Binary16_Conversion(RV64_Box_Binary16(expr_builder.ConvertToNode(binary->getLHS())),
+                                         true, position);
   const PREG_NUM saved = Create_Preg(MTYPE_F4, ".half.left");
   WN *save = WN_StidIntoPreg(MTYPE_F4, saved, MTYPE_To_PREG(MTYPE_F4), left);
   WN_Set_Linenum(save, position);
   WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
   left = WN_LdidPreg(MTYPE_F4, saved);
-  WN *right = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getRHS()), true, position);
+  WN *right = RV64_Emit_Binary16_Conversion(RV64_Box_Binary16(expr_builder.ConvertToNode(binary->getRHS())),
+                                          true, position);
   WN *value;
   switch (binary->getOpcode()) {
     case BO_EQ: return WN_EQ(MTYPE_F4, left, right);
@@ -2968,8 +2974,8 @@ Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder
 }
 #endif
 
-// Build the return and cleanup. RV64 binary16 leaf returns form an LP64D
-// register value and admitted arithmetic calls use GCC's conversion helpers.
+// Build the return and cleanup. RV64 binary16 returns box storage values
+// and use the existing widening and narrowing helpers for arithmetic.
 // Direct LP64 real forwarding exposes the result to shared return lowering.
 WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
   TRACE_FUNC();
@@ -3012,22 +3018,6 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
         retw = Emit_RV64_Binary16_Operation(binary, _builder, GetSrcPos());
       }
     }
-    if (!retw && retv->getType()->isFloat16Type() &&
-        !isa<DeclRefExpr>(value) && !isa<CallExpr>(value)) {
-      Expr::EvalResult evaluated;
-      FmtAssert(retv->EvaluateAsRValue(evaluated, *_builder->Context()) &&
-                !evaluated.HasSideEffects && evaluated.Val.isFloat(),
-                ("RV64 binary16 return must have passed the constant admission check"));
-      const llvm::APInt payload = evaluated.Val.getFloat().bitcastToAPInt();
-      FmtAssert(payload.getBitWidth() == 16, ("RV64 binary16 return payload width"));
-      // Set bits 63:16 using signed integer arithmetic.
-      const INT64 box = INT64(payload.getZExtValue()) - 65536;
-      // Keep this as an integer bitcast through mapped WHIRL so the box
-      // never goes through a host floating-point constant.
-      retw = WN_Create(OPR_TAS, MTYPE_F8, MTYPE_V, 1);
-      WN_set_ty(retw, ret_ty);
-      WN_kid0(retw) = WN_Intconst(MTYPE_U8, box);
-    }
 #endif
     if (retw == NULL) {
       WhirlExprBuilder expr_bldr(_builder);
@@ -3049,6 +3039,10 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
       retw = WN_kid1(comma);
       WN_Delete(comma);
     }
+#endif
+#ifdef TARG_RISCV64
+    if (retw != NULL && retv->getType()->isFloat16Type())
+      retw = RV64_Box_Binary16(retw);
 #endif
     BOOL need_eh_region = Check_call_region();
 

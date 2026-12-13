@@ -400,14 +400,20 @@ WhirlTypeBuilder::NeedFakeParm(QualType type) {
   return false;
 }
 
-// Use opaque binary16 ABI values. Complex binary16 packs both payloads
-// into a named U4 scalar whose physical lanes are selected during lowering.
+// Use opaque binary16 ABI values. A named F8 distinguishes a scalar
+// payload from double at register/stack fallback. A named U4 packs a pair.
 TY_IDX
 WhirlTypeBuilder::Convert_abi_value_type(QualType type)
 {
 #ifdef TARG_RISCV64
-  if (type->isFloat16Type())
-    return MTYPE_To_TY(MTYPE_F8);
+  if (type->isFloat16Type()) {
+    if (_rv64_scalar_half_value == TY_IDX_ZERO) {
+      TY &value = New_TY(_rv64_scalar_half_value);
+      TY_Init(value, 8, KIND_SCALAR, MTYPE_F8, Save_Str(RV64_SCALAR_HALF_VALUE_NAME));
+      Set_TY_align(_rv64_scalar_half_value, 8);
+    }
+    return _rv64_scalar_half_value;
+  }
   if (RV64_Is_Complex_Binary16(type)) {
     if (_rv64_complex_half_value == TY_IDX_ZERO) {
       TY &value = New_TY(_rv64_complex_half_value);

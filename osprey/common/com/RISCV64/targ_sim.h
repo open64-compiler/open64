@@ -64,6 +64,16 @@ static inline BOOL RV64_Complex_Enabled(TYPE_ID mtype)
     return RV64_Has_FD(Target_ISA) && (mtype == MTYPE_C4 || mtype == MTYPE_C8);
 }
 
+// The F8 scalar carrier identifies binary16 values whose integer ABI
+// fallback contains a 16-bit payload and unspecified upper bits.
+#define RV64_SCALAR_HALF_VALUE_NAME ".rv64.binary16_value"
+
+static inline BOOL RV64_Scalar_Half_Value(TY_IDX type)
+{
+    return type != 0 && TY_kind(type) == KIND_SCALAR && TY_mtype(type) == MTYPE_F8 &&
+           TY_size(type) == 8 && strcmp(TY_name(type), RV64_SCALAR_HALF_VALUE_NAME) == 0;
+}
+
 // The mapper uses this named U4 carrier for by-value complex binary16.
 // Storage uses the existing separate structure with two U2 fields.
 #define RV64_COMPLEX_HALF_VALUE_NAME ".rv64.complex_binary16_value"

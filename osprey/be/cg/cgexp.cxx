@@ -121,6 +121,7 @@ static BOOL Separate_FP_Expansion = TRUE;
 
 // Expand an opcode whose target needs more information than OPCODE_To_TOP.
 // RV64 leaf memory operations use a checked register base and offset.
+// An unsigned halfword load may produce a word or XLEN result.
 // F4 comparisons carry the operand width in the descriptor and an integer result.
 static void
 Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant, OPS *ops)
@@ -131,7 +132,7 @@ Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant
     TOP top = TOP_UNDEFINED;
     const TYPE_ID type = OPCODE_rtype(opcode);
     const TYPE_ID desc = OPCODE_desc(opcode);
-    if (type == MTYPE_U4 && desc == MTYPE_U2) {
+    if ((type == MTYPE_U4 || type == MTYPE_U8) && desc == MTYPE_U2) {
       top = TOP_lhu;
     } else if (type == desc && (type == MTYPE_F4 || type == MTYPE_F8)) {
       top = type == MTYPE_F4 ? TOP_flw : TOP_fld;

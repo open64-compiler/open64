@@ -52,13 +52,14 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   bool _allow_abi;
   bool _allow_complex_half;
   bool _allow_half_store = false;
+  bool _allow_half_value = false;
 
   // Stop at the first binary16 use outside the supported storage and ABI paths.
   bool Reject(SourceLocation location) {
     const unsigned id = _diags.getCustomDiagID(
         DiagnosticsEngine::Error,
-        "RISC-V clang2whirl supports _Float16 only for standalone globals and "
-        "-O0 LP64D register arguments and returns in scalar leaf or forwarding functions");
+        "RISC-V clang2whirl does not support this _Float16 use "
+        "in the -O0 fixed-prototype scalar profile");
     _diags.Report(location, id);
     return false;
   }
@@ -85,38 +86,6 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     return false;
   }
 
-  // Check the register-only subset supported by RV64 CG. Limit each register
-  // bank separately so an F8 carrier cannot fall back to an integer or stack slot.
-  bool
-  Is_abi_function(const FunctionDecl *decl) const
-  {
-    const auto *proto = decl->getType()->getAs<FunctionProtoType>();
-    if (!_allow_abi || !proto || proto->isVariadic() || proto->getCallConv() != CC_C ||
-        decl->getStorageClass() == SC_Static || decl->hasAttrs() ||
-        decl->getTemplatedKind() != FunctionDecl::TK_NonTemplate ||
-        (decl->getASTContext().getLangOpts().CPlusPlus && !decl->isExternC()) ||
-        !decl->getReturnType()->isFloat16Type())
-      return false;
-
-    unsigned fp_count = 0, int_count = 0;
-    for (const ParmVarDecl *parm : decl->parameters()) {
-      QualType type = parm->getType();
-      if (type.hasQualifiers() || parm->hasDefaultArg())
-        return false;
-      type = type.getCanonicalType().getUnqualifiedType();
-      if (type->isFloat16Type() || type->isSpecificBuiltinType(BuiltinType::Float) ||
-          type->isSpecificBuiltinType(BuiltinType::Double)) {
-        ++fp_count;
-      } else if (type->isSpecificBuiltinType(BuiltinType::UInt) ||
-                 (type->isIntegerType() && decl->getASTContext().getTypeSize(type) == 64)) {
-        ++int_count;
-      } else {
-        return false;
-      }
-    }
-    return fp_count <= 8 && int_count <= 8;
-  }
-
   // Recover an unchanged incoming value after parentheses and lvalue conversion.
   const ParmVarDecl *
   Read_parameter(const Expr *expr) const
@@ -129,39 +98,6 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     }
     const auto *ref = dyn_cast<DeclRefExpr>(expr);
     return ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
-  }
-
-  // Admit one unchanged half value or one direct call with the same argument
-  // registers. A literal needs a compile-time binary16 value for boxing.
-  bool
-  Is_abi_return(const FunctionDecl *decl, const Expr *value) const
-  {
-    if (!value || !value->getType()->isFloat16Type())
-      return false;
-    if (const ParmVarDecl *parm = Read_parameter(value))
-      return parm->getDeclContext() == decl && parm->getType()->isFloat16Type();
-    if (const auto *call = dyn_cast<CallExpr>(value->IgnoreParens())) {
-      const FunctionDecl *callee = call->getDirectCallee();
-      if (!callee || !Is_abi_function(callee) ||
-          call->getNumArgs() != decl->getNumParams() ||
-          decl->getType().getCanonicalType() != callee->getType().getCanonicalType())
-        return false;
-      for (unsigned i = 0; i < call->getNumArgs(); ++i) {
-        if (Read_parameter(call->getArg(i)) != decl->getParamDecl(i))
-          return false;
-      }
-      return true;
-    }
-    const Expr *literal = value->IgnoreParenImpCasts();
-    if (const auto *sign = dyn_cast<UnaryOperator>(literal)) {
-      if (sign->getOpcode() != UO_Plus && sign->getOpcode() != UO_Minus)
-        return false;
-      literal = sign->getSubExpr()->IgnoreParenImpCasts();
-    }
-    Expr::EvalResult evaluated;
-    return (isa<FloatingLiteral>(literal) || isa<IntegerLiteral>(literal)) &&
-           value->EvaluateAsRValue(evaluated, decl->getASTContext()) &&
-           !evaluated.HasSideEffects && evaluated.Val.isFloat();
   }
 
   // Recognize one operation on two incoming binary16 operands. Arithmetic
@@ -205,9 +141,8 @@ public:
   RV64_FLOAT16_CHECKER(DiagnosticsEngine &diags, bool allow_abi, bool allow_complex_half = false)
     : _diags(diags), _allow_abi(allow_abi), _allow_complex_half(allow_complex_half) {}
 
-  // A system prototype that requires no definition can stay in Clang's
-  // declaration table. Check its complex ABI types when an expression uses it.
-  // Validate binary16 register definitions before bypassing generic checks.
+  // A system prototype without a definition can stay in Clang's tables.
+  // Other prototypes and bodies check scalar half values in their own scope.
   bool TraverseFunctionDecl(FunctionDecl *decl) {
     if (!decl->doesThisDeclarationHaveABody() &&
         !decl->doesDeclarationForceExternallyVisibleDefinition() &&
@@ -216,24 +151,18 @@ public:
     }
     if (Is_binary16_operation(decl))
       return true;
-    if (!decl->getReturnType()->isFloat16Type()) {
-      const bool previous = _allow_half_store;
-      _allow_half_store = _allow_abi && decl->getReturnType()->isVoidType() &&
-          !decl->getASTContext().getLangOpts().CPlusPlus && decl->hasPrototype() && !decl->isVariadic();
-      const bool valid = RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseFunctionDecl(decl);
-      _allow_half_store = previous;
-      return valid;
-    }
-    if (!Is_abi_function(decl))
-      return Reject(decl->getLocation());
-    if (!decl->doesThisDeclarationHaveABody())
-      return true;
-    const auto *body = dyn_cast<CompoundStmt>(decl->getBody());
-    if (!body || body->size() != 1)
-      return Reject(decl->getLocation());
-    const auto *ret = dyn_cast<ReturnStmt>(*body->body_begin());
-    return (ret && Is_abi_return(decl, ret->getRetValue())) ||
-           Reject((*body->body_begin())->getBeginLoc());
+    const bool previous_store = _allow_half_store;
+    const bool previous_value = _allow_half_value;
+    const auto *proto = decl->getType()->getAs<FunctionProtoType>();
+    _allow_half_value = _allow_abi && proto && !proto->isVariadic() &&
+                        proto->getCallConv() == CC_C && !isa<CXXMethodDecl>(decl) &&
+                        decl->getTemplatedKind() == FunctionDecl::TK_NonTemplate;
+    _allow_half_store = _allow_half_value && decl->getReturnType()->isVoidType() &&
+                        !decl->getASTContext().getLangOpts().CPlusPlus;
+    const bool valid = RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseFunctionDecl(decl);
+    _allow_half_store = previous_store;
+    _allow_half_value = previous_value;
+    return valid;
   }
 
   // Pass a pointer to binary16 storage as an ordinary address. Individual
@@ -302,7 +231,7 @@ public:
     const bool complex_half = RV64_Is_Complex_Binary16(decl->getType());
     if (!complex_half && !decl->getType()->isFloat16Type())
       return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVarDecl(decl);
-    if (complex_half && _allow_complex_half && decl->isLocalVarDecl() &&
+    if ((complex_half ? _allow_complex_half : _allow_half_value) && decl->isLocalVarDecl() &&
         decl->hasLocalStorage() && !decl->getType().isVolatileQualified())
       return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVarDecl(decl);
     if (!decl->isFileVarDecl() || decl->isStaticDataMember() ||
@@ -317,12 +246,25 @@ public:
     return true;
   }
 
-  // Check canonical complex component types even through a typedef.
-  // Scalar binary16 declarations must enter through a validated path.
+  // Check canonical complex types and the active scalar storage or ABI scope.
+  // A typedef alone only names the type and has no storage or calling effect.
+  bool TraverseTypedefDecl(TypedefDecl *decl) {
+    if (_allow_abi && (decl->getUnderlyingType()->isFloat16Type() ||
+        decl->getUnderlyingType()->isFunctionPointerType())) {
+      const bool previous = _allow_half_value;
+      _allow_half_value = true;
+      const bool valid = RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseTypedefDecl(decl);
+      _allow_half_value = previous;
+      return valid;
+    }
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseTypedefDecl(decl);
+  }
+
+  // Admit scalar binary16 type locations in the validated source scope.
   bool VisitTypeLoc(TypeLoc location) {
     const QualType type = location.getType();
     return Check_Complex_Component(type, location.getBeginLoc()) &&
-           (!type->isFloat16Type() || Reject(location.getBeginLoc()));
+           (!type->isFloat16Type() || _allow_half_value || Reject(location.getBeginLoc()));
   }
 
   // The enclosing complex type owns its binary16 component location. A
@@ -334,8 +276,8 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseComplexTypeLoc(location, options...);
   }
 
-  // In a half constructor, a lane can be a literal or extracted from an
-  // admitted complex value. Validate that source before mapping the operand.
+  // Validate half source operations and their ABI prototypes. The complex
+  // constructor owns literal and extracted lanes before ordinary call checks.
   bool TraverseCallExpr(CallExpr *expr) {
     const FunctionDecl *callee = expr->getDirectCallee();
     if (_allow_complex_half && RV64_Is_Complex_Binary16(expr->getType()) &&
@@ -355,6 +297,17 @@ public:
           return Reject(arg->getExprLoc());
       }
       return true;
+    }
+    bool uses_half = expr->getType()->isFloat16Type();
+    for (const Expr *arg : expr->arguments())
+      uses_half |= arg->getType()->isFloat16Type();
+    if (uses_half) {
+      QualType type = expr->getCallee()->getType();
+      if (type->isPointerType())
+        type = type->getPointeeType();
+      const auto *proto = type->getAs<FunctionProtoType>();
+      if (!_allow_half_value || !proto || proto->isVariadic() || proto->getCallConv() != CC_C)
+        return Reject(expr->getExprLoc());
     }
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseCallExpr(expr);
   }
@@ -407,6 +360,36 @@ public:
         return (op == UO_Plus || op == UO_Minus || op == UO_Not) || Reject(expr->getExprLoc());
       }
       return Reject(expr->getExprLoc());
+    }
+    if (_allow_half_value && !type.isNull() && type->isFloat16Type()) {
+      if (type.isVolatileQualified())
+        return Reject(expr->getExprLoc());
+      const Expr *value = expr->IgnoreParens();
+      if (const auto *reference = dyn_cast<DeclRefExpr>(value)) {
+        const auto *variable = dyn_cast<VarDecl>(reference->getDecl());
+        return (variable && variable->hasLocalStorage()) || Reject(expr->getExprLoc());
+      }
+      if (const auto *conversion = dyn_cast<CastExpr>(value)) {
+        const CastKind kind = conversion->getCastKind();
+        if (kind == CK_LValueToRValue || (kind == CK_NoOp &&
+                                        conversion->getSubExpr()->getType()->isFloat16Type()))
+          return true;
+        const Expr *input = conversion->getSubExpr()->IgnoreParenImpCasts();
+        return (isa<FloatingLiteral, IntegerLiteral>(input) &&
+                (kind == CK_FloatingCast || kind == CK_IntegralToFloating)) ||
+               Reject(expr->getExprLoc());
+      }
+      if (const auto *binary = dyn_cast<BinaryOperator>(value)) {
+        return (binary->getOpcode() == BO_Assign &&
+                !Read_parameter(binary->getLHS())) || Reject(expr->getExprLoc());
+      }
+      if (const auto *sign = dyn_cast<UnaryOperator>(value)) {
+        return ((sign->getOpcode() == UO_Minus || sign->getOpcode() == UO_Plus) &&
+                isa<FloatingLiteral>(sign->getSubExpr()->IgnoreParenImpCasts())) ||
+               Reject(expr->getExprLoc());
+      }
+      return isa<FloatingLiteral, CallExpr, ArraySubscriptExpr>(value) ||
+             Reject(expr->getExprLoc());
     }
     return Check_Complex_Component(type, expr->getExprLoc()) &&
            (type.isNull() || !type->isFloat16Type() || Reject(expr->getExprLoc()));
