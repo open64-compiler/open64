@@ -276,6 +276,16 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseFieldDecl(decl);
   }
 
+  // Clang resolves type-only binary16 alignment as an integer. Visit the
+  // query itself without applying runtime half admission to its type operand.
+  bool TraverseUnaryExprOrTypeTraitExpr(UnaryExprOrTypeTraitExpr *expr,
+                                        DataRecursionQueue *queue = nullptr) {
+    if (expr->getKind() == UETT_AlignOf && expr->isArgumentType() &&
+        expr->getArgumentType()->isFloat16Type())
+      return WalkUpFromUnaryExprOrTypeTraitExpr(expr);
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseUnaryExprOrTypeTraitExpr(expr, queue);
+  }
+
   // Admit scalar binary16 type locations in the validated source scope.
   bool VisitTypeLoc(TypeLoc location) {
     const QualType type = location.getType();
