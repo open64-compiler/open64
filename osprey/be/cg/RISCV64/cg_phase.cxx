@@ -5281,7 +5281,7 @@ static TY_IDX RV64_Call_Prototype(const WN *call)
   return WN_operator(call) == OPR_ICALL ? WN_ty(call) : ST_pu_type(WN_st(call));
 }
 
-// Route calls using complex values or LP64D reals through the scalar frame.
+// Route complex, boxed scalar half, and LP64D real calls through the scalar frame.
 static bool Has_Framed_Floating_Call(const WN *body)
 {
   for (const WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
@@ -5290,13 +5290,13 @@ static bool Has_Framed_Floating_Call(const WN *body)
       const TY_IDX ty = RV64_Call_Prototype(stmt);
       const TYPE_ID result = TY_mtype(TY_ret_type(ty));
       if (RV64_LP64D_Real(result) || RV64_Complex_Enabled(result) ||
-          RV64_Complex_Half_Value(TY_ret_type(ty))) {
+          RV64_Complex_Half_Value(TY_ret_type(ty)) || RV64_Scalar_Half_Value(TY_ret_type(ty))) {
         return true;
       }
       for (TYLIST_IDX parm = TY_parms(ty); Tylist_Table[parm] != 0; ++parm) {
         const TYPE_ID type = TY_mtype(Tylist_Table[parm]);
         if (RV64_LP64D_Real(type) || RV64_Complex_Enabled(type) ||
-            RV64_Complex_Half_Value(Tylist_Table[parm])) {
+            RV64_Complex_Half_Value(Tylist_Table[parm]) || RV64_Scalar_Half_Value(Tylist_Table[parm])) {
           return true;
         }
       }
@@ -5810,7 +5810,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
                                        mtype == MTYPE_I8 || mtype == MTYPE_U8)) {
     Emit_Ordered_RMW(body, mtype, formals);
   } else if (floating_call || framed_formals || framed_locals || half_complex_result || complex_flow ||
-             (complex_result && Target_ABI == ABI_lp64)) {
+             ((complex_result || scalar_half) && Target_ABI == ABI_lp64)) {
     Emit_Framed_Floating(body, formals, zero, return_address);
   } else if (store != NULL && (WN_desc(store) == MTYPE_U2 ||
       RV64_LP64D_Real(WN_desc(store)) || Find_Store_Address_Formal(store, formals) != NULL)) {

@@ -30,6 +30,15 @@ _Float16 oracle_half_stack(unsigned long a, unsigned long b, unsigned long c,
     return q;
 }
 
+#ifdef TEST_HALF_LP64
+extern _Float16 half_read_unboxed(void);
+__asm__(
+    ".text\n"
+    ".globl oracle_unboxed_half\n"
+    "oracle_unboxed_half:\n"
+    "  li a0,0x123456789abc7e35\n"
+    "  ret\n");
+#else
 /* ABI callers may leave the high bits of a half in the integer bank
  * unspecified. Exercise deliberately non-boxed register and stack payloads. */
 extern int half_poisoned_args(void);
@@ -57,6 +66,8 @@ __asm__(
     "  addi sp,sp,16\n"
     "  ret\n");
 
+#endif
+
 /* Check exact payloads across storage, call, register, and stack boundaries. */
 int check(void)
 {
@@ -74,5 +85,10 @@ int check(void)
             stack.bits != arg.bits || call.bits != arg.bits)
             return 1 + i;
     }
+#ifdef TEST_HALF_LP64
+    half_bits result = {.value = half_read_unboxed()};
+    return result.bits != 0x7e35 ? 6 : 0;
+#else
     return half_poisoned_args() ? 6 : 0;
+#endif
 }

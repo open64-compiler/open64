@@ -4922,8 +4922,8 @@ static WN
  *
  * Perform lowering (see WN_Lower description) on 'LDID Return_Val_Preg'
  * nodes returning a lowered 'LDID normal_PREG' node. RV64 scalar results
- * may read either register bank. A binary16 pair is captured into one
- * virtual PREG as soon as both hard-float result lanes are available.
+ * may read either register bank. Capture a binary16 pair in a single
+ * virtual PREG and rebox a scalar binary16 result arriving in an LP64 GPR.
  *
  * ==================================================================== */
 
@@ -4940,6 +4940,17 @@ static WN *lower_return_ldid(WN *block, WN *tree, LOWER_ACTIONS actions)
 	  ("expected LDID node, not %s", OPCODE_name(WN_opcode(tree))));
 
 #ifdef TARG_RISCV64
+  if (RV64_Scalar_Half_Value(ty_idx) && Target_ABI == ABI_lp64) {
+    WN *payload = WN_Band(MTYPE_U8, WN_LdidPreg(MTYPE_U8, First_Int_Preg_Return_Offset),
+                           WN_Intconst(MTYPE_U8, 65535));
+    WN *bits = WN_Bior(MTYPE_U8, payload, WN_Intconst(MTYPE_U8, -65536));
+    WN *value = WN_Tas(MTYPE_F8, MTYPE_To_TY(MTYPE_F8), bits);
+    // The new expression already refers to a physical result PREG.
+    const PREG_NUM saved = AssignPregExprPos(block, value, ty_idx, current_srcpos, 0);
+    WN_st_idx(tree) = ST_st_idx(MTYPE_To_PREG(MTYPE_F8));
+    WN_load_offset(tree) = saved;
+    return tree;
+  }
   if (RV64_Complex_Half_Value(ty_idx) && Target_ABI == ABI_lp64d) {
     WN *value = rv64_unpack_fp_half_pair(First_Float_Preg_Return_Offset);
     const TY_IDX packed_type = MTYPE_To_TY(MTYPE_U4);

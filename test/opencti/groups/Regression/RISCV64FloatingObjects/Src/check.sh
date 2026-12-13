@@ -47,8 +47,12 @@ case "$stem" in
     half-record-pointer)
         source=$(readlink -f half-record-pointer.c); oracle=$(readlink -f half-record-oracle.c)
         ;;
-    half-storage-calls)
+    half-storage-calls|half-storage-lp64)
         source=$(readlink -f half-storage-calls.c); oracle=$(readlink -f half-storage-oracle.c)
+        if [ "$stem" = half-storage-lp64 ]; then
+            abi=lp64
+            set -- -DTEST_HALF_LP64
+        fi
         ;;
     half-compare)
         source=$(readlink -f half-compare.c); oracle=$(readlink -f half-compare-oracle.c)
@@ -149,7 +153,7 @@ case "$stem" in
         grep -Eq '^[[:space:]]*sh[[:space:]]' "$object.s"
         grep -Eq '^[[:space:]]*lhu[[:space:]]' "$object.s"
         ;;
-    half-storage-calls)
+    half-storage-calls|half-storage-lp64)
         grep -Fq '.rv64.binary16_value' "$object.T"
         grep -Fq 'U2STID' "$object.T"
         grep -Eq 'U(4|8)U2LDID' "$object.T"
@@ -278,7 +282,7 @@ case "$stem" in
 esac
 clang_rv64 -fintegrated-as -c "$start" -o start.o > start.log 2>&1
 if [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
-   [ "$stem" = half-record-pointer ] || [ "$stem" = complex-control-flow ] || [ "$stem" = complex-mixed ] || [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] || [ "$stem" = half-storage-calls ] ||
+   [ "$stem" = half-record-pointer ] || [ "$stem" = complex-control-flow ] || [ "$stem" = complex-mixed ] || [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] || [ "$stem" = half-storage-calls ] || [ "$stem" = half-storage-lp64 ] ||
    [ "$stem" = complex-arithmetic ] || [ "$stem" = complex-half-globals ] ||
    [ "$stem" = complex-int-abi ] || [ "$stem" = complex-pressure-abi ] ||
    [ "$stem" = complex-half-int ] || [ "$stem" = complex-half-values ]; then

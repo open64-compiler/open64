@@ -546,8 +546,10 @@ WhirlGenConsumer::HandleTopLevelDecl(DeclGroupRef D) {
   }
 #endif
   const bool unoptimized = CodeGenOpts.OptimizationLevel == 0;
-  RV64_FLOAT16_CHECKER checker(Builder.DiagEngine(), unoptimized &&
-                             Builder.Context()->getTargetInfo().getABI() == "lp64d", unoptimized);
+  const TargetInfo &target = Builder.Context()->getTargetInfo();
+  const bool scalar_half_abi = target.getABI() == "lp64d" ||
+      (target.getABI() == "lp64" && target.hasFeature("f") && target.hasFeature("d"));
+  RV64_FLOAT16_CHECKER checker(Builder.DiagEngine(), unoptimized && scalar_half_abi, unoptimized);
   for (Decl *decl : D) {
     if (!checker.TraverseDecl(decl))
       return true;

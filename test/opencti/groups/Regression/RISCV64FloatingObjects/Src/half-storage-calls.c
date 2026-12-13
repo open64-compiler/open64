@@ -41,3 +41,14 @@ _Float16 half_outgoing(unsigned long a, unsigned long b, unsigned long c,
 {
     return oracle_half_stack(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q);
 }
+
+
+#ifdef TEST_HALF_LP64
+extern _Float16 oracle_unboxed_half(void);
+
+/* Capture a full integer result whose ABI only defines the low halfword. */
+_Float16 half_read_unboxed(void)
+{
+    return oracle_unboxed_half();
+}
+#endif

@@ -247,7 +247,9 @@ stores and loads. Fixed-prototype
 direct and indirect calls pass the boxed value after loading it from storage.
 Once LP64D exhausts its FPR arguments, the integer calling convention supplies
 the 16-bit payload in a GPR or on the stack. The callee builds the canonical NaN
-box when it copies the payload into a local formal home.
+box when it copies the payload into a local formal home. RV64GC/LP64 uses
+the integer convention for all half arguments and returns, with boxing at
+function entry and when reading an integer-convention call result.
 
 Use a Clang build that enables the RISC-V `_Float16` language type. For the
 LLVM 11 build above, apply `clang-11-riscv-float16.patch` from this directory
