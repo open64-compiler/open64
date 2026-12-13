@@ -9,9 +9,29 @@
 static const char *RV64_Asm_Name(TOP top)
 {
   switch (top) {
-    case TOP_amoadd_d_aqrl: return "amoadd.d.aqrl";
-    case TOP_amoxor_d_aqrl: return "amoxor.d.aqrl";
+#define RV64_AMO_ASM(op, width) \
+    case TOP_##op##_##width: return #op "." #width; \
+    case TOP_##op##_##width##_aq: return #op "." #width ".aq"; \
+    case TOP_##op##_##width##_rl: return #op "." #width ".rl"; \
+    case TOP_##op##_##width##_aqrl: return #op "." #width ".aqrl";
+#define RV64_AMO_ASM_FOR(unused, op, bits) RV64_AMO_ASM(op, w) RV64_AMO_ASM(op, d)
+    RV64_RMW_FUNCTIONS(RV64_AMO_ASM_FOR, unused)
+#undef RV64_AMO_ASM_FOR
+#undef RV64_AMO_ASM
+    case TOP_lr_w: return "lr.w";
+    case TOP_lr_w_aq: return "lr.w.aq";
+    case TOP_lr_w_aqrl: return "lr.w.aqrl";
+    case TOP_lr_d: return "lr.d";
+    case TOP_lr_d_aq: return "lr.d.aq";
+    case TOP_lr_d_aqrl: return "lr.d.aqrl";
+    case TOP_sc_w: return "sc.w";
+    case TOP_sc_w_rl: return "sc.w.rl";
+    case TOP_sc_d: return "sc.d";
+    case TOP_sc_d_rl: return "sc.d.rl";
     case TOP_fence_rw_rw: return "fence rw,rw";
+    case TOP_fence_r_rw: return "fence r,rw";
+    case TOP_fence_rw_w: return "fence rw,w";
+    case TOP_fence_tso: return "fence.tso";
     case TOP_fadd_s: return "fadd.s";
     case TOP_fadd_d: return "fadd.d";
     case TOP_fsub_s: return "fsub.s";
@@ -73,7 +93,13 @@ int main()
   Result(0);
   Operand(0);
   Operand(1);
-  Instruction_Print_Group(atomic, RV64_ATOMIC(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Print_Group(atomic, RV64_ATOMIC(RV64_TOP) RV64_SC(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE reservation = ISA_Print_Type_Create("load reserved", "%s %s,(%s)");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(reservation, RV64_LR(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE vector_config = ISA_Print_Type_Create("vector config", "%s %s,%s,e32,m1,ta,ma");
   Name();

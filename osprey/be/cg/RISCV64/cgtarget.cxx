@@ -116,7 +116,11 @@ BOOL CGTARG_Is_OP_Check_Load(OP *)
 // block keeps its VL-sized accesses outside fixed-width dependence queries.
 UINT32 CGTARG_Mem_Ref_Bytes(const OP *op)
 {
-  switch (OP_code(op)) {
+  const TOP top = OP_code(op);
+  if (TOP_is_atomic_rmw(top)) {
+    return TOP_is_atomic_word(top) ? 4 : 8;
+  }
+  switch (top) {
     case TOP_lb:
     case TOP_lbu:
     case TOP_sb: return 1;
@@ -127,9 +131,7 @@ UINT32 CGTARG_Mem_Ref_Bytes(const OP *op)
     case TOP_lwu:
     case TOP_sw: return 4;
     case TOP_ld:
-    case TOP_sd:
-    case TOP_amoadd_d_aqrl:
-    case TOP_amoxor_d_aqrl: return 8;
+    case TOP_sd: return 8;
     case TOP_vle32_v:
     case TOP_vle32_v_masked:
     case TOP_vse32_v_masked:

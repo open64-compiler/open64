@@ -24,7 +24,7 @@ void Config_Target_From_ELF(Elf64_Word flags, BOOL *is_64bit, INT *isa)
 Elf32_Word Config_ELF_From_Target(BOOL is_64bit, BOOL old_abi, INT isa)
 {
   FmtAssert(is_64bit && !old_abi && (isa == TARGET_ISA_rv64im || isa == TARGET_ISA_rv64ima ||
-                                   isa == TARGET_ISA_rv64gc || isa == TARGET_ISA_rv64gcv) &&
+                                   RV64_Has_FD(isa)) &&
             (Target_ABI == ABI_lp64 || Target_ABI == ABI_lp64d),
             ("RV64 WHIRL requires a supported LP64 ABI"));
   return Target_ABI == ABI_lp64d ? RV64_WHIRL_LP64D_FLAGS : RV64_WHIRL_FLAGS;

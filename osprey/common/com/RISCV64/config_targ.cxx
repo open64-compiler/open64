@@ -52,13 +52,16 @@ const char *Abi_Name(TARGET_ABI abi)
   }
 }
 
+// Return the configured architectural profile spelling, including for assembly.
 const char *Isa_Name(TARGET_ISA isa)
 {
   switch (isa) {
     case TARGET_ISA_rv64im: return "rv64im";
     case TARGET_ISA_rv64ima: return "rv64ima";
+    case TARGET_ISA_rv64imafdc: return "rv64imafdc";
     case TARGET_ISA_rv64gc: return "rv64gc";
     case TARGET_ISA_rv64gcv: return "rv64gcv";
+    case TARGET_ISA_rv64gzk: return "rv64gzk";
     default: return "undefined";
   }
 }
@@ -78,16 +81,16 @@ void Preconfigure_Target(void)
 // Determine the default ABI for callers that select only an ISA.
 static TARGET_ABI Default_ABI(INT isa)
 {
-  return isa == TARGET_ISA_rv64gc || isa == TARGET_ISA_rv64gcv ? ABI_lp64d : ABI_lp64;
+  return RV64_Has_FD(isa) ? ABI_lp64d : ABI_lp64;
 }
 
 // Commit a supported profile atomically. F/D spill types depend on the
 // instruction set, independently of the ABI register convention.
 static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
 {
-  const bool has_fd = isa == TARGET_ISA_rv64gc || isa == TARGET_ISA_rv64gcv;
+  const bool has_fd = RV64_Has_FD(isa);
   const bool supported = abi == Default_ABI(isa) ||
-                         (isa == TARGET_ISA_rv64gc && abi == ABI_lp64);
+                         (has_fd && isa != TARGET_ISA_rv64gcv && abi == ABI_lp64);
   if (!is_64bit || !supported ||
       (isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima && !has_fd) ||
       (Target_ABI != ABI_UNDEF && Target_ABI != abi) ||
@@ -117,10 +120,14 @@ void Configure_Target(void)
   TARGET_ISA isa = TARGET_ISA_rv64im;
   if (ISA_Name != NULL && strcmp(ISA_Name, "rv64ima") == 0) {
     isa = TARGET_ISA_rv64ima;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64imafdc") == 0) {
+    isa = TARGET_ISA_rv64imafdc;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc") == 0) {
     isa = TARGET_ISA_rv64gc;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gcv") == 0) {
     isa = TARGET_ISA_rv64gcv;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gzk") == 0) {
+    isa = TARGET_ISA_rv64gzk;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64im") != 0) {
     ErrMsg(EC_Inv_TARG, "isa", ISA_Name);
   }
