@@ -11,7 +11,7 @@ _Float16 half_volatile(_Float16 value)
 #elif defined(TEST_EXPRESSION)
 int half_compare(void)
 {
-    return half_global + 1.0f16 > 2.0f16;
+    return ++half_global > 2.0f16;
 }
 #elif defined(TEST_AGGREGATE)
 union half_bits {

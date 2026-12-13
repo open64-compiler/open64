@@ -2941,10 +2941,10 @@ WhirlStmtBuilder::ConvertLabelStmt(const LabelStmt *stmt) {
 }
 
 #ifdef TARG_RISCV64
-// Expand an admitted binary16 return using the same widen/compute/narrow
-// sequence as GCC. Save the left F4 result before the right conversion call.
+// Widen both operands of the admitted leaf comparison. Save the left F4
+// result before the right conversion call.
 static WN *
-Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder, SRCPOS position)
+Emit_RV64_Binary16_Comparison(const BinaryOperator *binary, WhirlBuilder *builder, SRCPOS position)
 {
   WhirlExprBuilder expr_builder(builder);
   WN *left = RV64_Emit_Binary16_Conversion(RV64_Box_Binary16(expr_builder.ConvertToNode(binary->getLHS())),
@@ -2956,7 +2956,6 @@ Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder
   left = WN_LdidPreg(MTYPE_F4, saved);
   WN *right = RV64_Emit_Binary16_Conversion(RV64_Box_Binary16(expr_builder.ConvertToNode(binary->getRHS())),
                                           true, position);
-  WN *value;
   switch (binary->getOpcode()) {
     case BO_EQ: return WN_EQ(MTYPE_F4, left, right);
     case BO_NE: return WN_NE(MTYPE_F4, left, right);
@@ -2964,18 +2963,13 @@ Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder
     case BO_LE: return WN_LE(MTYPE_F4, left, right);
     case BO_GT: return WN_GT(MTYPE_F4, left, right);
     case BO_GE: return WN_GE(MTYPE_F4, left, right);
-    case BO_Add: value = WN_Add(MTYPE_F4, left, right); break;
-    case BO_Sub: value = WN_Sub(MTYPE_F4, left, right); break;
-    case BO_Mul: value = WN_Mpy(MTYPE_F4, left, right); break;
-    case BO_Div: value = WN_Div(MTYPE_F4, left, right); break;
-    default: FmtAssert(FALSE, ("unsupported admitted RV64 binary16 operation")); return NULL;
+    default: FmtAssert(FALSE, ("unsupported admitted RV64 binary16 comparison")); return NULL;
   }
-  return RV64_Emit_Binary16_Conversion(value, false, position);
 }
 #endif
 
-// Build the return and cleanup. RV64 binary16 returns box storage values
-// and use the existing widening and narrowing helpers for arithmetic.
+// Build the return and cleanup. RV64 binary16 returns box storage values,
+// and leaf comparisons widen both operands before evaluating the predicate.
 // Direct LP64 real forwarding exposes the result to shared return lowering.
 WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
   TRACE_FUNC();
@@ -3014,8 +3008,9 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
 #ifdef TARG_RISCV64
     const Expr *value = retv->IgnoreParenImpCasts();
     if (const auto *binary = dyn_cast<BinaryOperator>(value)) {
-      if (binary->getLHS()->getType()->isFloat16Type() && binary->getRHS()->getType()->isFloat16Type()) {
-        retw = Emit_RV64_Binary16_Operation(binary, _builder, GetSrcPos());
+      if (binary->isComparisonOp() && binary->getOpcode() != BO_Cmp &&
+          binary->getLHS()->getType()->isFloat16Type() && binary->getRHS()->getType()->isFloat16Type()) {
+        retw = Emit_RV64_Binary16_Comparison(binary, _builder, GetSrcPos());
       }
     }
 #endif

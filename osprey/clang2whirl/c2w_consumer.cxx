@@ -101,10 +101,10 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     return ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
   }
 
-  // Recognize one operation on two incoming binary16 operands. Arithmetic
-  // results narrow back to binary16, and comparisons return an ordinary int.
+  // Recognize the existing leaf comparison on two incoming binary16
+  // operands. Ordinary arithmetic is checked in expression traversal.
   bool
-  Is_binary16_operation(const FunctionDecl *decl) const
+  Is_binary16_comparison(const FunctionDecl *decl) const
   {
     if (!_allow_abi || decl->getNumParams() != 2 || decl->hasAttrs() ||
         decl->getStorageClass() == SC_Static || isa<CXXMethodDecl>(decl) ||
@@ -130,11 +130,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     const ParmVarDecl *right = Read_parameter(binary->getRHS());
     if (!left || !right || left->getDeclContext() != decl || right->getDeclContext() != decl)
       return false;
-    if (binary->isComparisonOp() && binary->getOpcode() != BO_Cmp)
-      return decl->getReturnType()->isSpecificBuiltinType(BuiltinType::Int);
-    return decl->getReturnType()->isFloat16Type() &&
-           (binary->getOpcode() == BO_Add || binary->getOpcode() == BO_Sub ||
-            binary->getOpcode() == BO_Mul || binary->getOpcode() == BO_Div);
+    return binary->isComparisonOp() && binary->getOpcode() != BO_Cmp &&
+           decl->getReturnType()->isSpecificBuiltinType(BuiltinType::Int);
   }
 
 public:
@@ -151,7 +148,7 @@ public:
         decl->getASTContext().getSourceManager().isInSystemHeader(decl->getLocation())) {
       return true;
     }
-    if (Is_binary16_operation(decl))
+    if (Is_binary16_comparison(decl))
       return true;
     const bool previous_store = _allow_half_store;
     const bool previous_value = _allow_half_value;
@@ -434,8 +431,14 @@ public:
                Reject(expr->getExprLoc());
       }
       if (const auto *binary = dyn_cast<BinaryOperator>(value)) {
-        return (binary->getOpcode() == BO_Assign &&
-                !Read_parameter(binary->getLHS())) || Reject(expr->getExprLoc());
+        const BinaryOperatorKind op = binary->getOpcode();
+        if (op == BO_Assign && !Read_parameter(binary->getLHS()))
+          return true;
+        // Children still have to pass the ordinary half-value admission checks.
+        return (RV64_Binary16_Arithmetic(op) != OPERATOR_UNKNOWN &&
+                binary->getLHS()->getType()->isFloat16Type() &&
+                binary->getRHS()->getType()->isFloat16Type()) ||
+               Reject(expr->getExprLoc());
       }
       if (const auto *sign = dyn_cast<UnaryOperator>(value)) {
         if (sign->getOpcode() == UO_Deref)

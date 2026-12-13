@@ -80,14 +80,18 @@ ST *Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_
 // Identify complex values with IEEE binary16 components, through typedefs.
 bool RV64_Is_Complex_Binary16(clang::QualType type);
 
+// Select the WHIRL operator for arithmetic on scalar binary16 values.
+OPERATOR RV64_Binary16_Arithmetic(clang::BinaryOperatorKind op);
+
 // Consume a halfword payload or an existing F8 ABI value.
 WN *RV64_Box_Binary16(WN *value);
 
 // Consume a half ABI value or preserve an existing halfword payload.
 WN *RV64_Binary16_Payload(WN *value);
 
-// Append the LP64D binary16 runtime conversion to the current block.
+// Append a binary16 runtime conversion to the current block.
 // It takes ownership of argument and returns a read of the ABI result.
+// Shared call lowering selects LP64 or LP64D transport.
 WN *RV64_Emit_Binary16_Conversion(WN *argument, bool widen, SRCPOS position);
 #endif
 

@@ -209,6 +209,19 @@ RV64_Is_Complex_Binary16(clang::QualType type)
   return complex && complex->getElementType()->isFloat16Type();
 }
 
+// Give the checker and F4 expression mapper one set of arithmetic operators.
+OPERATOR
+RV64_Binary16_Arithmetic(clang::BinaryOperatorKind op)
+{
+  switch (op) {
+    case clang::BO_Add: return OPR_ADD;
+    case clang::BO_Sub: return OPR_SUB;
+    case clang::BO_Mul: return OPR_MPY;
+    case clang::BO_Div: return OPR_DIV;
+    default: return OPERATOR_UNKNOWN;
+  }
+}
+
 // Transfer halfword bits into the existing NaN-boxed value representation.
 WN *
 RV64_Box_Binary16(WN *value)
@@ -234,7 +247,8 @@ RV64_Binary16_Payload(WN *value)
 }
 
 // Append a fixed-prototype binary16 runtime conversion and read its typed result.
-// For a binary16 endpoint, F8 carries the boxed bits at the LP64D boundary.
+// F8 carries a boxed binary16 value. Shared call lowering selects the
+// register bank for the active ABI.
 WN *
 RV64_Emit_Binary16_Conversion(WN *argument, bool widen, SRCPOS position)
 {
