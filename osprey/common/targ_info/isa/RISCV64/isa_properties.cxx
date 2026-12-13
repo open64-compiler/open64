@@ -36,7 +36,7 @@ int main()
   Instruction_Group(ISA_Property_Create("noop"), TOP_nop, TOP_noop, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("dummy"), RV64_DUMMY_OPS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("simulated"), RV64_SIMULATED_OPS(RV64_TOP)
-                    RV64_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
+                    RV64_ADDRESS_PSEUDOS(RV64_TOP) RV64_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("select"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("prefetch"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("likely"), TOP_UNDEFINED);

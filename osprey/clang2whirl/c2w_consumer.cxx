@@ -355,7 +355,9 @@ public:
       const Expr *value = expr->IgnoreParenImpCasts();
       if (const auto *reference = dyn_cast<DeclRefExpr>(value)) {
         const auto *variable = dyn_cast<VarDecl>(reference->getDecl());
-        return (variable && variable->hasLocalStorage() && !type.isVolatileQualified()) ||
+        return (variable && !type.isVolatileQualified() &&
+                (variable->hasLocalStorage() ||
+                 (variable->isFileVarDecl() && variable->getTLSKind() == VarDecl::TLS_None))) ||
                Reject(expr->getExprLoc());
       }
       if (isa<CallExpr>(value))
@@ -388,7 +390,9 @@ public:
       const Expr *value = expr->IgnoreParens();
       if (const auto *reference = dyn_cast<DeclRefExpr>(value)) {
         const auto *variable = dyn_cast<VarDecl>(reference->getDecl());
-        return (variable && variable->hasLocalStorage()) || Reject(expr->getExprLoc());
+        return (variable && (variable->hasLocalStorage() ||
+                 (variable->isFileVarDecl() && variable->getTLSKind() == VarDecl::TLS_None))) ||
+               Reject(expr->getExprLoc());
       }
       if (const auto *conversion = dyn_cast<CastExpr>(value)) {
         const CastKind kind = conversion->getCastKind();

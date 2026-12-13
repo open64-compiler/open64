@@ -1077,14 +1077,44 @@ static void Emit_Allocated_Compare_Exchange(const OP *op)
   fprintf(assembly_stream, "%s:\n", done);
 }
 
+// Emit a global address after shared allocation. A local label anchors
+// the low relocation to this pseudo's own AUIPC.
+static void Emit_Allocated_Global_Address(OP *op)
+{
+  const TN *reference = OP_opnd(op, 0);
+  Is_True(TN_is_symbol(reference) && TN_offset(reference) == 0, ("invalid RV64 data address"));
+  const ST *symbol = TN_var(reference);
+  const char *destination = Allocated_Register(OP_result(op, 0));
+  const char *name = ST_name(symbol);
+  if ((Gen_PIC_Shared || Gen_PIC_Call_Shared) && ST_is_preemptible(symbol)) {
+    fprintf(assembly_stream, " .option push\n .option pic\n la %s,%s\n .option pop\n",
+            destination, name);
+    return;
+  }
+  char label[48];
+  snprintf(label, sizeof(label), ".Lrv64_data_%u", next_local_label++);
+  const std::string high = std::string("%pcrel_hi(") + name + ")";
+  const std::string low = std::string("%pcrel_lo(") + label + ")";
+  const char *result[] = {destination};
+  const char *operand[] = {high.c_str()};
+  fprintf(assembly_stream, "%s:\n", label);
+  Emit_Selected(TOP_auipc, result, operand);
+  Emit_Instruction(TOP_addi, destination, destination, low.c_str());
+}
+
 // Print allocated scalar and vector operands through generated formats.
 // Compiler-only barriers have no encoding. Reservation loops expand here
 // so allocation and scheduling cannot change their internal instructions.
-// Use generated operand metadata for scalar and FP address forms.
+// Use generated operand metadata for scalar loads and stores. Global
+// address pseudos keep the two relocation instructions together.
 // Emit compressed eligible returns and suppress redundant register copies.
 static void Emit_Allocated_OP(OP *op, bool compressed)
 {
   const TOP top = OP_code(op);
+  if (top == TOP_pcrel_addr) {
+    Emit_Allocated_Global_Address(op);
+    return;
+  }
   if (top == TOP_nand_rmw_w || top == TOP_nand_rmw_d) {
     Emit_Allocated_Nand_Reservation(op);
     return;
@@ -1182,6 +1212,27 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
   }
 }
 
+static const ST *PC_Relative_Data_Symbol(const ST *base, WN_OFFSET offset, TY_IDX type);
+
+// Allocate a global address after resolving its shared section layout.
+static TN *Expand_Framed_Data_Address(const WN *lda, WN_OFFSET offset, TY_IDX object, OPS *ops)
+{
+  const ST *symbol = PC_Relative_Data_Symbol(WN_st(lda), WN_lda_offset(lda) + offset, object);
+  if (ST_is_thread_local(symbol)) {
+    Reject_Leaf("RV64 framed address requires non-TLS global data");
+  }
+  TN *address = Build_TN_Of_Mtype(Pointer_Mtype);
+  Build_OP(TOP_pcrel_addr, address, Gen_Symbol_TN(const_cast<ST *>(symbol), 0, 0), ops);
+  return address;
+}
+
+// A section-relative LDA is still a global address after shared lowering.
+static bool Is_Global_Data_Address(const WN *address)
+{
+  return WN_operator(address) == OPR_LDA && WN_field_id(address) == 0 &&
+         ST_level(WN_st(address)) == GLOBAL_SYMTAB;
+}
+
 // Check_Aligned_Scalar_Access validates the pointed object and displacement.
 static void Check_Aligned_Scalar_Access(TY_IDX address_type, TYPE_ID desc, WN_OFFSET offset,
                                         UINT field_id = 0);
@@ -1248,8 +1299,8 @@ static void Expand_Framed_Constant(TN *result, INT64 value, OPS *ops)
 // returns an integer Boolean through shared expansion.
 // Loads may read a register-bound formal, the fixed thread pointer, or a
 // naturally aligned halfword or FP value through a scalar address expression.
-// The emitter supplies leaf TNs or fixed homes. A framed scalar constant
-// is materialized from its exact floating bit pattern.
+// The emitter supplies leaf TNs or fixed homes. Framed constants retain
+// exact bits, and global addresses use assembler-resolved relocation pairs.
 static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
                                   unsigned depth, OPS *ops,
                                   const RV64_Leaf_Values *values = NULL,
@@ -1265,6 +1316,10 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
   if (frame != NULL && WN_operator(value) == OPR_TAS) {
     TN *source = Expand_Leaf_Expression(WN_kid0(value), formals, depth + 1, ops, values, frame);
     return Expand_Framed_Bit_Transfer(source, type, *frame, ops);
+  }
+  if (frame != NULL && Is_Global_Data_Address(value) && type == Pointer_type &&
+      TY_kind(WN_ty(value)) == KIND_POINTER) {
+    return Expand_Framed_Data_Address(value, 0, TY_pointed(WN_ty(value)), ops);
   }
   if (frame != NULL && real && WN_operator(value) == OPR_CONST) {
     const TCON &constant = ST_tcon_val(WN_st(value));
@@ -1284,14 +1339,17 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
     const TY_IDX address_type = WN_load_addr_ty(value);
     const WN_OFFSET offset = WN_load_offset(value);
     const WN *address = WN_kid0(value);
+    const bool global = frame != NULL && WN_field_id(value) == 0 && Is_Global_Data_Address(address);
+    const WN_OFFSET displacement = global ? 0 : offset;
     if (TY_kind(address_type) != KIND_POINTER || WN_rtype(address) != Pointer_type ||
         (WN_field_id(value) != 0 && desc != MTYPE_U2) || WN_Is_Volatile_Mem(value) ||
-        !ISA_LC_Value_In_Class(offset, LC_simm12)) {
+        !ISA_LC_Value_In_Class(displacement, LC_simm12)) {
       Reject_Leaf("RV64 CG requires a nonvolatile scalar load with an encodable offset");
     }
-    Check_Aligned_Scalar_Access(address_type, desc, offset, WN_field_id(value));
-    TN *base = Expand_Leaf_Expression(address, formals, depth + 1, ops, values, frame);
-    return Convert_WHIRL_Binary_To_OPs(value, base, Gen_Literal_TN(offset, 4), NULL, ops);
+    Check_Aligned_Scalar_Access(address_type, desc, displacement, WN_field_id(value));
+    TN *base = global ? Expand_Framed_Data_Address(address, offset, TY_pointed(address_type), ops)
+                      : Expand_Leaf_Expression(address, formals, depth + 1, ops, values, frame);
+    return Convert_WHIRL_Binary_To_OPs(value, base, Gen_Literal_TN(displacement, 4), NULL, ops);
   }
   if (!real && !word && type != MTYPE_I8 && type != MTYPE_U8) {
     Reject_Leaf("RV64 CG cannot allocate this scalar expression in a leaf block");
@@ -5305,7 +5363,8 @@ static bool Has_Framed_Floating_Call(const WN *body)
   return false;
 }
 
-// Halfword and split complex objects use typed storage in the scalar frame.
+// Halfword and split complex objects use typed storage in the scalar frame,
+// including global references that need an allocated address.
 static bool Has_Framed_Storage(const WN *body)
 {
   for (const WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
@@ -5317,6 +5376,24 @@ static bool Has_Framed_Storage(const WN *body)
         ST_class(WN_st(stmt)) == CLASS_VAR && ST_sclass(WN_st(stmt)) == SCLASS_AUTO &&
         (WN_desc(stmt) == MTYPE_U2 || RV64_Complex_Enabled(TY_mtype(ST_type(WN_st(stmt)))))) {
       return true;
+    }
+    for (WN_ITER *iter = WN_WALK_TreeIter(const_cast<WN *>(stmt)); iter != NULL;
+         iter = WN_WALK_TreeNext(iter)) {
+      const WN *node = WN_ITER_wn(iter);
+      const OPERATOR op = WN_operator(node);
+      if (WN_desc(node) == MTYPE_U2 &&
+          ((op == OPR_ILOAD && Is_Global_Data_Address(WN_kid0(node))) ||
+           (op == OPR_ISTORE && Is_Global_Data_Address(WN_kid1(node))))) {
+        WN_WALK_Abort(iter);
+        return true;
+      }
+      if (Is_Global_Data_Address(node) && TY_kind(WN_ty(node)) == KIND_POINTER) {
+        const TY_IDX type = TY_pointed(WN_ty(node));
+        if (TY_mtype(type) == MTYPE_U2 || RV64_Complex_Half_Object(type)) {
+          WN_WALK_Abort(iter);
+          return true;
+        }
+      }
     }
   }
   return false;
@@ -5607,14 +5684,18 @@ static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
       TN *value = Expand_Leaf_Expression(WN_kid0(stmt), formals, 0, &ops, NULL, &frame);
       if (op == OPR_ISTORE) {
         const TY_IDX address_type = WN_ty(stmt);
+        const WN *base = WN_kid1(stmt);
+        const bool global = WN_field_id(stmt) == 0 && Is_Global_Data_Address(base);
+        const WN_OFFSET displacement = global ? 0 : offset;
         if (TY_kind(address_type) != KIND_POINTER || TY_is_const(TY_pointed(address_type)) ||
-            WN_rtype(WN_kid1(stmt)) != Pointer_type ||
-            (WN_field_id(stmt) != 0 && desc != MTYPE_U2) || WN_Is_Volatile_Mem(stmt) || !ISA_LC_Value_In_Class(offset, LC_simm12)) {
+            WN_rtype(base) != Pointer_type || (WN_field_id(stmt) != 0 && desc != MTYPE_U2) ||
+            WN_Is_Volatile_Mem(stmt) || !ISA_LC_Value_In_Class(displacement, LC_simm12)) {
           Reject_Leaf("RV64 hard-float calls require an aligned scalar indirect store");
         }
-        Check_Aligned_Scalar_Access(address_type, desc, offset, WN_field_id(stmt));
-        TN *address = Expand_Leaf_Expression(WN_kid1(stmt), formals, 0, &ops, NULL, &frame);
-        Build_OP(Framed_Store_TOP(desc), value, address, Gen_Literal_TN(offset, 4), &ops);
+        Check_Aligned_Scalar_Access(address_type, desc, displacement, WN_field_id(stmt));
+        TN *address = global ? Expand_Framed_Data_Address(base, offset, TY_pointed(address_type), &ops)
+                             : Expand_Leaf_Expression(base, formals, 0, &ops, NULL, &frame);
+        Build_OP(Framed_Store_TOP(desc), value, address, Gen_Literal_TN(displacement, 4), &ops);
       } else if (word_argument) {
         // The psABI sign-extends every 32-bit integer at the XLEN boundary.
         Build_OP(TOP_addiw, Bound_Preg_TN(offset), value, Gen_Literal_TN(0, 4), &ops);

@@ -208,6 +208,11 @@ int main()
   Operand(1, simm12, offset);
   Relocatable(1);
 
+  Instruction_Group("PC-relative data address", RV64_ADDRESS_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, jump, target);
+  Relocatable(0);
+
   // The stack adjustment is a CG pseudo, expanded after its frame is known.
   Instruction_Group("stack adjustment pseudo", TOP_spadjust, TOP_UNDEFINED);
   Result(0, gpr);

@@ -31,3 +31,27 @@ void half_pair_copy(half_pair *out, const half_pair *in)
 {
     *out = *in;
 }
+
+half_pair half_pair_global;
+
+half_pair half_pair_read_global(void)
+{
+    return half_pair_global;
+}
+
+void half_pair_write_global(half_pair value)
+{
+    half_pair_global = value;
+}
+
+_Float16 half_scalar_global;
+
+_Float16 half_scalar_read_global(void)
+{
+    return half_scalar_global;
+}
+
+void half_scalar_write_global(_Float16 value)
+{
+    half_scalar_global = value;
+}

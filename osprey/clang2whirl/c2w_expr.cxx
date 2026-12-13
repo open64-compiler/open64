@@ -1041,6 +1041,16 @@ RV64_Half_Pair_Lane(WN *pair, bool imaginary)
   return WN_CreateCvtl(OPR_CVTL, MTYPE_U4, MTYPE_V, 16, pair);
 }
 
+// Construct a binary16 storage address without changing its scalar
+// or two-field object type or declaration qualifiers.
+static WN *
+RV64_Half_Storage_Address(ST *symbol, TY_IDX pointer)
+{
+  WN *address = WN_Lda(Pointer_Mtype, 0, symbol, 0);
+  WN_set_ty(address, pointer);
+  return address;
+}
+
 // Combine two distinct payload expressions in little-endian memory order.
 static WN *
 RV64_Pack_Half_Pair(WN *real, WN *imag)
@@ -1304,7 +1314,7 @@ RV64_Mixed_Complex(WhirlExprBuilder &builder, const BinaryOperator *expr,
 // Build a binary operator or assignment. RV64 atomic assignments preserve
 // sequential consistency. Binary16 stores retain the halfword payload.
 // Mixed real operations preserve the untouched complex component. An
-// indirect binary16 pair store evaluates its address and packed value once.
+// indirect or global binary16 pair store snapshots its address and value.
 Result
 WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1331,10 +1341,20 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
 #ifdef TARG_RISCV64
     if (RV64_Is_Complex_Binary16(lhs_type)) {
       const Expr *lvalue = lhs_expr->IgnoreParens();
-      if (const auto *indirect = dyn_cast<UnaryOperator>(lvalue)) {
-        const Expr *address = indirect->getSubExpr();
-        const TY_IDX pointer = _builder->TB().ConvertType(address->getType());
-        const PREG_NUM base = RV64_Save_Half_Operand(ConvertToNode(address), Pointer_Mtype, spos);
+      const auto *reference = dyn_cast<DeclRefExpr>(lvalue);
+      ST *symbol = reference ? ST_ptr(_builder->Get_decl_st(reference->getDecl())) : NULL;
+      if (symbol == NULL || ST_level(symbol) == GLOBAL_SYMTAB) {
+        TY_IDX pointer;
+        WN *address;
+        if (symbol != NULL) {
+          pointer = Make_Pointer_Type(ST_type(symbol));
+          address = RV64_Half_Storage_Address(symbol, pointer);
+        } else {
+          const Expr *sub = cast<UnaryOperator>(lvalue)->getSubExpr();
+          pointer = _builder->TB().ConvertType(sub->getType());
+          address = ConvertToNode(sub);
+        }
+        const PREG_NUM base = RV64_Save_Half_Operand(address, Pointer_Mtype, spos);
         const PREG_NUM packed = RV64_Save_Half_Operand(ConvertToNode(rhs_expr), MTYPE_U4, spos);
         for (INT lane = 0; lane < 2; ++lane) {
           WN *payload = RV64_Half_Pair_Lane(WN_LdidPreg(MTYPE_U4, packed), lane != 0);
@@ -1345,8 +1365,6 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
         return retv ? Result::nwNode(WN_LdidPreg(MTYPE_U4, packed), MTYPE_To_TY(MTYPE_U4))
                     : Result::nwNone();
       }
-      const auto *decl = cast<DeclRefExpr>(lvalue)->getDecl();
-      ST *symbol = ST_ptr(_builder->Get_decl_st(decl));
       WN *value = ConvertToNode(rhs_expr);
       PREG_NUM saved = 0;
       if (retv) {
@@ -1360,6 +1378,27 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
         return Result::nwNode(WN_LdidPreg(MTYPE_U4, saved), MTYPE_To_TY(MTYPE_U4));
       }
       return Result::nwNode(store, 0);
+    }
+    if (lhs_type->isFloat16Type()) {
+      const auto *reference = dyn_cast<DeclRefExpr>(lhs_expr->IgnoreParens());
+      if (reference) {
+        ST *symbol = ST_ptr(_builder->Get_decl_st(reference->getDecl()));
+        if (ST_level(symbol) == GLOBAL_SYMTAB) {
+          const TY_IDX pointer = Make_Pointer_Type(ST_type(symbol));
+          WN *value = RV64_Binary16_Payload(ConvertToNode(rhs_expr));
+          PREG_NUM saved = 0;
+          if (retv) {
+            saved = RV64_Save_Half_Operand(value, MTYPE_U4, spos);
+            value = WN_LdidPreg(MTYPE_U4, saved);
+          }
+          WN *store = WN_Istore(MTYPE_U2, 0, pointer, RV64_Half_Storage_Address(symbol, pointer), value);
+          WN_Set_Linenum(store, spos);
+          if (!retv)
+            return Result::nwNode(store, 0);
+          WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), store);
+          return Result::nwNode(WN_LdidPreg(MTYPE_U4, saved), lhs_ty);
+        }
+      }
     }
     if (lhs_type->isAtomicType()) {
       WN *value = ConvertToNode(rhs_expr);
@@ -5109,7 +5148,7 @@ WhirlExprBuilder::ConvertLambdaExpr(const LambdaExpr *expr, Result dest) {
 
 // Load an lvalue as a WHIRL rvalue. RV64 preserves implicit atomic loads
 // and uses two-byte storage for binary16 objects. Parameters denote
-// incoming ABI values until they are copied into a storage object.
+// incoming ABI values. Global halfword reads carry their declared address.
 Result
 WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
 #ifdef TARG_RISCV64
@@ -5127,8 +5166,14 @@ WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
 #ifdef TARG_RISCV64
   if (expr->getType()->isFloat16Type()) {
     const auto *ref = dyn_cast<DeclRefExpr>(expr->IgnoreParens());
+    const TY_IDX storage = _builder->TB().ConvertType(expr->getType());
+    if (ref && r.isSym() && ST_level(ST_ptr(r.Sym())) == GLOBAL_SYMTAB) {
+      ST *symbol = ST_ptr(r.Sym());
+      WN *address = RV64_Half_Storage_Address(symbol, Make_Pointer_Type(ST_type(symbol)));
+      return Result::nwNode(WN_Iload(MTYPE_U2, 0, ST_type(symbol), address), storage);
+    }
     if (!ref || !isa<ParmVarDecl>(ref->getDecl()))
-      return r.ConvertToRValue(_builder->TB().ConvertType(expr->getType()));
+      return r.ConvertToRValue(storage);
   }
 #endif
   TY_IDX rty = _builder->TB().Convert_abi_value_type(expr->getType());
@@ -6671,8 +6716,8 @@ WhirlExprBuilder::ConvertAddrLabelExpr(const AddrLabelExpr *expr) {
 }
 
 // Convert source expressions and preserve the packed binary16 payload
-// across conversions and calls. Indirect half-complex objects are read
-// as two halfwords through one evaluated address.
+// across conversions and calls. Indirect and global half-complex objects
+// are read as two halfwords through one evaluated address.
 Result
 WhirlExprBuilder::ConvertExpr(const Expr *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -6686,8 +6731,16 @@ WhirlExprBuilder::ConvertExpr(const Expr *expr, Result dest, BOOL retv) {
     const SRCPOS position = SetSrcPos(getLocation(expr));
     const TY_IDX type = _builder->TB().Convert_abi_value_type(expr->getType());
     if (const auto *ref = dyn_cast<DeclRefExpr>(value)) {
-      const ST_IDX index = _builder->Get_decl_st(ref->getDecl());
-      return Result::nwNode(WN_Ldid(MTYPE_U4, 0, ST_ptr(index), MTYPE_To_TY(MTYPE_U4)), type);
+      ST *symbol = ST_ptr(_builder->Get_decl_st(ref->getDecl()));
+      if (ST_level(symbol) == GLOBAL_SYMTAB) {
+        const TY_IDX object = ST_type(symbol);
+        WN *address = RV64_Half_Storage_Address(symbol, Make_Pointer_Type(object));
+        const PREG_NUM base = RV64_Save_Half_Operand(address, Pointer_Mtype, position);
+        WN *real = WN_Iload(MTYPE_U2, 0, object, WN_LdidPreg(Pointer_Mtype, base));
+        WN *imag = WN_Iload(MTYPE_U2, 2, object, WN_LdidPreg(Pointer_Mtype, base));
+        return Result::nwNode(RV64_Pack_Half_Pair(real, imag), type);
+      }
+      return Result::nwNode(WN_Ldid(MTYPE_U4, 0, symbol, MTYPE_To_TY(MTYPE_U4)), type);
     }
     if (const auto *call = dyn_cast<CallExpr>(value)) {
       const FunctionDecl *callee = call->getDirectCallee();

@@ -25,6 +25,13 @@ int main()
   Any_Result_Available_Time(1);
   Resource_Requirement(issue, 0);
 
+  // A PC-relative address owns its adjacent instruction pair.
+  Instruction_Group("PC-relative address", RV64_ADDRESS_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
+  Any_Operand_Access_Time(0);
+  Any_Result_Available_Time(2);
+  Resource_Requirement(issue, 0);
+  Resource_Requirement(issue, 1);
+
   // A reservation attempt expands to at most five instructions. A retry
   // stays inside the pseudo and has no scheduling boundary.
   Instruction_Group("reservation loop", RV64_DIRECT_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);

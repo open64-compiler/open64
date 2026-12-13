@@ -12,6 +12,10 @@ extern void half_record_copy(struct half_record *, const struct half_record *);
 extern half_pair half_pair_load(const half_pair *);
 extern void half_pair_store(half_pair *, half_pair);
 extern void half_pair_copy(half_pair *, const half_pair *);
+extern half_pair half_pair_read_global(void);
+extern void half_pair_write_global(half_pair);
+extern _Float16 half_scalar_read_global(void);
+extern void half_scalar_write_global(_Float16);
 
 /* Check exact halfword access widths and contents through both ABI directions. */
 int check(void)
@@ -39,5 +43,11 @@ int check(void)
     if (buffer.head != 0x1234 || buffer.tail != 0xabcd ||
         buffer.pair.bits[0] != input.bits[0] || buffer.pair.bits[1] != input.bits[1])
         return 5;
-    return 0;
+    half_pair_write_global(input.value);
+    loaded.value = half_pair_read_global();
+    if (loaded.bits[0] != input.bits[0] || loaded.bits[1] != input.bits[1])
+        return 6;
+    half_scalar_write_global(payload.value);
+    const half_bits scalar_global = {.value = half_scalar_read_global()};
+    return scalar_global.bits == payload.bits ? 0 : 7;
 }

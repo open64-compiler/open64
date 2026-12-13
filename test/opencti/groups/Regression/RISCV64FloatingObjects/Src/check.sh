@@ -44,8 +44,11 @@ case "$stem" in
     reject-complex-volatile) source=$(readlink -f complex-memory.c); set -- -DTEST_VOLATILE ;;
     half-copy) source=$(readlink -f copy-half.c) ;;
     half-arithmetic) source=$(readlink -f half-arithmetic.c) ;;
-    half-record-pointer)
+    half-record-pointer|half-record-pic)
         source=$(readlink -f half-record-pointer.c); oracle=$(readlink -f half-record-oracle.c)
+        if [ "$stem" = half-record-pic ]; then
+            set -- -fPIC
+        fi
         ;;
     half-storage-calls|half-storage-lp64)
         source=$(readlink -f half-storage-calls.c); oracle=$(readlink -f half-storage-oracle.c)
@@ -146,7 +149,7 @@ case "$stem" in
         grep -Eq '^[[:space:]]*b(eq|ne)[[:space:]].*\.Lrv64_opt_skip_' "$object.s"
         grep -Eq '^[[:space:]]*jal[[:space:]].*\.Lrv64_frame_' "$object.s"
         ;;
-    half-record-pointer)
+    half-record-pointer|half-record-pic)
         grep -Fq 'return local.value;' "$object.T"
         grep -Fq 'U2ISTORE' "$object.T"
         grep -Eq 'U(4|8)U2ILOAD' "$object.T"
@@ -275,6 +278,18 @@ clang_rv64()
 
 clang_rv64 -fintegrated-as -c "$object.s" -o "$object.o" > assemble.log 2>&1
 case "$stem" in
+    half-record-pointer|half-record-pic)
+        "$llvm/llvm-readelf" -r "$object.o" > relocations.txt
+        high=R_RISCV_PCREL_HI20
+        if [ "$stem" = half-record-pic ]; then
+            high=R_RISCV_GOT_HI20
+            test "$(grep -c 'R_RISCV_PCREL_LO12_I' relocations.txt)" -eq 4
+        else
+            test "$(grep -c 'R_RISCV_PCREL_LO12_I.*\.Lrv64_data_' relocations.txt)" -eq 4
+        fi
+        test "$(grep -c "$high.*half_pair_global" relocations.txt)" -eq 2
+        test "$(grep -c "$high.*half_scalar_global" relocations.txt)" -eq 2
+        ;;
     half-compare|half-compare-original)
         "$llvm/llvm-objdump" -d "$object.o" > "$object.disassembly.txt"
         grep -Eq '[[:space:]]f(lt|gt)\.s[[:space:]]' "$object.disassembly.txt"
@@ -282,7 +297,7 @@ case "$stem" in
 esac
 clang_rv64 -fintegrated-as -c "$start" -o start.o > start.log 2>&1
 if [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
-   [ "$stem" = half-record-pointer ] || [ "$stem" = complex-control-flow ] || [ "$stem" = complex-mixed ] || [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] || [ "$stem" = half-storage-calls ] || [ "$stem" = half-storage-lp64 ] ||
+   [ "$stem" = half-record-pointer ] || [ "$stem" = half-record-pic ] || [ "$stem" = complex-control-flow ] || [ "$stem" = complex-mixed ] || [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] || [ "$stem" = half-storage-calls ] || [ "$stem" = half-storage-lp64 ] ||
    [ "$stem" = complex-arithmetic ] || [ "$stem" = complex-half-globals ] ||
    [ "$stem" = complex-int-abi ] || [ "$stem" = complex-pressure-abi ] ||
    [ "$stem" = complex-half-int ] || [ "$stem" = complex-half-values ]; then
