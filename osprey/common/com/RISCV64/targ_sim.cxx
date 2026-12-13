@@ -78,8 +78,8 @@ static BOOL Is_RV64_Scalar(TY_IDX type)
            TY_size(type) <= 8;
 }
 
-// LP64D returns complex values in fa0/fa1. Shared lowering can first
-// request one simulated complex value, then consume the physical pair.
+// Complex results use fa0/fa1 on LP64D and memory-order words on LP64.
+// Shared lowering can request one simulated complex value in either ABI.
 // Scalar and integer aggregate returns retain their existing locations.
 RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level level)
 {
@@ -98,18 +98,30 @@ RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level level)
                 info.preg[word] = First_Int_Preg_Return_Offset + word;
             }
         }
-    } else if (RV64_LP64D_Complex(TY_mtype(type))) {
+    } else if (RV64_Complex_Half_Value(type)) {
+        const bool floating = Target_ABI == ABI_lp64d;
+        info.count = floating && level != Use_Simulated ? 2 : 1;
+        info.preg[0] = floating ? First_Float_Preg_Return_Offset : First_Int_Preg_Return_Offset;
+        info.mtype[0] = info.count == 2 ? MTYPE_F8 : MTYPE_U4;
+        if (info.count == 2) {
+            info.mtype[1] = MTYPE_F8;
+            info.preg[1] = info.preg[0] + 1;
+        }
+    } else if (RV64_Complex_Enabled(TY_mtype(type))) {
         const TYPE_ID complex = TY_mtype(type);
-        info.preg[0] = First_Float_Preg_Return_Offset;
+        const bool floating = Target_ABI == ABI_lp64d;
+        info.preg[0] = floating ? First_Float_Preg_Return_Offset : First_Int_Preg_Return_Offset;
         if (level == Use_Simulated) {
             info.count = 1;
             info.mtype[0] = complex;
         } else {
-            const TYPE_ID component = Mtype_complex_to_real(complex);
-            info.count = 2;
+            const TYPE_ID component = floating ? Mtype_complex_to_real(complex) : MTYPE_U8;
+            info.count = floating || complex == MTYPE_C8 ? 2 : 1;
             info.mtype[0] = component;
-            info.mtype[1] = component;
-            info.preg[1] = First_Float_Preg_Return_Offset + 1;
+            if (info.count == 2) {
+                info.mtype[1] = component;
+                info.preg[1] = info.preg[0] + 1;
+            }
         }
     } else if (RV64_LP64D_Real(TY_mtype(type))) {
         info.count = 1;
@@ -150,23 +162,24 @@ static PLOC Setup_Parameter_Locations(TY_IDX)
     return PLOC();
 }
 
-// Assign a named real or complex pair in the independent LP64D FP bank.
-// The signature gate verifies that the entire value fits before lowering.
+// Select the FP bank only if the entire named argument fits. Complex
+// fallback occupies one or two integer slots and may straddle a7 and stack.
 static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
 {
     PLOC location = {};
     const TYPE_ID mtype = TY_mtype(type);
-    if (RV64_LP64D_Real(mtype) || RV64_LP64D_Complex(mtype)) {
-        const INT slots = RV64_LP64D_Complex(mtype) ? 2 : 1;
-        FmtAssert(next_float_param + slots <= MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS,
-                  ("RV64 LP64D requires consecutive floating point argument registers"));
+    const bool complex = RV64_Complex_Enabled(mtype);
+    const bool pair = complex || RV64_Complex_Half_Value(type);
+    const INT fp_slots = pair ? 2 : 1;
+    if ((RV64_LP64D_Real(mtype) || (pair && Target_ABI == ABI_lp64d)) &&
+        next_float_param + fp_slots <= MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
         PLOC_reg(location) = First_Float_Preg_Param_Offset + next_float_param;
         PLOC_offset(location) = 8 * next_float_param;
         PLOC_size(location) = TY_size(type);
-        next_float_param += slots;
+        next_float_param += fp_slots;
         return location;
     }
-    const INT words = RV64_LP64_Integer_Struct_Words(type);
+    const INT words = complex ? (TY_size(type) + 7) / 8 : RV64_LP64_Integer_Struct_Words(type);
     FmtAssert(Is_RV64_Scalar(type) || words == 1 || words == 2,
               ("RV64 LP64 requires a supported integer argument"));
     ++Current_Param_Num;
@@ -177,6 +190,12 @@ static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
     Last_Param_Offset += 8 * slots;
     Current_Param_Num += slots - 1;
     return location;
+}
+
+// Return the logical extent of the current input or output integer sequence.
+INT RV64_Integer_Parameter_Area(void)
+{
+    return Last_Param_Offset;
 }
 
 static INT aggregate_words_remaining;

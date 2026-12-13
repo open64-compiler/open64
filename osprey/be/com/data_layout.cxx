@@ -1240,7 +1240,8 @@ struct Assign_Section_Names
  * In -32 there is only the arg build-area in the caller.
  * Calc_Actual_Area is used for area 1;
  * Min_Formal_Area_Bytes is used for area 2.
- * Calc_Actual_Area calculates the area, but does not allocate it.
+ * Calc_Actual_Area calculates the area, but does not allocate it. On RV64
+ * the size follows the integer/stack sequence independently of the FPRs.
  * Use Allocate_Formal_Offsets routine to allocate.
  */
 
@@ -1294,7 +1295,9 @@ Calc_Actual_Area ( TY_IDX pu_type, WN *pu_tree )
 #if defined(TARG_PPC32)   
     size = int_type + double_type;
 #endif
-#if !defined(TARG_X8664) && !defined(TARG_PPC32) && !defined(TARG_UWASM)
+#if defined(TARG_RISCV64)
+                size = RV64_Integer_Parameter_Area();
+#elif !defined(TARG_X8664) && !defined(TARG_PPC32) && !defined(TARG_UWASM)
 		size = PLOC_total_size(ploc);
 #endif
 		break;
@@ -1951,7 +1954,8 @@ Get_Altentry_UpFormal_Symbol (ST *formal, PLOC ploc)
   return upformal;
 }
 
-/* Calculate size needed for formals and upformals */
+/* Calculate size needed for formals and upformals. RV64 tracks its
+ * integer and stack area separately from the floating argument bank. */
 /* TODO:  account for FTEMP area needed for alt-entry */
 void
 Calc_Formal_Area (WN *pu_tree, INT32 *formal_size, INT32 *upformal_size)
@@ -1961,6 +1965,24 @@ Calc_Formal_Area (WN *pu_tree, INT32 *formal_size, INT32 *upformal_size)
   TY_IDX pu_ty = ST_pu_type (st);
   FmtAssert(WN_opcode(pu_tree) == OPC_FUNC_ENTRY, ("not a func-entry"));
 
+#ifdef TARG_RISCV64
+  if (!TY_is_varargs(pu_ty)) {
+    // Both banks need formal homes. Only the integer sequence contributes
+    // to the caller-owned incoming stack area.
+    Setup_Input_Parameter_Locations(pu_ty);
+    *formal_size = 0;
+    for (INT index = 0; index < WN_num_formals(pu_tree); ++index) {
+      const PLOC place = Get_Input_Parameter_Location(TY_Of_Parameter(WN_formal(pu_tree, index)));
+      if (!PLOC_on_stack(place)) {
+        *formal_size += ROUNDUP(PLOC_size(place), 8);
+      }
+    }
+    const INT size = RV64_Integer_Parameter_Area();
+    *upformal_size = MAX(size - Formal_Save_Area_Size, 0);
+    Set_PU_arg_area_size(pu_ty, size);
+    return;
+  }
+#endif
   if (TY_is_varargs (pu_ty)) {
 #ifdef TARG_PPC32
        extern INT Float_Formal_Save_Area_Size;
@@ -1992,7 +2014,9 @@ Calc_Formal_Area (WN *pu_tree, INT32 *formal_size, INT32 *upformal_size)
 	    Set_PU_arg_area_size(pu_ty, PLOC_total_size(ploc));
 #endif
 	}
-#ifndef TARG_X8664
+#if defined(TARG_RISCV64)
+        Set_PU_arg_area_size(pu_ty, RV64_Integer_Parameter_Area());
+#elif !defined(TARG_X8664)
 	Set_PU_arg_area_size(pu_ty, PLOC_total_size(ploc));
 #endif
   }

@@ -35,6 +35,9 @@
 #include "c2w_builder.h"
 #include "c2w_tracer.h"
 #include "c2w_utils.h"
+#ifdef TARG_RISCV64
+#include "targ_sim.h"
+#endif
 
 using namespace clang;
 
@@ -275,7 +278,7 @@ WhirlTypeBuilder::ConvertComplexType(const ComplexType *type) {
   if (RV64_Is_Complex_Binary16(QualType(type, 0))) {
     TY_IDX ty_idx;
     TY &ty = New_TY(ty_idx);
-    TY_Init(ty, 4, KIND_STRUCT, MTYPE_M, Save_Str(".rv64.complex_binary16"));
+    TY_Init(ty, 4, KIND_STRUCT, MTYPE_M, Save_Str(RV64_COMPLEX_HALF_OBJECT_NAME));
     Set_TY_align(ty_idx, 2);
     FLD_HANDLE real = New_FLD();
     FLD_Init(real, Save_Str("real"), elem_ty, 0);
@@ -397,14 +400,22 @@ WhirlTypeBuilder::NeedFakeParm(QualType type) {
   return false;
 }
 
-// Represent a validated RV64 binary16 call boundary with a full FPR-width
-// carrier. This type is opaque and is never used for binary16 object storage.
+// Use opaque binary16 ABI values. Complex binary16 packs both payloads
+// into a named U4 scalar whose physical lanes are selected during lowering.
 TY_IDX
 WhirlTypeBuilder::Convert_abi_value_type(QualType type)
 {
 #ifdef TARG_RISCV64
   if (type->isFloat16Type())
     return MTYPE_To_TY(MTYPE_F8);
+  if (RV64_Is_Complex_Binary16(type)) {
+    if (_rv64_complex_half_value == TY_IDX_ZERO) {
+      TY &value = New_TY(_rv64_complex_half_value);
+      TY_Init(value, 4, KIND_SCALAR, MTYPE_U4, Save_Str(RV64_COMPLEX_HALF_VALUE_NAME));
+      Set_TY_align(_rv64_complex_half_value, 4);
+    }
+    return _rv64_complex_half_value;
+  }
 #endif
   return ConvertType(type);
 }

@@ -44,6 +44,7 @@
 
 #include "stab.h"
 #include "targ_sim_core.h"
+#include <string.h>
 
 // F/D arithmetic depends on the ISA, independently of the calling convention.
 static inline BOOL RV64_Real_Registers_Enabled(TYPE_ID mtype)
@@ -57,12 +58,55 @@ static inline BOOL RV64_LP64D_Real(TYPE_ID mtype)
     return Target_ABI == ABI_lp64d && (mtype == MTYPE_F4 || mtype == MTYPE_F8);
 }
 
-// Complex binary32 and binary64 use the hard-float pair protocol.
-static inline BOOL RV64_LP64D_Complex(TYPE_ID mtype)
+// Complex binary32 and binary64 use hardware scalar lanes on F/D ISAs.
+static inline BOOL RV64_Complex_Enabled(TYPE_ID mtype)
 {
-    return Target_ABI == ABI_lp64d && RV64_Has_FD(Target_ISA) &&
-           (mtype == MTYPE_C4 || mtype == MTYPE_C8);
+    return RV64_Has_FD(Target_ISA) && (mtype == MTYPE_C4 || mtype == MTYPE_C8);
 }
+
+// The mapper uses this named U4 carrier for by-value complex binary16.
+// Storage uses the existing separate structure with two U2 fields.
+#define RV64_COMPLEX_HALF_VALUE_NAME ".rv64.complex_binary16_value"
+#define RV64_COMPLEX_HALF_OBJECT_NAME ".rv64.complex_binary16"
+
+// Recognize the mapped ABI carrier without changing the type table format.
+static inline BOOL RV64_Complex_Half_Value(TY_IDX type)
+{
+    return type != 0 && TY_kind(type) == KIND_SCALAR && TY_mtype(type) == MTYPE_U4 &&
+           TY_size(type) == 4 && strcmp(TY_name(type), RV64_COMPLEX_HALF_VALUE_NAME) == 0;
+}
+
+// Identify the separately mapped two-halfword object representation.
+static inline BOOL RV64_Complex_Half_Object(TY_IDX type)
+{
+    return type != 0 && TY_kind(type) == KIND_STRUCT && TY_size(type) == 4 &&
+           !TY_is_union(type) && strcmp(TY_name(type), RV64_COMPLEX_HALF_OBJECT_NAME) == 0;
+}
+
+// Determine the component transport type selected for a complex parameter.
+static inline TYPE_ID RV64_Complex_Parm_Type(TYPE_ID type, PLOC location)
+{
+    return Is_Fp_Output_Preg(PLOC_reg(location)) ? Mtype_complex_to_real(type) : MTYPE_U8;
+}
+
+// Enumerate physical pieces in memory order without changing the parameter walk.
+static inline PLOC RV64_Complex_Parm_Piece(PLOC location, TYPE_ID type, INT index)
+{
+    const TYPE_ID piece_type = RV64_Complex_Parm_Type(type, location);
+    const INT width = MTYPE_byte_size(piece_type);
+    PLOC piece = location;
+    PLOC_offset(piece) += index * width;
+    PLOC_size(piece) = index * width < PLOC_size(location) ? width : 0;
+    if (PLOC_reg(location) != 0) {
+        const PREG_NUM reg = PLOC_reg(location) + index;
+        PLOC_reg(piece) = Is_Fp_Output_Preg(PLOC_reg(location)) || Is_Int_Output_Preg(reg) ? reg : 0;
+    }
+    return piece;
+}
+
+// Report the completed integer sequence's logical extent, including its
+// register slots. Later FP arguments must not reduce the outgoing stack size.
+extern INT RV64_Integer_Parameter_Area(void);
 
 // Return the number of contiguous XLEN integer fields supported by the
 // current aggregate ABI, or zero for an unsupported layout.

@@ -1,4 +1,172 @@
-#ifdef CHECK_COMPLEX_REGISTERS
+#if defined(CHECK_COMPLEX_HALF_VALUES)
+#include "complex-fallback.h"
+
+typedef _Complex _Float16 abi_ch;
+extern abi_ch half_complex_identity(abi_ch);
+extern abi_ch half_complex_swap(abi_ch);
+extern abi_ch half_complex_conjugate(abi_ch);
+extern abi_ch half_complex_add(abi_ch, abi_ch);
+extern abi_ch half_complex_sub(abi_ch, abi_ch);
+extern abi_ch half_complex_mul(abi_ch, abi_ch);
+extern abi_ch half_complex_div(abi_ch, abi_ch);
+extern abi_ch half_complex_forward(abi_ch);
+extern abi_ch half_complex_indirect(abi_ch (*)(abi_ch), abi_ch);
+extern abi_ch half_complex_pressure(ABI_FPR7 abi_ch, double);
+extern abi_ch half_complex_stack(ABI_GPR7, unsigned long g7, ABI_FPR7 abi_ch, double);
+
+abi_ch oracle_half_complex(abi_ch value)
+{
+    return __builtin_complex(__imag__ value, __real__ value);
+}
+
+abi_ch oracle_half_pressure(ABI_FPR7 abi_ch value, double tail)
+{
+    if (tail != 19.0)
+        return __builtin_complex(0.0F16, 0.0F16);
+#ifdef TEST_PRESSURE
+    if (f0 != 1.0 || f6 != 7.0)
+        return __builtin_complex(0.0F16, 0.0F16);
+#endif
+    return oracle_half_complex(value);
+}
+
+abi_ch oracle_half_stack(ABI_GPR7, unsigned long g7, ABI_FPR7 abi_ch value, double tail)
+{
+    if (g0 != 10 || g6 != 16 || g7 != 17)
+        return __builtin_complex(0.0F16, 0.0F16);
+    return oracle_half_pressure(ABI_FPR_VALUES value, tail);
+}
+
+#ifdef TEST_PRESSURE
+/* Call a generated function with two boxed inputs and check all 64 bits
+ * of each result lane, including the signed zero and NaN payload. */
+extern int oracle_half_boxes(void);
+__asm__(
+    ".text\n"
+    ".globl oracle_half_boxes\n"
+    ".type oracle_half_boxes,@function\n"
+    "oracle_half_boxes:\n"
+    "  addi sp,sp,-16\n"
+    "  sd ra,8(sp)\n"
+    "  li t0,-32768\n"
+    "  fmv.d.x fa0,t0\n"
+    "  li t0,-33227\n"
+    "  fmv.d.x fa1,t0\n"
+    "  call half_complex_swap\n"
+    "  fmv.x.d t0,fa0\n"
+    "  li t1,-33227\n"
+    "  bne t0,t1,1f\n"
+    "  fmv.x.d t0,fa1\n"
+    "  li t1,-32768\n"
+    "  bne t0,t1,1f\n"
+    "  li a0,0\n"
+    "  j 2f\n"
+    "1: li a0,1\n"
+    "2: ld ra,8(sp)\n"
+    "  addi sp,sp,16\n"
+    "  ret\n"
+    ".size oracle_half_boxes,.-oracle_half_boxes\n");
+#endif
+
+int check(void)
+{
+    union { abi_ch value; unsigned short bits[2]; } input, output;
+    input.bits[0] = 0x8000;
+    input.bits[1] = 0x7e35;
+    output.value = half_complex_identity(input.value);
+    if (output.bits[0] != 0x8000 || output.bits[1] != 0x7e35)
+        return 1;
+    output.value = half_complex_swap(input.value);
+    if (output.bits[0] != 0x7e35 || output.bits[1] != 0x8000)
+        return 2;
+    output.value = half_complex_conjugate(input.value);
+    if (output.bits[0] != 0x8000 || output.bits[1] != 0xfe35)
+        return 3;
+    const abi_ch a = __builtin_complex(1.0F16, 2.0F16);
+    const abi_ch b = __builtin_complex(3.0F16, 4.0F16);
+    output.value = half_complex_add(a, b);
+    if (output.bits[0] != 0x4400 || output.bits[1] != 0x4600)
+        return 4;
+    output.value = half_complex_sub(a, b);
+    if (output.bits[0] != 0xc000 || output.bits[1] != 0xc000)
+        return 5;
+    output.value = half_complex_forward(input.value);
+    if (output.bits[0] != 0x7e35 || output.bits[1] != 0x8000)
+        return 6;
+    output.value = half_complex_indirect(oracle_half_complex, input.value);
+    if (output.bits[0] != 0x7e35 || output.bits[1] != 0x8000)
+        return 7;
+    output.value = half_complex_pressure(ABI_TEST_FLOATS input.value, 19.0);
+    if (output.bits[0] != 0x7e35 || output.bits[1] != 0x8000)
+        return 8;
+    output.value = half_complex_stack(ABI_TEST_INTS, 17, ABI_TEST_FLOATS input.value, 19.0);
+    if (output.bits[0] != 0x7e35 || output.bits[1] != 0x8000)
+        return 9;
+    output.value = half_complex_mul(a, b);
+    if (output.bits[0] != 0xc500 || output.bits[1] != 0x4900)
+        return 10;
+    output.value = half_complex_div(output.value, b);
+    if (output.bits[0] != 0x3c00 || output.bits[1] != 0x4000)
+        return 11;
+#ifdef TEST_PRESSURE
+    if (oracle_half_boxes())
+        return 12;
+#endif
+    return 0;
+}
+#elif defined(CHECK_COMPLEX_FALLBACK)
+#include "complex-fallback.h"
+
+abi_cd oracle_fallback_split(ABI_GPR7, ABI_FPR7 abi_cd pair, double tail)
+{
+    if (g0 != 10 || g6 != 16)
+        return __builtin_complex(0.0, 0.0);
+#ifdef TEST_PRESSURE
+    if (f0 != 1.0 || f6 != 7.0)
+        return __builtin_complex(0.0, 0.0);
+#endif
+    return __builtin_complex(__real__ pair, __imag__ pair + tail);
+}
+
+abi_cd oracle_fallback_stack(ABI_GPR7, unsigned long g7, ABI_FPR7 abi_cd pair, double tail)
+{
+    if (g7 != 17)
+        return __builtin_complex(0.0, 0.0);
+    return oracle_fallback_split(ABI_GPR_VALUES, ABI_FPR_VALUES pair, tail);
+}
+
+static abi_cd oracle_swap(abi_cd pair)
+{
+    return __builtin_complex(__imag__ pair, __real__ pair);
+}
+
+int check(void)
+{
+    union { abi_cf value; unsigned bits[2]; } f, r;
+    f.bits[0] = 0x80000000;
+    f.bits[1] = 0x7fc04321;
+    r.value = complex_fallback_swap(ABI_TEST_FLOATS f.value, 11.0);
+    if (r.bits[0] != f.bits[1] || r.bits[1] != f.bits[0])
+        return 1;
+    const abi_cd d = __builtin_complex(3.0, -8.0);
+    abi_cd q = complex_fallback_split(ABI_TEST_INTS, ABI_TEST_FLOATS d, 13.0);
+    if (__real__ q != 3.0 || __imag__ q != 5.0)
+        return 2;
+    q = complex_fallback_stack(ABI_TEST_INTS, 17, ABI_TEST_FLOATS d, 13.0);
+    if (__real__ q != 16.0 || __imag__ q != -8.0)
+        return 3;
+    q = complex_fallback_call(ABI_TEST_INTS, ABI_TEST_FLOATS d, 13.0);
+    if (__real__ q != 3.0 || __imag__ q != 5.0)
+        return 4;
+    q = complex_fallback_call_stack(ABI_TEST_INTS, 17, ABI_TEST_FLOATS d, 13.0);
+    if (__real__ q != 3.0 || __imag__ q != 5.0)
+        return 5;
+    q = complex_indirect(oracle_swap, d);
+    if (__real__ q != -8.0 || __imag__ q != 3.0)
+        return 6;
+    return 0;
+}
+#elif defined(CHECK_COMPLEX_REGISTERS)
 typedef _Complex float cf;
 typedef _Complex double cd;
 

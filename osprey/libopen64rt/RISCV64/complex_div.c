@@ -1,11 +1,12 @@
-/* RV64 LP64D complex division runtime for Open64-generated calls.
+/* RV64 LP64 and LP64D complex division runtime for Open64-generated calls.
  * Finite operations widen before arithmetic. IEEE special values and zero
  * denominators use the corresponding LLVM compiler-rt entry point.
  */
 
-#if !defined(__riscv) || __riscv_xlen != 64 || !defined(__riscv_float_abi_double) || \
+#if !defined(__riscv) || __riscv_xlen != 64 || \
+    (!defined(__riscv_float_abi_double) && !defined(__riscv_float_abi_soft)) || \
     __LDBL_MANT_DIG__ != 113 || __LDBL_MAX_EXP__ != 16384
-#error "Open64 complex division requires RV64 LP64D with IEEE binary128 long double"
+#error "Open64 complex division requires RV64 LP64 or LP64D with IEEE binary128 long double"
 #endif
 
 extern float _Complex __divsc3(float, float, float, float);

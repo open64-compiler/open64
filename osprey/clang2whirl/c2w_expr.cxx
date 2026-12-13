@@ -1007,6 +1007,83 @@ RV64_Narrow_To_Half_Storage(WN *value, SRCPOS position)
   return WN_CreateCvtl(OPR_CVTL, MTYPE_U4, MTYPE_V, 16, word);
 }
 
+// Read one component of a packed complex binary16 expression as a U2 payload.
+static WN *
+RV64_Half_Pair_Lane(WN *pair, bool imaginary)
+{
+  if (imaginary)
+    pair = WN_Lshr(MTYPE_U4, pair, WN_Intconst(MTYPE_I4, 16));
+  return WN_CreateCvtl(OPR_CVTL, MTYPE_U4, MTYPE_V, 16, pair);
+}
+
+// Combine two distinct payload expressions in little-endian memory order.
+static WN *
+RV64_Pack_Half_Pair(WN *real, WN *imag)
+{
+  return WN_Bior(MTYPE_U4, real, WN_Shl(MTYPE_U4, imag, WN_Intconst(MTYPE_I4, 16)));
+}
+
+// Keep a single evaluated value live across any later conversion call.
+static PREG_NUM
+RV64_Save_Half_Operand(WN *value, TYPE_ID type, SRCPOS position)
+{
+  const PREG_NUM preg = Create_Preg(type, ".complex.half");
+  WN *save = WN_StidIntoPreg(type, preg, MTYPE_To_PREG(type), value);
+  WN_Set_Linenum(save, position);
+  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
+  return preg;
+}
+
+// Widen one U2 payload using the existing scalar binary16 runtime boundary.
+static WN *
+RV64_Widen_Half_Lane(WN *value, SRCPOS position)
+{
+  WN *wide = WN_Cvt(MTYPE_U4, MTYPE_U8, value);
+  WN *bits = WN_Bior(MTYPE_U8, wide, WN_Intconst(MTYPE_U8, -65536));
+  return RV64_Emit_Binary16_Conversion(WN_Tas(MTYPE_F8, MTYPE_To_TY(MTYPE_F8), bits),
+                                     true, position);
+}
+
+// Widen a pair once and materialize a normal C4 object for shared lowering.
+static ST *
+RV64_Widen_Half_Pair(WN *value, SRCPOS position)
+{
+  const PREG_NUM packed = RV64_Save_Half_Operand(value, MTYPE_U4, position);
+  WN *real = RV64_Widen_Half_Lane(RV64_Half_Pair_Lane(WN_LdidPreg(MTYPE_U4, packed), false),
+                                 position);
+  const PREG_NUM real_preg = RV64_Save_Half_Operand(real, MTYPE_F4, position);
+  WN *imag = RV64_Widen_Half_Lane(RV64_Half_Pair_Lane(WN_LdidPreg(MTYPE_U4, packed), true),
+                                 position);
+  const TY_IDX type = MTYPE_To_TY(MTYPE_C4);
+  ST *slot = Create_tmp_sym(type, ".complex.half.wide", position);
+  WN *pair = WN_Binary(OPR_PAIR, MTYPE_C4, WN_LdidPreg(MTYPE_F4, real_preg), imag);
+  WN *save = WN_Stid(MTYPE_C4, 0, slot, type, pair);
+  WN_Set_Linenum(save, position);
+  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
+  return slot;
+}
+
+// Compute arithmetic through the existing C4 representation and narrow
+// each resulting component once before publishing the packed value.
+static WN *
+RV64_Compute_Half_Pair(BinaryOperatorKind op, ST *left, ST *right, SRCPOS position)
+{
+  const TY_IDX type = MTYPE_To_TY(MTYPE_C4);
+  WN *lhs = WN_Ldid(MTYPE_C4, 0, left, type);
+  WN *rhs = WN_Ldid(MTYPE_C4, 0, right, type);
+  const OPERATOR oper = op == BO_Add ? OPR_ADD : op == BO_Sub ? OPR_SUB
+                        : op == BO_Mul ? OPR_MPY : OPR_DIV;
+  ST *slot = Create_tmp_sym(type, ".complex.half.result", position);
+  WN *save = WN_Stid(MTYPE_C4, 0, slot, type, WN_Binary(oper, MTYPE_C4, lhs, rhs));
+  WN_Set_Linenum(save, position);
+  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
+  const TY_IDX component = MTYPE_To_TY(MTYPE_F4);
+  WN *real = RV64_Narrow_To_Half_Storage(WN_Ldid(MTYPE_F4, 0, slot, component), position);
+  const PREG_NUM real_preg = RV64_Save_Half_Operand(real, MTYPE_U4, position);
+  WN *imag = RV64_Narrow_To_Half_Storage(WN_Ldid(MTYPE_F4, 4, slot, component), position);
+  return RV64_Pack_Half_Pair(WN_LdidPreg(MTYPE_U4, real_preg), imag);
+}
+
 // Convert admitted half loads to F4 and compute signs and arithmetic at that
 // precision. Keep a left result safe across conversion calls on the right.
 static WN *
@@ -1112,7 +1189,8 @@ WhirlExprBuilder::Convert_Implicit_Atomic(const Expr *lvalue, INTRINSIC intrinsi
 #endif
 
 // Build a binary operator or assignment. RV64 atomic assignments preserve
-// sequential consistency, and half stores use the existing U2 storage type.
+// sequential consistency. Binary16 stores transfer a scalar or packed
+// payload into the existing halfword storage layout.
 Result
 WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1137,6 +1215,23 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
   BinaryOperatorKind opcode = expr->getOpcode();
   if (opcode == clang::BO_Assign) {
 #ifdef TARG_RISCV64
+    if (RV64_Is_Complex_Binary16(lhs_type)) {
+      const auto *decl = cast<DeclRefExpr>(lhs_expr->IgnoreParens())->getDecl();
+      ST *symbol = ST_ptr(_builder->Get_decl_st(decl));
+      WN *value = ConvertToNode(rhs_expr);
+      PREG_NUM saved = 0;
+      if (retv) {
+        saved = RV64_Save_Half_Operand(value, MTYPE_U4, spos);
+        value = WN_LdidPreg(MTYPE_U4, saved);
+      }
+      WN *store = WN_Stid(MTYPE_U4, 0, symbol, MTYPE_To_TY(MTYPE_U4), value);
+      WN_Set_Linenum(store, spos);
+      if (retv) {
+        WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), store);
+        return Result::nwNode(WN_LdidPreg(MTYPE_U4, saved), MTYPE_To_TY(MTYPE_U4));
+      }
+      return Result::nwNode(store, 0);
+    }
     if (lhs_type->isAtomicType()) {
       WN *value = ConvertToNode(rhs_expr);
       SetSrcPos(getLocation(expr));
@@ -1389,6 +1484,7 @@ WhirlExprBuilder::EmitCallee(const Expr *expr) {
 }
 
 // Build a call and, when requested, pair it with a read of the ABI result.
+// Capture a packed binary16 complex result before later operand calls.
 Result
 WhirlExprBuilder::ConvertCallExpr(const CallExpr *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1547,7 +1643,7 @@ WhirlExprBuilder::ConvertCallExpr(const CallExpr *expr, Result dest, BOOL retv) 
     }
     Is_True(func_type->isFunctionType(), ("invalid function type"));
     TY_IDX rty = _builder->TB().ConvertType(func_type);
-    ret_ty_idx = _builder->TB().ConvertType(expr->getType());
+    ret_ty_idx = _builder->TB().Convert_abi_value_type(expr->getType());
     if (expr->isGLValue())
       ret_ty_idx = Make_Pointer_Type(ret_ty_idx);
     call_wn = WN_Icall(retv ? TY_mtype(ret_ty_idx) : MTYPE_V, MTYPE_V,
@@ -1622,6 +1718,16 @@ WhirlExprBuilder::ConvertCallExpr(const CallExpr *expr, Result dest, BOOL retv) 
     if (expr->isGLValue())
       ret_ty_idx = Make_Pointer_Type(ret_ty_idx);
     TYPE_ID ret_ty = TY_mtype(ret_ty_idx);
+#ifdef TARG_RISCV64
+    if (RV64_Is_Complex_Binary16(expr->getType())) {
+      const SRCPOS position = WN_Get_Linenum(call_wn);
+      WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), call_wn);
+      WN *value = WN_Ldid(MTYPE_U4, -1, Return_Val_Preg, ret_ty_idx);
+      WN_Set_Linenum(value, position);
+      const PREG_NUM saved = RV64_Save_Half_Operand(value, MTYPE_U4, position);
+      return Result::nwNode(WN_LdidPreg(MTYPE_U4, saved), ret_ty_idx);
+    }
+#endif
     WN *blk = WN_CreateBlock();
     WN_INSERT_BlockLast(blk, call_wn);
     WN *ret = WN_Ldid(TY_mtype(ret_ty_idx), -1, Return_Val_Preg, ret_ty_idx);
@@ -6414,9 +6520,60 @@ WhirlExprBuilder::ConvertAddrLabelExpr(const AddrLabelExpr *expr) {
   return Result::nwNode(wn, ty_idx);
 }
 
+// Convert source expressions and preserve the packed binary16 payload
+// across conversions and calls. Ordinary storage retains the two U2 lanes.
 Result
 WhirlExprBuilder::ConvertExpr(const Expr *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
+#ifdef TARG_RISCV64
+  if ((retv || isa<CallExpr>(expr)) && RV64_Is_Complex_Binary16(expr->getType())) {
+    const Expr *value = expr->IgnoreParenImpCasts();
+    const SRCPOS position = SetSrcPos(getLocation(expr));
+    const TY_IDX type = _builder->TB().Convert_abi_value_type(expr->getType());
+    if (const auto *ref = dyn_cast<DeclRefExpr>(value)) {
+      const ST_IDX index = _builder->Get_decl_st(ref->getDecl());
+      return Result::nwNode(WN_Ldid(MTYPE_U4, 0, ST_ptr(index), MTYPE_To_TY(MTYPE_U4)), type);
+    }
+    if (const auto *call = dyn_cast<CallExpr>(value)) {
+      const FunctionDecl *callee = call->getDirectCallee();
+      if (!callee || callee->getBuiltinID() != Builtin::BI__builtin_complex)
+        return ConvertCallExpr(call, dest, retv);
+      WN *payload[2];
+      for (INT index = 0; index < 2; ++index) {
+        const Expr *arg = call->getArg(index);
+        const auto *component = dyn_cast<UnaryOperator>(arg->IgnoreParenImpCasts());
+        if (component && (component->getOpcode() == UO_Imag || component->getOpcode() == UO_Real)) {
+          payload[index] = RV64_Half_Pair_Lane(ConvertToNode(component->getSubExpr()),
+                                               component->getOpcode() == UO_Imag);
+        } else {
+          Expr::EvalResult result;
+          FmtAssert(arg->EvaluateAsRValue(result, *_builder->Context()) && result.Val.isFloat(),
+                    ("RV64 complex binary16 constructor component must be admitted"));
+          payload[index] = WN_Intconst(MTYPE_U4, result.Val.getFloat().bitcastToAPInt().getZExtValue());
+        }
+        if (index == 0) {
+          const PREG_NUM saved = RV64_Save_Half_Operand(payload[0], MTYPE_U4, position);
+          payload[0] = WN_LdidPreg(MTYPE_U4, saved);
+        }
+      }
+      return Result::nwNode(RV64_Pack_Half_Pair(payload[0], payload[1]), type);
+    }
+    if (const auto *binary = dyn_cast<BinaryOperator>(value)) {
+      if (binary->getOpcode() == BO_Assign)
+        return ConvertBinaryOperator(binary, dest, retv);
+      ST *left = RV64_Widen_Half_Pair(ConvertToNode(binary->getLHS()), position);
+      ST *right = RV64_Widen_Half_Pair(ConvertToNode(binary->getRHS()), position);
+      return Result::nwNode(RV64_Compute_Half_Pair(binary->getOpcode(), left, right, position), type);
+    }
+    if (const auto *unary = dyn_cast<UnaryOperator>(value)) {
+      WN *pair = ConvertToNode(unary->getSubExpr());
+      if (unary->getOpcode() == UO_Plus)
+        return Result::nwNode(pair, type);
+      const UINT32 sign = unary->getOpcode() == UO_Not ? 0x80000000U : 0x80008000U;
+      return Result::nwNode(WN_Bxor(MTYPE_U4, pair, WN_Intconst(MTYPE_U4, sign)), type);
+    }
+  }
+#endif
   Result r = Result::nwNone();
   switch (expr->getStmtClass()) {
     case Expr::ArrayInitLoopExprClass:

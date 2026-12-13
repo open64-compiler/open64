@@ -45,27 +45,31 @@ int main()
       "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6"
     };
     Reg_Names(gpr, 0, 31, abi_names);
+    // F/D instructions can use scratch FPRs with the integer ABI on
+    // an F/D ISA. ISA/subset admission still controls instruction availability.
+    const ISA_REGISTER_CLASS fpr = ISA_REGISTER_CLASS_float;
+    Reg_Property_Range(allocatable, fpr, 0, 31);
     if (hard_float) {
-      const ISA_REGISTER_CLASS fpr = ISA_REGISTER_CLASS_float;
-      Reg_Property_Range(allocatable, fpr, 0, 31);
       Reg_Property(callee, fpr, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, -1);
       Reg_Property(caller, fpr, 0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17,
                    28, 29, 30, 31, -1);
       Reg_Property_Range(func_arg, fpr, 10, 17);
       Reg_Property_Range(func_val, fpr, 10, 11);
-      const char *float_names[] = {
-        "ft0", "ft1", "ft2", "ft3", "ft4", "ft5", "ft6", "ft7",
-        "fs0", "fs1", "fa0", "fa1", "fa2", "fa3", "fa4", "fa5",
-        "fa6", "fa7", "fs2", "fs3", "fs4", "fs5", "fs6", "fs7",
-        "fs8", "fs9", "fs10", "fs11", "ft8", "ft9", "ft10", "ft11"
-      };
-      Reg_Names(fpr, 0, 31, float_names);
       // The standard scalar ABI treats RVV registers as caller-saved. Leave
       // v0 unavailable to allocation so mask uses have a separate register.
       const ISA_REGISTER_CLASS vr = ISA_REGISTER_CLASS_vector;
       Reg_Property_Range(allocatable, vr, 1, 31);
       Reg_Property_Range(caller, vr, 0, 31);
+    } else {
+      Reg_Property_Range(caller, fpr, 0, 31);
     }
+    const char *float_names[] = {
+      "ft0", "ft1", "ft2", "ft3", "ft4", "ft5", "ft6", "ft7",
+      "fs0", "fs1", "fa0", "fa1", "fa2", "fa3", "fa4", "fa5",
+      "fa6", "fa7", "fs2", "fs3", "fs4", "fs5", "fs6", "fs7",
+      "fs8", "fs9", "fs10", "fs11", "ft8", "ft9", "ft10", "ft11"
+    };
+    Reg_Names(fpr, 0, 31, float_names);
   }
   ABI_Properties_End();
   return 0;

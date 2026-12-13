@@ -2146,11 +2146,11 @@ RV64_Floating_Mtype(TYPE_ID mtype)
 }
 
 // Diagnose types outside the scalar and aggregate subset of the selected ABI.
-// Keep complex register pairs on the qualified LP64D -O0 path.
+// Complex parameters and results use the qualified -O0 lowering path.
 static const char *
 RV64_ABI_Value_Rejection(TY_IDX type)
 {
-  if (Opt_Level == 0 && RV64_LP64D_Complex(TY_mtype(type))) {
+  if (Opt_Level == 0 && RV64_Complex_Enabled(TY_mtype(type))) {
     return NULL;
   }
   if (RV64_Floating_Mtype(TY_mtype(type)) && !RV64_Real_Registers_Enabled(TY_mtype(type))) {
@@ -2166,7 +2166,8 @@ RV64_ABI_Value_Rejection(TY_IDX type)
   return NULL;
 }
 
-// Validate the declared ABI and available FP argument registers before shared lowering.
+// Validate the declared ABI before shared lowering. The -O0 path supports
+// integer fallback for named FP arguments.
 // The legacy no-prototype type for zero-formal definitions is still admitted.
 static const char *
 RV64_Prototype_Rejection(TY_IDX type, bool call)
@@ -2197,12 +2198,10 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
       return reason;
     }
     const TYPE_ID mtype = TY_mtype(Tylist_Table[parm]);
-    if (RV64_LP64D_Complex(mtype)) {
-      float_params += 2;
-    } else if (RV64_LP64D_Real(mtype)) {
+    if (RV64_LP64D_Real(mtype)) {
       ++float_params;
     }
-    if (float_params > MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
+    if (Opt_Level != 0 && float_params > MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
       return "RV64 LP64D CG does not support floating-point arguments outside fa0-fa7";
     }
   }
@@ -2210,11 +2209,11 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
 }
 
 // Admit C4/C8 expressions and automatic storage for mandatory shared
-// lowering. The prototype gate checks parameter and result register capacity.
+// lowering. The ABI classifier supplies the physical argument locations.
 static bool
 RV64_Complex_Object_Node(const WN *wn)
 {
-  if (Opt_Level != 0 || Target_ABI != ABI_lp64d || !RV64_Has_FD(Target_ISA)) {
+  if (Opt_Level != 0 || !RV64_Has_FD(Target_ISA)) {
     return false;
   }
   const TYPE_ID mtype = MTYPE_is_complex(WN_rtype(wn)) ? WN_rtype(wn) : WN_desc(wn);
@@ -2222,10 +2221,10 @@ RV64_Complex_Object_Node(const WN *wn)
     return false;
   }
   switch (WN_operator(wn)) {
-    case OPR_ADD:
-    case OPR_SUB:
     case OPR_MPY:
     case OPR_DIV:
+    case OPR_ADD:
+    case OPR_SUB:
       // An implicit promotion can construct a PAIR with a zero lane.
       // This mapped form cannot distinguish it from a source complex value.
       return WN_rtype(WN_kid0(wn)) == mtype && WN_rtype(WN_kid1(wn)) == mtype &&

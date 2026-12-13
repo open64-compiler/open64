@@ -2371,12 +2371,24 @@ WN *WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
   return NULL;
 }
 
-// Initialize VarDecl
+// Initialize a variable in its storage representation. Complex binary16
+// automatic objects receive their two component payloads in memory order.
 WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
   WN *ret = NULL;
   const Expr *init = decl->getInit();
   BOOL isStaticLocal = decl->isStaticLocal();
   SRCPOS spos = _builder->SetSrcPos(decl->getLocation());
+
+#ifdef TARG_RISCV64
+  if (decl->hasLocalStorage() && RV64_Is_Complex_Binary16(decl->getType())) {
+    ST *symbol = ST_ptr(_builder->Get_var_st(decl));
+    WhirlExprBuilder expr_builder(_builder);
+    WN *value = expr_builder.ConvertToNode(init);
+    WN *store = WN_Stid(MTYPE_U4, 0, symbol, MTYPE_To_TY(MTYPE_U4), value);
+    WN_Set_Linenum(store, spos);
+    return store;
+  }
+#endif
 
   if (const LambdaExpr *lambda = WhirlLambdaHelper::GetLambdaExpr(decl)) {
     _builder->LambdaHelper().AddLambdaVar(lambda, decl);

@@ -260,26 +260,34 @@ caller and callee under QEMU to verify the argument and return register bits.
 RV64 complex values at `-O0`
 ----------------------------
 
-In the LP64D register case, `_Complex float` and `_Complex double` retain
-`C4` and `C8` in mapped WHIRL. Shared lowering assigns their real and
-imaginary components to consecutive FPRs and produces both result lanes in
-`fa0` and `fa1`. Straight-line direct and indirect callers use fixed frame
-homes for values live across the call. Soft-float and register-pressure
-fallback require separate ABI lowering.
+`_Complex float` and `_Complex double` retain `C4` and `C8` in mapped
+WHIRL. LP64D uses consecutive floating-point registers for a named complex
+argument when both registers are available. Otherwise the whole argument
+is classified by the integer convention, which can put the first word of
+a `_Complex double` in `a7` and the second on the stack. The remaining
+floating-point register stays available for a subsequent scalar argument.
+LP64 uses the integer convention for all complex arguments and returns.
+LP64D returns both components in `fa0` and `fa1`. Straight-line direct and
+indirect callers use fixed frame homes for values live across calls.
 
 Complex multiplication uses LLVM compiler-rt. Finite complex division
 uses binary64 intermediates for binary32 components and IEEE binary128
 intermediates for binary64 components. The target runtime source is
 `osprey/libopen64rt/RISCV64/complex_div.c`. Compile it for
-`--target=riscv64-linux-gnu -march=rv64gc -mabi=lp64d -ffreestanding -ffp-contract=off`
-and link it with LLVM compiler-rt for that target. This is the external link
+`--target=riscv64-linux-gnu -march=rv64gc -mabi=<abi> -ffreestanding -ffp-contract=off`
+and link it with LLVM compiler-rt built for the selected LP64 or LP64D ABI. This is the external link
 step for Open64's assembly output. The runtime delegates nonfinite operands
 and zero denominators to LLVM's complex division helpers.
 
-Standalone file-scope `_Complex _Float16` objects use an existing WHIRL
-structure with two `U2` fields at offsets 0 and 2. The emitter writes the
-four-byte object with two-byte alignment. Complex binary16 expressions and
-by-value use still receive a frontend diagnostic.
+`_Complex _Float16` objects use an existing WHIRL structure with two
+`U2` fields at offsets 0 and 2. Fixed-prototype by-value arguments and
+returns use a named `U4` value carrier with the real payload in the low
+16 bits. LP64D uses two NaN-boxed FPRs when a pair is available. LP64 and
+the LP64D fallback transfer the packed value through the integer
+convention. The `-O0` path covers construction, copies, unary sign
+changes, conjugation, and addition, subtraction, multiplication, and
+division. Arithmetic widens through the existing complex binary32
+lowering and narrows each result lane at the expression boundary.
 
 `Regression/RISCV64FloatingObjects` compares its ABI and arithmetic probes
 with the GCC executable selected by `OPEN64_RV64_GCC_ORACLE`. The
@@ -289,7 +297,11 @@ directory containing the LP64D half conversion objects,
 `lp64d-mulsc3.o`, `lp64d-muldc3.o`, `lp64d-divsc3.o`, and
 `lp64d-divdc3.o` objects, `OPEN64_RV64_DIVISION_RUNTIME` to the
 compiled `complex_div.o`, and `OPEN64_RV64_QUAD_COMPILER_RT` to the
-matching LLVM binary128 builtins archive.
+matching LLVM binary128 builtins archive. For the LP64 cases, provide
+the corresponding half objects, division object and binary128 archive in
+`OPEN64_RV64_LP64_COMPILER_RT`, `OPEN64_RV64_LP64_DIVISION_RUNTIME` and
+`OPEN64_RV64_LP64_QUAD_COMPILER_RT`. The complex compiler-rt directory
+contains the `lp64-*.o` objects as well.
 
 RV64 C tentative definitions
 ----------------------------
