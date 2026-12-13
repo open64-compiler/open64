@@ -43,13 +43,24 @@ void Expand_Add(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
   }
 }
 
-// Append a scalar F/D arithmetic operation with dynamic rounding. The caller
-// owns the operand TNs and the result receives the architectural FP value.
+// Append a scalar F/D operation with caller-supplied operand TNs.
+// Arithmetic produces an FP value with dynamic rounding. F4 comparisons write
+// a Boolean to an integer TN and retain the architectural NaN behavior.
 void Expand_Flop(OPCODE opcode, TN *result, TN *first, TN *second, TN *, OPS *ops)
 {
   const TOP top = RV64_Floating_Binary_TOP(opcode);
   FmtAssert(top != TOP_UNDEFINED, ("unsupported RV64 floating-point operation"));
-  Build_OP(top, result, first, second, ops);
+  const OPERATOR op = OPCODE_operator(opcode);
+  if (op == OPR_NE) {
+    // IEEE inequality is true for unordered operands as well as unequal ones.
+    TN *equal = Build_TN_Of_Mtype(OPCODE_rtype(opcode));
+    Build_OP(top, equal, first, second, ops);
+    Build_OP(TOP_xori, result, equal, Gen_Literal_TN(1, 4), ops);
+  } else if (op == OPR_GT || op == OPR_GE) {
+    Build_OP(top, result, second, first, ops);
+  } else {
+    Build_OP(top, result, first, second, ops);
+  }
 }
 
 // Append the indirect return. Writing x0 preserves the link register.

@@ -223,12 +223,18 @@ two-byte objects. Returning a literal sets the upper 48 bits to ones.
 Register copies and forwarding preserve the full NaN-boxed value, including
 its binary16 payload. See the [RISC-V LP64D calling convention](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html).
 
-At `-O0` the LP64D frontend also accepts a single add, subtract, multiply,
-or comparison of two incoming binary16 operands. C and C++ definitions
-use the compiler runtime helper `__extendhfsf2` and, for a binary16 result,
-`__truncsfhf2` around the F4 operation. The mapped-WHIRL check verifies the
-call signatures. Executable coverage still requires CG lowering and a
-runtime that provides these entry points with the LP64D calling convention.
+At `-O0` a single add, subtract, multiply, or divide of two incoming
+LP64D binary16 values can reach assembly. The mapper widens with
+`__extendhfsf2`, computes in F4, and narrows with `__truncsfhf2`.
+Link these helpers from LLVM compiler-rt built for RV64 LP64D with
+`COMPILER_RT_HAS_FLOAT16` so the half operand or result uses an FPR.
+All six C comparison predicates on two incoming half operands return
+an integer Boolean through the same widening path. RV64GC selects
+`feq.s`, `flt.s`, or `fle.s` from the F4 WHIRL operand descriptor.
+`Regression/RISCV64FloatingObjects` replays GCC's original `_Float16.C`
+with `-fno-exceptions` and checks NaNs, signed zeros, infinities, and
+subnormals under QEMU. Set `OPEN64_GCC_RISCV_TESTSUITE` to the imported
+GCC testsuite directory for the original fixture.
 Fixed-prototype C procedures at `-O0` can also store through an indexed
 binary16 pointer parameter. Indexed inputs are loaded as two-byte payloads.
 A direct copy stores those bits without a floating-point conversion. For
@@ -236,9 +242,15 @@ arithmetic on indexed half inputs, widen
 the operands with `__extendhfsf2`, compute in F4, and narrow once before
 the two-byte store. An indexed store can also narrow an integer of up to
 16 bits after exact conversion to F4.
-Local half storage, aggregates, variadic and indirect calls, and
-integer-register or stack fallback for half arguments require separate
-lowering. These uses currently receive a frontend diagnostic.
+Nonvolatile scalar locals and naturally aligned record fields use two-byte
+stores and loads. Reads and writes of ordinary globals use those same
+halfword widths with medany or PIC GOT addresses. Fixed-prototype
+direct and indirect calls pass the boxed value after loading it from storage.
+Once LP64D exhausts its FPR arguments, the integer calling convention supplies
+the 16-bit payload in a GPR or an eight-byte-aligned stack argument slot.
+The callee builds the canonical NaN box when it copies the payload into a local formal home. RV64GC/LP64 uses
+the integer convention for all half arguments and returns, with boxing at
+function entry and when reading an integer-convention call result.
 
 Use a Clang build that enables the RISC-V `_Float16` language type. For the
 LLVM 11 build above, apply `clang-11-riscv-float16.patch` from this directory
@@ -255,6 +267,80 @@ phase, GNU RISC-V binutils, and QEMU user mode. They check ELF symbol
 sizes and sections, exact binary16 bytes, and zero-filled writable storage.
 The ABI cases inspect the generated code and use a separate RISC-V assembly
 caller and callee under QEMU to verify the argument and return register bits.
+
+RV64 binary16 variadic calls at `-O0`
+-------------------------------------
+
+The RV64GC LP64 and LP64D scalar variadic path preserves unnamed
+`_Float16` values as binary16. Each unnamed argument in the supported
+one-slot profile uses the integer calling convention. A named binary16
+argument still uses the selected ABI's named argument rules, including
+NaN-boxing in a floating register under LP64D.
+
+The RISC-V `va_list` is a pointer. `va_start` points it at the first
+unnamed integer register save or the first unnamed incoming stack slot.
+`va_arg(ap, _Float16)` loads the two-byte payload and advances the cursor by
+eight bytes. The existing WHIRL scalar representation handles storage, and
+the existing boxed value representation handles fixed arguments and returns.
+Variadic values that require multiple slots or aggregate classification are
+outside this path.
+
+`Regression/RISCV64FloatingObjects` assembles both ABIs and checks both call
+directions against GCC-built code with QEMU. Fixtures cover direct and
+indirect calls, registers, the save-area/stack boundary, and named arguments
+already occupying the stack. They check exact signed-zero, subnormal, and
+NaN payload bits alongside integer arguments.
+
+RV64 complex values at `-O0`
+----------------------------
+
+`_Complex float` and `_Complex double` retain `C4` and `C8` in mapped
+WHIRL. LP64D uses consecutive floating-point registers for a named complex
+argument when both registers are available. Otherwise the whole argument
+is classified by the integer convention, which can put the first word of
+a `_Complex double` in `a7` and the second on the stack. The remaining
+floating-point register stays available for a subsequent scalar argument.
+LP64 uses the integer convention for all complex arguments and returns.
+LP64D returns both components in `fa0` and `fa1`. Straight-line direct and
+indirect callers use fixed frame homes for values live across calls and
+lowered local control flow. Mixed real and complex operators keep the
+real operand scalar. This preserves an untouched imaginary component
+in addition, including a negative zero. Real divided by complex uses
+the existing typed complex division path.
+
+Complex multiplication uses LLVM compiler-rt. Finite complex division
+uses binary64 intermediates for binary32 components and IEEE binary128
+intermediates for binary64 components. The target runtime source is
+`osprey/libopen64rt/RISCV64/complex_div.c`. Compile it for
+`--target=riscv64-linux-gnu -march=rv64gc -mabi=<abi> -ffreestanding -ffp-contract=off`
+and link it with LLVM compiler-rt built for the selected LP64 or LP64D ABI. This is the external link
+step for Open64's assembly output. The runtime delegates nonfinite operands
+and zero denominators to LLVM's complex division helpers.
+
+`_Complex _Float16` objects use an existing WHIRL structure with two
+`U2` fields at offsets 0 and 2. Global and indirect loads and stores preserve
+both payloads using independent halfword accesses. Fixed-prototype arguments and
+returns use a named `U4` value carrier with the real payload in the low
+16 bits. LP64D uses two NaN-boxed FPRs when a pair is available. LP64 and
+the LP64D fallback transfer the packed value through the integer
+convention. The `-O0` path covers construction, copies, unary sign
+changes, conjugation, and addition, subtraction, multiplication, and
+division. Arithmetic widens through the existing complex binary32
+lowering and narrows each result lane at the expression boundary.
+
+`Regression/RISCV64FloatingObjects` compares its ABI and arithmetic probes
+with the GCC executable selected by `OPEN64_RV64_GCC_ORACLE`. The
+Open64 side links using LLVM. Set `OPEN64_RV64_COMPILER_RT` to the
+directory containing the LP64D half conversion objects,
+`OPEN64_RV64_COMPLEX_COMPILER_RT` to the directory containing the LLVM
+`lp64d-mulsc3.o`, `lp64d-muldc3.o`, `lp64d-divsc3.o`, and
+`lp64d-divdc3.o` objects, `OPEN64_RV64_DIVISION_RUNTIME` to the
+compiled `complex_div.o`, and `OPEN64_RV64_QUAD_COMPILER_RT` to the
+matching LLVM binary128 builtins archive. For the LP64 cases, provide
+the corresponding half objects, division object and binary128 archive in
+`OPEN64_RV64_LP64_COMPILER_RT`, `OPEN64_RV64_LP64_DIVISION_RUNTIME` and
+`OPEN64_RV64_LP64_QUAD_COMPILER_RT`. The complex compiler-rt directory
+contains the `lp64-*.o` objects as well.
 
 RV64 C tentative definitions
 ----------------------------

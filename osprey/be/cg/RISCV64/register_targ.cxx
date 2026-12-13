@@ -6,10 +6,11 @@
 #include "mtypes.h"
 #include "register.h"
 #include "config.h"
+#include "config_targ.h"
 
 mISA_REGISTER_CLASS Mtype_RegClass_Map[MTYPE_LAST + 1];
 
-// Called by REGISTER_Begin. Map real scalars to FPRs under LP64D and leave
+// Called by REGISTER_Begin. Map real scalars to FPRs on an F/D ISA and leave
 // unsupported machine types unallocatable.
 void Init_Mtype_RegClass_Map()
 {
@@ -24,7 +25,7 @@ void Init_Mtype_RegClass_Map()
   for (UINT index = 0; index < sizeof(integer_types) / sizeof(integer_types[0]); ++index) {
     Mtype_RegClass_Map[integer_types[index]] = ISA_REGISTER_CLASS_integer;
   }
-  if (Target_ABI == ABI_lp64d) {
+  if (RV64_Has_FD(Target_ISA)) {
     Mtype_RegClass_Map[MTYPE_F4] = ISA_REGISTER_CLASS_float;
     Mtype_RegClass_Map[MTYPE_F8] = ISA_REGISTER_CLASS_float;
   }

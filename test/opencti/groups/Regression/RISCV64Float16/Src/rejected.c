@@ -1,15 +1,12 @@
 _Float16 half_global = 1.5;
 
 #if defined(TEST_ABI)
-_Float16 half_variadic(_Float16 value, ...)
+_Float16 half_unprototyped();
+#elif defined(TEST_ABI_VOLATILE)
+_Float16 half_volatile(_Float16 value)
 {
-    return value;
-}
-#elif defined(TEST_ABI_PRESSURE)
-_Float16 half_ninth(_Float16 a, _Float16 b, _Float16 c, _Float16 d,
-                    _Float16 e, _Float16 f, _Float16 g, _Float16 h, _Float16 i)
-{
-    return i;
+    volatile _Float16 copy = value;
+    return copy;
 }
 #elif defined(TEST_EXPRESSION)
 int half_compare(void)

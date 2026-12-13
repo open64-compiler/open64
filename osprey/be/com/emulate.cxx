@@ -3966,6 +3966,24 @@ static WN *em_memmove(WN *block, WN *tree, WN *dst, WN *src, WN *size)
   return NULL;
 }
 
+#ifdef TARG_RISCV64
+// Initialize a pointer va_list from the shared layout of the current entry.
+static WN *em_rv64_va_start(WN *ap)
+{
+  const TY_IDX address_type = WN_ty(ap);
+  FmtAssert(TY_kind(address_type) == KIND_POINTER &&
+            TY_kind(TY_pointed(address_type)) == KIND_POINTER,
+            ("RV64 va_start requires the address of a va_list"));
+  const TY_IDX list_type = TY_pointed(address_type);
+  WN *slot = WN_CreateLda(OPR_LDA, Pointer_Mtype, MTYPE_V,
+                           RV64_Vararg_Start_Offset(), list_type, FP_Sym);
+  if (WN_operator(ap) == OPR_LDA) {
+    return WN_Stid(Pointer_Mtype, WN_offset(ap), WN_st(ap), list_type, slot);
+  }
+  return WN_Istore(Pointer_Mtype, 0, address_type, WN_COPY_Tree(ap), slot);
+}
+#endif
+
 #ifdef TARG_X8664
 extern  /* defined in data_layout.cxx */
 ST *Get_Vararg_Save_Area_Info(int &fixed_int_parms, int &fixed_float_parms,
@@ -5422,7 +5440,13 @@ static WN *emulate_intrinsic_op(WN *block, WN *tree)
     }
     break;
 
-#ifdef TARG_X8664
+#if defined(TARG_RISCV64)
+  case INTRN_VA_START:
+    // Frame symbols and the incoming argument layout are ready for CG.
+    if (strcmp(Get_Error_Phase(), "VHO Processing") == 0)
+      break;
+    return em_rv64_va_start(WN_arg(tree, 0));
+#elif defined(TARG_X8664)
   case INTRN_VA_START:
     if (strcmp(Get_Error_Phase(), "VHO Processing") == 0)
       break; // bug 8525: cannot lower va_start at VHO time

@@ -17,14 +17,15 @@ int main()
   Result(0, 7, 5);
   Operand(0, 0, 15, 5);
   Operand(1, 0, 20, 5);
-  Instruction_Pack_Group(format, RV64_R(RV64_PACK) RV64_FP(RV64_PACK) TOP_UNDEFINED);
+  Instruction_Pack_Group(format, RV64_R(RV64_PACK) RV64_FP(RV64_PACK)
+                         RV64_FP_COMPARE(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("immediate ALU, load and register jump");
   Result(0, 7, 5);
   Operand(0, 0, 15, 5);
   Operand(1, 0, 20, 12);
   Instruction_Pack_Group(format, RV64_I(RV64_PACK) RV64_LOAD(RV64_PACK)
-                         RV64_JR(RV64_PACK) TOP_UNDEFINED);
+                         RV64_FP_LOAD(RV64_PACK) RV64_JR(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("XLEN immediate shift");
   Result(0, 7, 5);
@@ -43,7 +44,7 @@ int main()
   Operand(1, 0, 15, 5);
   Operand(2, 0, 7, 5);
   Operand(2, 5, 25, 7);
-  Instruction_Pack_Group(format, RV64_STORE(RV64_PACK) TOP_UNDEFINED);
+  Instruction_Pack_Group(format, RV64_STORE(RV64_PACK) RV64_FP_STORE(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("atomic read-modify-write");
   Result(0, 7, 5);

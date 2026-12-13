@@ -38,6 +38,8 @@ INT Formal_Save_Area_Size = 64;
 INT Stack_Offset_Adjustment = 0;
 BOOL Is_Caller_Save_GP = FALSE;
 static INT next_float_param;
+static INT named_params_remaining;
+static bool variadic_parameters;
 
 // Recognize the dedicated a0/a1 return pseudos.
 BOOL Is_Int_Return_Preg(PREG_NUM preg)
@@ -78,9 +80,10 @@ static BOOL Is_RV64_Scalar(TY_IDX type)
            TY_size(type) <= 8;
 }
 
-// Return a real scalar in fa0 under LP64D and a0 under LP64.
-// Integer aggregates use a0/a1 by word or a hidden address.
-RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level)
+// Complex results use fa0/fa1 on LP64D and memory-order words on LP64.
+// Shared lowering can request one simulated complex value in either ABI.
+// Scalar and integer aggregate returns retain their existing locations.
+RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level level)
 {
     RETURN_INFO info = RETURN_INFO();
     for (int reg = 0; reg < MAX_NUMBER_OF_REGISTERS_FOR_RETURN; ++reg) {
@@ -95,6 +98,31 @@ RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level)
             for (INT word = 0; word < words; ++word) {
                 info.mtype[word] = MTYPE_U8;
                 info.preg[word] = First_Int_Preg_Return_Offset + word;
+            }
+        }
+    } else if (RV64_Complex_Half_Value(type)) {
+        const bool floating = Target_ABI == ABI_lp64d;
+        info.count = floating && level != Use_Simulated ? 2 : 1;
+        info.preg[0] = floating ? First_Float_Preg_Return_Offset : First_Int_Preg_Return_Offset;
+        info.mtype[0] = info.count == 2 ? MTYPE_F8 : MTYPE_U4;
+        if (info.count == 2) {
+            info.mtype[1] = MTYPE_F8;
+            info.preg[1] = info.preg[0] + 1;
+        }
+    } else if (RV64_Complex_Enabled(TY_mtype(type))) {
+        const TYPE_ID complex = TY_mtype(type);
+        const bool floating = Target_ABI == ABI_lp64d;
+        info.preg[0] = floating ? First_Float_Preg_Return_Offset : First_Int_Preg_Return_Offset;
+        if (level == Use_Simulated) {
+            info.count = 1;
+            info.mtype[0] = complex;
+        } else {
+            const TYPE_ID component = floating ? Mtype_complex_to_real(complex) : MTYPE_U8;
+            info.count = floating || complex == MTYPE_C8 ? 2 : 1;
+            info.mtype[0] = component;
+            if (info.count == 2) {
+                info.mtype[1] = component;
+                info.preg[1] = info.preg[0] + 1;
             }
         }
     } else if (RV64_LP64D_Real(TY_mtype(type))) {
@@ -118,37 +146,56 @@ void Get_Return_Mtypes(TY_IDX type, Mtype_Return_Level level, TYPE_ID *first, TY
     *second = RETURN_INFO_mtype(info, 1);
 }
 
-// Map scalar returns and integer result words to their ABI pseudos.
+// Map real pair returns and integer result words to their ABI pseudos.
 void Get_Return_Pregs(TYPE_ID first_type, TYPE_ID second_type, PREG_NUM *first, PREG_NUM *second)
 {
     *first = RV64_LP64D_Real(first_type) ? First_Float_Preg_Return_Offset :
              first_type == MTYPE_V ? 0 : First_Int_Preg_Return_Offset;
-    *second = second_type == MTYPE_V ? 0 : First_Int_Preg_Return_Offset + 1;
+    *second = RV64_LP64D_Real(second_type) ? First_Float_Preg_Return_Offset + 1 :
+              second_type == MTYPE_V ? 0 : First_Int_Preg_Return_Offset + 1;
 }
 
-// Reset integer locations and the independent floating register sequence.
-static PLOC Setup_Parameter_Locations(TY_IDX)
+// Reset both register banks and count the fixed prototype arguments
+// separately from their register slots.
+static PLOC Setup_Parameter_Locations(TY_IDX type)
 {
     Current_Param_Num = -1;
     Last_Param_Offset = 0;
     next_float_param = 0;
+    named_params_remaining = 0;
+    variadic_parameters = TY_kind(type) == KIND_FUNCTION && TY_is_varargs(type);
+    if (variadic_parameters) {
+        for (TYLIST_IDX parm = TY_parms(type); Tylist_Table[parm] != 0; ++parm) {
+            ++named_params_remaining;
+        }
+    }
     return PLOC();
 }
 
-// Assign a named scalar real to fa0-fa7. The admitted real signatures fit
-// that bank. LP64 real values use the same word stream as integer values.
+// Select the FP bank only if the entire named argument fits. Unnamed
+// arguments use integer slots. Complex fixed arguments that fall back to
+// integer slots may straddle a7 and stack.
 static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
 {
+    const bool named = named_params_remaining > 0;
+    if (named) {
+        --named_params_remaining;
+    }
     PLOC location = {};
-    if (RV64_LP64D_Real(TY_mtype(type))) {
-        FmtAssert(next_float_param < MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS,
-                  ("RV64 LP64D requires a floating point argument register"));
+    const TYPE_ID mtype = TY_mtype(type);
+    const bool complex = RV64_Complex_Enabled(mtype);
+    const bool pair = complex || RV64_Complex_Half_Value(type);
+    const INT fp_slots = pair ? 2 : 1;
+    if ((!variadic_parameters || named) &&
+        (RV64_LP64D_Real(mtype) || (pair && Target_ABI == ABI_lp64d)) &&
+        next_float_param + fp_slots <= MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
         PLOC_reg(location) = First_Float_Preg_Param_Offset + next_float_param;
-        PLOC_offset(location) = 8 * next_float_param++;
+        PLOC_offset(location) = 8 * next_float_param;
         PLOC_size(location) = TY_size(type);
+        next_float_param += fp_slots;
         return location;
     }
-    const INT words = RV64_LP64_Integer_Struct_Words(type);
+    const INT words = complex ? (TY_size(type) + 7) / 8 : RV64_LP64_Integer_Struct_Words(type);
     FmtAssert(Is_RV64_Scalar(type) || words == 1 || words == 2,
               ("RV64 LP64 requires a supported integer argument"));
     ++Current_Param_Num;
@@ -159,6 +206,12 @@ static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
     Last_Param_Offset += 8 * slots;
     Current_Param_Num += slots - 1;
     return location;
+}
+
+// Return the logical extent of the current input or output integer sequence.
+INT RV64_Integer_Parameter_Area(void)
+{
+    return Last_Param_Offset;
 }
 
 static INT aggregate_words_remaining;

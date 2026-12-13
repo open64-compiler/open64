@@ -134,6 +134,9 @@ static BOOL large_asm_clobber_set[ISA_REGISTER_CLASS_MAX+1];
 /* regs that need to be saved at prolog and restored at epilog: */
 static REGISTER_SET Callee_Saved_Regs_Used[ISA_REGISTER_CLASS_MAX+1];
 static BOOL Leaf_Without_Callee_Saves;
+#ifdef TARG_RISCV64
+static BOOL Preserve_Leaf_ABI_Registers;
+#endif
 
 /* Data structure to keep a list of available registers in each 
  * register class.
@@ -557,7 +560,8 @@ REGISTER Single_Register_Subclass (ISA_REGISTER_SUBCLASS subclass)
 /* ======================================================================
  * Init_Avail_Set
  *
- * Initialize avail_set to list of registers that are available to LRA.
+ * Initialize avail_set to the registers available to LRA. A localized
+ * RV64 block can reserve ABI registers that carry values across the block.
  * ======================================================================*/
 static void Init_Avail_Set (BB *bb)
 {
@@ -587,6 +591,14 @@ static void Init_Avail_Set (BB *bb)
 	avail_set[cl] = REGISTER_SET_Union(avail_set[cl],
 					   Callee_Saved_Regs_Used[cl]);
       }
+#ifdef TARG_RISCV64
+      exclude_set[cl] = REGISTER_SET_EMPTY_SET;
+      if (Preserve_Leaf_ABI_Registers) {
+        exclude_set[cl] = REGISTER_SET_Union(REGISTER_CLASS_function_argument(cl),
+                                             REGISTER_CLASS_function_value(cl));
+        avail_set[cl] = REGISTER_SET_Difference(avail_set[cl], exclude_set[cl]);
+      }
+#endif
     }
     else {
       /* Use the registers granted by GRA */
@@ -5165,8 +5177,9 @@ void Alloc_Regs_For_BB(BB *bb, HB_Schedule *sched)
 }
 
 #ifdef TARG_RISCV64
-// Prepare the per-block LRA state for a leaf with no frame or spills.
-void LRA_Allocate_Leaf_BB(BB *bb)
+// Prepare the per-block LRA state for a localized block without spill slots.
+// ABI registers may be used explicitly but can be withheld from local TNs.
+void LRA_Allocate_Leaf_BB(BB *bb, BOOL preserve_abi_registers)
 {
   ISA_REGISTER_CLASS rclass;
   FmtAssert(CG_localize_tns && !BB_call(bb), ("leaf allocation requires local TNs"));
@@ -5183,7 +5196,9 @@ void LRA_Allocate_Leaf_BB(BB *bb)
   Trace_LRA_Entry_Exit = FALSE;
   Trace_Move_GRA_Spills = FALSE;
   Leaf_Without_Callee_Saves = TRUE;
+  Preserve_Leaf_ABI_Registers = preserve_abi_registers;
   Allocate_BB<FALSE>(bb, NULL);
+  Preserve_Leaf_ABI_Registers = FALSE;
   Leaf_Without_Callee_Saves = FALSE;
 }
 #endif

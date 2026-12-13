@@ -98,6 +98,15 @@
   X(fmul_s, 0x10007053) X(fmul_d, 0x12007053) \
   X(fdiv_s, 0x18007053) X(fdiv_d, 0x1a007053)
 #define RV64_FP(X) RV64_FP_ARITH(X) X(fsgnj_s, 0x20000053) X(fsgnj_d, 0x22000053)
+// F4 comparisons use two FPR sources and write a Boolean to a GPR.
+#define RV64_FP_COMPARE(X) \
+  X(feq_s, 0xa0002053) \
+  X(flt_s, 0xa0001053) \
+  X(fle_s, 0xa0000053)
+// F/D memory uses the same offset encodings as the integer forms.
+#define RV64_FP_LOAD(X) X(flw, 0x00002007) X(fld, 0x00003007)
+#define RV64_FP_STORE(X) X(fsw, 0x00002027) X(fsd, 0x00003027)
+#define RV64_FP_MEMORY(X) RV64_FP_LOAD(X) RV64_FP_STORE(X)
 #define RV64_IM_OPS(X) RV64_REAL_OPS(X) RV64_DUMMY_OPS(X) RV64_SIMULATED_OPS(X)
 // Each RVV configuration fixes SEW, LMUL=1 and agnostic register policies.
 #define RV64_VSET(X) X(vsetvli_e32m1, 0x0d007057)
@@ -119,8 +128,11 @@
 #define RV64_VECTOR(X) RV64_VSET(X) RV64_VLOAD(X) RV64_VSTORE(X) RV64_VADD(X) \
   RV64_VMASK(X) RV64_VLOAD_MASKED(X) RV64_VSTORE_MASKED(X) RV64_VADD_MASKED(X) \
   RV64_VSET64(X) RV64_VLOAD64(X) RV64_VSTORE64(X) RV64_VLOAD64_MASKED(X) RV64_VSTORE64_MASKED(X)
+// Allocated global address with an assembler-owned medany or GOT pair.
+#define RV64_ADDRESS_PSEUDOS(X) X(pcrel_addr, 0)
 #define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_LR(X) RV64_SC(X) \
-  RV64_RESERVATION_PSEUDOS(X) RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X)
+  RV64_RESERVATION_PSEUDOS(X) RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X) RV64_FP_MEMORY(X) RV64_FP_COMPARE(X) \
+  RV64_ADDRESS_PSEUDOS(X)
 #define RV64_TOP(name, bits) TOP_##name,
 
 #endif

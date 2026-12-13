@@ -21,7 +21,7 @@ case "$stem" in
     storage-cxx) language=c++ ;;
     dependent-initializer) source=dependent-initializer.C; language=c++ ;;
     reject-abi) source=rejected.c; set -- -DTEST_ABI ;;
-    reject-abi-pressure) source=rejected.c; set -- -DTEST_ABI_PRESSURE ;;
+    reject-abi-volatile) source=rejected.c; set -- -DTEST_ABI_VOLATILE ;;
     reject-expression) source=rejected.c; set -- -DTEST_EXPRESSION ;;
     reject-aggregate) source=rejected.c; set -- -DTEST_AGGREGATE ;;
     reject-dynamic) source=rejected.c; language=c++; set -- -DTEST_DYNAMIC ;;
@@ -93,7 +93,7 @@ case "$stem" in
         "$@" > frontend.log 2>&1 || status=$?
         printf 'Exit status: %s\n' "$status" >> frontend.log
         if [ "$status" -ne 1 ] || [ -e "$stem.B" ] ||
-            ! grep -Fq -- '-O0 LP64D register arguments and returns in scalar leaf or forwarding functions' frontend.log; then
+            ! grep -Fq -- 'does not support this _Float16 use' frontend.log; then
             cat frontend.log >&2
             exit 1
         fi

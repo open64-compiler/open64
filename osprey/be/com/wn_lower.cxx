@@ -1992,6 +1992,129 @@ static WN *Load_Leaf(const LEAF &leaf)
   /*NOTREACHED*/
 }
 
+#ifdef TARG_RISCV64
+// Pack two boxed binary16 ABI registers into the mapper's U4 value.
+static WN *rv64_unpack_fp_half_pair(PREG_NUM first)
+{
+  WN *payload[2];
+  for (INT lane = 0; lane < 2; ++lane) {
+    WN *boxed = WN_LdidPreg(MTYPE_F8, first + lane);
+    WN *bits = WN_Tas(MTYPE_U8, MTYPE_To_TY(MTYPE_U8), boxed);
+    WN *word = WN_Cvt(MTYPE_U8, MTYPE_U4, bits);
+    payload[lane] = WN_Band(MTYPE_U4, word, WN_Intconst(MTYPE_U4, 0xffff));
+  }
+  return WN_Bior(MTYPE_U4, payload[0], WN_Shl(MTYPE_U4, payload[1], WN_Intconst(MTYPE_I4, 16)));
+}
+
+// Extract a lane of the packed value and form its full LP64D NaN box.
+static WN *rv64_box_half_lane(PREG_NUM packed, INT lane)
+{
+  WN *word = WN_LdidPreg(MTYPE_U4, packed);
+  if (lane != 0) {
+    word = WN_Lshr(MTYPE_U4, word, WN_Intconst(MTYPE_I4, 16));
+  }
+  WN *payload = WN_CreateCvtl(OPR_CVTL, MTYPE_U4, MTYPE_V, 16, word);
+  WN *bits = WN_Cvt(MTYPE_U4, MTYPE_U8, payload);
+  return WN_Tas(MTYPE_F8, MTYPE_To_TY(MTYPE_F8),
+                WN_Bior(MTYPE_U8, bits, WN_Intconst(MTYPE_U8, -65536)));
+}
+
+// Consume one packed value and set a consecutive pair of boxed FPRs.
+static void rv64_copy_half_pair_to_fprs(WN *block, WN *value, PREG_NUM first, SRCPOS pos)
+{
+  const PREG_NUM saved = AssignExpr(block, value, MTYPE_U4);
+  for (INT lane = 0; lane < 2; ++lane) {
+    WN *copy = WN_StidIntoPreg(MTYPE_F8, first + lane, MTYPE_To_PREG(MTYPE_F8),
+                              rv64_box_half_lane(saved, lane));
+    WN_Set_Linenum(copy, pos);
+    WN_INSERT_BlockLast(block, copy);
+  }
+}
+
+// Materialize integer complex result words once so the ordinary complex
+// splitter can read independent scalar lanes from their memory layout.
+static ST *rv64_save_complex_result(WN *block, TY_IDX type, SRCPOS position)
+{
+  const RETURN_INFO abi = Get_Return_Info(type, No_Simulated);
+  ST *slot = Gen_Temp_Symbol(type, ".complex_result");
+  Set_ST_Srcpos(*slot, position);
+  for (INT index = 0; index < RETURN_INFO_count(abi); ++index) {
+    WN *copy = WN_Stid(MTYPE_U8, index * 8, slot, MTYPE_To_TY(MTYPE_U8),
+                       WN_LdidPreg(MTYPE_U8, RETURN_INFO_preg(abi, index)));
+    WN_Set_Linenum(copy, position);
+    WN_INSERT_BlockLast(block, copy);
+  }
+  return slot;
+}
+
+// Obtain a prototype for a four-component runtime call. This is target
+// symbol-table data and creates no link dependency from the host backend.
+static ST *rv64_complex_runtime(const char *name, TYPE_ID complex, TYPE_ID component)
+{
+  TY_IDX index;
+  TY &type = New_TY(index);
+  TY_Init(type, 0, KIND_FUNCTION, MTYPE_UNKNOWN, 0);
+  Set_TY_align(index, 1);
+  Set_TY_has_prototype(index);
+  TYLIST_IDX param;
+  Set_TYLIST_type(New_TYLIST(param), MTYPE_To_TY(complex));
+  Set_TY_tylist(type, param);
+  for (INT lane = 0; lane < 4; ++lane) {
+    Set_TYLIST_type(New_TYLIST(param), MTYPE_To_TY(component));
+  }
+  Set_TYLIST_type(New_TYLIST(param), TY_IDX_ZERO);
+  const TY_IDX canonical = TY_is_unique(index);
+  if (canonical != index) {
+    Tylist_Table.Delete_last(6);
+    Ty_tab.Delete_last();
+  }
+  return Gen_Intrinsic_Function(canonical, name);
+}
+
+// Consume a complex multiply or divide and lower one target call for its
+// four real arguments. Snapshot both outputs before further lowering can
+// insert another call that overwrites the ABI result registers.
+static void lower_rv64_complex_runtime(WN *block, WN *tree, LOWER_ACTIONS actions,
+                                       WN **realpart, WN **imagpart)
+{
+  const TYPE_ID complex = WN_rtype(tree);
+  const TYPE_ID component = Mtype_complex_to_real(complex);
+  const bool multiply = WN_operator(tree) == OPR_MPY;
+  const char *name = complex == MTYPE_C4 ? (multiply ? "__mulsc3" : "__open64_divsc3")
+                                        : (multiply ? "__muldc3" : "__open64_divdc3");
+  LEAF args[4];
+  for (INT index = 0; index < 2; ++index) {
+    WN *real;
+    WN *imag;
+    lower_complex_expr(block, WN_kid(tree, index), actions, &real, &imag);
+    args[2 * index] = Make_Leaf(block, real, component);
+    args[2 * index + 1] = Make_Leaf(block, imag, component);
+  }
+  ST *callee = rv64_complex_runtime(name, complex, component);
+  WN *call = WN_Call(complex, MTYPE_V, 4, callee);
+  WN_Set_Call_Default_Flags(call);
+  WN_Set_Linenum(call, WN_Get_Linenum(tree));
+  for (INT index = 0; index < 4; ++index) {
+    WN_kid(call, index) = WN_CreateParm(component, Load_Leaf(args[index]),
+                                      MTYPE_To_TY(component), WN_PARM_BY_VALUE);
+  }
+  WN_INSERT_BlockLast(block, lower_call(block, call, actions));
+  const TY_IDX type = MTYPE_To_TY(complex);
+  if (Target_ABI == ABI_lp64) {
+    ST *slot = rv64_save_complex_result(block, type, WN_Get_Linenum(tree));
+    *realpart = WN_Ldid(component, 0, slot, MTYPE_To_TY(component));
+    *imagpart = WN_Ldid(component, MTYPE_byte_size(component), slot, MTYPE_To_TY(component));
+  } else {
+    const RETURN_INFO abi = Get_Return_Info(type, No_Simulated);
+    *realpart = WN_LdidPreg(component, AssignExpr(block,
+        WN_LdidPreg(component, RETURN_INFO_preg(abi, 0)), component));
+    *imagpart = WN_LdidPreg(component, AssignExpr(block,
+        WN_LdidPreg(component, RETURN_INFO_preg(abi, 1)), component));
+  }
+  WN_Delete(tree);
+}
+#endif
+
 /* ====================================================================
  *
  * void lower_complex_expr(WN *block, WN *tree, LOWER_ACTIONS actions,
@@ -2001,7 +2124,8 @@ static WN *Load_Leaf(const LEAF &leaf)
  * imaginary parts.  <actions> must include LOWER_COMPLEX.  Note that
  * like the other lowering functions, this one destroys <tree>.  Upon
  * return, *<realpart> points to the real part, and *<imagpart> points
- * to the imaginary part.
+ * to the imaginary part. RV64 CG lowering may insert a target runtime call
+ * and fresh PREG definitions into <block> for general multiply and divide.
  *
  * ==================================================================== */
 
@@ -2021,6 +2145,15 @@ static void lower_complex_expr(WN *block, WN *tree, LOWER_ACTIONS actions,
 #endif
   type = Mtype_complex_to_real(WN_rtype(tree));
 
+#ifdef TARG_RISCV64
+  if (Action(LOWER_TO_CG) && Opt_Level == 0 && RV64_Complex_Enabled(WN_rtype(tree)) &&
+      (WN_operator(tree) == OPR_MPY || WN_operator(tree) == OPR_DIV) &&
+      WN_rtype(WN_kid0(tree)) == WN_rtype(tree) && WN_rtype(WN_kid1(tree)) == WN_rtype(tree)) {
+    lower_rv64_complex_runtime(block, tree, actions, realpart, imagpart);
+    return;
+  }
+#endif
+
  /*
   *  Complex Arithmetic Notation
   *
@@ -2037,6 +2170,16 @@ static void lower_complex_expr(WN *block, WN *tree, LOWER_ACTIONS actions,
   {
   case OPR_LDID:
     {
+#ifdef TARG_RISCV64
+      if (Target_ABI == ABI_lp64 && RV64_Complex_Enabled(WN_rtype(tree)) &&
+          WN_class(tree) == CLASS_PREG && WN_load_offset(tree) == First_Int_Preg_Return_Offset) {
+        ST *slot = rv64_save_complex_result(block, WN_ty(tree), WN_Get_Linenum(tree));
+        *realpart = WN_Ldid(type, 0, slot, MTYPE_To_TY(type));
+        *imagpart = WN_Ldid(type, MTYPE_byte_size(type), slot, MTYPE_To_TY(type));
+        WN_Delete(tree);
+        return;
+      }
+#endif
      /*
       *  we must create a new ST of type real
       *  we implicitly assume the storage of complex is
@@ -4778,8 +4921,9 @@ static WN
  * WN *lower_return_ldid(WN *block, WN *tree, LOWER_ACTIONS actions)
  *
  * Perform lowering (see WN_Lower description) on 'LDID Return_Val_Preg'
- * nodes returning a lowered 'LDID normal_PREG' node. For RV64 scalar
- * real results, the ABI decides whether that PREG is a GPR or an FPR.
+ * nodes returning a lowered 'LDID normal_PREG' node. RV64 scalar results
+ * may read either register bank. Capture a binary16 pair in a single
+ * virtual PREG and rebox a scalar binary16 result arriving in an LP64 GPR.
  *
  * ==================================================================== */
 
@@ -4794,6 +4938,31 @@ static WN *lower_return_ldid(WN *block, WN *tree, LOWER_ACTIONS actions)
 
   Is_True((WN_operator(tree) == OPR_LDID),
 	  ("expected LDID node, not %s", OPCODE_name(WN_opcode(tree))));
+
+#ifdef TARG_RISCV64
+  if (RV64_Scalar_Half_Value(ty_idx) && Target_ABI == ABI_lp64) {
+    WN *payload = WN_Band(MTYPE_U8, WN_LdidPreg(MTYPE_U8, First_Int_Preg_Return_Offset),
+                           WN_Intconst(MTYPE_U8, 65535));
+    WN *bits = WN_Bior(MTYPE_U8, payload, WN_Intconst(MTYPE_U8, -65536));
+    WN *value = WN_Tas(MTYPE_F8, MTYPE_To_TY(MTYPE_F8), bits);
+    // The new expression already refers to a physical result PREG.
+    const PREG_NUM saved = AssignPregExprPos(block, value, ty_idx, current_srcpos, 0);
+    WN_st_idx(tree) = ST_st_idx(MTYPE_To_PREG(MTYPE_F8));
+    WN_load_offset(tree) = saved;
+    return tree;
+  }
+  if (RV64_Complex_Half_Value(ty_idx) && Target_ABI == ABI_lp64d) {
+    WN *value = rv64_unpack_fp_half_pair(First_Float_Preg_Return_Offset);
+    const TY_IDX packed_type = MTYPE_To_TY(MTYPE_U4);
+    // The newly built ABI moves already use physical result PREGs.
+    const PREG_NUM packed = AssignPregExprPos(block, value, packed_type,
+                                              WN_Get_Linenum(tree), 0);
+    WN_st_idx(tree) = ST_st_idx(MTYPE_To_PREG(MTYPE_U4));
+    WN_load_offset(tree) = packed;
+    WN_set_ty(tree, packed_type);
+    return tree;
+  }
+#endif
 
 #ifdef TARG_X8664
   if (Is_Target_32bit())
@@ -4866,7 +5035,7 @@ static WN *lower_return_ldid(WN *block, WN *tree, LOWER_ACTIONS actions)
       WN_load_offset(tree) = First_Float_Preg_Return_Offset;
 #endif
 #ifdef TARG_RISCV64
-      if (RV64_Real_Registers_Enabled(mtype)) {
+      if (RV64_Real_Registers_Enabled(mtype) || RV64_Complex_Enabled(mtype)) {
         const RETURN_INFO info = Get_Return_Info(ty_idx, No_Simulated);
         WN_load_offset(tree) = RETURN_INFO_preg(info, 0);
       }
@@ -7750,7 +7919,8 @@ static BOOL Is_small_struct(WN* wn)
  * WN *lower_store(block, WN *tree, LOWER_ACTIONS actions)
  *
  * Perform lowering (see WN_Lower description) on store statement <tree>,
- * returning lowered tree.
+ * returning lowered tree. RV64 integer complex returns assemble the object
+ * in memory before transferring its ABI words.
  *
  * ==================================================================== */
 
@@ -7760,6 +7930,31 @@ static WN *lower_store(WN *block, WN *tree, LOWER_ACTIONS actions)
 
   Is_True(OPCODE_is_store(WN_opcode(tree)),
 	  ("expected store node, not %s", OPCODE_name(WN_opcode(tree))));
+#ifdef TARG_RISCV64
+  if (Target_ABI == ABI_lp64 && Action(LOWER_COMPLEX) &&
+      WN_operator(tree) == OPR_STID && RV64_Complex_Enabled(WN_desc(tree)) &&
+      WN_class(tree) == CLASS_PREG && WN_store_offset(tree) == First_Int_Preg_Return_Offset) {
+    const TY_IDX type = MTYPE_To_TY(WN_desc(tree));
+    const RETURN_INFO abi = Get_Return_Info(type, No_Simulated);
+    const SRCPOS pos = WN_Get_Linenum(tree);
+    ST *slot = Gen_Temp_Symbol(type, ".complex_return");
+    Set_ST_Srcpos(*slot, pos);
+    WN_st_idx(tree) = ST_st_idx(slot);
+    WN_store_offset(tree) = 0;
+    WN_INSERT_BlockLast(block, lower_store(block, tree, actions));
+    WN *copy = NULL;
+    for (INT index = 0; index < RETURN_INFO_count(abi); ++index) {
+      if (copy != NULL) {
+        WN_INSERT_BlockLast(block, copy);
+      }
+      WN *value = WN_Ldid(MTYPE_U8, index * 8, slot, MTYPE_To_TY(MTYPE_U8));
+      copy = WN_StidIntoPreg(MTYPE_U8, RETURN_INFO_preg(abi, index),
+                            MTYPE_To_PREG(MTYPE_U8), value);
+      WN_Set_Linenum(copy, pos);
+    }
+    return copy;
+  }
+#endif
 #if defined(TARG_PPC32)
     if (actions == LOWER_FAST_EXP) {
       if (WN_operator(tree) == OPR_STID || WN_operator(tree) == OPR_STBITS) {
@@ -11435,6 +11630,46 @@ static WN *take_out_special_ia32_ops(WN *block, WN *tree)
  *
  * ==================================================================== */
 
+#ifdef TARG_RISCV64
+// Move a materialized complex actual through its selected FP or integer
+// pieces. The caller retains ownership of the original call metadata.
+static void lower_rv64_complex_actual(WN *block, WN *actual, TY_IDX type,
+                                     PLOC location, LOWER_ACTIONS actions)
+{
+  const TYPE_ID complex = TY_mtype(type);
+  const TYPE_ID component = RV64_Complex_Parm_Type(complex, location);
+  if (component == MTYPE_U8) {
+    FmtAssert(WN_operator(actual) == OPR_LDID && WN_class(actual) == CLASS_VAR,
+              ("RV64 complex actual must be materialized before ABI transfer"));
+    for (INT index = 0; index * 8 < PLOC_size(location); ++index) {
+      const PLOC piece = RV64_Complex_Parm_Piece(location, complex, index);
+      const TY_IDX word = MTYPE_To_TY(MTYPE_U8);
+      WN *value = WN_Ldid(MTYPE_U8, WN_load_offset(actual) + index * 8, WN_st(actual), word);
+      if (PLOC_on_stack(piece)) {
+        WN *copy = WN_Stid(MTYPE_U8, PLOC_offset(piece) - Formal_Save_Area_Size,
+                           SP_Sym, word, value);
+        WN_Set_Linenum(copy, current_srcpos);
+        WN_INSERT_BlockLast(block, copy);
+      } else {
+        lower_actual(block, value, MTYPE_U8, PLOC_reg(piece));
+      }
+    }
+    return;
+  }
+  WN *real;
+  WN *imag;
+  lower_complex_expr(block, WN_COPY_Tree(actual), actions, &real, &imag);
+  const PLOC first = First_Output_PLOC_Reg(location, type);
+  const PLOC second = Next_Output_PLOC_Reg(first);
+  FmtAssert(PLOC_is_nonempty(second) && !PLOC_on_stack(first) && !PLOC_on_stack(second),
+            ("RV64 hard-float complex argument requires paired FP registers"));
+  lower_actual(block, real, component, PLOC_reg(first));
+  lower_actual(block, imag, component, PLOC_reg(second));
+}
+#endif
+
+// Lower a call's operands and explicit ABI transfers into the surrounding
+// block. The call retains its logical parameter metadata for later phases.
 static WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
 {
   INT16	       i;
@@ -11485,6 +11720,15 @@ static WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
   }
 
   for (i = 0; i < WN_kid_count(tree); i++) {
+#ifdef TARG_RISCV64
+    WN *parm = WN_actual(tree, i);
+    if (Action(LOWER_COMPLEX) && WN_operator(parm) == OPR_PARM &&
+        RV64_Complex_Half_Value(WN_ty(parm))) {
+      WN *value = lower_expr(block, WN_kid0(parm), actions);
+      WN_kid0(parm) = WN_LdidPreg(MTYPE_U4, AssignExpr(block, value, MTYPE_U4));
+      continue;
+    }
+#endif
 #ifdef KEY // handle actual parameter being a complex under LOWER_COMPLEX action
     if (WN_operator(WN_actual(tree,i)) == OPR_PARM &&
 	MTYPE_is_complex(WN_rtype(WN_actual(tree,i))) && 
@@ -11728,6 +11972,17 @@ static WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
     ty =  TY_Of_Parameter(parm);
     ploc = Get_Output_Parameter_Location( ty );
 
+#ifdef TARG_RISCV64
+    if (RV64_Complex_Half_Value(ty) && Is_Fp_Output_Preg(PLOC_reg(ploc))) {
+      rv64_copy_half_pair_to_fprs(callblock, WN_COPY_Tree(actual), PLOC_reg(ploc), srcpos);
+      continue;
+    }
+    if (RV64_Complex_Enabled(parmType) && !PU_ftn_lang(Get_Current_PU())) {
+      lower_rv64_complex_actual(callblock, actual, ty, ploc, actions);
+      continue;
+    }
+#endif
+
     if (MTYPE_is_m(parmType) ||
 #if defined(TARG_IA64)
 	(parmType == MTYPE_F10 &&
@@ -11874,7 +12129,11 @@ static WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
       Get_PU_arg_area_size(call_ty) == 0 &&
       ! TY_is_varargs(call_ty))
   {
+#ifdef TARG_RISCV64
+      Set_PU_arg_area_size(call_ty, RV64_Integer_Parameter_Area());
+#else
       Set_PU_arg_area_size(call_ty, PLOC_total_size(ploc));
+#endif
   }
 
 
@@ -11890,7 +12149,12 @@ static WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
       WN_actual(tree, n) = lower_copy_tree( WN_actual(tree, n), actions);
   }
 
-  if (MTYPE_is_complex(WN_rtype(tree))
+  if ((MTYPE_is_complex(WN_rtype(tree))
+#ifdef TARG_RISCV64
+       || (WN_rtype(tree) != MTYPE_V && RV64_Complex_Half_Value(TY_ret_type(call_ty)) &&
+           Target_ABI == ABI_lp64d)
+#endif
+      )
 #ifdef TARG_X8664 // fortran complex treated as structs (bug 1664)
       && !(last_call_ff2c_abi || F2c_Abi)
 #endif
@@ -11907,6 +12171,13 @@ static WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
 #endif
     rtype = Mtype_complex_to_real(WN_rtype(tree));
     desc = Mtype_complex_to_real(WN_desc(tree));
+#ifdef TARG_RISCV64
+    if (RV64_Complex_Half_Value(TY_ret_type(call_ty))) {
+      rtype = MTYPE_F8;
+    } else if (Target_ABI == ABI_lp64 && RV64_Complex_Enabled(WN_rtype(tree))) {
+      rtype = MTYPE_U8;
+    }
+#endif
 
    /*
     *  For complex the call type will be changed by WN_Call()
@@ -11920,6 +12191,12 @@ static WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
     {
       itree = WN_Icall( rtype, desc, n, WN_ty(tree));
     }
+#ifdef TARG_RISCV64
+    else if (WN_operator_is(tree, OPR_PICCALL))
+    {
+      itree = WN_Piccall(rtype, desc, n, WN_st(tree));
+    }
+#endif
     WN_Set_Linenum(itree, srcpos);
     WN_Set_Flags(tree, itree);
 
@@ -12297,7 +12574,8 @@ static WN *lower_branch(WN *block, WN *tree, LOWER_ACTIONS actions)
  *
  * Perform lowering (see WN_Lower description) on RETURN_VAL nodes
  * turning kid0 expression into an appropriate store and the RETURN_VAL
- * into a RETURN.
+ * into a RETURN. RV64 complex returns use the standard complex store
+ * splitter to turn a simulated return into register or integer word copies.
  *
  * ==================================================================== */
 
@@ -12313,6 +12591,20 @@ static WN *lower_return_val(WN *block, WN *tree, LOWER_ACTIONS actions)
 	  ("expected RETURN_VAL node, not %s", OPCODE_name(WN_opcode(tree))));
 
   TYPE_ID return_mtype = WN_rtype(tree);
+
+#ifdef TARG_RISCV64
+  if (Target_ABI == ABI_lp64d &&
+      RV64_Complex_Half_Value(TY_ret_type(ST_pu_type(Get_Current_PU_ST())))) {
+    WN *value = lower_expr(block, WN_kid0(tree), actions);
+    rv64_copy_half_pair_to_fprs(block, value, First_Float_Preg_Return_Offset, WN_Get_Linenum(tree));
+    WN *ret = WN_CreateReturn();
+    WN_Set_Linenum(ret, current_srcpos);
+    if (Cur_PU_Feedback) {
+      Cur_PU_Feedback->FB_lower_return_val(tree, ret);
+    }
+    return ret;
+  }
+#endif
 
   if (return_mtype != MTYPE_M) {
     TY_IDX return_ty_idx = Be_Type_Tbl(return_mtype);
@@ -12382,6 +12674,13 @@ static WN *lower_return_val(WN *block, WN *tree, LOWER_ACTIONS actions)
 	  		   preg, preg_st, Be_Type_Tbl(mtype), WN_kid0(tree));
     }
     WN_Set_Linenum(wn, current_srcpos);
+#ifdef TARG_RISCV64
+    if (RV64_Complex_Enabled(return_mtype) && Action(LOWER_COMPLEX)) {
+      // The simulated return goes through the ordinary complex store
+      // splitter. Keep both components live until the ABI writes.
+      wn = lower_store(block, wn, actions);
+    }
+#endif
     WN_INSERT_BlockLast (block, wn);
   }
   else { // MTYPE_M; rhs is one of MLDID or MILOAD or MLOAD
@@ -15222,7 +15521,8 @@ static WN *lower_promoted_formal(PLOC ploc, ST *formalST)
  *
  * PLOC lower_formals(WN *block, WN *tree, LOWER_ACTIONS actions)
  *
- *  lower formal tree returning a ploc
+ *  Materialize an incoming formal in its local symbol. An RV64 complex
+ *  formal starting in a register may have a trailing incoming stack word.
  *
  * ==================================================================== */
 
@@ -15232,6 +15532,34 @@ static void lower_formals(WN *block, WN *formal, PLOC ploc,
   BOOL    altentry = PU_has_altentry(Get_Current_PU());
   ST     *sym      = WN_st(formal);
   TY_IDX  formalTY = WN_type(formal);
+
+#ifdef TARG_RISCV64
+  if (RV64_Complex_Half_Value(formalTY) && Is_Fp_Output_Preg(PLOC_reg(ploc))) {
+    WN *copy = WN_Stid(MTYPE_U4, 0, sym, formalTY, rv64_unpack_fp_half_pair(PLOC_reg(ploc)));
+    WN_Set_Linenum(copy, current_srcpos);
+    WN_INSERT_BlockLast(block, copy);
+    return;
+  }
+  if (RV64_Complex_Enabled(TY_mtype(formalTY))) {
+    if (PLOC_on_stack(ploc)) {
+      return;
+    }
+    const TYPE_ID complex = TY_mtype(formalTY);
+    const TYPE_ID component = RV64_Complex_Parm_Type(complex, ploc);
+    const INT width = MTYPE_byte_size(component);
+    const TY_IDX component_ty = MTYPE_To_TY(component);
+    for (INT index = 0; index * width < PLOC_size(ploc); ++index) {
+      const PLOC piece = RV64_Complex_Parm_Piece(ploc, complex, index);
+      WN *value = PLOC_on_stack(piece)
+          ? WN_Ldid(component, PLOC_offset(piece) - Formal_Save_Area_Size, FP_Sym, component_ty)
+          : WN_LdidPreg(component, PLOC_reg(piece));
+      WN *copy = WN_Stid(component, index * width, sym, component_ty, value);
+      WN_Set_Linenum(copy, current_srcpos);
+      WN_INSERT_BlockLast(block, copy);
+    }
+    return;
+  }
+#endif
 
   if (PLOC_on_stack(ploc))
   {

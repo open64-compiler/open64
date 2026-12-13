@@ -70,6 +70,10 @@ private:
   TYPE_ID       _m_uintptr_ty;
   RTTI_TY_MAP   _rtti_ty_map;
   MEM_FUNC_TY_MAP _mem_func_ty_map;
+#ifdef TARG_RISCV64
+  TY_IDX _rv64_scalar_half_value = 0;
+  TY_IDX _rv64_complex_half_value = 0;
+#endif
 
 public:
   WhirlTypeBuilder(WhirlBuilder *builder);

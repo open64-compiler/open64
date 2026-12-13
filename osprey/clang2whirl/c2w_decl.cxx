@@ -35,6 +35,7 @@
 #include "c2w_builder.h"
 #include "c2w_func.h"
 #include "c2w_stmt.h"
+#include "c2w_utils.h"
 #include "c2w_tracer.h"
 
 using namespace clang;
@@ -291,8 +292,8 @@ WhirlDeclBuilder::ConvertName(const GlobalDecl gd, const ThunkInfo &ti) {
   return _builder->EnterString(GetMangledName(gd, ti));
 }
 
-// Materialize a constant initializer as WHIRL INITVs, preserving the object
-// representation for RV64 binary16 globals admitted as U2 storage.
+// Materialize a constant initializer as WHIRL INITVs. RV64 binary16 globals
+// use U2 values, grouped into a block for the two complex components.
 INITV_IDX
 WhirlDeclBuilder::ConvertAPValue(QualType type, const APValue *value, INT repeat) {
   INITV_IDX inv = INITV_IDX_ZERO;
@@ -331,6 +332,22 @@ WhirlDeclBuilder::ConvertAPValue(QualType type, const APValue *value, INT repeat
     break;
   case APValue::ValueKind::ComplexFloat:
     {
+#ifdef TARG_RISCV64
+      if (RV64_Is_Complex_Binary16(type)) {
+        const llvm::APInt real = value->getComplexFloatReal().bitcastToAPInt();
+        const llvm::APInt imag = value->getComplexFloatImag().bitcastToAPInt();
+        FmtAssert(real.getBitWidth() == 16 && imag.getBitWidth() == 16,
+                  ("invalid complex binary16 initializer"));
+        inv = New_INITV();
+        const INITV_IDX re = New_INITV();
+        const INITV_IDX im = New_INITV();
+        INITV_Init_Block(inv, re, repeat);
+        INITV_Init_Integer(re, MTYPE_U2, real.getZExtValue(), 1);
+        INITV_Init_Integer(im, MTYPE_U2, imag.getZExtValue(), 1);
+        Set_INITV_next(re, im);
+        break;
+      }
+#endif
       TY_IDX ty = _builder->TB().ConvertType(type);
       Is_True(MTYPE_is_complex(TY_mtype(ty)), ("bad ty"));
       TCON_IDX tcon = Convert_complex_float_to_tcon(ty,
@@ -1585,8 +1602,8 @@ WhirlDeclBuilder::IsStaticInitialized(const Expr *init_expr, bool &no_need_initi
   return TRUE;
 }
 
-// Emit the symbol and initializer. An admitted RV64 binary16 global always
-// uses Clang's evaluated constant, including in C++ translation units.
+// Emit the symbol and initializer. Admitted RV64 scalar and complex binary16
+// globals use Clang's evaluated constant, including in C++ translation units.
 void
 WhirlDeclBuilder::ConvertVar(const VarDecl *decl) {
   TRACE_FUNC();
@@ -1657,7 +1674,8 @@ WhirlDeclBuilder::ConvertVar(const VarDecl *decl) {
   bool no_need_initialize = FALSE;
   bool check_dynamic_init = _builder->Lang_CPP();
 #ifdef TARG_RISCV64
-  check_dynamic_init = check_dynamic_init && !type->isFloat16Type();
+  check_dynamic_init = check_dynamic_init && !type->isFloat16Type() &&
+                       !RV64_Is_Complex_Binary16(type);
 #endif
   if (check_dynamic_init) {
     if (eva_val == NULL || !IsStaticInitialized(init_expr, no_need_initialize)) {

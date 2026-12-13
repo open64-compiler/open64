@@ -34,6 +34,10 @@
 #include "c2w_type.h"
 #include "c2w_builder.h"
 #include "c2w_tracer.h"
+#include "c2w_utils.h"
+#ifdef TARG_RISCV64
+#include "targ_sim.h"
+#endif
 
 using namespace clang;
 
@@ -264,10 +268,27 @@ WhirlTypeBuilder::ConvertBuiltinType(const BuiltinType *type) {
   return MTYPE_To_TY(mtype);
 }
 
+// Map native complex scalars to their existing machine types. RV64 binary16
+// complex globals use two U2 storage fields without a new machine type.
 TY_IDX
 WhirlTypeBuilder::ConvertComplexType(const ComplexType *type) {
   TRACE_FUNC();
   TY_IDX elem_ty = ConvertType(type->getElementType());
+#ifdef TARG_RISCV64
+  if (RV64_Is_Complex_Binary16(QualType(type, 0))) {
+    TY_IDX ty_idx;
+    TY &ty = New_TY(ty_idx);
+    TY_Init(ty, 4, KIND_STRUCT, MTYPE_M, Save_Str(RV64_COMPLEX_HALF_OBJECT_NAME));
+    Set_TY_align(ty_idx, 2);
+    FLD_HANDLE real = New_FLD();
+    FLD_Init(real, Save_Str("real"), elem_ty, 0);
+    FLD_HANDLE imag = New_FLD();
+    FLD_Init(imag, Save_Str("imag"), elem_ty, 2);
+    Set_FLD_last_field(imag);
+    Set_TY_fld(ty, real);
+    return ty_idx;
+  }
+#endif
   TYPE_ID mtype;
   INT64 ty_size = TY_size(elem_ty) * 2;
   switch (ty_size) {
@@ -379,14 +400,28 @@ WhirlTypeBuilder::NeedFakeParm(QualType type) {
   return false;
 }
 
-// Represent a validated RV64 binary16 call boundary with a full FPR-width
-// carrier. This type is opaque and is never used for binary16 object storage.
+// Use opaque binary16 ABI values. A named F8 distinguishes a scalar
+// payload from double at register/stack fallback. A named U4 packs a pair.
 TY_IDX
 WhirlTypeBuilder::Convert_abi_value_type(QualType type)
 {
 #ifdef TARG_RISCV64
-  if (type->isFloat16Type())
-    return MTYPE_To_TY(MTYPE_F8);
+  if (type->isFloat16Type()) {
+    if (_rv64_scalar_half_value == TY_IDX_ZERO) {
+      TY &value = New_TY(_rv64_scalar_half_value);
+      TY_Init(value, 8, KIND_SCALAR, MTYPE_F8, Save_Str(RV64_SCALAR_HALF_VALUE_NAME));
+      Set_TY_align(_rv64_scalar_half_value, 8);
+    }
+    return _rv64_scalar_half_value;
+  }
+  if (RV64_Is_Complex_Binary16(type)) {
+    if (_rv64_complex_half_value == TY_IDX_ZERO) {
+      TY &value = New_TY(_rv64_complex_half_value);
+      TY_Init(value, 4, KIND_SCALAR, MTYPE_U4, Save_Str(RV64_COMPLEX_HALF_VALUE_NAME));
+      Set_TY_align(_rv64_complex_half_value, 4);
+    }
+    return _rv64_complex_half_value;
+  }
 #endif
   return ConvertType(type);
 }
