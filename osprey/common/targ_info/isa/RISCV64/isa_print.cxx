@@ -45,6 +45,18 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_feq_s: return "feq.s";
     case TOP_flt_s: return "flt.s";
     case TOP_fle_s: return "fle.s";
+    case TOP_fsgnjn_s: return "fsgnjn.s";
+    case TOP_fsgnjn_d: return "fsgnjn.d";
+    case TOP_fcvt_s_w: return "fcvt.s.w";
+    case TOP_fcvt_s_wu: return "fcvt.s.wu";
+    case TOP_fcvt_s_l: return "fcvt.s.l";
+    case TOP_fcvt_s_lu: return "fcvt.s.lu";
+    case TOP_fcvt_w_s: return "fcvt.w.s";
+    case TOP_fcvt_wu_s: return "fcvt.wu.s";
+    case TOP_fcvt_l_s: return "fcvt.l.s";
+    case TOP_fcvt_lu_s: return "fcvt.lu.s";
+    case TOP_fcvt_d_s: return "fcvt.d.s";
+    case TOP_fcvt_s_d: return "fcvt.s.d";
     case TOP_vsetvli_e32m1:
     case TOP_vsetvli_e64m1: return "vsetvli";
     case TOP_vle32_v:
@@ -74,8 +86,21 @@ int main()
   Operand(0);
   Operand(1);
   Instruction_Print_Group(alu, RV64_R(RV64_TOP) RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
-                          RV64_I(RV64_TOP) TOP_vadd_vv,
+                          RV64_FP_NEGATE(RV64_TOP) RV64_I(RV64_TOP) TOP_vadd_vv,
                           RV64_SHIFT6(RV64_TOP) RV64_SHIFT5(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE convert = ISA_Print_Type_Create("floating-point conversion", "%s %s,%s");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(convert, RV64_FP_FROM_INT(RV64_TOP) RV64_FP_CONVERT(RV64_TOP)
+                          TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE truncate = ISA_Print_Type_Create("floating-point truncation", "%s %s,%s,rtz");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(truncate, RV64_FP_TRUNC_INT(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE load = ISA_Print_Type_Create("load", "%s %s,%s(%s)");
   Name();

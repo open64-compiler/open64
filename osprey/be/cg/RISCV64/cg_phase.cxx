@@ -1107,6 +1107,7 @@ static void Emit_Allocated_Global_Address(OP *op)
 // so allocation and scheduling cannot change their internal instructions.
 // Use generated operand metadata for scalar loads and stores. Global
 // address pseudos keep the two relocation instructions together.
+// Emit FP conversions through their generated register formats.
 // Emit compressed eligible returns and suppress redundant register copies.
 static void Emit_Allocated_OP(OP *op, bool compressed)
 {
@@ -1187,6 +1188,12 @@ static void Emit_Allocated_OP(OP *op, bool compressed)
     Emit_Selected(top, results, operands);
     return;
   }
+  if (OP_results(op) == 1 && OP_opnds(op) == 1 && TN_is_register(OP_opnd(op, 0))) {
+    const char *result = Allocated_Register(OP_result(op, 0));
+    const char *operand = Allocated_Register(OP_opnd(op, 0));
+    Emit_Selected(top, &result, &operand);
+    return;
+  }
   FmtAssert(OP_results(op) == 1 && OP_opnds(op) == 2,
             ("unexpected RV64 leaf operation"));
   TN *result = OP_result(op, 0);
@@ -1235,7 +1242,7 @@ static bool Is_Global_Data_Address(const WN *address)
 
 // Check_Aligned_Scalar_Access validates the pointed object and displacement.
 static void Check_Aligned_Scalar_Access(TY_IDX address_type, TYPE_ID desc, WN_OFFSET offset,
-                                        UINT field_id = 0);
+                                        UINT field_id = 0, bool allow_volatile = false);
 
 // Recognize one ordinary U2 field or one lane of an explicitly laid-out pair.
 static bool Is_Aligned_Halfword_Field(TY_IDX object, WN_OFFSET offset, UINT field_id)
@@ -1297,6 +1304,38 @@ static void Expand_Framed_Constant(TN *result, INT64 value, OPS *ops)
   }
 }
 
+// Select the conversion from the result and operand widths. Truncate is
+// the C float-to-integer boundary and uses the RTZ instruction form.
+static TOP Scalar_FP_Conversion(OPCODE opcode)
+{
+  const TYPE_ID result = OPCODE_rtype(opcode);
+  const TYPE_ID input = OPCODE_desc(opcode);
+  if (OPCODE_operator(opcode) == OPR_CVT) {
+    if (result == MTYPE_F8 && input == MTYPE_F4)
+      return TOP_fcvt_d_s;
+    if (result == MTYPE_F4) {
+      switch (input) {
+        case MTYPE_I4: return TOP_fcvt_s_w;
+        case MTYPE_U4: return TOP_fcvt_s_wu;
+        case MTYPE_I8: return TOP_fcvt_s_l;
+        case MTYPE_U8: return TOP_fcvt_s_lu;
+        case MTYPE_F8: return TOP_fcvt_s_d;
+        default: break;
+      }
+    }
+  }
+  if (OPCODE_operator(opcode) == OPR_TRUNC && input == MTYPE_F4) {
+    switch (result) {
+      case MTYPE_I4: return TOP_fcvt_w_s;
+      case MTYPE_U4: return TOP_fcvt_wu_s;
+      case MTYPE_I8: return TOP_fcvt_l_s;
+      case MTYPE_U8: return TOP_fcvt_lu_s;
+      default: break;
+    }
+  }
+  return TOP_UNDEFINED;
+}
+
 // Recursively expand admitted scalar operations into region-owned TNs.
 // An FP comparison checks its operands against the WHIRL descriptor and
 // returns an integer Boolean through shared expansion.
@@ -1304,6 +1343,8 @@ static void Expand_Framed_Constant(TN *result, INT64 value, OPS *ops)
 // naturally aligned halfword or FP value through a scalar address expression.
 // The emitter supplies leaf TNs or fixed homes. Framed constants retain
 // exact bits, and global addresses use assembler-resolved relocation pairs.
+// Preserve volatile global halfword reads, numeric cast widths and
+// floating sign payloads on the allocated instructions.
 static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
                                   unsigned depth, OPS *ops,
                                   const RV64_Leaf_Values *values = NULL,
@@ -1316,6 +1357,19 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
     Reject_Leaf("RV64 CG cannot allocate this scalar expression in a leaf block");
   }
   const TYPE_ID desc = WN_desc(value);
+  const TOP conversion = Scalar_FP_Conversion(WN_opcode(value));
+  if (conversion != TOP_UNDEFINED) {
+    TN *input = Expand_Leaf_Expression(WN_kid0(value), formals, depth + 1, ops, values, frame);
+    TN *result = Build_TN_Of_Mtype(type);
+    Build_OP(conversion, result, input, ops);
+    return result;
+  }
+  if (real && WN_operator(value) == OPR_NEG) {
+    TN *input = Expand_Leaf_Expression(WN_kid0(value), formals, depth + 1, ops, values, frame);
+    TN *result = Build_TN_Of_Mtype(type);
+    Build_OP(type == MTYPE_F4 ? TOP_fsgnjn_s : TOP_fsgnjn_d, result, input, input, ops);
+    return result;
+  }
   if (frame != NULL && WN_operator(value) == OPR_TAS) {
     TN *source = Expand_Leaf_Expression(WN_kid0(value), formals, depth + 1, ops, values, frame);
     return Expand_Framed_Bit_Transfer(source, type, *frame, ops);
@@ -1358,12 +1412,16 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
     const WN *address = WN_kid0(value);
     const bool global = frame != NULL && WN_field_id(value) == 0 && Is_Global_Data_Address(address);
     const WN_OFFSET displacement = global ? 0 : offset;
+    const bool volatile_load = WN_Is_Volatile_Mem(value);
+    const bool volatile_global_halfword = global && halfword &&
+        TY_kind(address_type) == KIND_POINTER && TY_kind(TY_pointed(address_type)) == KIND_SCALAR;
     if (TY_kind(address_type) != KIND_POINTER || WN_rtype(address) != Pointer_type ||
-        (WN_field_id(value) != 0 && desc != MTYPE_U2) || WN_Is_Volatile_Mem(value) ||
+        (WN_field_id(value) != 0 && desc != MTYPE_U2) ||
+        (volatile_load && !volatile_global_halfword) ||
         !ISA_LC_Value_In_Class(displacement, LC_simm12)) {
-      Reject_Leaf("RV64 CG requires a nonvolatile scalar load with an encodable offset");
+      Reject_Leaf("RV64 CG requires a supported scalar load with an encodable offset");
     }
-    Check_Aligned_Scalar_Access(address_type, desc, displacement, WN_field_id(value));
+    Check_Aligned_Scalar_Access(address_type, desc, displacement, WN_field_id(value), volatile_load);
     TN *base = global ? Expand_Framed_Data_Address(address, offset, TY_pointed(address_type), ops)
                       : Expand_Leaf_Expression(address, formals, depth + 1, ops, values, frame);
     TN *slot = Gen_Literal_TN(displacement, 4);
@@ -1372,7 +1430,10 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
       Build_OP(Atomic_Load_TOP(desc), result, base, slot, ops);
       return result;
     }
-    return Convert_WHIRL_Binary_To_OPs(value, base, slot, NULL, ops);
+    TN *result = Convert_WHIRL_Binary_To_OPs(value, base, slot, NULL, ops);
+    if (volatile_load)
+      Set_OP_volatile(OPS_last(ops));
+    return result;
   }
   if (!real && !word && type != MTYPE_I8 && type != MTYPE_U8) {
     Reject_Leaf("RV64 CG cannot allocate this scalar expression in a leaf block");
@@ -1445,8 +1506,8 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
   return Convert_WHIRL_Binary_To_OPs(value, first, second, NULL, ops);
 }
 
-// Expand scalar bit operations that implement packed binary16 values.
-// The mapped tree retains the widths and extraction semantics explicitly.
+// Expand integer arithmetic and bit operations in the scalar frame.
+// Index arithmetic and packed binary16 values use the tree's declared widths.
 static TN *Expand_Framed_Integer_Bits(const WN *value, const RV64_Formals &formals,
                                       unsigned depth, OPS *ops, const RV64_Call_Frame &frame)
 {
@@ -1484,6 +1545,13 @@ static TN *Expand_Framed_Integer_Bits(const WN *value, const RV64_Formals &forma
   }
   TOP top;
   switch (op) {
+    case OPR_ADD:
+    case OPR_SUB:
+      if (!word)
+        return NULL;
+      top = op == OPR_ADD ? TOP_addw : TOP_subw;
+      break;
+    case OPR_MPY: top = word ? TOP_mulw : TOP_mul; break;
     case OPR_BIOR: top = TOP_or; break;
     case OPR_BXOR: top = TOP_xor; break;
     case OPR_BAND: top = TOP_and; break;
@@ -1927,14 +1995,14 @@ static const char *Memory_Address_Formal(const WN *base, TY_IDX address_type,
 
 // Verify the declared scalar or pointer object, or aligned halfword field.
 static void Check_Aligned_Scalar_Access(TY_IDX address_type, TYPE_ID desc, WN_OFFSET offset,
-                                        UINT field_id)
+                                        UINT field_id, bool allow_volatile)
 {
   const TY_IDX object = TY_pointed(address_type);
   if (desc == MTYPE_U2 && Is_Aligned_Halfword_Field(object, offset, field_id))
     return;
   const INT width = MTYPE_byte_size(desc);
   if ((TY_kind(object) != KIND_SCALAR && TY_kind(object) != KIND_POINTER) ||
-      TY_mtype(object) != desc || TY_is_volatile(object) ||
+      TY_mtype(object) != desc || (TY_is_volatile(object) && !allow_volatile) ||
       TY_size(object) != width || TY_align(object) < width || offset % width != 0) {
     Reject_Leaf("RV64 CG requires a naturally aligned scalar memory access");
   }
@@ -5246,7 +5314,7 @@ static void Emit_Lowered_Control_Flow(WN *body, const RV64_Formals &formals,
 }
 
 // Return the bounded SP-relative home of a scalar or packed complex word.
-// Volatile accesses are supported only for a complete two-byte local scalar.
+// A volatile access must cover a complete, naturally aligned integer home.
 static INT Call_Home_Offset(const RV64_Call_Frame &frame, const WN *wn,
                             WN_OFFSET offset, TYPE_ID type)
 {
@@ -5268,17 +5336,18 @@ static INT Call_Home_Offset(const RV64_Call_Frame &frame, const WN *wn,
     return Stack_Displacement(slot->second, 0, frame.size);
   }
   const RV64_Fixed_Homes::const_iterator slot = frame.objects.find(WN_st_idx(wn));
-  const INT align = TY_align(ST_type(symbol));
-  const bool packed = (type == MTYPE_U8 && TY_mtype(ST_type(symbol)) == MTYPE_C4) ||
-                      (type == MTYPE_U4 && RV64_Complex_Half_Object(ST_type(symbol)));
+  const TY_IDX object = ST_type(symbol);
+  const INT align = TY_align(object);
+  const bool packed = (type == MTYPE_U8 && TY_mtype(object) == MTYPE_C4) ||
+                      (type == MTYPE_U4 && RV64_Complex_Half_Object(object));
   const INT required_align = packed ? width / 2 : width;
-  const bool volatile_half_local = type == MTYPE_U2 && TY_kind(ST_type(symbol)) == KIND_SCALAR &&
-                                   TY_mtype(ST_type(symbol)) == MTYPE_U2 && TY_size(ST_type(symbol)) == width &&
+  const bool whole_integer_local = CFG_Integer_Type(type) && TY_kind(object) == KIND_SCALAR &&
+                                   TY_mtype(object) == type && TY_size(object) == width &&
                                    ST_class(symbol) == CLASS_VAR && ST_sclass(symbol) == SCLASS_AUTO &&
                                    WN_field_id(wn) == 0 && offset == 0;
-  if (slot == frame.objects.end() || (WN_Is_Volatile_Mem(wn) && !volatile_half_local) ||
+  if (slot == frame.objects.end() || (WN_Is_Volatile_Mem(wn) && !whole_integer_local) ||
       offset < 0 || required_align > align || offset % required_align != 0 ||
-      offset > static_cast<INT64>(TY_size(ST_type(symbol))) - width) {
+      offset > static_cast<INT64>(TY_size(object)) - width) {
     Reject_Leaf("RV64 call sequence requires an aligned local scalar access");
   }
   const INT64 displacement = slot->second + offset;
@@ -5408,7 +5477,7 @@ static bool Has_Framed_Floating_Call(const WN *body)
   return false;
 }
 
-// Halfword and split complex objects and the incoming variadic cursor
+// Halfword objects, boxed runtime payloads and the variadic cursor
 // use typed storage and address expansion in the scalar frame.
 static bool Has_Framed_Storage(const WN *body)
 {
@@ -5426,7 +5495,8 @@ static bool Has_Framed_Storage(const WN *body)
          iter = WN_WALK_TreeNext(iter)) {
       const WN *node = WN_ITER_wn(iter);
       const OPERATOR op = WN_operator(node);
-      if (op == OPR_LDA && WN_st(node) == FP_Sym) {
+      if ((op == OPR_LDA && WN_st(node) == FP_Sym) ||
+          (op == OPR_TAS && WN_rtype(node) == MTYPE_F8 && WN_operator(WN_kid0(node)) != OPR_INTCONST)) {
         WN_WALK_Abort(iter);
         return true;
       }

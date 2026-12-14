@@ -14,7 +14,7 @@ int half_compare(void)
 }
 #elif defined(TEST_AGGREGATE)
 union half_bits {
-    _Float16 value;
+    volatile _Float16 value;
     unsigned short bits;
 };
 #elif defined(TEST_DYNAMIC)

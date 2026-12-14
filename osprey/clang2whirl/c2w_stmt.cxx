@@ -2971,7 +2971,8 @@ Emit_RV64_Binary16_Comparison(const BinaryOperator *binary, WhirlBuilder *builde
 
 // Build the return and cleanup. RV64 binary16 returns box storage values,
 // and leaf comparisons widen both operands before evaluating the predicate.
-// Direct LP64 real forwarding exposes the result to shared return lowering.
+// Return converted values, or expose a same-type RV64 call result directly
+// to shared return lowering for binary16 and LP64 real forwarding.
 WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
   TRACE_FUNC();
   WN *ret = NULL;
@@ -3022,11 +3023,13 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
 #ifdef TARG_RISCV64
     const bool lp64_real = _builder->Context()->getTargetInfo().getABI() == "lp64" &&
                            (TY_mtype(ret_ty) == MTYPE_F4 || TY_mtype(ret_ty) == MTYPE_F8);
-    if (retv->getType()->isFloat16Type() && isa<CallExpr>(value)) {
+    const bool direct_result = isa<CallExpr>(value) &&
+        _builder->Context()->hasSameUnqualifiedType(value->getType(), retv->getType());
+    if (retv->getType()->isFloat16Type() && direct_result) {
       FmtAssert(retw && WN_operator(retw) == OPR_COMMA,
                 ("RV64 binary16 forwarding must produce a call and result read"));
     }
-    if (retw && WN_operator(retw) == OPR_COMMA && isa<CallExpr>(value) &&
+    if (retw && WN_operator(retw) == OPR_COMMA && direct_result &&
         (retv->getType()->isFloat16Type() || lp64_real)) {
       // This return owns the whole expression. Place the call immediately
       // before the return so shared lowering can use the ABI result directly.

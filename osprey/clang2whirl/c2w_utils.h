@@ -83,6 +83,18 @@ bool RV64_Is_Complex_Binary16(clang::QualType type);
 // Select the WHIRL operator for arithmetic on scalar binary16 values.
 OPERATOR RV64_Binary16_Arithmetic(clang::BinaryOperatorKind op);
 
+enum RV64_BINARY16_SIGN_BUILTIN {
+  RV64_BINARY16_SIGN_NONE,
+  RV64_BINARY16_SIGN_ABS,
+  RV64_BINARY16_SIGN_COPY
+};
+
+// Recognize sign builtins whose implicit __fp16 arguments carry _Float16 bits.
+RV64_BINARY16_SIGN_BUILTIN RV64_Binary16_Sign_Builtin(const clang::Expr *expr);
+
+// Return the source argument of a recognized builtin before its implicit cast.
+const clang::Expr *RV64_Binary16_Sign_Argument(const clang::CallExpr *call, unsigned index);
+
 // Consume a halfword payload or an existing F8 ABI value.
 WN *RV64_Box_Binary16(WN *value);
 

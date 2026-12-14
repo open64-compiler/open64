@@ -1,0 +1,1 @@
+# Check volatile binary16 global reads and GCC parity with the LP64 ABI.
