@@ -5245,7 +5245,8 @@ static void Emit_Lowered_Control_Flow(WN *body, const RV64_Formals &formals,
   }
 }
 
-// Return the bounded SP-relative location of a scalar or packed complex word.
+// Return the bounded SP-relative home of a scalar or packed complex word.
+// Volatile accesses are supported only for a complete two-byte local scalar.
 static INT Call_Home_Offset(const RV64_Call_Frame &frame, const WN *wn,
                             WN_OFFSET offset, TYPE_ID type)
 {
@@ -5271,8 +5272,12 @@ static INT Call_Home_Offset(const RV64_Call_Frame &frame, const WN *wn,
   const bool packed = (type == MTYPE_U8 && TY_mtype(ST_type(symbol)) == MTYPE_C4) ||
                       (type == MTYPE_U4 && RV64_Complex_Half_Object(ST_type(symbol)));
   const INT required_align = packed ? width / 2 : width;
-  if (slot == frame.objects.end() || WN_Is_Volatile_Mem(wn) || offset < 0 ||
-      required_align > align || offset % required_align != 0 ||
+  const bool volatile_half_local = type == MTYPE_U2 && TY_kind(ST_type(symbol)) == KIND_SCALAR &&
+                                   TY_mtype(ST_type(symbol)) == MTYPE_U2 && TY_size(ST_type(symbol)) == width &&
+                                   ST_class(symbol) == CLASS_VAR && ST_sclass(symbol) == SCLASS_AUTO &&
+                                   WN_field_id(wn) == 0 && offset == 0;
+  if (slot == frame.objects.end() || (WN_Is_Volatile_Mem(wn) && !volatile_half_local) ||
+      offset < 0 || required_align > align || offset % required_align != 0 ||
       offset > static_cast<INT64>(TY_size(ST_type(symbol))) - width) {
     Reject_Leaf("RV64 call sequence requires an aligned local scalar access");
   }
@@ -5324,6 +5329,7 @@ static void Expand_Framed_Store(TYPE_ID type, TN *value, INT offset, OPS *ops)
 
 // Obtain a dedicated ABI register or reload a memory value. A U2 load
 // can be zero-extended to either word or XLEN by WHIRL simplification.
+// Carry the WHIRL volatile qualifier onto a direct halfword load.
 static TN *Expand_Framed_Read(const WN *value, const RV64_Call_Frame &frame, OPS *ops)
 {
   const TYPE_ID type = WN_rtype(value);
@@ -5354,6 +5360,9 @@ static TN *Expand_Framed_Read(const WN *value, const RV64_Call_Frame &frame, OPS
   }
   TOP top = type == MTYPE_F4 ? TOP_flw : type == MTYPE_F8 ? TOP_fld : Atomic_Load_TOP(desc);
   Build_OP(top, result, SP_TN, Gen_Literal_TN(slot, 4), ops);
+  if (WN_Is_Volatile_Mem(value)) {
+    Set_OP_volatile(OPS_last(ops));
+  }
   return result;
 }
 
@@ -5559,6 +5568,7 @@ static WN *Bind_Framed_Vararg_Saves(WN *body, INT save_bytes)
 // Emit the scalar and complex statements materialized by shared lowering.
 // Formal and virtual PREG homes survive calls and incoming control-flow edges.
 // Branches use verified local labels and returns share the frame epilogue.
+// Direct volatile halfword stores retain their WHIRL memory qualifier.
 static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
                                  const char *zero, const char *ra, bool variadic)
 {
@@ -5786,6 +5796,9 @@ static void Emit_Framed_Floating(WN *body, const RV64_Formals &formals,
       } else {
         const INT slot = Call_Home_Offset(frame, stmt, offset, desc);
         Expand_Framed_Store(desc, value, slot, &ops);
+        if (WN_Is_Volatile_Mem(stmt)) {
+          Set_OP_volatile(OPS_last(&ops));
+        }
       }
     }
     Emit_Leaf_Block(bb, &ops, false, false, true);

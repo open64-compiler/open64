@@ -134,6 +134,14 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
            decl->getReturnType()->isSpecificBuiltinType(BuiltinType::Int);
   }
 
+  // Recognize a directly named automatic object with its own stack home.
+  static bool
+  Is_automatic_local(const VarDecl *decl)
+  {
+    return decl && decl->isLocalVarDecl() && decl->hasLocalStorage() &&
+           !isa<ParmVarDecl>(decl);
+  }
+
 public:
   // Use the active Clang context for type layout and source diagnostics.
   RV64_FLOAT16_CHECKER(ASTContext &context, bool allow_abi, bool allow_complex_half = false)
@@ -224,14 +232,16 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseBinaryOperator(expr);
   }
 
-  // File-scope objects use constant initialization. An ordinary complex
-  // binary16 local uses the same two-halfword layout for runtime expressions.
+  // File-scope objects use constant initialization. Automatic scalar
+  // binary16 objects keep their qualifiers on a two-byte storage type.
+  // Complex binary16 locals use two nonvolatile halfwords.
   bool TraverseVarDecl(VarDecl *decl) {
     const bool complex_half = RV64_Is_Complex_Binary16(decl->getType());
     if (!complex_half && !decl->getType()->isFloat16Type())
       return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVarDecl(decl);
-    if ((complex_half ? _allow_complex_half : _allow_half_value) && decl->isLocalVarDecl() &&
-        decl->hasLocalStorage() && !decl->getType().isVolatileQualified())
+    if (Is_automatic_local(decl) &&
+        (complex_half ? _allow_complex_half && !decl->getType().isVolatileQualified()
+                      : _allow_half_value))
       return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVarDecl(decl);
     if (!decl->isFileVarDecl() || decl->isStaticDataMember() ||
         decl->getTLSKind() != VarDecl::TLS_None)
@@ -369,8 +379,9 @@ public:
     return false;
   }
 
-  // Check both floating representations on typed expressions. Clang's
-  // dependent parenthesized initializer lists can be untyped.
+  // Check both floating representations on typed expressions. Volatile
+  // scalar binary16 accesses require a directly named automatic local.
+  // Clang's dependent parenthesized initializer lists can be untyped.
   bool VisitExpr(Expr *expr) {
     const QualType type = expr->getType();
     if (_allow_complex_half && RV64_Is_Complex_Binary16(type)) {
@@ -411,9 +422,12 @@ public:
       return Reject(expr->getExprLoc());
     }
     if (_allow_half_value && !type.isNull() && type->isFloat16Type()) {
-      if (type.isVolatileQualified())
-        return Reject(expr->getExprLoc());
       const Expr *value = expr->IgnoreParens();
+      if (type.isVolatileQualified()) {
+        const auto *reference = dyn_cast<DeclRefExpr>(value);
+        return (reference && Is_automatic_local(dyn_cast<VarDecl>(reference->getDecl()))) ||
+               Reject(expr->getExprLoc());
+      }
       if (const auto *reference = dyn_cast<DeclRefExpr>(value)) {
         const auto *variable = dyn_cast<VarDecl>(reference->getDecl());
         return (variable && (variable->hasLocalStorage() ||

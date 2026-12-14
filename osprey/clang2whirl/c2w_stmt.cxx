@@ -2372,7 +2372,7 @@ WN *WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
 }
 
 // Initialize an automatic binary16 object with one halfword or a packed
-// pair, using the same storage representation as the C/C++ object type.
+// pair. A scalar store preserves the local's declared type qualifiers.
 WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
   WN *ret = NULL;
   const Expr *init = decl->getInit();
@@ -2388,7 +2388,8 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
     const TYPE_ID storage = scalar_half ? MTYPE_U2 : MTYPE_U4;
     if (scalar_half)
       value = RV64_Binary16_Payload(value);
-    WN *store = WN_Stid(storage, 0, symbol, MTYPE_To_TY(storage), value);
+    const TY_IDX store_type = scalar_half ? ST_type(symbol) : MTYPE_To_TY(storage);
+    WN *store = WN_Stid(storage, 0, symbol, store_type, value);
     WN_Set_Linenum(store, spos);
     return store;
   }

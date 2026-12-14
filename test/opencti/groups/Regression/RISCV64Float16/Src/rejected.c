@@ -3,10 +3,9 @@ _Float16 half_global = 1.5;
 #if defined(TEST_ABI)
 _Float16 half_unprototyped();
 #elif defined(TEST_ABI_VOLATILE)
-_Float16 half_volatile(_Float16 value)
+_Float16 half_volatile(const volatile _Float16 *address)
 {
-    volatile _Float16 copy = value;
-    return copy;
+    return *address;
 }
 #elif defined(TEST_EXPRESSION)
 int half_compare(void)

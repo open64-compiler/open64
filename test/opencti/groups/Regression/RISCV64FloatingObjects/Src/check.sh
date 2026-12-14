@@ -57,6 +57,10 @@ case "$stem" in
             set -- -DTEST_HALF_LP64
         fi
         ;;
+    half-volatile-*)
+        source=$(readlink -f half-volatile.c); oracle=$(readlink -f half-volatile-oracle.c)
+        abi=${stem#half-volatile-}
+        ;;
     half-va-arithmetic-*)
         source=$(readlink -f half-va-arithmetic.c); oracle=$(readlink -f half-va-arithmetic-oracle.c)
         abi=${stem#half-va-arithmetic-}
@@ -176,6 +180,12 @@ case "$stem" in
         grep -Eq '^[[:space:]]*lhu[[:space:]]' "$object.s"
         grep -Eq '^[[:space:]]*jalr[[:space:]]+ra,' "$object.s"
         grep -Eq '^[[:space:]]*call[[:space:]]+oracle_half_stack' "$object.s"
+        ;;
+    half-volatile-*)
+        test "$status" -eq 0
+        grep -Fq 'volatile _Float16 slot = first;' "$object.T"
+        test "$(grep -Ec 'U2STID.*,slot>.*[, ]V>' "$object.T")" -eq 2
+        test "$(grep -Ec 'U(4|8)U2LDID.*,slot>.*[, ]V>' "$object.T")" -eq 4
         ;;
     half-va-arithmetic-*)
         test "$status" -eq 0
@@ -344,7 +354,7 @@ case "$stem" in
 esac
 clang_rv64 -fintegrated-as -c "$start" -o start.o > start.log 2>&1
 if [ "$stem" != "${stem#half-variadic-}" ] || [ "$stem" != "${stem#half-va-arithmetic-}" ] || [ "$stem" = complex-registers ] || [ "$stem" = half-arithmetic ] ||
-   [ "$stem" = half-record-pointer ] || [ "$stem" = half-record-pic ] || [ "$stem" = complex-control-flow ] || [ "$stem" = complex-mixed ] || [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] || [ "$stem" = half-storage-calls ] || [ "$stem" = half-storage-lp64 ] ||
+   [ "$stem" != "${stem#half-volatile-}" ] || [ "$stem" = half-record-pointer ] || [ "$stem" = half-record-pic ] || [ "$stem" = complex-control-flow ] || [ "$stem" = complex-mixed ] || [ "$stem" = half-compare ] || [ "$stem" = half-compare-original ] || [ "$stem" = half-storage-calls ] || [ "$stem" = half-storage-lp64 ] ||
    [ "$stem" = complex-arithmetic ] || [ "$stem" = complex-half-globals ] ||
    [ "$stem" = complex-int-abi ] || [ "$stem" = complex-pressure-abi ] ||
    [ "$stem" = complex-half-int ] || [ "$stem" = complex-half-values ]; then
@@ -357,6 +367,29 @@ if [ "$stem" != "${stem#half-variadic-}" ] || [ "$stem" != "${stem#half-va-arith
     "$gcc" -O0 -ffreestanding -fno-stack-protector -fexcess-precision=standard -march="$isa" -mabi="$abi" \
         "$@" -S "$source" -o gcc-reference.s > gcc-reference.log 2>&1
     clang_rv64 -fintegrated-as -c gcc-reference.s -o gcc-reference.o
+    case "$stem" in
+        half-volatile-*)
+            # Check the ordered accesses to the same stack slot in each function.
+            for assembly in "$object.s" gcc-reference.s; do
+                awk '
+                    /^half_volatile_local:/ { in_function = 1 }
+                    /^[[:space:]]*\.cfi_endproc/ { in_function = 0 }
+                    in_function && ($1 == "sh" || $1 == "lhu") {
+                        address = $0
+                        sub(/^.*,/, "", address)
+                        gsub(/[[:space:]]/, "", address)
+                        if (address ~ /^-?[0-9]+\((sp|s0)\)$/)
+                            access[address] = access[address] " " $1
+                    }
+                    END {
+                        for (address in access)
+                            if (access[address] == " sh lhu lhu sh lhu lhu")
+                                exit 0
+                        exit 1
+                    }' "$assembly"
+            done
+            ;;
+    esac
     set --
     case "$stem" in
         half-compare|half-compare-original)
