@@ -141,18 +141,18 @@ void CG_Process_Command_Line(INT argc, char **argv, INT, char **)
 // Check that a symbol can be written verbatim as an assembler identifier.
 static bool Plain_Assembler_Name(const char *name)
 {
-  return name[0] != '\0' && !(name[0] >= '0' && name[0] <= '9') &&
-         name[strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789")] == '\0';
+  return name[0] != '\0' && strcmp(name, ".") != 0 && !(name[0] >= '0' && name[0] <= '9') &&
+         name[strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789.")] == '\0';
 }
 
 // Recognize standalone global data. Allow TLS only for the caller's
-// explicit TLS relocation path, which does not emit the storage.
-static bool Plain_Global_Data(const ST *symbol, bool allow_tls = false)
+// explicit TLS relocation path. Named sections require separate validation.
+static bool Plain_Global_Data(const ST *symbol, bool allow_tls = false, bool allow_named = false)
 {
   return ST_class(symbol) == CLASS_VAR && ST_level(symbol) == GLOBAL_SYMTAB &&
          ST_base_idx(symbol) == ST_st_idx(symbol) && ST_ofst(symbol) == 0 &&
          !ST_is_weak_symbol(symbol) && (allow_tls || !ST_is_thread_local(symbol)) &&
-         !ST_is_thread_private(symbol) && !ST_has_named_section(symbol) &&
+         !ST_is_thread_private(symbol) && (allow_named || !ST_has_named_section(symbol)) &&
          Plain_Assembler_Name(ST_name(symbol));
 }
 
@@ -267,43 +267,59 @@ static bool Read_Global_Initializer(const ST *symbol, TYPE_ID mtype, bool halfwo
          Read_Global_Value(second, MTYPE_U2, &values[1]);
 }
 
-// Emit an independent scalar or supported aggregate object. Check lane
-// alignment and preserve the binding and section of the complete object.
-static bool Emit_Global_Scalar(const ST *symbol)
+// The frontend records C++ initialization through a local .ctors slot.
+// Recognize a default-priority slot and emit the corresponding RV64 ELF
+// init-array entry. Leave user-named sections and explicit priorities to
+// their own layout policies.
+static const ST *Default_Constructor_Target(const ST *symbol, const char *section)
 {
   const TY_IDX type = ST_type(symbol);
-  const bool halfword_pair = Is_Global_Halfword_Pair(type);
-  const TYPE_ID mtype = halfword_pair ? MTYPE_U2 : TY_mtype(type);
-  const UINT width = halfword_pair ? 4 : MTYPE_byte_size(mtype);
-  const UINT align = TY_align(type);
-  const UINT lanes = halfword_pair || mtype == MTYPE_C4 || mtype == MTYPE_C8 ? 2 : 1;
-  const UINT lane_width = width / lanes;
+  const INITO_IDX object = Find_INITO_For_Symbol(symbol);
+  const INITV_IDX init = object != 0 ? INITO_val(object) : 0;
+  if (!ST_is_export_local(symbol) || ST_sclass(symbol) != SCLASS_FSTATIC ||
+      TY_kind(type) != KIND_POINTER || TY_kind(TY_pointed(type)) != KIND_FUNCTION ||
+      TY_size(type) != Pointer_Size || TY_align(type) < Pointer_Size || init == 0 ||
+      INITV_kind(init) != INITVKIND_SYMOFF || INITV_next(init) != 0 ||
+      Get_INITO_Size(object) != Pointer_Size || INITV_ofst(Initv_Table[init]) != 0 ||
+      strcmp(section, ".ctors") != 0) {
+    return NULL;
+  }
+  const ST *function = &St_Table[INITV_st(Initv_Table[init])];
+  return ST_class(function) == CLASS_FUNC && ST_is_glb_init_func(function) &&
+         strncmp(ST_name(function), "_GLOBAL__sub_I_", sizeof("_GLOBAL__sub_I_") - 1) == 0 &&
+         Plain_Assembler_Name(ST_name(function)) ? function : NULL;
+}
+
+
+// Emit one static object from the mapped storage class and layout. Zero-fill
+// follows the full object size, and the existing scalar initializer path
+// retains its type and lane checks for initialized data.
+static bool Emit_Global_Object(const ST *symbol)
+{
+  const TY_IDX type = ST_type(symbol);
+  const UINT64 width = TY_size(type);
+  // Shared layout reads the symbol through its historical mutable API.
+  const INT adjusted = Adjusted_Alignment(const_cast<ST *>(symbol));
+  const UINT align = adjusted > 0 ? std::max(TY_align(type), UINT(adjusted)) : TY_align(type);
   const bool local = ST_is_export_local(symbol);
-  if (!Plain_Global_Data(symbol) || (!halfword_pair && TY_kind(type) != KIND_SCALAR) ||
-      TY_size(type) != width || align < lane_width ||
+  if (!Plain_Global_Data(symbol, false, true) || width == 0 || align == 0 ||
       (!local && ST_export(symbol) != EXPORT_PREEMPTIBLE)) {
     return false;
   }
-  const char *directive;
-  switch (mtype) {
-    case MTYPE_I1: case MTYPE_U1: directive = ".byte"; break;
-    case MTYPE_I2: case MTYPE_U2: directive = ".2byte"; break;
-    case MTYPE_I4: case MTYPE_U4: case MTYPE_C4: directive = ".4byte"; break;
-    case MTYPE_I8: case MTYPE_U8: case MTYPE_C8: directive = ".dword"; break;
-    default: return false;
-  }
-
   const ST_SCLASS storage = ST_sclass(symbol);
-  const bool read_only = ST_is_const_var(symbol) || TY_is_const(type);
   const bool initialized = ST_is_initialized(symbol);
+  // Mapped clang2whirl constructor records carry the section ST_ATTR
+  // even when the summary flag on the storage symbol was never set.
+  const ST_ATTR_IDX section_attr =
+      For_all_until(St_Attr_Table, GLOBAL_SYMTAB, find_st_attr_secname(symbol));
+  const bool named_section = section_attr != 0 || ST_has_named_section(symbol);
   const char *name = ST_name(symbol);
   if (storage == SCLASS_COMMON) {
-    // ELF COMMON can be overridden by a strong definition, including for
-    // a read-only C tentative declaration. It has no assigned section yet.
-    if (local || initialized) {
+    if (local || initialized || named_section) {
       return false;
     }
-    fprintf(assembly_stream, ".comm %s,%u,%u\n", name, width, align);
+    fprintf(assembly_stream, ".comm %s,%llu,%u\n", name,
+            static_cast<unsigned long long>(width), align);
     return true;
   }
   if (storage != SCLASS_UGLOBAL && storage != SCLASS_DGLOBAL &&
@@ -313,22 +329,52 @@ static bool Emit_Global_Scalar(const ST *symbol)
   if (storage == SCLASS_DGLOBAL && !initialized) {
     return false;
   }
+
+  const bool read_only = ST_is_const_var(symbol) || TY_is_const(type);
+  const char *section = read_only ? ".rodata" : (initialized ? ".data" : ".bss");
+  const ST *constructor = NULL;
   UINT64 values[2] = {};
-  if (initialized && !Read_Global_Initializer(symbol, mtype, halfword_pair, values)) {
-    return false;
+  const char *directive = NULL;
+  UINT lanes = 0;
+  UINT lane_width = 0;
+  if (named_section) {
+    const char *name = section_attr != 0 ? Index_To_Str(
+        ST_ATTR_section_name(St_Attr_Table(GLOBAL_SYMTAB, section_attr))) : "";
+    constructor = Default_Constructor_Target(symbol, name);
+    if (!constructor) {
+      return false;
+    }
+    section = ".init_array,\"aw\",@init_array";
+  } else if (initialized) {
+    const bool halfword_pair = Is_Global_Halfword_Pair(type);
+    const TYPE_ID mtype = halfword_pair ? MTYPE_U2 : TY_mtype(type);
+    lanes = halfword_pair || mtype == MTYPE_C4 || mtype == MTYPE_C8 ? 2 : 1;
+    lane_width = MTYPE_byte_size(mtype) / (halfword_pair ? 1 : lanes);
+    switch (mtype) {
+    case MTYPE_I1: case MTYPE_U1: directive = ".byte"; break;
+    case MTYPE_I2: case MTYPE_U2: directive = ".2byte"; break;
+    case MTYPE_I4: case MTYPE_U4: case MTYPE_C4: directive = ".4byte"; break;
+    case MTYPE_I8: case MTYPE_U8: case MTYPE_C8: directive = ".dword"; break;
+    default: return false;
+    }
+    if ((!halfword_pair && TY_kind(type) != KIND_SCALAR) ||
+        width != lanes * lane_width || align < lane_width ||
+        !Read_Global_Initializer(symbol, mtype, halfword_pair, values)) {
+      return false;
+    }
   }
 
-  const bool bss = !initialized && !read_only;
-  const char *section = read_only ? ".rodata" : (bss ? ".bss" : ".data");
   fprintf(assembly_stream, ".pushsection %s\n.balign %u\n", section, align);
   if (!local) {
     fprintf(assembly_stream, ".globl %s\n", name);
   }
   fprintf(assembly_stream, ".type %s,@object\n%s:\n", name, name);
-  if (bss) {
-    fprintf(assembly_stream, " .zero %u\n", width);
+  if (constructor) {
+    fprintf(assembly_stream, " .dword %s\n", ST_name(constructor));
+  } else if (!initialized) {
+    fprintf(assembly_stream, " .zero %llu\n", static_cast<unsigned long long>(width));
   } else {
-    // Targ_To_Host may sign-extend a narrow initializer. Emit only its bits.
+    // Targ_To_Host can sign-extend a narrow initializer.
     for (UINT lane = 0; lane < lanes; ++lane) {
       UINT64 value = values[lane];
       if (lane_width < 8) {
@@ -338,7 +384,8 @@ static bool Emit_Global_Scalar(const ST *symbol)
               static_cast<unsigned long long>(value));
     }
   }
-  fprintf(assembly_stream, ".size %s,%u\n.popsection\n", name, width);
+  fprintf(assembly_stream, ".size %s,%llu\n.popsection\n", name,
+          static_cast<unsigned long long>(width));
   return true;
 }
 
@@ -349,7 +396,7 @@ struct RV64_Emit_Global_Data {
     if (!RV64_Allocated_Data()(index, symbol)) {
       return FALSE;
     }
-    if (!Emit_Global_Scalar(symbol)) {
+    if (!Emit_Global_Object(symbol)) {
       return TRUE;
     }
     emitted_data_symbols.push_back(ST_st_idx(symbol));
@@ -374,7 +421,7 @@ static void Begin_Assembly()
           ".option norvc\n.option norelax\n.text\n",
           Isa_Name(Target_ISA), rv64_strict_scalar_alignment ? 0 : 1);
   if (For_all_until(St_Table, GLOBAL_SYMTAB, RV64_Emit_Global_Data()) != 0) {
-    Reject_Leaf("RV64 CG global data requires a supported standalone integer object or complex scalar");
+    Reject_Leaf("RV64 CG cannot emit the mapped global object or initializer");
   }
 }
 
@@ -1343,8 +1390,8 @@ static TOP Scalar_FP_Conversion(OPCODE opcode)
 // naturally aligned halfword or FP value through a scalar address expression.
 // The emitter supplies leaf TNs or fixed homes. Framed constants retain
 // exact bits, and global addresses use assembler-resolved relocation pairs.
-// Preserve volatile global halfword reads, numeric cast widths and
-// floating sign payloads on the allocated instructions.
+// Preserve volatile halfword reads, integer load extension, numeric cast
+// widths and floating sign payloads on the allocated instructions.
 static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
                                   unsigned depth, OPS *ops,
                                   const RV64_Leaf_Values *values = NULL,
@@ -1404,7 +1451,12 @@ static TN *Expand_Leaf_Expression(const WN *value, const RV64_Formals &formals,
     }
   }
   const bool halfword = (type == MTYPE_U4 || type == MTYPE_U8) && desc == MTYPE_U2;
-  const bool integer_load = frame != NULL && CFG_Integer_Type(desc) && type == Mtype_comparison(desc);
+  // Shared lowering can express argument extension directly in the load's
+  // result type. Choose the signed or unsigned load from the descriptor.
+  const bool extends_to_xlen = (type == MTYPE_I8 || type == MTYPE_U8) &&
+                               MTYPE_byte_size(desc) < MTYPE_byte_size(type);
+  const bool integer_load = frame != NULL && CFG_Integer_Type(desc) &&
+                            (type == Mtype_comparison(desc) || extends_to_xlen);
   if (WN_operator(value) == OPR_ILOAD &&
       (halfword || integer_load || (real && desc == type))) {
     const TY_IDX address_type = WN_load_addr_ty(value);
@@ -5477,10 +5529,18 @@ static bool Has_Framed_Floating_Call(const WN *body)
   return false;
 }
 
-// Halfword objects, boxed runtime payloads and the variadic cursor
-// use typed storage and address expansion in the scalar frame.
+// Typed global accesses in callers, global stores, halfword objects, boxed
+// runtime payloads and the variadic cursor use the scalar frame's storage.
 static bool Has_Framed_Storage(const WN *body)
 {
+  bool has_call = false;
+  for (const WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
+    const OPERATOR op = WN_operator(stmt);
+    if (op == OPR_CALL || op == OPR_PICCALL || op == OPR_ICALL) {
+      has_call = true;
+      break;
+    }
+  }
   for (const WN *stmt = body; stmt != NULL; stmt = WN_next(stmt)) {
     if (WN_operator(stmt) == OPR_ISTORE && WN_desc(stmt) == MTYPE_U2 &&
         TY_kind(WN_ty(stmt)) == KIND_POINTER && TY_kind(TY_pointed(WN_ty(stmt))) == KIND_STRUCT) {
@@ -5500,9 +5560,11 @@ static bool Has_Framed_Storage(const WN *body)
         WN_WALK_Abort(iter);
         return true;
       }
-      if (WN_desc(node) == MTYPE_U2 &&
-          ((op == OPR_ILOAD && Is_Global_Data_Address(WN_kid0(node))) ||
-           (op == OPR_ISTORE && Is_Global_Data_Address(WN_kid1(node))))) {
+      if ((op == OPR_ILOAD && (WN_desc(node) == MTYPE_U2 ||
+                              (has_call && CFG_Integer_Type(WN_desc(node)))) &&
+           Is_Global_Data_Address(WN_kid0(node))) ||
+          (op == OPR_ISTORE && (CFG_Integer_Type(WN_desc(node)) || WN_desc(node) == MTYPE_U2) &&
+           Is_Global_Data_Address(WN_kid1(node)))) {
         WN_WALK_Abort(iter);
         return true;
       }
@@ -5929,7 +5991,7 @@ static void Emit_Source_Line(const WN *body)
   fprintf(assembly_stream, " .loc %u %d 0\n", entry.first->second, Srcpos_To_Line(position));
 }
 
-// Emit admitted scalar and RVV procedures after shared lowering and ABI binding.
+// Emit admitted scalar and RVV procedures with their original binding.
 // At -O0, ordered atomics, including CAS with failure writeback, use typed ABI bindings.
 // The C11 constant lock-free query uses the selected atomic ISA.
 // An admitted C fallthrough leaf also emits a terminal return.
@@ -5944,8 +6006,9 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   }
   const ST *symbol = WN_st(pu);
   const char *name = ST_name(symbol);
+  const bool local = ST_is_export_local(symbol);
   if (ST_level(symbol) != GLOBAL_SYMTAB || ST_is_weak_symbol(symbol) ||
-      ST_export(symbol) != EXPORT_PREEMPTIBLE ||
+      (!local && ST_export(symbol) != EXPORT_PREEMPTIBLE) ||
       !Plain_Assembler_Name(name)) {
     Reject_Leaf("RV64 CG requires a global procedure with a plain assembler symbol");
   }
@@ -5981,6 +6044,7 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   formals.count = formal_count;
   WN *body = WN_first(WN_func_body(pu));
   const bool floating_call = Opt_Level == 0 && Has_Framed_Floating_Call(body);
+  const bool initializer_wrapper = Opt_Level == 0 && ST_is_glb_init_func(symbol);
   const bool framed_locals = Opt_Level == 0 && Has_Framed_Storage(body);
   const bool complex_flow = (complex_result || half_complex_result) && Has_Lowered_Control_Flow(body);
   const bool variadic = TY_is_varargs(type);
@@ -6033,7 +6097,11 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   const char *zero = ABI_PROPERTY_Reg_Name(gpr, 0);
   const char *return_address = ABI_PROPERTY_Reg_Name(gpr, 1);
 
-  fprintf(assembly_stream, ".p2align 2\n.globl %s\n.type %s,@function\n%s:\n", name, name, name);
+  fprintf(assembly_stream, ".p2align 2\n");
+  if (!local) {
+    fprintf(assembly_stream, ".globl %s\n", name);
+  }
+  fprintf(assembly_stream, ".type %s,@function\n%s:\n", name, name);
   Emit_Source_Line(body);
   const WN *wide_call = Wide_Call_After_Copies(body);
   const WN *call = Call_After_Copies(body);
@@ -6055,7 +6123,8 @@ static WN *Generate_Procedure(WN *pu, ALIAS_MANAGER *, DST_IDX, BOOL region)
   } else if (native_rmw && !pointer_result && (void_result || narrow_result || mtype == MTYPE_I4 || mtype == MTYPE_U4 ||
                                        mtype == MTYPE_I8 || mtype == MTYPE_U8)) {
     Emit_Ordered_RMW(body, mtype, formals);
-  } else if (floating_call || framed_formals || framed_locals || half_complex_result || complex_flow ||
+  } else if (floating_call || initializer_wrapper || framed_formals || framed_locals ||
+             half_complex_result || complex_flow ||
              ((complex_result || scalar_half) && Target_ABI == ABI_lp64)) {
     Emit_Framed_Floating(body, formals, zero, return_address, variadic);
   } else if (store != NULL && (WN_desc(store) == MTYPE_U2 ||

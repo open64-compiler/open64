@@ -296,6 +296,8 @@ WhirlSymBuilder::ConvertParmVar(const ParmVarDecl *decl) {
   return ST_st_idx(st);
 }
 
+// Enter a variable with its scope and linkage. RV64 file-scope objects
+// carry explicit declaration alignment on their symbol's type reference.
 ST_IDX
 WhirlSymBuilder::ConvertVar(const VarDecl *decl) {
   ST_SCLASS sclass;
@@ -327,6 +329,12 @@ WhirlSymBuilder::ConvertVar(const VarDecl *decl) {
   }
   ST *st = New_ST(symtab);
   TY_IDX ty_idx = _builder->TB().ConvertType(decl->getType());
+#ifdef TARG_RISCV64
+  if (decl->isFileVarDecl() && decl->hasAttr<AlignedAttr>()) {
+    const auto alignment = _builder->Context()->getDeclAlign(decl).getQuantity();
+    Set_TY_align(ty_idx, alignment);
+  }
+#endif
   ST_Init(st, str_idx, CLASS_VAR, sclass, eclass, ty_idx);
   GVALinkage linkage = _builder->Context()->GetGVALinkageForVariable(decl);
   if (eclass != EXPORT_LOCAL &&

@@ -248,6 +248,8 @@ WhirlDeclBuilder::GetMangledName(const GlobalDecl gd, const ThunkInfo &thunk_inf
   return Out.str().str();
 }
 
+// Choose the source or ABI name for a declaration. Itanium mangling gives
+// a file-scope structured binding's backing object a unique linkage name.
 STR_IDX
 WhirlDeclBuilder::ConvertName(const Decl *decl, const llvm::StringRef &str, INT variant) {
   if (_builder->Lang_C()) {
@@ -257,6 +259,12 @@ WhirlDeclBuilder::ConvertName(const Decl *decl, const llvm::StringRef &str, INT 
     else
       return _builder->EnterString(str);
   } else if (_builder->Lang_CPP()) {
+#ifdef TARG_RISCV64
+    if (const auto *binding = dyn_cast<DecompositionDecl>(decl)) {
+      if (binding->isFileVarDecl())
+        return _builder->EnterString(GetMangledName(decl, variant));
+    }
+#endif
     if ((decl->isFunctionOrFunctionTemplate() &&
          !cast<FunctionDecl>(decl)->isExternC() &&
          str.str() != "main") ||         /* don't mangle 'main' and extern "C" functions */

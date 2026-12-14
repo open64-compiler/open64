@@ -249,7 +249,8 @@ Find_vbase(const CXXRecordDecl *base, const CXXRecordDecl *derived) {
 }
 
 // Emit the global initialization wrapper and its constructor-list entry. The
-// wrapper name uses the source spelling at the default initialization priority.
+// wrapper is void(void) and its name uses the source spelling at the default
+// initialization priority.
 PU_Info *
 WhirlFuncBuilder::EmitCXXGlobalInitialization(ST_IDX st_idx, int priority_size) {
   // function type
@@ -257,6 +258,7 @@ WhirlFuncBuilder::EmitCXXGlobalInitialization(ST_IDX st_idx, int priority_size) 
   TY &func = New_TY(ty_idx);
   TY_Init(func, 0, KIND_FUNCTION, MTYPE_UNKNOWN, 0);
   Set_TY_align(ty_idx, 1);
+  Set_TY_has_prototype(ty_idx);
   // void return type
   TYLIST tylist_idx;
   TY_IDX rty = MTYPE_To_TY(MTYPE_V);
@@ -441,6 +443,8 @@ WhirlFuncBuilder::EmitDtorPtr(const VarDecl *decl, ST_IDX &dtor_st_idx) {
   return tcf_pu_info;
 }
 
+// Emit the dispatcher body. Execute initializers for the incoming priority
+// and return to the wrapper through the ordinary void return path.
 PU_Info *
 WhirlFuncBuilder::EmitCXXGlobalVarDeclInitialization(ST_IDX st_idx) {
 #if 0
@@ -662,6 +666,7 @@ WhirlFuncBuilder::EmitCXXGlobalVarDeclInitialization(ST_IDX st_idx) {
     WhirlBlockUtil::popCurrentBlock();
   }
 
+  WN_INSERT_BlockLast(body, WGEN_CreateReturn(ST_Srcpos(st_idx)));
   DBG_VERIFY_WHIRL_IR(pu_tree);
 #if 0
   Is_True(_builder->Scope().CurrentDecl() == decl,

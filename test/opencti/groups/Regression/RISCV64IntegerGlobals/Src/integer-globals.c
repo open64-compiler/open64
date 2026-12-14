@@ -9,4 +9,11 @@ const unsigned int read_only_word = 0x10203040U;
 static unsigned char local_byte __attribute__((used)) = 0xa5;
 unsigned char zero_byte;
 long zero_dword;
+struct zero_record {
+    int count;
+    double total;
+} zero_record;
+unsigned short zero_array[3];
+void *zero_pointer;
+_Alignas(32) unsigned int aligned_zero;
 #endif
