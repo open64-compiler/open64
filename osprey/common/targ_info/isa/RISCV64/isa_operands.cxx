@@ -51,7 +51,7 @@ int main()
   Operand(0, gpr, opnd1);
   Operand(1, gpr, opnd2);
 
-  Instruction_Group("floating-point ALU", RV64_FP(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("floating-point ALU", RV64_FP(RV64_TOP) RV64_FP_NEGATE(RV64_TOP) TOP_UNDEFINED);
   Result(0, fpr);
   Operand(0, fpr, opnd1);
   Operand(1, fpr, opnd2);
@@ -60,6 +60,18 @@ int main()
   Result(0, gpr);
   Operand(0, fpr, opnd1);
   Operand(1, fpr, opnd2);
+
+  Instruction_Group("integer to floating-point", RV64_FP_FROM_INT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, gpr, opnd1);
+
+  Instruction_Group("truncate floating-point to integer", RV64_FP_TRUNC_INT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, fpr, opnd1);
+
+  Instruction_Group("floating-point conversion", RV64_FP_CONVERT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, fpr, opnd1);
 
   Instruction_Group("immediate ALU", RV64_I(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Dispatch RV64 binary16 checks and verify the frontend visitor on a C++ template.
+# Dispatch RV64 binary16 checks and inspect target type queries and mapped storage.
 set -eu
 export LC_ALL=C
 ulimit -c 0
@@ -13,9 +13,14 @@ stem=${case_name%.case}
 frontend=${OPEN64_RV64_CLANG_FRONTEND:-mapclang}
 inspector=${OPEN64_RV64_IR_TOOLS:-/opt/open64-rv64/bin}/ir_b2a
 language=c
+abi=lp64d
 source=storage.c
 set --
 case "$stem" in
+    align-lp64|align-lp64d)
+        abi=${stem#align-}
+        source=alignment.c
+        ;;
     storage-c) ;;
     indexed-storage) source=indexed-storage.c ;;
     storage-cxx) language=c++ ;;
@@ -30,11 +35,24 @@ esac
 source=$(readlink -f "$source")
 mkdir "$stem.artifacts"
 cd "$stem.artifacts"
-set -- "$frontend" -cc1 -emit-llvm -O0 -triple riscv64-unknown-linux-gnu -target-abi lp64d \
+set -- "$frontend" -cc1 -emit-llvm -O0 -triple riscv64-unknown-linux-gnu -target-abi "$abi" \
     -target-feature +m -target-feature +a -target-feature +f -target-feature +d \
     -target-feature +c -x "$language" "$@" "$source" -o "$stem.B"
 
 case "$stem" in
+    align-*)
+        "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
+        "$inspector" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1
+        grep -Fq 'return _Alignof(_Float16);' "$stem.T"
+        grep -Fq 'return _Alignof(aligned_half);' "$stem.T"
+        awk '
+            /FUNC_ENTRY/ { value = 0 }
+            /FUNC_ENTRY .*[,<]natural_half_alignment>/ { value = 2 }
+            /FUNC_ENTRY .*[,<]required_half_alignment>/ { value = 8 }
+            /I4INTCONST/ && $2 == value { seen[value] = 1 }
+            END { exit !(seen[2] && seen[8]) }
+        ' "$stem.T"
+        ;;
     dependent-initializer)
         "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
         "$inspector" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1 ||

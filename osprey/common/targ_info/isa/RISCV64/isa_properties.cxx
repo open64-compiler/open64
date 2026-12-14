@@ -48,8 +48,9 @@ int main()
   Instruction_Group(ISA_Property_Create("defs_fcc"), TOP_UNDEFINED);
   // Comparisons can accrue the invalid flag and use no rounding mode.
   Instruction_Group(ISA_Property_Create("defs_fcr"), RV64_FP_ARITH(RV64_TOP)
-                    RV64_FP_COMPARE(RV64_TOP) TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("refs_fcr"), RV64_FP_ARITH(RV64_TOP) TOP_UNDEFINED);
+                    RV64_FP_COMPARE(RV64_TOP) RV64_FP_CONVERSIONS(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("refs_fcr"), RV64_FP_ARITH(RV64_TOP)
+                    RV64_FP_FROM_INT(RV64_TOP) TOP_fcvt_s_d, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("flop"), RV64_FP_ARITH(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("branch_predict"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("access_reg_bank"), TOP_UNDEFINED);

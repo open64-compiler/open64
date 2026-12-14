@@ -209,6 +209,57 @@ RV64_Is_Complex_Binary16(clang::QualType type)
   return complex && complex->getElementType()->isFloat16Type();
 }
 
+// Give the checker and F4 expression mapper one set of arithmetic operators.
+OPERATOR
+RV64_Binary16_Arithmetic(clang::BinaryOperatorKind op)
+{
+  switch (op) {
+    case clang::BO_Add: return OPR_ADD;
+    case clang::BO_Sub: return OPR_SUB;
+    case clang::BO_Mul: return OPR_MPY;
+    case clang::BO_Div: return OPR_DIV;
+    default: return OPERATOR_UNKNOWN;
+  }
+}
+
+// Match Clang's sign builtins only when their operands have binary16 payloads.
+RV64_BINARY16_SIGN_BUILTIN
+RV64_Binary16_Sign_Builtin(const clang::Expr *expr)
+{
+  const auto *call = llvm::dyn_cast<clang::CallExpr>(expr->IgnoreParens());
+  if (!call)
+    return RV64_BINARY16_SIGN_NONE;
+  const auto *callee = call->getDirectCallee();
+  if (!callee || !callee->getBuiltinID() || !callee->getIdentifier() ||
+      !call->getType()->isSpecificBuiltinType(clang::BuiltinType::Half))
+    return RV64_BINARY16_SIGN_NONE;
+
+  const auto name = callee->getName();
+  const unsigned count = call->getNumArgs();
+  RV64_BINARY16_SIGN_BUILTIN operation = RV64_BINARY16_SIGN_NONE;
+  if (count == 1 && name == "__builtin_fabsf16")
+    operation = RV64_BINARY16_SIGN_ABS;
+  else if (count == 2 && name == "__builtin_copysignf16")
+    operation = RV64_BINARY16_SIGN_COPY;
+  if (operation == RV64_BINARY16_SIGN_NONE)
+    return operation;
+  for (const clang::Expr *argument : call->arguments()) {
+    const auto *conversion = llvm::dyn_cast<clang::ImplicitCastExpr>(argument->IgnoreParens());
+    if (!conversion || conversion->getCastKind() != clang::CK_FloatingCast ||
+        !conversion->getType()->isSpecificBuiltinType(clang::BuiltinType::Half) ||
+        !conversion->getSubExpr()->getType()->isFloat16Type())
+      return RV64_BINARY16_SIGN_NONE;
+  }
+  return operation;
+}
+
+// Unwrap only the implicit promotion introduced by the recognized builtin.
+const clang::Expr *
+RV64_Binary16_Sign_Argument(const clang::CallExpr *call, unsigned index)
+{
+  return llvm::cast<clang::ImplicitCastExpr>(call->getArg(index)->IgnoreParens())->getSubExpr();
+}
+
 // Transfer halfword bits into the existing NaN-boxed value representation.
 WN *
 RV64_Box_Binary16(WN *value)
@@ -234,19 +285,25 @@ RV64_Binary16_Payload(WN *value)
 }
 
 // Append a fixed-prototype binary16 runtime conversion and read its typed result.
-// For a binary16 endpoint, F8 carries the boxed bits at the LP64D boundary.
+// F8 carries a boxed binary16 value at the half boundary. On input to a
+// narrowing call it denotes binary64 and selects the direct LLVM helper.
 WN *
 RV64_Emit_Binary16_Conversion(WN *argument, bool widen, SRCPOS position)
 {
   static ST *extend = NULL;
-  static ST *truncate = NULL;
-  ST *&helper = widen ? extend : truncate;
+  static ST *truncate_float = NULL;
+  static ST *truncate_double = NULL;
+  const TYPE_ID argument_type = WN_rtype(argument);
+  Is_True(widen ? argument_type == MTYPE_F8 : (argument_type == MTYPE_F4 || argument_type == MTYPE_F8),
+          ("invalid RV64 binary16 conversion operand"));
+  const bool from_double = !widen && argument_type == MTYPE_F8;
+  ST *&helper = widen ? extend : from_double ? truncate_double : truncate_float;
   const TYPE_ID result_type = widen ? MTYPE_F4 : MTYPE_F8;
-  const TYPE_ID argument_type = widen ? MTYPE_F8 : MTYPE_F4;
   const TY_IDX result_ty = MTYPE_To_TY(result_type);
   const TY_IDX argument_ty = MTYPE_To_TY(argument_type);
   if (!helper) {
-    helper = Create_function(widen ? "__extendhfsf2" : "__truncsfhf2",
+    const char *name = widen ? "__extendhfsf2" : from_double ? "__truncdfhf2" : "__truncsfhf2";
+    helper = Create_function(name,
                              result_ty, argument_ty, TY_IDX_ZERO);
     Set_TY_has_prototype(ST_pu_type(helper));
   }

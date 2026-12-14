@@ -103,6 +103,16 @@
   X(feq_s, 0xa0002053) \
   X(flt_s, 0xa0001053) \
   X(fle_s, 0xa0000053)
+// Conversion encodings carry their rounding mode. C truncation uses RTZ.
+#define RV64_FP_FROM_INT(X) \
+  X(fcvt_s_w, 0xd0007053) X(fcvt_s_wu, 0xd0107053) \
+  X(fcvt_s_l, 0xd0207053) X(fcvt_s_lu, 0xd0307053)
+#define RV64_FP_TRUNC_INT(X) \
+  X(fcvt_w_s, 0xc0001053) X(fcvt_wu_s, 0xc0101053) \
+  X(fcvt_l_s, 0xc0201053) X(fcvt_lu_s, 0xc0301053)
+#define RV64_FP_CONVERT(X) X(fcvt_d_s, 0x42000053) X(fcvt_s_d, 0x40107053)
+#define RV64_FP_NEGATE(X) X(fsgnjn_s, 0x20001053) X(fsgnjn_d, 0x22001053)
+#define RV64_FP_CONVERSIONS(X) RV64_FP_FROM_INT(X) RV64_FP_TRUNC_INT(X) RV64_FP_CONVERT(X)
 // F/D memory uses the same offset encodings as the integer forms.
 #define RV64_FP_LOAD(X) X(flw, 0x00002007) X(fld, 0x00003007)
 #define RV64_FP_STORE(X) X(fsw, 0x00002027) X(fsd, 0x00003027)
@@ -132,7 +142,7 @@
 #define RV64_ADDRESS_PSEUDOS(X) X(pcrel_addr, 0)
 #define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_LR(X) RV64_SC(X) \
   RV64_RESERVATION_PSEUDOS(X) RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X) RV64_FP_MEMORY(X) RV64_FP_COMPARE(X) \
-  RV64_ADDRESS_PSEUDOS(X)
+  RV64_ADDRESS_PSEUDOS(X) RV64_FP_CONVERSIONS(X) RV64_FP_NEGATE(X)
 #define RV64_TOP(name, bits) TOP_##name,
 
 #endif
