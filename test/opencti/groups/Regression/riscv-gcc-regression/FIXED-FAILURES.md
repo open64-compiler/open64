@@ -152,6 +152,19 @@ profiles. Use `--project-targets` to reproduce the recorded compile checks.
 | `r = vafn (a, c)` at line 92 was rejected after the integer cast was admitted. | Half assignment used the fixed-call validator even for a supported direct variadic call. | Use the same direct-call validator as half returns. Keep the existing ABI rules for the named argument, variadic tail and return payload. |
 | The fixture reached mapped WHIRL and failed in CG at `if (i != -7)` with `unsupported RV64 branch variant I4EQ`. | Shared branch expansion inverted the inequality to skip the abort on equality. The RV64 target hook lacked the 32-bit equality variants. | Use existing word subtraction to compare low 32 bits, then branch on zero or nonzero through the target hook. The unmodified fixture now passes under QEMU on LP64 and LP64D in OpenCTI with both Open64 and GCC 14.3. [Upstream OpenCTI replay](../RISCV64Float16/Src/variadic-check.sh) |
 
+## Shared RV64 word branch selection at -O0
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The saved RV64 screen stopped at an unsupported `I4` or `U4` ordering variant in 845 cases. | Shared CG passed the signedness and branch sense to the RV64 target hook, which admitted word equality and lacked the eight word ordering variants. RV64 branch instructions compare XLEN registers, while the WHIRL operation defines a 32-bit relation. | Sign-extend both low words through the existing word add with a zero immediate. Materialize word literals in the same representation. Select signed or unsigned native branches, swapping operands for greater-than and less-or-equal. The two OpenCTI cases verify all eight relations in WHIRL, assembly, and QEMU on LP64 and LP64D against GCC. [Word branch check](../RISCV64WordBranch/Src/check.sh) |
+
+The pinned 845-case replay produced 598 compile passes. After isolated retries,
+246 cases reported a different first diagnostic and `strncmp-run.c` still
+reached the saved compile timeout. No replay reported a word ordering
+variant failure. The remaining branch diagnostics comprised 124 XLEN
+integer comparisons and 30 double-precision comparisons. All 41 existing
+binary16 OpenCTI checks passed.
+
 ## Open frontend feature boundaries
 
 | Symptom | Root cause | Required support |
