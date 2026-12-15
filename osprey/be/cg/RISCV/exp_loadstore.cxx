@@ -1,5 +1,6 @@
-// Expand scalar RV64 addressing from the shared symbol and frame layout.
-// The shared emitter resolves symbolic stack offsets after frame finalization.
+// Expand scalar RV64 addressing from shared symbol and frame layout.
+// Stack offsets are finalized by the shared emitter. Assembler relocations
+// resolve addresses of objects with static storage duration.
 // See doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include "defs.h"
@@ -7,11 +8,14 @@
 #include "erglob.h"
 #include "cgexp.h"
 #include "cgexp_internals.h"
+#include "config.h"
 #include "data_layout.h"
 #include "op.h"
+#include "op_map.h"
 #include "stblock.h"
 #include "targ_isa_lits.h"
 #include "tn.h"
+#include "tag.h"
 
 // Select the memory width and extension. An LP64 real value held in an
 // integer ABI register is transported at its existing width.
@@ -47,16 +51,43 @@ static TOP Store_TOP(TYPE_ID storage_type, const TN *value)
   return TOP_UNDEFINED;
 }
 
-// Resolve the shared stack base and keep the symbol TN for late displacement
-// resolution. A large literal can be expanded with allocatable temporaries.
-static void Resolve_Stack_Address(ST *symbol, INT64 offset, TN *&base, TN *&disp, OPS *ops)
+// Use the existing OP tag service to pair the high relocation with its
+// consumer. The GOT path materializes the symbol itself before adding offsets.
+static void Expand_Static_Address(TN *result, ST *symbol, INT64 offset, OPS *ops)
+{
+  if (ST_is_thread_local(symbol)) {
+    ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support TLS addresses");
+    return;
+  }
+  const bool got = Gen_PIC_Shared &&
+      (ST_export(symbol) == EXPORT_PREEMPTIBLE || ST_export(symbol) == EXPORT_OPTIONAL ||
+       ST_is_weak_symbol(symbol));
+  TN *high = Build_TN_Of_Mtype(Pointer_Mtype);
+  const LABEL_IDX tag = Gen_Tag();
+  Build_OP(got ? TOP_auipc_got : TOP_auipc_pcrel, high,
+           Gen_Symbol_TN(symbol, got ? 0 : offset, TN_RELOC_NONE), ops);
+  Set_OP_Tag(OPS_last(ops), tag);
+  TN *address = got && offset != 0 ? Build_TN_Of_Mtype(Pointer_Mtype) : result;
+  Build_OP(got ? TOP_ld_pcrel : TOP_addi_pcrel, address, high, Gen_Tag_TN(tag), ops);
+  if (address != result) {
+    Expand_Add(result, address, Gen_Literal_TN(offset, 8), Pointer_Mtype, ops);
+  }
+}
+
+// Preserve a symbolic frame displacement for late resolution. A static
+// symbol instead uses a relocated address and a zero memory displacement.
+static void Resolve_Symbol_Address(ST *symbol, INT64 offset, TN *&base, TN *&disp, OPS *ops)
 {
   Allocate_Object(symbol);
   ST *base_symbol;
   INT64 base_offset;
   Base_Symbol_And_Offset_For_Addressing(symbol, offset, &base_symbol, &base_offset);
-  FmtAssert(base_symbol == SP_Sym || base_symbol == FP_Sym,
-            ("RV64 stack addressing requires a symbol with a shared SP or FP base"));
+  if (base_symbol != SP_Sym && base_symbol != FP_Sym) {
+    base = Build_TN_Of_Mtype(Pointer_Mtype);
+    Expand_Static_Address(base, symbol, offset, ops);
+    disp = Gen_Literal_TN(0, 4);
+    return;
+  }
   base = base_symbol == SP_Sym ? SP_TN : FP_TN;
   if (symbol != base_symbol) {
     disp = Gen_Symbol_TN(symbol, offset, TN_RELOC_NONE);
@@ -72,35 +103,35 @@ static void Resolve_Stack_Address(ST *symbol, INT64 offset, TN *&base, TN *&disp
   }
 }
 
-// Select an aligned scalar load for a shared stack symbol.
+// Select an aligned scalar load for a symbol in shared layout.
 void Exp_Load(TYPE_ID result_type, TYPE_ID storage_type, TN *result, ST *symbol,
               INT64 offset, OPS *ops, VARIANT variant)
 {
-  FmtAssert(V_align_all(variant) == 0, ("RV64 aligned stack load requires an aligned access"));
+  FmtAssert(V_align_all(variant) == 0, ("RV64 scalar load requires an aligned access"));
   TN *base;
   TN *disp;
-  Resolve_Stack_Address(symbol, offset, base, disp, ops);
+  Resolve_Symbol_Address(symbol, offset, base, disp, ops);
   Build_OP(Load_TOP(result_type, storage_type, result), result, base, disp, ops);
 }
 
-// Select an aligned scalar store for a shared stack symbol.
+// Select an aligned scalar store for a symbol in shared layout.
 void Exp_Store(TYPE_ID storage_type, TN *value, ST *symbol, INT64 offset,
                OPS *ops, VARIANT variant)
 {
-  FmtAssert(V_align_all(variant) == 0, ("RV64 aligned stack store requires an aligned access"));
+  FmtAssert(V_align_all(variant) == 0, ("RV64 scalar store requires an aligned access"));
   TN *base;
   TN *disp;
-  Resolve_Stack_Address(symbol, offset, base, disp, ops);
+  Resolve_Symbol_Address(symbol, offset, base, disp, ops);
   Build_OP(Store_TOP(storage_type, value), value, base, disp, ops);
 }
 
-// Materialize the address of a local object without flattening its frame
-// location before shared allocation and emission have finished.
+// Materialize the address selected by shared layout. Stack offsets remain
+// symbolic until frame finalization and static symbols use relocation pairs.
 void Exp_Lda(TYPE_ID, TN *result, ST *symbol, INT64 offset, OPERATOR, OPS *ops)
 {
   TN *base;
   TN *disp;
-  Resolve_Stack_Address(symbol, offset, base, disp, ops);
+  Resolve_Symbol_Address(symbol, offset, base, disp, ops);
   Build_OP(TOP_addi, result, base, disp, ops);
 }
 

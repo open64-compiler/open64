@@ -24,6 +24,7 @@ case "$stem" in
     indexed-storage|qemu-indexed-storage) source=indexed-storage.c ;;
     qemu-indexed-storage-lp64) abi=lp64; source=indexed-storage.c ;;
     qemu-scalar-operations-*) abi=${stem##*-}; source=scalar-operations.c ;;
+    qemu-volatile-global-*) abi=${stem##*-}; source=volatile-global.c ;;
     storage-cxx) language=c++ ;;
     dependent-initializer) source=dependent-initializer.C; language=c++ ;;
     reject-abi) source=rejected.c; set -- -DTEST_ABI ;;
@@ -59,6 +60,14 @@ case "$stem" in
             { cat inspect.log >&2; exit 1; }
         grep -Fq 'return 42;' "$stem.T"
         grep -Fq 'I4INTCONST 42' "$stem.T"
+        ;;
+    qemu-volatile-global-*)
+        "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
+        "$inspector" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1 ||
+            { cat inspect.log >&2; exit 1; }
+        grep -Eq 'U2STID.*observed_half.*,[Vv]>' "$stem.T"
+        grep -Eq 'U(4|8)U2LDID.*observed_half.*,[Vv]>' "$stem.T"
+        sh ../expression-run.sh "$stem" "$abi"
         ;;
     qemu-scalar-operations-*)
         "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }

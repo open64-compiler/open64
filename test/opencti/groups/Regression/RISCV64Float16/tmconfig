@@ -1,7 +1,7 @@
 UNIT_DRIVER=script-driver.pl
 SCRIPT_TEST_COLLECTION_HOOK=collect-riscv.sh
 SCRIPT_TEST_INVOKER=./check.sh
-TEST_AUXFILES=check.sh storage.c alignment.c indexed-storage.c expression-run.sh indexed-storage-start.s scalar-operations.c scalar-operations-start.s rejected.c dependent-initializer.C globals-check.sh globals.c globals-start.s complex-globals.c complex-globals-start.s array-globals.c array-globals-start.s abi-check.sh abi.c abi-start.s
+TEST_AUXFILES=check.sh storage.c alignment.c indexed-storage.c expression-run.sh indexed-storage-start.s scalar-operations.c scalar-operations-start.s volatile-global.c volatile-global-start.s rejected.c dependent-initializer.C globals-check.sh globals.c globals-start.s complex-globals.c complex-globals-start.s array-globals.c array-globals-start.s abi-check.sh abi.c abi-start.s
 RUN_TESTS_CHECK_EXIT=true
 OUTPUT_MASTER_EMPTY=true
 TIME_LIMIT=5

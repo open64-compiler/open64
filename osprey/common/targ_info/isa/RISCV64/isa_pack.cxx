@@ -31,7 +31,7 @@ int main()
   Operand(1, 0, 20, 12);
   Instruction_Pack_Group(format, RV64_I(RV64_PACK) RV64_LOAD(RV64_PACK)
                          RV64_FP_LOAD(RV64_PACK) RV64_JR(RV64_PACK)
-                         RV64_CALL_INDIRECT(RV64_PACK) TOP_UNDEFINED);
+                         RV64_CALL_INDIRECT(RV64_PACK) RV64_PCREL_LO(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("return");
   Operand(0, 0, 15, 5);
@@ -107,7 +107,7 @@ int main()
   format = ISA_Pack_Type_Create("upper immediate");
   Result(0, 7, 5);
   Operand(0, 0, 12, 20);
-  Instruction_Pack_Group(format, RV64_U(RV64_PACK) TOP_UNDEFINED);
+  Instruction_Pack_Group(format, RV64_U(RV64_PACK) RV64_PCREL_HI(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("direct jump");
   Result(0, 7, 5);

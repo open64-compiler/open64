@@ -87,6 +87,7 @@ int main(int argc, char **argv)
         int available;
     } members[] = {
         {TOP_add, 1}, {TOP_addi, 1}, {TOP_ld, 1}, {TOP_sd, 1},
+        {TOP_auipc_pcrel, 1}, {TOP_auipc_got, 1}, {TOP_addi_pcrel, 1}, {TOP_ld_pcrel, 1},
         {TOP_mul, 1}, {TOP_div, 1}, {TOP_jal, 1}, {TOP_jalr, 1},
         {TOP_jal_call, 1}, {TOP_jalr_call, 1}, {TOP_ret, 1},
         {TOP_spadjust, 1},
@@ -114,6 +115,9 @@ int main(int argc, char **argv)
     }
     assert(TOP_is_load(TOP_ld));
     assert(TOP_is_store(TOP_sd));
+    assert(TOP_is_load(TOP_ld_pcrel));
+    assert(TOP_Relocatable_Operand(TOP_auipc_pcrel, NULL) == 0);
+    assert(TOP_Relocatable_Operand(TOP_ld_pcrel, NULL) == 1);
     assert(TOP_is_cond(TOP_beq) && TOP_is_xfer(TOP_beq));
     assert(TOP_is_imul(TOP_mulw) && TOP_is_idiv(TOP_remuw));
     assert(TOP_is_fadd(TOP_fadd_d) && TOP_is_fsub(TOP_fsub_d));

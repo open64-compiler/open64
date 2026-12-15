@@ -129,8 +129,8 @@ ifeq ($(BUILD_TARGET), X8664)
 TARGDEFS = -D__MIPS_AND_IA64_ELF_H
 endif
 ifeq ($(BUILD_TARGET), RISCV64)
-# Select the repository ELF header declarations used by shared CG.
-TARGDEFS = -D__MIPS_AND_IA64_ELF_H
+# Use the shared ELF declarations and emit OP tag labels for relocation pairs.
+TARGDEFS = -D__MIPS_AND_IA64_ELF_H -DGAS_TAGS_WORKED
 endif
 ifeq ($(BUILD_TARGET), NVISA)
 TARGDEFS = -D__MIPS_AND_IA64_ELF_H

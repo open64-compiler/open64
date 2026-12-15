@@ -23,6 +23,19 @@ _start:
     bne t1,zero,.Lfail
 
     li a0,0
+    li a1,1
+    call half_array_element
+    .if HALF_LP64
+    slli t0,a0,48
+    srli t0,t0,48
+    li t1,0x8000
+    .else
+    fmv.x.d t0,fa0
+    li t1,0xffffffffffff8000
+    .endif
+    bne t0,t1,.Lfail
+
+    li a0,0
     j .Lexit
 .Lfail:
     li a0,1

@@ -10,6 +10,9 @@ static const char *RV64_Asm_Name(TOP top)
 {
   switch (top) {
     case TOP_jal_call: return "jal";
+    case TOP_auipc_pcrel: case TOP_auipc_got: return "auipc";
+    case TOP_addi_pcrel: return "addi";
+    case TOP_ld_pcrel: return "ld";
     case TOP_jalr_call:
     case TOP_ret: return "jalr";
 #define RV64_AMO_ASM(op, width) \
@@ -211,6 +214,32 @@ int main()
   Operand(0);
   Instruction_Print_Group(upper_or_jump, RV64_U(RV64_TOP) RV64_J(RV64_TOP)
                           RV64_CALL_DIRECT(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE pcrel_high = ISA_Print_Type_Create("PC-relative high", "%s %s,%%pcrel_hi(%s)");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(pcrel_high, TOP_auipc_pcrel, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE got_high = ISA_Print_Type_Create("GOT high", "%s %s,%%got_pcrel_hi(%s)");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(got_high, TOP_auipc_got, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE pcrel_add = ISA_Print_Type_Create("PC-relative low add", "%s %s,%s,%%pcrel_lo(%s)");
+  Name();
+  Result(0);
+  Operand(0);
+  Operand(1);
+  Instruction_Print_Group(pcrel_add, TOP_addi_pcrel, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE pcrel_load = ISA_Print_Type_Create("PC-relative low load", "%s %s,%%pcrel_lo(%s)(%s)");
+  Name();
+  Result(0);
+  Operand(1);
+  Operand(0);
+  Instruction_Print_Group(pcrel_load, TOP_ld_pcrel, TOP_UNDEFINED);
 
   ISA_PRINT_TYPE fixed = ISA_Print_Type_Create("fixed", "%s");
   Name();

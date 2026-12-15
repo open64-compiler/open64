@@ -3002,7 +3002,7 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
       }
     }
     if (!retw && retv->getType()->isFloat16Type() &&
-        !isa<DeclRefExpr>(value) && !isa<CallExpr>(value)) {
+        isa<FloatingLiteral, IntegerLiteral, UnaryOperator>(value)) {
       Expr::EvalResult evaluated;
       FmtAssert(retv->EvaluateAsRValue(evaluated, *_builder->Context()) &&
                 !evaluated.HasSideEffects && evaluated.Val.isFloat(),
@@ -3025,6 +3025,14 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
       retw = expr_bldr.ConvertToNode(retv, dest, rv);
     }
 #ifdef TARG_RISCV64
+    if (retw && retv->getType()->isFloat16Type() &&
+        TY_mtype(ret_ty) == MTYPE_F8 && WN_rtype(retw) == MTYPE_U4) {
+      // A halfword load supplies an unboxed payload. Box it when it crosses
+      // the hard-float return boundary, just as for a runtime argument.
+      WN *bits = WN_Cvt(MTYPE_U4, MTYPE_U8, retw);
+      WN *box = WN_Bior(MTYPE_U8, bits, WN_Intconst(MTYPE_U8, -65536));
+      retw = WN_Tas(MTYPE_F8, ret_ty, box);
+    }
     const bool lp64_real = _builder->Context()->getTargetInfo().getABI() == "lp64" &&
                            (TY_mtype(ret_ty) == MTYPE_F4 || TY_mtype(ret_ty) == MTYPE_F8);
     if (retv->getType()->isFloat16Type() && isa<CallExpr>(value)) {

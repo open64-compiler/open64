@@ -16,7 +16,7 @@ int main()
   // subset supplies scheduling rows for all admitted instructions.
   Machine("generic", ISA_SUBSET_rv64gcv);
   RESOURCE issue = RESOURCE_Create("issue", 1);
-  Instruction_Group("scalar", RV64_REAL_OPS(RV64_TOP)
+  Instruction_Group("scalar", RV64_REAL_OPS(RV64_TOP) RV64_PCREL_HI(RV64_TOP) RV64_PCREL_LO(RV64_TOP)
                     RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_SC(RV64_TOP)
                     RV64_FENCE(RV64_TOP) RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
                     RV64_FP_MEMORY(RV64_TOP) RV64_VECTOR(RV64_TOP) RV64_SIMULATED_OPS(RV64_TOP)

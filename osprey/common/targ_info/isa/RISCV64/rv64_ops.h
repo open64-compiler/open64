@@ -113,7 +113,12 @@
 #define RV64_FP_LOAD(X) X(flw, 0x00002007) X(fld, 0x00003007)
 #define RV64_FP_STORE(X) X(fsw, 0x00002027) X(fsd, 0x00003027)
 #define RV64_FP_MEMORY(X) RV64_FP_LOAD(X) RV64_FP_STORE(X)
-#define RV64_IM_OPS(X) RV64_REAL_OPS(X) RV64_DUMMY_OPS(X) RV64_SIMULATED_OPS(X)
+// Relocated forms of the same real instructions. The low operand names
+// the label on the AUIPC that owns the high relocation.
+#define RV64_PCREL_HI(X) X(auipc_pcrel, 0x00000017) X(auipc_got, 0x00000017)
+#define RV64_PCREL_LO(X) X(addi_pcrel, 0x00000013) X(ld_pcrel, 0x00003003)
+#define RV64_IM_OPS(X) RV64_REAL_OPS(X) RV64_DUMMY_OPS(X) RV64_SIMULATED_OPS(X) \
+  RV64_PCREL_HI(X) RV64_PCREL_LO(X)
 // Each RVV configuration fixes SEW, LMUL=1 and agnostic register policies.
 #define RV64_VSET(X) X(vsetvli_e32m1, 0x0d007057)
 #define RV64_VLOAD(X) X(vle32_v, 0x02006007)

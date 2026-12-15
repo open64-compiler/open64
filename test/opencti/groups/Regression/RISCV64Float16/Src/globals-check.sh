@@ -7,9 +7,10 @@ ulimit -c 0
 case_name=${1##*/}
 stem=${case_name%.case}
 abi=lp64d
+integer_abi=0
 mode=$stem
 case "$stem" in
-    *-lp64) abi=lp64; mode=${stem%-lp64} ;;
+    *-lp64) abi=lp64; integer_abi=1; mode=${stem%-lp64} ;;
 esac
 frontend=${OPEN64_RV64_CLANG_FRONTEND:-mapclang}
 driver=${OPEN64_RV64_DRIVER:-/opt/open64-rv64/bin/opencc}
@@ -67,7 +68,7 @@ fi
 
 run_stage assembler.log "${cross}as" -march=rv64gc -mabi="$abi" -mno-relax \
     -o globals.o globals.s
-run_stage elf.log "${cross}readelf" -hSWs globals.o
+run_stage elf.log "${cross}readelf" -hSWsr globals.o
 run_stage symbols.log "${cross}objdump" -t globals.o
 run_stage bytes.log "${cross}objdump" -s -j .data -j .rodata globals.o
 grep -Eq '\.bss[[:space:]]+NOBITS' elf.log
@@ -84,6 +85,8 @@ elif [ "$mode" = qemu-array-globals ]; then
     grep -Eq '[[:space:]]g[[:space:]]+O[[:space:]]+\.data[[:space:]]+0*8[[:space:]]+half_initialized$' symbols.log
     grep -Eq '[[:space:]]g[[:space:]]+O[[:space:]]+\.bss[[:space:]]+0*6[[:space:]]+half_tentative$' symbols.log
     grep -Eq 'size 8 M: ARRAY' globals.T
+    grep -Eq 'U(4|8)U2ILOAD' globals.T
+    grep -Eq 'R_RISCV_PCREL_HI20' elf.log
 else
 awk '
     BEGIN {
@@ -113,7 +116,7 @@ fi
 case "$mode" in
 qemu-*)
     run_stage start-as.log "${cross}as" -march=rv64gc -mabi="$abi" -mno-relax \
-        -o start.o "$start"
+        --defsym HALF_LP64="$integer_abi" -o start.o "$start"
     run_stage link.log "${cross}ld" -m elf64lriscv --no-relax -static -e _start \
         -o globals.elf start.o globals.o
     run_stage executable-elf.log "${cross}readelf" -hSWs globals.elf

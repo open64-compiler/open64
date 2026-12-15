@@ -183,6 +183,17 @@ int main()
   Operand(0, uimm20, opnd1);
   Relocatable(0);
 
+  Instruction_Group("PC-relative high address", RV64_PCREL_HI(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, uimm20, offset);
+  Relocatable(0);
+
+  Instruction_Group("PC-relative low address", RV64_PCREL_LO(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, base);
+  Operand(1, simm12, offset);
+  Relocatable(1);
+
   Instruction_Group("direct jump or call", RV64_J(RV64_TOP) RV64_CALL_DIRECT(RV64_TOP)
                     TOP_UNDEFINED);
   Result(0, gpr);
