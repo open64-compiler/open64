@@ -200,6 +200,41 @@ Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty) 
   return st;
 }
 
+// Recognize literals and implicit integer-literal conversions whose values
+// are exact in binary16, so the arithmetic may consume them directly in F4.
+bool
+C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value)
+{
+  const clang::Expr *source = expr->IgnoreParens();
+  if (!source->getType()->isFloat16Type())
+    return false;
+  if (const auto *literal = llvm::dyn_cast<clang::FloatingLiteral>(source)) {
+    llvm::APFloat converted = literal->getValue();
+    bool loses_info = false;
+    converted.convert(llvm::APFloat::IEEEsingle(),
+                      llvm::APFloat::rmNearestTiesToEven, &loses_info);
+    value = converted.convertToFloat();
+    return true;
+  }
+
+  const auto *cast = llvm::dyn_cast<clang::ImplicitCastExpr>(source);
+  if (!cast || cast->getCastKind() != clang::CK_IntegralToFloating)
+    return false;
+  const auto *literal = llvm::dyn_cast<clang::IntegerLiteral>(cast->getSubExpr()->IgnoreParens());
+  if (!literal)
+    return false;
+  llvm::APFloat converted(llvm::APFloat::IEEEhalf());
+  if (converted.convertFromAPInt(literal->getValue(),
+                                 literal->getType()->isSignedIntegerType(),
+                                 llvm::APFloat::rmNearestTiesToEven) != llvm::APFloat::opOK)
+    return false;
+  bool loses_info = false;
+  converted.convert(llvm::APFloat::IEEEsingle(),
+                    llvm::APFloat::rmNearestTiesToEven, &loses_info);
+  value = converted.convertToFloat();
+  return true;
+}
+
 #ifdef TARG_RISCV64
 // Append a fixed-prototype conversion and read its ABI result. The half
 // carrier preserves either the LP64 payload or the LP64D NaN box.

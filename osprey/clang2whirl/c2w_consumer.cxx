@@ -30,6 +30,7 @@
 
 #include "c2w_consumer.h"
 #include "c2w_tracer.h"
+#include "c2w_utils.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Frontend/ASTConsumers.h"
 #ifdef TARG_RISCV64
@@ -163,8 +164,48 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     return true;
   }
 
-  // Admit a half storage read, an unchanged formal, a literal, or a direct
-  // call with the validated signature. The return builder selects the carrier.
+  // Validate fixed half calls against the direct callee's semantic type.
+  // Clang can supply a parameter list from a visible K&R definition while
+  // the call expression still has a non-prototype function type.
+  bool
+  Check_fixed_half_call(CallExpr *expr)
+  {
+    const FunctionDecl *callee = expr->getDirectCallee();
+    if (!callee || callee->isVariadic() || !Is_abi_function(callee) ||
+        expr->getNumArgs() != callee->getNumParams())
+      return false;
+    const auto *prototype = callee->getType()->castAs<FunctionProtoType>();
+    for (unsigned index = 0; index < expr->getNumArgs(); ++index) {
+      Expr *arg = expr->getArg(index);
+      // The argument node already includes Clang's default promotions for
+      // a K&R call. The known ABI type must agree with that actual type.
+      if (!_context.hasSameUnqualifiedType(arg->getType(), prototype->getParamType(index)))
+        return false;
+      if (arg->getType()->isFloat16Type()) {
+        if (!Check_half_argument(arg))
+          return false;
+      } else if (!TraverseStmt(arg)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Identify the leaves whose binary16 values the arithmetic builder can
+  // widen directly from a formal, an object, or an exact literal conversion.
+  bool
+  Check_half_return_operand(const FunctionDecl *decl, Expr *expr)
+  {
+    if (!expr->getType()->isFloat16Type())
+      return false;
+    if (const ParmVarDecl *parm = Read_parameter(expr))
+      return parm->getDeclContext() == decl && parm->getType()->isFloat16Type();
+    float literal;
+    return Check_half_storage_read(expr) || C2W_Binary16_Literal_Operand(expr, literal);
+  }
+
+  // Admit a half value, one arithmetic operation on admitted operands, or a
+  // direct call with the validated signature. The return builder selects the carrier.
   bool
   Is_abi_return(const FunctionDecl *decl, Expr *value)
   {
@@ -174,19 +215,16 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
       return parm->getDeclContext() == decl && parm->getType()->isFloat16Type();
     if (Check_half_storage_read(value))
       return true;
+    if (auto *binary = dyn_cast<BinaryOperator>(value->IgnoreParens())) {
+      const auto op = binary->getOpcode();
+      return (op == BO_Add || op == BO_Sub || op == BO_Mul || op == BO_Div) &&
+             Check_half_return_operand(decl, binary->getLHS()) &&
+             Check_half_return_operand(decl, binary->getRHS());
+    }
     if (auto *call = dyn_cast<CallExpr>(value->IgnoreParens())) {
       const FunctionDecl *callee = call->getDirectCallee();
-      if (callee && callee->isVariadic())
-        return Check_variadic_call(call);
-      if (!callee || !Is_abi_function(callee) ||
-          call->getNumArgs() != decl->getNumParams() ||
-          decl->getType().getCanonicalType() != callee->getType().getCanonicalType())
-        return false;
-      for (unsigned i = 0; i < call->getNumArgs(); ++i) {
-        if (Read_parameter(call->getArg(i)) != decl->getParamDecl(i))
-          return false;
-      }
-      return true;
+      return callee && callee->isVariadic() ? Check_variadic_call(call)
+                                           : Check_fixed_half_call(call);
     }
     const Expr *literal = value->IgnoreParenImpCasts();
     if (const auto *sign = dyn_cast<UnaryOperator>(literal)) {
@@ -200,10 +238,10 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
            !evaluated.HasSideEffects && evaluated.Val.isFloat();
   }
 
-  // Recognize one operation on two incoming binary16 operands. Arithmetic
-  // results narrow back to binary16, and comparisons return an ordinary int.
+  // Admit one comparison on two incoming binary16 operands whose result
+  // uses the ordinary integer return convention.
   bool
-  Is_binary16_operation(const FunctionDecl *decl) const
+  Is_binary16_comparison(const FunctionDecl *decl) const
   {
     if (!_allow_abi || decl->getNumParams() != 2 || decl->hasAttrs() ||
         decl->getStorageClass() == SC_Static || isa<CXXMethodDecl>(decl) ||
@@ -229,11 +267,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     const ParmVarDecl *right = Read_parameter(binary->getRHS());
     if (!left || !right || left->getDeclContext() != decl || right->getDeclContext() != decl)
       return false;
-    if (binary->isComparisonOp() && binary->getOpcode() != BO_Cmp)
-      return decl->getReturnType()->isSpecificBuiltinType(BuiltinType::Int);
-    return decl->getReturnType()->isFloat16Type() &&
-           (binary->getOpcode() == BO_Add || binary->getOpcode() == BO_Sub ||
-            binary->getOpcode() == BO_Mul || binary->getOpcode() == BO_Div);
+    return binary->isComparisonOp() && binary->getOpcode() != BO_Cmp &&
+           decl->getReturnType()->isSpecificBuiltinType(BuiltinType::Int);
   }
 
 public:
@@ -244,7 +279,7 @@ public:
   // Validate each supported signature before traversing a scalar variadic
   // body or checking a fixed binary16 operation as a whole.
   bool TraverseFunctionDecl(FunctionDecl *decl) {
-    if (Is_binary16_operation(decl))
+    if (Is_binary16_comparison(decl))
       return true;
     if (decl->isVariadic() && Is_abi_function(decl)) {
       if (!decl->doesThisDeclarationHaveABody())
@@ -385,8 +420,8 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseReturnStmt(stmt);
   }
 
-  // Admit scalar copies and the validated arithmetic into ordinary half
-  // storage. The common assignment mapper owns the store.
+  // Admit scalar copies, validated arithmetic, and fixed calls into ordinary
+  // half storage. The common assignment mapper owns the store.
   bool
   TraverseBinaryOperator(BinaryOperator *expr)
   {
@@ -397,6 +432,9 @@ public:
           Expr *input = conversion->getSubExpr();
           if (input->getType()->isIntegerType() && _context.getTypeSize(input->getType()) <= 16)
             return TraverseStmt(input);
+        } else if (auto *call = dyn_cast<CallExpr>(expr->getRHS()->IgnoreParens())) {
+          if (Check_fixed_half_call(call))
+            return true;
         } else if (Check_half_store_value(expr->getRHS())) {
           return true;
         }

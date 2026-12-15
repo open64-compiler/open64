@@ -2924,41 +2924,9 @@ WhirlStmtBuilder::ConvertLabelStmt(const LabelStmt *stmt) {
   return wn;
 }
 
-#ifdef TARG_RISCV64
-// Expand an admitted binary16 return using the same widen/compute/narrow
-// sequence as GCC. Save the left F4 result before the right conversion call.
-static WN *
-Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder, SRCPOS position)
-{
-  WhirlExprBuilder expr_builder(builder);
-  const TY_IDX half_ty = builder->TB().Convert_abi_value_type(binary->getLHS()->getType());
-  WN *left = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getLHS()), half_ty, true, position);
-  const PREG_NUM saved = Create_Preg(MTYPE_F4, ".half.left");
-  WN *save = WN_StidIntoPreg(MTYPE_F4, saved, MTYPE_To_PREG(MTYPE_F4), left);
-  WN_Set_Linenum(save, position);
-  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
-  left = WN_LdidPreg(MTYPE_F4, saved);
-  WN *right = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getRHS()), half_ty, true, position);
-  WN *value;
-  switch (binary->getOpcode()) {
-    case BO_EQ: return WN_EQ(MTYPE_F4, left, right);
-    case BO_NE: return WN_NE(MTYPE_F4, left, right);
-    case BO_LT: return WN_LT(MTYPE_F4, left, right);
-    case BO_LE: return WN_LE(MTYPE_F4, left, right);
-    case BO_GT: return WN_GT(MTYPE_F4, left, right);
-    case BO_GE: return WN_GE(MTYPE_F4, left, right);
-    case BO_Add: value = WN_Add(MTYPE_F4, left, right); break;
-    case BO_Sub: value = WN_Sub(MTYPE_F4, left, right); break;
-    case BO_Mul: value = WN_Mpy(MTYPE_F4, left, right); break;
-    case BO_Div: value = WN_Div(MTYPE_F4, left, right); break;
-    default: FmtAssert(FALSE, ("unsupported admitted RV64 binary16 operation")); return NULL;
-  }
-  return RV64_Emit_Binary16_Conversion(value, half_ty, false, position);
-}
-#endif
-
 // Build the return and cleanup. RV64 binary16 literals use the ABI carrier
-// selected for the procedure. Admitted arithmetic uses the FP helpers.
+// selected for the procedure. Admitted arithmetic shares the F4 expression
+// path with assignments and narrows at the binary16 return boundary.
 // Direct LP64 real forwarding exposes the result to shared return lowering.
 WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
   TRACE_FUNC();
@@ -2998,7 +2966,11 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
     const Expr *value = retv->IgnoreParenImpCasts();
     if (const auto *binary = dyn_cast<BinaryOperator>(value)) {
       if (binary->getLHS()->getType()->isFloat16Type() && binary->getRHS()->getType()->isFloat16Type()) {
-        retw = Emit_RV64_Binary16_Operation(binary, _builder, GetSrcPos());
+        WhirlExprBuilder expr_builder(_builder);
+        const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(binary->getLHS()->getType());
+        retw = expr_builder.Convert_RV64_Binary16_Expr(binary, half_ty, GetSrcPos());
+        if (retv->getType()->isFloat16Type())
+          retw = RV64_Emit_Binary16_Conversion(retw, half_ty, false, GetSrcPos());
       }
     }
     if (!retw && retv->getType()->isFloat16Type() &&

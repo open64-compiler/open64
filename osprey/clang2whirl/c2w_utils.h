@@ -76,6 +76,10 @@ ST *Create_function(const char* name, TY_IDX ret_ty, ...);
 
 ST *Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty);
 
+// Return an exact F4 value for a binary16 literal operand. Leave the output
+// untouched when the AST requires a conversion with a rounding step.
+bool C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value);
+
 #ifdef TARG_RISCV64
 // Append a binary16 runtime conversion to the current block. The supplied
 // half type describes the ABI carrier. The call owns the input expression.

@@ -1026,36 +1026,44 @@ RV64_Narrow_To_Half_Storage(WN *value, TY_IDX half_ty, SRCPOS position)
   return RV64_Binary16_Payload(RV64_Emit_Binary16_Conversion(value, half_ty, false, position));
 }
 
-// Convert admitted half loads to F4 and compute signs and arithmetic at that
-// precision. Keep a left result safe across conversion calls on the right.
-static WN *
-RV64_Widen_Half_Store_Value(WhirlExprBuilder &builder, const Expr *expr,
-                           TY_IDX half_ty, SRCPOS position)
+// Lower an admitted expression for a return or store. Keep the live left
+// operand in a PREG across any runtime conversion of the right operand.
+WN *
+WhirlExprBuilder::Convert_RV64_Binary16_Expr(const Expr *expr, TY_IDX half_ty, SRCPOS position)
 {
   const Expr *source = expr->IgnoreParens();
+  float literal;
+  if (C2W_Binary16_Literal_Operand(source, literal))
+    return WN_Floatconst(MTYPE_F4, literal);
   if (const auto *unary = dyn_cast<UnaryOperator>(source)) {
-    WN *value = RV64_Widen_Half_Store_Value(builder, unary->getSubExpr(), half_ty, position);
+    WN *value = Convert_RV64_Binary16_Expr(unary->getSubExpr(), half_ty, position);
     return unary->getOpcode() == UO_Minus ? WN_Neg(MTYPE_F4, value) : value;
   }
   const auto *binary = dyn_cast<BinaryOperator>(source);
   if (!binary) {
-    WN *value = builder.ConvertToNode(expr);
+    WN *value = ConvertToNode(expr);
     return RV64_Emit_Binary16_Conversion(RV64_Binary16_Carrier(value, half_ty),
                                         half_ty, true, position);
   }
-  WN *left = RV64_Widen_Half_Store_Value(builder, binary->getLHS(), half_ty, position);
+  WN *left = Convert_RV64_Binary16_Expr(binary->getLHS(), half_ty, position);
   const PREG_NUM saved = Create_Preg(MTYPE_F4, ".half.left");
   WN *save = WN_StidIntoPreg(MTYPE_F4, saved, MTYPE_To_PREG(MTYPE_F4), left);
   WN_Set_Linenum(save, position);
   WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
   left = WN_LdidPreg(MTYPE_F4, saved);
-  WN *right = RV64_Widen_Half_Store_Value(builder, binary->getRHS(), half_ty, position);
+  WN *right = Convert_RV64_Binary16_Expr(binary->getRHS(), half_ty, position);
   switch (binary->getOpcode()) {
+    case BO_EQ: return WN_EQ(MTYPE_F4, left, right);
+    case BO_NE: return WN_NE(MTYPE_F4, left, right);
+    case BO_LT: return WN_LT(MTYPE_F4, left, right);
+    case BO_LE: return WN_LE(MTYPE_F4, left, right);
+    case BO_GT: return WN_GT(MTYPE_F4, left, right);
+    case BO_GE: return WN_GE(MTYPE_F4, left, right);
     case BO_Add: return WN_Add(MTYPE_F4, left, right);
     case BO_Sub: return WN_Sub(MTYPE_F4, left, right);
     case BO_Mul: return WN_Mpy(MTYPE_F4, left, right);
     case BO_Div: return WN_Div(MTYPE_F4, left, right);
-    default: FmtAssert(FALSE, ("unsupported admitted RV64 half store expression")); return NULL;
+    default: FmtAssert(FALSE, ("unsupported admitted RV64 binary16 expression")); return NULL;
   }
 }
 #endif
@@ -1179,8 +1187,11 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
     else if (lhs_type->isFloat16Type() &&
              isa<BinaryOperator, UnaryOperator>(rhs_expr->IgnoreParens())) {
       const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(lhs_type);
-      WN *value = RV64_Widen_Half_Store_Value(*this, rhs_expr, half_ty, spos);
+      WN *value = Convert_RV64_Binary16_Expr(rhs_expr, half_ty, spos);
       rhs_r = Result::nwNode(RV64_Narrow_To_Half_Storage(value, half_ty, spos), ty_idx);
+    } else if (lhs_type->isFloat16Type() && isa<CallExpr>(rhs_expr->IgnoreParens())) {
+      // A by-value return carries ABI bits. The object owns only the halfword.
+      rhs_r = Result::nwNode(RV64_Binary16_Payload(ConvertToNode(rhs_expr)), ty_idx);
     }
 #endif
     else {
