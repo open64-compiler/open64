@@ -44,8 +44,8 @@
 namespace wgen {
 
 #ifdef TARG_RISCV64
-// Admit two-byte binary16 globals and the validated LP64D register subset
-// before WHIRL construction. ABI values use an opaque F8 register carrier.
+// Admit two-byte binary16 globals and the supported register-only signatures
+// before WHIRL construction. LP64 and LP64D use different ABI carriers.
 class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   DiagnosticsEngine &_diags;
   bool _allow_abi;
@@ -56,13 +56,13 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     const unsigned id = _diags.getCustomDiagID(
         DiagnosticsEngine::Error,
         "RISC-V clang2whirl supports _Float16 only for standalone globals and "
-        "-O0 LP64D register arguments and returns in scalar leaf or forwarding functions");
+        "-O0 LP64 or LP64D register arguments and returns in scalar leaf or forwarding functions");
     _diags.Report(location, id);
     return false;
   }
 
-  // Check the register-only subset supported by RV64 CG. Limit each register
-  // bank separately so an F8 carrier cannot fall back to an integer or stack slot.
+  // Check the register-only subset. LP64 uses one argument bank. LP64D
+  // uses an independent floating-point bank and still diagnoses overflow.
   bool
   Is_abi_function(const FunctionDecl *decl) const
   {
@@ -90,6 +90,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
         return false;
       }
     }
+    if (decl->getASTContext().getTargetInfo().getABI() == "lp64")
+      return fp_count + int_count <= 8;
     return fp_count <= 8 && int_count <= 8;
   }
 
@@ -145,7 +147,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   bool
   Is_binary16_operation(const FunctionDecl *decl) const
   {
-    if (!_allow_abi || decl->getNumParams() != 2 || decl->hasAttrs() ||
+    if (!_allow_abi || decl->getASTContext().getTargetInfo().getABI() != "lp64d" ||
+        decl->getNumParams() != 2 || decl->hasAttrs() ||
         decl->getStorageClass() == SC_Static || isa<CXXMethodDecl>(decl) ||
         decl->getTemplatedKind() != FunctionDecl::TK_NonTemplate)
       return false;
@@ -187,7 +190,8 @@ public:
       return true;
     if (!decl->getReturnType()->isFloat16Type()) {
       const bool previous = _allow_half_store;
-      _allow_half_store = _allow_abi && decl->getReturnType()->isVoidType() &&
+      _allow_half_store = _allow_abi && decl->getASTContext().getTargetInfo().getABI() == "lp64d" &&
+          decl->getReturnType()->isVoidType() &&
           !decl->getASTContext().getLangOpts().CPlusPlus && decl->hasPrototype() && !decl->isVariadic();
       const bool valid = RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseFunctionDecl(decl);
       _allow_half_store = previous;
@@ -422,8 +426,9 @@ WhirlGenConsumer::HandleTopLevelDecl(DeclGroupRef D) {
   }
 #endif
   if (Builder.Context()->getTargetInfo().hasFloat16Type()) {
+    const auto abi = Builder.Context()->getTargetInfo().getABI();
     RV64_FLOAT16_CHECKER checker(Builder.DiagEngine(), CodeGenOpts.OptimizationLevel == 0 &&
-                               Builder.Context()->getTargetInfo().getABI() == "lp64d");
+                               (abi == "lp64" || abi == "lp64d"));
     for (Decl *decl : D) {
       if (!checker.TraverseDecl(decl))
         return true;

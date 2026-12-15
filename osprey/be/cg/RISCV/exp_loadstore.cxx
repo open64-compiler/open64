@@ -13,8 +13,9 @@
 #include "targ_isa_lits.h"
 #include "tn.h"
 
-// Select the instruction using the memory width and required extension.
-static TOP Load_TOP(TYPE_ID result_type, TYPE_ID storage_type)
+// Select the memory width and extension. An LP64 real value held in an
+// integer ABI register is transported at its existing width.
+static TOP Load_TOP(TYPE_ID result_type, TYPE_ID storage_type, const TN *result)
 {
   switch (storage_type) {
     case MTYPE_I1: return TOP_lb;
@@ -24,23 +25,23 @@ static TOP Load_TOP(TYPE_ID result_type, TYPE_ID storage_type)
     case MTYPE_I4: return TOP_lw;
     case MTYPE_U4: return MTYPE_byte_size(result_type) == 8 ? TOP_lwu : TOP_lw;
     case MTYPE_I8: case MTYPE_U8: case MTYPE_A8: return TOP_ld;
-    case MTYPE_F4: return TOP_flw;
-    case MTYPE_F8: return TOP_fld;
+    case MTYPE_F4: return TN_is_float(result) ? TOP_flw : TOP_lw;
+    case MTYPE_F8: return TN_is_float(result) ? TOP_fld : TOP_ld;
     default: FmtAssert(FALSE, ("unsupported RV64 scalar load type %d", storage_type));
   }
   return TOP_UNDEFINED;
 }
 
-// A store uses the width of the memory object, irrespective of signedness.
-static TOP Store_TOP(TYPE_ID storage_type)
+// Store the memory object's width from the register class carrying the bits.
+static TOP Store_TOP(TYPE_ID storage_type, const TN *value)
 {
   switch (storage_type) {
     case MTYPE_I1: case MTYPE_U1: return TOP_sb;
     case MTYPE_I2: case MTYPE_U2: return TOP_sh;
     case MTYPE_I4: case MTYPE_U4: return TOP_sw;
     case MTYPE_I8: case MTYPE_U8: case MTYPE_A8: return TOP_sd;
-    case MTYPE_F4: return TOP_fsw;
-    case MTYPE_F8: return TOP_fsd;
+    case MTYPE_F4: return TN_is_float(value) ? TOP_fsw : TOP_sw;
+    case MTYPE_F8: return TN_is_float(value) ? TOP_fsd : TOP_sd;
     default: FmtAssert(FALSE, ("unsupported RV64 scalar store type %d", storage_type));
   }
   return TOP_UNDEFINED;
@@ -79,7 +80,7 @@ void Exp_Load(TYPE_ID result_type, TYPE_ID storage_type, TN *result, ST *symbol,
   TN *base;
   TN *disp;
   Resolve_Stack_Address(symbol, offset, base, disp, ops);
-  Build_OP(Load_TOP(result_type, storage_type), result, base, disp, ops);
+  Build_OP(Load_TOP(result_type, storage_type, result), result, base, disp, ops);
 }
 
 // Select an aligned scalar store for a shared stack symbol.
@@ -90,7 +91,7 @@ void Exp_Store(TYPE_ID storage_type, TN *value, ST *symbol, INT64 offset,
   TN *base;
   TN *disp;
   Resolve_Stack_Address(symbol, offset, base, disp, ops);
-  Build_OP(Store_TOP(storage_type), value, base, disp, ops);
+  Build_OP(Store_TOP(storage_type, value), value, base, disp, ops);
 }
 
 // Materialize the address of a local object without flattening its frame
@@ -116,13 +117,13 @@ static void Resolve_Displacement(TN *&base, TN *&disp, OPS *ops)
 void Expand_Load(OPCODE opcode, TN *result, TN *base, TN *disp, VARIANT, OPS *ops)
 {
   Resolve_Displacement(base, disp, ops);
-  Build_OP(Load_TOP(OPCODE_rtype(opcode), OPCODE_desc(opcode)), result, base, disp, ops);
+  Build_OP(Load_TOP(OPCODE_rtype(opcode), OPCODE_desc(opcode), result), result, base, disp, ops);
 }
 
 void Expand_Store(TYPE_ID type, TN *value, TN *base, TN *disp, VARIANT, OPS *ops)
 {
   Resolve_Displacement(base, disp, ops);
-  Build_OP(Store_TOP(type), value, base, disp, ops);
+  Build_OP(Store_TOP(type, value), value, base, disp, ops);
 }
 
 void Expand_Misaligned_Load(OPCODE, TN *, TN *, TN *, VARIANT, OPS *)

@@ -2955,8 +2955,8 @@ Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder
 }
 #endif
 
-// Build the return and cleanup. RV64 binary16 leaf returns form an LP64D
-// register value and admitted arithmetic calls use GCC's conversion helpers.
+// Build the return and cleanup. RV64 binary16 literals use the ABI carrier
+// selected for the procedure. Admitted arithmetic uses the FP helpers.
 // Direct LP64 real forwarding exposes the result to shared return lowering.
 WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
   TRACE_FUNC();
@@ -3007,13 +3007,15 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
                 ("RV64 binary16 return must have passed the constant admission check"));
       const llvm::APInt payload = evaluated.Val.getFloat().bitcastToAPInt();
       FmtAssert(payload.getBitWidth() == 16, ("RV64 binary16 return payload width"));
-      // Set bits 63:16 using signed integer arithmetic.
-      const INT64 box = INT64(payload.getZExtValue()) - 65536;
-      // Keep this as an integer bitcast through mapped WHIRL so the box
-      // never goes through a host floating-point constant.
-      retw = WN_Create(OPR_TAS, MTYPE_F8, MTYPE_V, 1);
-      WN_set_ty(retw, ret_ty);
-      WN_kid0(retw) = WN_Intconst(MTYPE_U8, box);
+      const INT64 bits = payload.getZExtValue();
+      if (TY_mtype(ret_ty) == MTYPE_U4) {
+        retw = WN_Intconst(MTYPE_U4, bits);
+      } else {
+        // Keep the NaN box as integer bits in mapped WHIRL.
+        retw = WN_Create(OPR_TAS, MTYPE_F8, MTYPE_V, 1);
+        WN_set_ty(retw, ret_ty);
+        WN_kid0(retw) = WN_Intconst(MTYPE_U8, bits - 65536);
+      }
     }
 #endif
     if (retw == NULL) {

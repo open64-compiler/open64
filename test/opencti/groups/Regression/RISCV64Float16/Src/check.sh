@@ -8,7 +8,8 @@ case_name=${1##*/}
 case "$case_name" in
     asm-globals.case|qemu-globals.case|asm-globals-lp64.case|qemu-globals-lp64.case)
         exec ./globals-check.sh "$case_name" ;;
-    asm-abi.case|asm-abi-cxx.case|qemu-abi.case) exec ./abi-check.sh "$case_name" ;;
+    asm-abi.case|asm-abi-cxx.case|qemu-abi.case|asm-abi-lp64.case|asm-abi-cxx-lp64.case|qemu-abi-lp64.case)
+        exec ./abi-check.sh "$case_name" ;;
 esac
 stem=${case_name%.case}
 frontend=${OPEN64_RV64_CLANG_FRONTEND:-mapclang}
