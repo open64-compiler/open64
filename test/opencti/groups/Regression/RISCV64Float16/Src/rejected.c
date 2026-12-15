@@ -1,9 +1,10 @@
 _Float16 half_global = 1.5;
 
 #if defined(TEST_ABI)
-_Float16 half_variadic(_Float16 value, ...)
+struct half_wide_argument { unsigned long first, second; };
+_Float16 half_variadic(struct half_wide_argument value, ...)
 {
-    return value;
+    return 1.0f16;
 }
 #elif defined(TEST_ABI_PRESSURE)
 _Float16 half_ninth(_Float16 a, _Float16 b, _Float16 c, _Float16 d,

@@ -133,7 +133,6 @@ static BOOL large_asm_clobber_set[ISA_REGISTER_CLASS_MAX+1];
 
 /* regs that need to be saved at prolog and restored at epilog: */
 static REGISTER_SET Callee_Saved_Regs_Used[ISA_REGISTER_CLASS_MAX+1];
-static BOOL Leaf_Without_Callee_Saves;
 
 /* Data structure to keep a list of available registers in each 
  * register class.
@@ -1984,7 +1983,7 @@ Get_Avail_Reg (ISA_REGISTER_CLASS regclass,
 #endif
 
   /* For a full localized procedure, entry/exit can save additional registers. */
-  if (CG_localize_tns && !Leaf_Without_Callee_Saves) {
+  if (CG_localize_tns) {
     REGISTER_SET unused_callees = REGISTER_SET_Difference (
                                       REGISTER_CLASS_callee_saves(regclass), 
                                       Callee_Saved_Regs_Used[regclass]);
@@ -2360,7 +2359,7 @@ Assign_Registers_For_OP (OP *op, INT opnum, TN **spill_tn, BB *bb)
     }
     fprintf (TFile, "\n");
 
-#if !defined(TARG_SL) && !defined(TARG_RISCV64)
+#if !defined(TARG_SL)
     fprintf (TFile, "Avail fp registers: ");
     for (reg = REGISTER_MIN; reg <= REGISTER_MAX; reg++) {
       if (avail_regs[ISA_REGISTER_CLASS_float].reg[reg])
@@ -2647,20 +2646,6 @@ Assign_Registers_For_OP (OP *op, INT opnum, TN **spill_tn, BB *bb)
     REGISTER prefer_reg = LR_prefer_reg (clr);
     ISA_REGISTER_CLASS regclass = TN_register_class(tn);
     REGISTER_SET must_use = Usable_Registers(tn, clr);
-#ifdef TARG_RISCV64
-    // A reservation pseudo models both the old value and its scratch as
-    // early clobbers. Neither result may share an input's register.
-    if (OP_uniq_res(op) && nresults > 1) {
-      for (INT result_index = 0; result_index < nresults; ++result_index) {
-        TN *result = OP_result(op, result_index);
-        const REGISTER assigned = LRA_TN_register(result);
-        if (TN_register_class(result) == regclass &&
-            assigned >= REGISTER_MIN && assigned <= REGISTER_MAX) {
-          must_use = REGISTER_SET_Difference1(must_use, assigned);
-        }
-      }
-    }
-#endif
 #ifdef KEY
  // If ASM uses a callee-saved register, then add the register to
  // Callee_Saved_ Regs_Used. Bug 13100.
@@ -5020,22 +5005,19 @@ static void Detect_large_asm_clobber (BB*);
 #endif /* TARG_X8664 */
 
 /* ======================================================================
- * Allocate_BB
+ * Alloc_Regs_For_BB
  *
- * Allocate a basic block. Spill and reschedule only when the caller
- * has provided the full procedure allocation environment.
+ * Allocate registers for a block in the current procedure. Retry with
+ * spilling or rescheduling if assignment exhausts the available registers.
  * ======================================================================*/
-template <BOOL allow_spills>
-static void Allocate_BB(BB *bb, HB_Schedule *Sched)
+void Alloc_Regs_For_BB (BB *bb, HB_Schedule *Sched)
 {
   BOOL lra_done;
   TN *tn;
   BOOL redundant_code = FALSE;
 
   MEM_POOL_Initialize (&lra_pool, "LRA_pool", FALSE);
-  if (allow_spills) {
-    CGSPILL_Reset_Local_Spills();
-  }
+  CGSPILL_Reset_Local_Spills ();
   Init_Avail_Set (bb);
 #ifdef TARG_IA64
   Init_Nat_Regs(bb);
@@ -5123,10 +5105,7 @@ static void Allocate_BB(BB *bb, HB_Schedule *Sched)
 
     lra_done = Assign_Registers (bb, &tn, &redundant_code);
     if (!lra_done) {
-      FmtAssert(allow_spills, ("local allocation exceeded the leaf register budget"));
-      if (allow_spills) {
-        Fix_LRA_Blues(bb, tn, Sched);
-      }
+      Fix_LRA_Blues (bb, tn, Sched);
     }
     MEM_POOL_Pop (&lra_pool);
   } while (!lra_done);
@@ -5157,37 +5136,6 @@ static void Allocate_BB(BB *bb, HB_Schedule *Sched)
   }
 
 }
-
-// Ordinary procedure allocation may retry with spilling or rescheduling.
-void Alloc_Regs_For_BB(BB *bb, HB_Schedule *sched)
-{
-  Allocate_BB<TRUE>(bb, sched);
-}
-
-#ifdef TARG_RISCV64
-// Prepare the per-block LRA state for a leaf with no frame or spills.
-void LRA_Allocate_Leaf_BB(BB *bb)
-{
-  ISA_REGISTER_CLASS rclass;
-  FmtAssert(CG_localize_tns && !BB_call(bb), ("leaf allocation requires local TNs"));
-  FOR_ALL_ISA_REGISTER_CLASS(rclass) {
-    unused_tn_def[rclass] = NULL;
-    last_assigned_reg[rclass] = REGISTER_UNDEFINED;
-    Callee_Saved_Regs_Used[rclass] = REGISTER_SET_EMPTY_SET;
-  }
-  unused_tn_def[TN_register_class(Zero_TN)] = Zero_TN;
-  global_spills = 0;
-  Trace_LRA = Get_Trace(TP_ALLOC, 1);
-  Trace_LRA_Detail = Get_Trace(TP_ALLOC, 2);
-  Trace_LRA_Spill = FALSE;
-  Trace_LRA_Entry_Exit = FALSE;
-  Trace_Move_GRA_Spills = FALSE;
-  Leaf_Without_Callee_Saves = TRUE;
-  Allocate_BB<FALSE>(bb, NULL);
-  Leaf_Without_Callee_Saves = FALSE;
-}
-#endif
-
 
 /******************* Save/restore of Callee Saved Regs ********************/
 

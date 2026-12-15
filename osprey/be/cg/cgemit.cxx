@@ -235,7 +235,11 @@ extern BOOL PU_has_trampoline;  // defined in wn_lower.cxx
  *
  * ====================================================================
  */
-#if defined(TARG_IA64)
+#if defined(CGEMIT_ASSEMBLY_ONLY)
+BOOL CG_emit_asm_dwarf    = FALSE;
+BOOL CG_emit_unwind_info  = FALSE;
+BOOL CG_emit_unwind_directives = FALSE;
+#elif defined(TARG_IA64)
 BOOL CG_emit_asm_dwarf    = TRUE;
 BOOL CG_emit_unwind_info  = TRUE;
 BOOL CG_emit_unwind_directives = TRUE;
@@ -9472,12 +9476,26 @@ Get_Ism_Name (void)
 }
 
 
+// Start shared output. Targets with only an assembly emitter reject
+// requests that require binary object, debug, or unwind production.
 void
 EMT_Begin_File (
   char *process_name,	/* Back end process name */
   char *options)	/* Option string used for compilation */
 {
   char *buff;
+
+#if defined(CGEMIT_ASSEMBLY_ONLY)
+  if (Object_Code || !Assembly) {
+    ErrMsg(EC_Misc_User_Abort, "this target requires assembly output (-S)");
+    return;
+  }
+  if (Debug_Level > 0 || CG_emit_asm_dwarf ||
+      CG_emit_unwind_info || CG_emit_unwind_directives) {
+    ErrMsg(EC_Misc_User_Abort, "this target does not support debug or unwind output");
+    return;
+  }
+#endif
 
 #ifdef TARG_UWASM
   // emit function prototypes and global variables in the beginning

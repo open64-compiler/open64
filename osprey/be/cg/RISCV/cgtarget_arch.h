@@ -25,6 +25,9 @@ inline BOOL CGTARG_Can_Predicate_Returns() { return FALSE; }
 inline BOOL CGTARG_Can_Predicate_Branches() { return FALSE; }
 inline BOOL CGTARG_Can_Predicate() { return FALSE; }
 
+// Shared hyperblock conversion calls this only on a predicated target.
+extern void Make_Branch_Conditional(BB *bb);
+
 // Without the C extension the PC is four-byte aligned.
 inline INT CGTARG_Text_Alignment() { return INST_BYTES; }
 inline TOP CGTARG_Noop_Top() { return TOP_nop; }

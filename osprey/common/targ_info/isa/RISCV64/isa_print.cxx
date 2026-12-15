@@ -9,6 +9,12 @@
 static const char *RV64_Asm_Name(TOP top)
 {
   switch (top) {
+    case TOP_jal_call: return "jal";
+    case TOP_auipc_pcrel: case TOP_auipc_got: return "auipc";
+    case TOP_addi_pcrel: return "addi";
+    case TOP_ld_pcrel: return "ld";
+    case TOP_jalr_call:
+    case TOP_ret: return "jalr";
 #define RV64_AMO_ASM(op, width) \
     case TOP_##op##_##width: return #op "." #width; \
     case TOP_##op##_##width##_aq: return #op "." #width ".aq"; \
@@ -42,6 +48,25 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_fdiv_d: return "fdiv.d";
     case TOP_fsgnj_s: return "fsgnj.s";
     case TOP_fsgnj_d: return "fsgnj.d";
+    case TOP_feq_s: return "feq.s";
+    case TOP_flt_s: return "flt.s";
+    case TOP_fle_s: return "fle.s";
+    case TOP_fmv_w_x: return "fmv.w.x";
+    case TOP_fmv_d_x: return "fmv.d.x";
+    case TOP_fmv_x_w: return "fmv.x.w";
+    case TOP_fmv_x_d: return "fmv.x.d";
+    case TOP_fsgnjn_s: return "fsgnjn.s";
+    case TOP_fsgnjn_d: return "fsgnjn.d";
+    case TOP_fcvt_s_w: return "fcvt.s.w";
+    case TOP_fcvt_s_wu: return "fcvt.s.wu";
+    case TOP_fcvt_s_l: return "fcvt.s.l";
+    case TOP_fcvt_s_lu: return "fcvt.s.lu";
+    case TOP_fcvt_w_s: return "fcvt.w.s";
+    case TOP_fcvt_wu_s: return "fcvt.wu.s";
+    case TOP_fcvt_l_s: return "fcvt.l.s";
+    case TOP_fcvt_lu_s: return "fcvt.lu.s";
+    case TOP_fcvt_d_s: return "fcvt.d.s";
+    case TOP_fcvt_s_d: return "fcvt.s.d";
     case TOP_vsetvli_e32m1:
     case TOP_vsetvli_e64m1: return "vsetvli";
     case TOP_vle32_v:
@@ -63,6 +88,10 @@ static const char *RV64_Asm_Name(TOP top)
 int main()
 {
   ISA_Print_Begin("RISCV64");
+  // Shared emitter syntax hooks. RV64 has neither predicated instructions
+  // nor scheduled instruction groups.
+  Define_Macro("PREDICATE", "%s");
+  Define_Macro("END_GROUP", "");
   Set_AsmName_Func(RV64_Asm_Name);
 
   ISA_PRINT_TYPE alu = ISA_Print_Type_Create("alu", "%s %s,%s,%s");
@@ -70,23 +99,42 @@ int main()
   Result(0);
   Operand(0);
   Operand(1);
-  Instruction_Print_Group(alu, RV64_R(RV64_TOP) RV64_FP(RV64_TOP) RV64_I(RV64_TOP)
-                          TOP_vadd_vv,
+  Instruction_Print_Group(alu, RV64_R(RV64_TOP) RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
+                          RV64_FP_NEGATE(RV64_TOP) RV64_I(RV64_TOP) TOP_vadd_vv,
                           RV64_SHIFT6(RV64_TOP) RV64_SHIFT5(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE convert = ISA_Print_Type_Create("unary floating-point conversion or bit copy", "%s %s,%s");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(convert, RV64_FP_FROM_INT(RV64_TOP) RV64_FP_CONVERT(RV64_TOP)
+                          RV64_FP_MOVES(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE truncate = ISA_Print_Type_Create("floating-point truncation", "%s %s,%s,rtz");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(truncate, RV64_FP_TRUNC_INT(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE load = ISA_Print_Type_Create("load", "%s %s,%s(%s)");
   Name();
   Result(0);
   Operand(1);
   Operand(0);
-  Instruction_Print_Group(load, RV64_LOAD(RV64_TOP) RV64_JR(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Print_Group(load, RV64_LOAD(RV64_TOP) RV64_FP_LOAD(RV64_TOP)
+                          RV64_JR(RV64_TOP) RV64_CALL_INDIRECT(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE ret = ISA_Print_Type_Create("return", "%s zero,0(%s)");
+  Name();
+  Operand(0);
+  Instruction_Print_Group(ret, TOP_ret, TOP_UNDEFINED);
 
   ISA_PRINT_TYPE store = ISA_Print_Type_Create("store", "%s %s,%s(%s)");
   Name();
   Operand(0);
   Operand(2);
   Operand(1);
-  Instruction_Print_Group(store, RV64_STORE(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Print_Group(store, RV64_STORE(RV64_TOP) RV64_FP_STORE(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE atomic = ISA_Print_Type_Create("atomic", "%s %s,%s,(%s)");
   Name();
@@ -164,7 +212,34 @@ int main()
   Name();
   Result(0);
   Operand(0);
-  Instruction_Print_Group(upper_or_jump, RV64_U(RV64_TOP) RV64_J(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Print_Group(upper_or_jump, RV64_U(RV64_TOP) RV64_J(RV64_TOP)
+                          RV64_CALL_DIRECT(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE pcrel_high = ISA_Print_Type_Create("PC-relative high", "%s %s,%%pcrel_hi(%s)");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(pcrel_high, TOP_auipc_pcrel, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE got_high = ISA_Print_Type_Create("GOT high", "%s %s,%%got_pcrel_hi(%s)");
+  Name();
+  Result(0);
+  Operand(0);
+  Instruction_Print_Group(got_high, TOP_auipc_got, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE pcrel_add = ISA_Print_Type_Create("PC-relative low add", "%s %s,%s,%%pcrel_lo(%s)");
+  Name();
+  Result(0);
+  Operand(0);
+  Operand(1);
+  Instruction_Print_Group(pcrel_add, TOP_addi_pcrel, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE pcrel_load = ISA_Print_Type_Create("PC-relative low load", "%s %s,%%pcrel_lo(%s)(%s)");
+  Name();
+  Result(0);
+  Operand(1);
+  Operand(0);
+  Instruction_Print_Group(pcrel_load, TOP_ld_pcrel, TOP_UNDEFINED);
 
   ISA_PRINT_TYPE fixed = ISA_Print_Type_Create("fixed", "%s");
   Name();

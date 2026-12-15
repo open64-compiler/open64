@@ -2931,13 +2931,14 @@ static WN *
 Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder, SRCPOS position)
 {
   WhirlExprBuilder expr_builder(builder);
-  WN *left = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getLHS()), true, position);
+  const TY_IDX half_ty = builder->TB().Convert_abi_value_type(binary->getLHS()->getType());
+  WN *left = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getLHS()), half_ty, true, position);
   const PREG_NUM saved = Create_Preg(MTYPE_F4, ".half.left");
   WN *save = WN_StidIntoPreg(MTYPE_F4, saved, MTYPE_To_PREG(MTYPE_F4), left);
   WN_Set_Linenum(save, position);
   WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
   left = WN_LdidPreg(MTYPE_F4, saved);
-  WN *right = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getRHS()), true, position);
+  WN *right = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getRHS()), half_ty, true, position);
   WN *value;
   switch (binary->getOpcode()) {
     case BO_EQ: return WN_EQ(MTYPE_F4, left, right);
@@ -2949,14 +2950,15 @@ Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder
     case BO_Add: value = WN_Add(MTYPE_F4, left, right); break;
     case BO_Sub: value = WN_Sub(MTYPE_F4, left, right); break;
     case BO_Mul: value = WN_Mpy(MTYPE_F4, left, right); break;
+    case BO_Div: value = WN_Div(MTYPE_F4, left, right); break;
     default: FmtAssert(FALSE, ("unsupported admitted RV64 binary16 operation")); return NULL;
   }
-  return RV64_Emit_Binary16_Conversion(value, false, position);
+  return RV64_Emit_Binary16_Conversion(value, half_ty, false, position);
 }
 #endif
 
-// Build the return and cleanup. RV64 binary16 leaf returns form an LP64D
-// register value and admitted arithmetic calls use GCC's conversion helpers.
+// Build the return and cleanup. RV64 binary16 literals use the ABI carrier
+// selected for the procedure. Admitted arithmetic uses the FP helpers.
 // Direct LP64 real forwarding exposes the result to shared return lowering.
 WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
   TRACE_FUNC();
@@ -3000,20 +3002,22 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
       }
     }
     if (!retw && retv->getType()->isFloat16Type() &&
-        !isa<DeclRefExpr>(value) && !isa<CallExpr>(value)) {
+        isa<FloatingLiteral, IntegerLiteral, UnaryOperator>(value)) {
       Expr::EvalResult evaluated;
       FmtAssert(retv->EvaluateAsRValue(evaluated, *_builder->Context()) &&
                 !evaluated.HasSideEffects && evaluated.Val.isFloat(),
                 ("RV64 binary16 return must have passed the constant admission check"));
       const llvm::APInt payload = evaluated.Val.getFloat().bitcastToAPInt();
       FmtAssert(payload.getBitWidth() == 16, ("RV64 binary16 return payload width"));
-      // Set bits 63:16 using signed integer arithmetic.
-      const INT64 box = INT64(payload.getZExtValue()) - 65536;
-      // Keep this as an integer bitcast through mapped WHIRL so the box
-      // never goes through a host floating-point constant.
-      retw = WN_Create(OPR_TAS, MTYPE_F8, MTYPE_V, 1);
-      WN_set_ty(retw, ret_ty);
-      WN_kid0(retw) = WN_Intconst(MTYPE_U8, box);
+      const INT64 bits = payload.getZExtValue();
+      if (TY_mtype(ret_ty) == MTYPE_U4) {
+        retw = WN_Intconst(MTYPE_U4, bits);
+      } else {
+        // Keep the NaN box as integer bits in mapped WHIRL.
+        retw = WN_Create(OPR_TAS, MTYPE_F8, MTYPE_V, 1);
+        WN_set_ty(retw, ret_ty);
+        WN_kid0(retw) = WN_Intconst(MTYPE_U8, bits - 65536);
+      }
     }
 #endif
     if (retw == NULL) {
@@ -3021,6 +3025,14 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
       retw = expr_bldr.ConvertToNode(retv, dest, rv);
     }
 #ifdef TARG_RISCV64
+    if (retw && retv->getType()->isFloat16Type() &&
+        TY_mtype(ret_ty) == MTYPE_F8 && WN_rtype(retw) == MTYPE_U4) {
+      // A halfword load supplies an unboxed payload. Box it when it crosses
+      // the hard-float return boundary, just as for a runtime argument.
+      WN *bits = WN_Cvt(MTYPE_U4, MTYPE_U8, retw);
+      WN *box = WN_Bior(MTYPE_U8, bits, WN_Intconst(MTYPE_U8, -65536));
+      retw = WN_Tas(MTYPE_F8, ret_ty, box);
+    }
     const bool lp64_real = _builder->Context()->getTargetInfo().getABI() == "lp64" &&
                            (TY_mtype(ret_ty) == MTYPE_F4 || TY_mtype(ret_ty) == MTYPE_F8);
     if (retv->getType()->isFloat16Type() && isa<CallExpr>(value)) {

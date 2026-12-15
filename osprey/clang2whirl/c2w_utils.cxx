@@ -201,18 +201,24 @@ Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty) 
 }
 
 #ifdef TARG_RISCV64
-// Append a fixed-prototype binary16 runtime conversion and read its typed result.
-// For a binary16 endpoint, F8 carries the boxed bits at the LP64D boundary.
+// Append a fixed-prototype conversion and read its ABI result. The half
+// carrier preserves either the LP64 payload or the LP64D NaN box.
 WN *
-RV64_Emit_Binary16_Conversion(WN *argument, bool widen, SRCPOS position)
+RV64_Emit_Binary16_Conversion(WN *argument, TY_IDX half_ty, bool widen, SRCPOS position)
 {
   static ST *extend = NULL;
   static ST *truncate = NULL;
   ST *&helper = widen ? extend : truncate;
-  const TYPE_ID result_type = widen ? MTYPE_F4 : MTYPE_F8;
-  const TYPE_ID argument_type = widen ? MTYPE_F8 : MTYPE_F4;
-  const TY_IDX result_ty = MTYPE_To_TY(result_type);
-  const TY_IDX argument_ty = MTYPE_To_TY(argument_type);
+  const bool integer_abi = TY_mtype(half_ty) == MTYPE_U4;
+  const TY_IDX float_ty = MTYPE_To_TY(integer_abi ? MTYPE_U4 : MTYPE_F4);
+  const TY_IDX result_ty = widen ? float_ty : half_ty;
+  const TY_IDX argument_ty = widen ? half_ty : float_ty;
+  if (!widen && integer_abi) {
+    // The LP64 helper receives its float argument as 32 payload bits.
+    argument = WN_Tas(MTYPE_U4, argument_ty, argument);
+  }
+  const TYPE_ID result_type = TY_mtype(result_ty);
+  const TYPE_ID argument_type = TY_mtype(argument_ty);
   if (!helper) {
     helper = Create_function(widen ? "__extendhfsf2" : "__truncsfhf2",
                              result_ty, argument_ty, TY_IDX_ZERO);
@@ -224,7 +230,10 @@ RV64_Emit_Binary16_Conversion(WN *argument, bool widen, SRCPOS position)
   WN_Set_Linenum(call, position);
   WN_kid0(call) = WGEN_CreateParm(argument_type, argument, argument_ty);
   WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), call);
-  return WN_Ldid(result_type, -1, Return_Val_Preg, result_ty);
+  WN *result = WN_Ldid(result_type, -1, Return_Val_Preg, result_ty);
+  if (widen && integer_abi)
+    return WN_Tas(MTYPE_F4, MTYPE_To_TY(MTYPE_F4), result);
+  return result;
 }
 #endif
 

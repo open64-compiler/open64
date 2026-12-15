@@ -73,7 +73,11 @@ run_rv64_executable()
     elf_flags='0x0'
     abi=integer
     case "${2:-rv64im}" in
-        rv64im) profile=RV64IM ;;
+        rv64im)
+            profile=RV64IM
+            # M includes Zmmul. New assemblers also list it in the attribute.
+            isa_attr="${isa_attr}(_zmmul${version})?"
+            ;;
         rv64ima) profile=RV64IMA; isa_attr="${isa_attr}_a${version}" ;;
         rv64gc)
             profile=RV64GC

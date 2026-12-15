@@ -77,9 +77,9 @@ ST *Create_function(const char* name, TY_IDX ret_ty, ...);
 ST *Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty);
 
 #ifdef TARG_RISCV64
-// Append the LP64D binary16 runtime conversion to the current block.
-// It takes ownership of argument and returns a read of the ABI result.
-WN *RV64_Emit_Binary16_Conversion(WN *argument, bool widen, SRCPOS position);
+// Append a binary16 runtime conversion to the current block. The supplied
+// half type describes the ABI carrier. The call owns the input expression.
+WN *RV64_Emit_Binary16_Conversion(WN *argument, TY_IDX half_ty, bool widen, SRCPOS position);
 #endif
 
 ST *Create_tmp_sym(TY_IDX tyi, SRCPOS spos);

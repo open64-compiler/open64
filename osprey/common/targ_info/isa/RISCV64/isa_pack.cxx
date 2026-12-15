@@ -17,14 +17,25 @@ int main()
   Result(0, 7, 5);
   Operand(0, 0, 15, 5);
   Operand(1, 0, 20, 5);
-  Instruction_Pack_Group(format, RV64_R(RV64_PACK) RV64_FP(RV64_PACK) TOP_UNDEFINED);
+  Instruction_Pack_Group(format, RV64_R(RV64_PACK) RV64_FP(RV64_PACK)
+                         RV64_FP_COMPARE(RV64_PACK) RV64_FP_NEGATE(RV64_PACK) TOP_UNDEFINED);
+
+  format = ISA_Pack_Type_Create("unary floating-point conversion or bit copy");
+  Result(0, 7, 5);
+  Operand(0, 0, 15, 5);
+  Instruction_Pack_Group(format, RV64_FP_CONVERSIONS(RV64_PACK) RV64_FP_MOVES(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("immediate ALU, load and register jump");
   Result(0, 7, 5);
   Operand(0, 0, 15, 5);
   Operand(1, 0, 20, 12);
   Instruction_Pack_Group(format, RV64_I(RV64_PACK) RV64_LOAD(RV64_PACK)
-                         RV64_JR(RV64_PACK) TOP_UNDEFINED);
+                         RV64_FP_LOAD(RV64_PACK) RV64_JR(RV64_PACK)
+                         RV64_CALL_INDIRECT(RV64_PACK) RV64_PCREL_LO(RV64_PACK) TOP_UNDEFINED);
+
+  format = ISA_Pack_Type_Create("return");
+  Operand(0, 0, 15, 5);
+  Instruction_Pack_Group(format, RV64_RETURN(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("XLEN immediate shift");
   Result(0, 7, 5);
@@ -43,7 +54,7 @@ int main()
   Operand(1, 0, 15, 5);
   Operand(2, 0, 7, 5);
   Operand(2, 5, 25, 7);
-  Instruction_Pack_Group(format, RV64_STORE(RV64_PACK) TOP_UNDEFINED);
+  Instruction_Pack_Group(format, RV64_STORE(RV64_PACK) RV64_FP_STORE(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("atomic read-modify-write");
   Result(0, 7, 5);
@@ -96,7 +107,7 @@ int main()
   format = ISA_Pack_Type_Create("upper immediate");
   Result(0, 7, 5);
   Operand(0, 0, 12, 20);
-  Instruction_Pack_Group(format, RV64_U(RV64_PACK) TOP_UNDEFINED);
+  Instruction_Pack_Group(format, RV64_U(RV64_PACK) RV64_PCREL_HI(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("direct jump");
   Result(0, 7, 5);
@@ -104,7 +115,7 @@ int main()
   Operand(0, 11, 20, 1);
   Operand(0, 12, 12, 8);
   Operand(0, 20, 31, 1);
-  Instruction_Pack_Group(format, RV64_J(RV64_PACK) TOP_UNDEFINED);
+  Instruction_Pack_Group(format, RV64_J(RV64_PACK) RV64_CALL_DIRECT(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("fixed");
   Instruction_Pack_Group(format, RV64_FIXED(RV64_PACK) RV64_FENCE(RV64_PACK) TOP_UNDEFINED);

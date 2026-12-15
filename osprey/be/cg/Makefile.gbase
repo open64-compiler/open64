@@ -129,8 +129,8 @@ ifeq ($(BUILD_TARGET), X8664)
 TARGDEFS = -D__MIPS_AND_IA64_ELF_H
 endif
 ifeq ($(BUILD_TARGET), RISCV64)
-# Select the repository ELF header declarations used by shared CG.
-TARGDEFS = -D__MIPS_AND_IA64_ELF_H
+# Use the shared ELF declarations and emit OP tag labels for relocation pairs.
+TARGDEFS = -D__MIPS_AND_IA64_ELF_H -DGAS_TAGS_WORKED
 endif
 ifeq ($(BUILD_TARGET), NVISA)
 TARGDEFS = -D__MIPS_AND_IA64_ELF_H
@@ -179,6 +179,9 @@ BE_BE_DIR		= $(BE_DIR)/be
 BE_CG_DIR 		= $(BE_DIR)/cg
 BE_CG_GRA_DIR		= $(BE_CG_DIR)/gra_mon
 BE_CG_TARG_DIR		= $(BE_CG_DIR)/$(BUILD_TARGET_DIR)
+ifeq ($(BUILD_TARGET), RISCV64)
+  BE_CG_TARG_DIR = $(BE_CG_DIR)/RISCV
+endif
 BE_COM_DIR 		= $(BE_DIR)/com
 
 ifneq ($(BUILD_TARGET), LOONGSON)
@@ -348,6 +351,11 @@ BE_CG_TARG_CXX_SRCS =	\
   pqs_cg.cxx            \
   pqs.cxx		\
   register_targ.cxx	
+ifeq ($(BUILD_TARGET), RISCV64)
+  # RV64 has no predicate manager or target-specific SWP rewrites.
+  BE_CG_TARG_CXX_SRCS := $(filter-out pqs.cxx cg_swp_target.cxx,$(BE_CG_TARG_CXX_SRCS))
+  BE_CG_TARG_CXX_SRCS += exp_fp.cxx
+endif
 ifeq ($(OLIVE_AUTO_CG), TRUE)
   BE_CG_TARG_CXX_SRCS += olive_gen_expr.cxx
   BE_CG_TARG_CXX_SRCS += olive_convert_longlong.cxx
@@ -697,9 +705,6 @@ default:
 #  The commands in this section are done BEFORE any other target is
 #  built.
 #----------------------------------------------------------------------
-ifeq ($(BUILD_TARGET):$(BUILD_TYPE), RISCV64:SHARED)
-first: derived_files
-else
 first: derived_files
 ifndef SKIP_DEP_BUILD
  ifeq ($(BUILD_OS), LINUX)
@@ -739,7 +744,6 @@ ifndef SKIP_DEP_BUILD
 	( $(MAKE) \
 	PCH_OPTS="-LANG:use_pch=cg_gra_pch.pch" cg_gra_pch_files )
  endif
-endif
 endif
 ifeq ($(BUILD_OS), LINUX)
 	if ! test -e $(BE_SO); then ln -sf $(TARG_BE)/$(BE_SO) .; fi
@@ -782,33 +786,6 @@ else
 UNRESOLVED_FLAGS =
 endif
 
-ifeq ($(BUILD_TARGET):$(BUILD_TYPE), RISCV64:SHARED)
-# Link the shared CG code reachable from the admitted RV64 leaf path.
-# Include shared local scheduling for the allocated integer leaf blocks.
-RV64_TARG_INFO = $(TARG_TARG_INFO)/libtarginfo.a
-RV64_CG_SRCS = cg_phase.cxx cgtarget.cxx register_targ.cxx expand.cxx pqs_cg.cxx \
-  whirl2ops.cxx cgexp.cxx lra.cxx register.cxx tnutil.cxx oputil.cxx bbutil.cxx \
-  tn_map.cxx op_map.cxx bb_map.cxx bblist.cxx annotations.cxx cg_flags.cxx \
-  cg_region.cxx gtn_universe.cxx gtn_tn_set.cxx gra_grant.cxx gra_trace.cxx \
-  gra_bb.cxx bb_list.cxx tn_list.cxx cg_spill.cxx cg_dep_graph.cxx calls.cxx \
-  cgprep.cxx cg_loop.cxx tag.cxx label_util.cxx note.cxx \
-  cg.cxx cg_vector.cxx freq.cxx gra_live.cxx gra.cxx hb_sched.cxx reg_live.cxx op_list.cxx
-RV64_CG_OBJS = $(addprefix rv64-cg/,$(RV64_CG_SRCS:.cxx=.o))
-RV64_CG_EXPORTS = $(BE_CG_TARG_DIR)/exports.map
-LDIRT += rv64-cg
-
-rv64-cg:
-	mkdir -p $@
-
-rv64-cg/%.o: %.cxx | rv64-cg derived_files
-	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) -ffunction-sections -fdata-sections $< -o $@
-
--include $(RV64_CG_OBJS:.o=.d)
-
-$(CG_SO): $(RV64_CG_OBJS) $(RV64_CG_EXPORTS) $(TARG_BE)/$(BE_SO) $(RV64_TARG_INFO)
-	$(link.c++f) $(STD_DSO_LOADOPTS) -Wl,--gc-sections,--version-script=$(RV64_CG_EXPORTS) \
-	  -o $@ $(RV64_CG_OBJS) -L$(TARG_BE) -l:$(BE_SO) $(RV64_TARG_INFO)
-else
 ifeq ($(BUILD_PCH), USE_PCH)
 
 cg_pch_files: $(CG_PCH_OBJS) cg_pch.pch
@@ -846,8 +823,6 @@ endif
 #	$(C++F) $(UNRESOLVED_FLAGS) $(STD_DSO_LOADOPTS) $(EXPORT_LIST) \
 #		$(CG_C_OBJS) $(CG_CXX_OBJS) -o $@ $(BE_SO) $(LLDLIBS)
 #endif
-
-endif
 
 libcg.a: $(CG_CXX_OBJS) $(CG_C_OBJS)
 	$(ar) cru $@ $^

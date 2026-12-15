@@ -980,20 +980,22 @@ TN *Convert_WHIRL_Binary_To_OPs(const WN *expr, TN *first, TN *second,
   return result;
 }
 
-/* set the op2wn mappings for memory ops
- */
+// Preserve the source operation's volatile access on the new memory OPs.
+// Track alias information only at levels that build the WN and OP maps.
 #if !defined(TARG_SL) && !defined(TARG_PPC32) && !defined(KEY)
 static 
 #endif
 void
 Set_OP_To_WN_Map(WN *wn)
 {
-  OP *op;
-  // We don't have aliasing information at -O0 and -O1.
-  if (CG_opt_level < 1) return;
+  const BOOL track_alias = CG_opt_level >= 1;
+  const BOOL is_volatile = WN_Is_Volatile_Mem(wn);
+  if (!track_alias && !is_volatile) return;
 
-  op = Last_Mem_OP ? OP_next(Last_Mem_OP) : OPS_first(&New_OPs);
+  OP *op = Last_Mem_OP ? OP_next(Last_Mem_OP) : OPS_first(&New_OPs);
   for ( ; op != NULL; op = OP_next(op)) {
+    if (is_volatile && OP_memory(op)) Set_OP_volatile(op);
+    if (!track_alias) continue;
     if ( (!OP_memory(op) 
 #ifndef KEY // GRA's homing rely on WN node to determine if an op is a home
 	    // location load/store; since no_alias variables are also homeable,
@@ -1003,7 +1005,6 @@ Set_OP_To_WN_Map(WN *wn)
 					) && !OP_call(op) 
 	&& !CGTARG_Is_OP_Barrier(op) && OP_code(op) != TOP_spadjust) 
 	continue;
-    if (OP_memory(op) && WN_Is_Volatile_Mem(wn)) Set_OP_volatile(op);
     if (OP_prefetch(op)) {
 
       /* These maps will have already been created if Alias_Manager
@@ -2536,6 +2537,8 @@ static BOOL Operator_Is_Bool (OPERATOR opr) {
   }
 }
 
+// Expand a direct store. Finish the input expression before recording the
+// OP boundary for the actual store and its memory attributes.
 void
 Handle_STID (WN *stid, OPCODE opcode)
 {
@@ -2853,10 +2856,11 @@ Handle_STID (WN *stid, OPCODE opcode)
       Copy_Preg_MapInfo(stid);
 #endif  	
     VARIANT variant = Memop_Variant(stid);
+    TN *value = Expand_Expr (WN_kid0(stid), stid, NULL);
     Last_Mem_OP = OPS_last(&New_OPs);
     Exp_Store (
-      OPCODE_desc(opcode), 
-      Expand_Expr (WN_kid0(stid), stid, NULL),
+      OPCODE_desc(opcode),
+      value,
       WN_st(stid), 
       WN_store_offset(stid),
       &New_OPs,

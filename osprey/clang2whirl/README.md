@@ -200,61 +200,43 @@ and inspects the resulting WHIRL. Its separate LP64 checks compare ELF ABI
 flags and run calls between Open64 and GCC in both directions.
 
 
-RV64 binary16 storage and by-value LP64D calls
-----------------------------------------------
+RV64 binary16 through shared CG
+---------------------------------
 
-The RV64 frontend can lower standalone `_Float16` globals with no initializer
-or a constant initializer. The frontend evaluates the initializer using Clang
-and writes its exact binary16 bits into a two-byte WHIRL storage slot of type
-`U2`.
+At `-O0` on RV64GC, binary16 objects use two-byte `U2` storage with
+two-byte natural alignment. Clang's ordinary constant evaluator folds size
+and alignment queries. The shared layout and initializer emitter handle
+scalar and fixed-size array globals. With Clang 23, they also handle static
+complex binary16 as two consecutive two-byte fields.
 
-At `-O0`, the RV64 backend emits the mapped two-byte representation and
-keeps the symbol's size, alignment, and linkage. Initialized data uses
-`.data` or `.rodata`, and ordinary uninitialized definitions use `.bss`.
-A translation unit can contain just these definitions.
+Fixed-prototype, register-only scalar calls use a `U4` payload on LP64 and
+an opaque `F8` carrier on LP64D. LP64D literals and register transfers
+preserve the 48 high NaN-box bits. The shared parameter and return classifier
+assigns the ABI registers. The RV64 target hooks emit the required register
+moves and width-specific memory operations.
 
-At `-O0`, a fixed-prototype C or C-linkage function returning `_Float16` can
-return an incoming half argument, return a scalar literal, or directly forward
-the original arguments in order to a function with the same signature. The
-parameters may include halves, floats, doubles, unsigned 32-bit integers,
-and 64-bit integers, within the eight registers of each ABI bank. The mapped
-WHIRL uses `F8` as an opaque register carrier for by-value halves and `U2` for
-two-byte objects. Returning a literal sets the upper 48 bits to ones.
-Register copies and forwarding preserve the full NaN-boxed value, including
-its binary16 payload. See the [RISC-V LP64D calling convention](https://docs.riscv.org/reference/abi/v1.0/riscv-cc-procedure-calling-convention.html).
+Admitted scalar arithmetic widens binary16 operands to `F4`, uses the common
+WHIRL arithmetic and comparisons, and narrows an arithmetic result once.
+Baseline RV64GC uses LLVM compiler-rt conversion helpers. The OpenCTI
+`Regression/RISCV64Float16` unit tests exact bits, by-value calls, indexed
+arithmetic, and the shared volatile load/store flag on LP64 and LP64D.
+Set `OPEN64_RV64_COMPILER_RT` and `OPEN64_RV64_LP64_COMPILER_RT` to the
+matching compiler-rt object directories for the execution checks.
 
-At `-O0` the LP64D frontend also accepts a single add, subtract, multiply,
-or comparison of two incoming binary16 operands. C and C++ definitions
-use the compiler runtime helper `__extendhfsf2` and, for a binary16 result,
-`__truncsfhf2` around the F4 operation. The mapped-WHIRL check verifies the
-call signatures. Executable coverage still requires CG lowering and a
-runtime that provides these entry points with the LP64D calling convention.
-Fixed-prototype C procedures at `-O0` can also store through an indexed
-binary16 pointer parameter. Indexed inputs are loaded as two-byte payloads.
-A direct copy stores those bits without a floating-point conversion. For
-arithmetic on indexed half inputs, widen
-the operands with `__extendhfsf2`, compute in F4, and narrow once before
-the two-byte store. An indexed store can also narrow an integer of up to
-16 bits after exact conversion to F4.
-Local half storage, aggregates, variadic and indirect calls, and
-integer-register or stack fallback for half arguments require separate
-lowering. These uses currently receive a frontend diagnostic.
+Prototyped scalar variadic calls use the integer bank and overflow stack
+slots for unnamed binary16 values on both ABIs. The shared entry lowerer
+saves the unused integer argument registers. Shared layout places those
+saves next to the incoming stack arguments. The linear `va_list` cursor
+advances by eight bytes and reads binary16 with a two-byte load.
 
-Use a Clang build that enables the RISC-V `_Float16` language type. For the
-LLVM 11 build above, apply `clang-11-riscv-float16.patch` from this directory
-to the Clang source root with `patch -p1` before building Clang. The patch
-backports the target flag from [LLVM D105001](https://reviews.llvm.org/D105001).
-It enables source parsing for `mapclang`. The RISC-V Open64 backend and the
-test suite use their own instruction selection.
-
-The optional OpenCTI unit `Regression/RISCV64Float16` requires this
-Float16-capable `mapclang` and the matching `ir_b2a`. It checks mapped
-storage in C and C++ and the diagnostics for uses outside this increment
-at `-O0`. Its assembly and QEMU cases also require the RV64 driver and CG
-phase, GNU RISC-V binutils, and QEMU user mode. They check ELF symbol
-sizes and sections, exact binary16 bytes, and zero-filled writable storage.
-The ABI cases inspect the generated code and use a separate RISC-V assembly
-caller and callee under QEMU to verify the argument and return register bits.
+The `qemu-variadic-*` checks use GCC 14.3 as the independent ABI oracle
+through `OPEN64_RV64_GCC14`. The `gcc-float16-basic-*` checks replay the
+unmodified upstream fixture with `OPEN64_GCC_RISCV_TESTSUITE` pointing to
+the GCC testsuite and `OPEN64_RV64_CLANG_RESOURCE_INCLUDE` pointing to
+Clang's builtin headers. Unprototyped calls, named floating-point
+register-bank overflow, and general complex-half expressions and calls
+still require qualification. The complex globals checks use Clang 23
+because Clang 19 rejects the source type during parsing.
 
 RV64 C tentative definitions
 ----------------------------

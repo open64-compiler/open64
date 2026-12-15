@@ -88,9 +88,6 @@
 #include "cgexp.h"
 #include "cgexp_internals.h"
 #include "w2op.h"
-#ifdef TARG_RISCV64
-#include "targ_isa_lits.h"
-#endif
 
 BOOL Trace_Exp = FALSE;	/* General code expansion trace */
 
@@ -113,54 +110,14 @@ static BOOL Separate_FP_Expansion = TRUE;
  *  1)	A machine operator requires no further expansion.
  *
  *  2)  An OP_* operator is expanded into a sequence of TOP_* instructions.
- *      The RV64 scalar path expands admitted stores, floating operations,
- *      and integer arithmetic using the current leaf's operands.
  *
  * ====================================================================
  */
 
+// Expand an opcode whose target needs more information than OPCODE_To_TOP.
 static void
 Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant, OPS *ops)
 {
-#ifdef TARG_RISCV64
-  const OPERATOR oper = OPCODE_operator(opcode);
-  if (oper == OPR_ISTORE) {
-    FmtAssert(OPCODE_desc(opcode) == MTYPE_I4 && variant == V_NONE &&
-              TN_is_register(op1) && TN_is_register(op2) && TN_has_value(op3) &&
-              ISA_LC_Value_In_Class(TN_value(op3), LC_simm12),
-              ("RV64 shared store requires a plain word access with a signed 12-bit offset"));
-    Build_OP(TOP_sw, op1, op2, op3, ops);
-    return;
-  }
-
-  const TYPE_ID type = OPCODE_rtype(opcode);
-  if (type == MTYPE_F4 || type == MTYPE_F8) {
-    Expand_Flop(opcode, result, op1, op2, op3, ops);
-    return;
-  }
-  const bool word = type == MTYPE_I4;
-  FmtAssert(type == MTYPE_I8 || type == MTYPE_U8 ||
-            (word && (oper == OPR_DIV || oper == OPR_REM)),
-            ("RV64 shared expansion requires XLEN arithmetic or signed word division/remainder"));
-  const bool signed_type = type == MTYPE_I8;
-  TOP top = TOP_UNDEFINED;
-  switch (oper) {
-    case OPR_ADD:
-      Expand_Add(result, op1, op2, type, ops);
-      return;
-    case OPR_SUB: top = TOP_sub; break;
-    case OPR_MPY: top = TOP_mul; break;
-    case OPR_DIV: top = word ? TOP_divw : (signed_type ? TOP_div : TOP_divu); break;
-    case OPR_REM: top = word ? TOP_remw : (signed_type ? TOP_rem : TOP_remu); break;
-    case OPR_BAND: top = TOP_and; break;
-    case OPR_BIOR: top = TOP_or; break;
-    case OPR_BXOR: top = TOP_xor; break;
-    default: FmtAssert(FALSE, ("RV64 shared expansion cannot lower %s", OPCODE_name(opcode)));
-  }
-  FmtAssert(TN_is_register(op1) && TN_is_register(op2),
-            ("RV64 integer operation requires two registers"));
-  Build_OP(top, result, op1, op2, ops);
-#else
   TYPE_ID desc = OPCODE_desc(opcode);
   TYPE_ID rtype = OPCODE_rtype(opcode);
 
@@ -594,7 +551,6 @@ Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant
     Exp_Immediate( result_hi, Gen_Literal_TN(0,4), FALSE, ops );
   }
 #endif // TARG_X8664
-#endif // TARG_RISCV64
 }
 
 

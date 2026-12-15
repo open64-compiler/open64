@@ -396,7 +396,11 @@ Em_Dwarf_Begin (BOOL is_64bit, BOOL dwarf_trace, BOOL is_cplus,
 #else
   code_alignent_factor = 4;
   cie_augmenter = augmenter;
+#ifdef DWARF_RETURN_REGISTER
+  return_reg = DWARF_RETURN_REGISTER;
+#else
   return_reg = DW_FRAME_RA_COL;
+#endif
   cie_init_bytes = init_bytes;
   cie_init_byte_len = sizeof(init_bytes);
 #endif

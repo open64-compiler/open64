@@ -7,7 +7,8 @@
 #include "isa_operands_gen.h"
 #include "rv64_ops.h"
 
-// Describe explicit operands, including dependencies on the fixed RVV predicate.
+// Describe explicit operands, including mixed register classes for FP
+// comparisons and dependencies on the fixed RVV predicate.
 int main()
 {
   ISA_Operands_Begin("RISCV64");
@@ -50,10 +51,37 @@ int main()
   Operand(0, gpr, opnd1);
   Operand(1, gpr, opnd2);
 
-  Instruction_Group("floating-point ALU", RV64_FP(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("floating-point ALU", RV64_FP(RV64_TOP) RV64_FP_NEGATE(RV64_TOP) TOP_UNDEFINED);
   Result(0, fpr);
   Operand(0, fpr, opnd1);
   Operand(1, fpr, opnd2);
+
+  Instruction_Group("floating-point comparison", RV64_FP_COMPARE(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, fpr, opnd1);
+  Operand(1, fpr, opnd2);
+
+  Instruction_Group("integer to floating-point", RV64_FP_FROM_INT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, gpr, opnd1);
+
+  Instruction_Group("copy bits from integer to floating-point",
+                    RV64_FP_MOVE_FROM_INT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, gpr, opnd1);
+
+  Instruction_Group("copy bits from floating-point to integer",
+                    RV64_FP_MOVE_TO_INT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, fpr, opnd1);
+
+  Instruction_Group("truncate floating-point to integer", RV64_FP_TRUNC_INT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, fpr, opnd1);
+
+  Instruction_Group("floating-point conversion", RV64_FP_CONVERT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, fpr, opnd1);
 
   Instruction_Group("immediate ALU", RV64_I(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
@@ -82,6 +110,18 @@ int main()
   Operand(2, simm12, offset);
   Relocatable(2);
 
+  Instruction_Group("floating-point load", RV64_FP_LOAD(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, gpr, base);
+  Operand(1, simm12, offset);
+  Relocatable(1);
+
+  Instruction_Group("floating-point store", RV64_FP_STORE(RV64_TOP) TOP_UNDEFINED);
+  Operand(0, fpr, storeval);
+  Operand(1, gpr, base);
+  Operand(2, simm12, offset);
+  Relocatable(2);
+
   Instruction_Group("atomic read-modify-write or store conditional",
                     RV64_ATOMIC(RV64_TOP) RV64_SC(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
@@ -91,42 +131,6 @@ int main()
   Instruction_Group("load reserved", RV64_LR(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, gpr, base);
-
-  Instruction_Group("NAND reservation loop", TOP_nand_rmw_w, TOP_nand_rmw_d, TOP_UNDEFINED);
-  Result(0, gpr);  // Old memory value
-  Result(1, gpr);  // Early-clobber computation and SC status
-  Operand(0, gpr, storeval);
-  Operand(1, gpr, base);
-  Operand(2, shamt5, opnd2);  // Memory order carried to the late expansion
-
-  Instruction_Group("compare-exchange reservation loop", TOP_cmpxchg_rmw_w, TOP_cmpxchg_rmw_d,
-                    TOP_UNDEFINED);
-  Result(0, gpr);  // Observed value on success or mismatch
-  Result(1, gpr);  // Early-clobber SC status
-  Operand(0, gpr, opnd1);
-  Operand(1, gpr, storeval);
-  Operand(2, gpr, base);
-  Operand(3, shamt5, opnd2);  // Success order
-  Operand(4, shamt5, opnd2);  // Failure order
-
-  Instruction_Group("masked word reservation loop", TOP_masked_rmw_w, TOP_UNDEFINED);
-  Result(0, gpr);  // Old containing word
-  Result(1, gpr);  // Early-clobber merged word and SC status
-  Operand(0, gpr, storeval);  // Shifted update
-  Operand(1, gpr, base);      // Aligned containing-word address
-  Operand(2, gpr, opnd1);     // Shifted lane mask
-  Operand(3, shamt5, opnd2);  // Memory order
-  Operand(4, shamt5, opnd2);  // RMW action
-
-  Instruction_Group("masked compare-exchange reservation loop", TOP_cmpxchg_masked_w, TOP_UNDEFINED);
-  Result(0, gpr);  // Observed containing word
-  Result(1, gpr);  // Early-clobber comparison, merged word and SC status
-  Operand(0, gpr, opnd1);     // Shifted and masked expected lane
-  Operand(1, gpr, storeval);  // Shifted desired lane
-  Operand(2, gpr, base);      // Aligned containing-word address
-  Operand(3, gpr, opnd1);     // Shifted lane mask
-  Operand(4, shamt5, opnd2);  // Success order
-  Operand(5, shamt5, opnd2);  // Failure order
 
   Instruction_Group("vector length and type setup", TOP_vsetvli_e32m1, TOP_vsetvli_e64m1,
                     TOP_UNDEFINED);
@@ -179,16 +183,32 @@ int main()
   Operand(0, uimm20, opnd1);
   Relocatable(0);
 
-  Instruction_Group("direct jump", RV64_J(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("PC-relative high address", RV64_PCREL_HI(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
-  Operand(0, jump, target);
+  Operand(0, uimm20, offset);
   Relocatable(0);
 
-  Instruction_Group("register jump", RV64_JR(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("PC-relative low address", RV64_PCREL_LO(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, gpr, base);
   Operand(1, simm12, offset);
   Relocatable(1);
+
+  Instruction_Group("direct jump or call", RV64_J(RV64_TOP) RV64_CALL_DIRECT(RV64_TOP)
+                    TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, jump, target);
+  Relocatable(0);
+
+  Instruction_Group("register jump or call", RV64_JR(RV64_TOP) RV64_CALL_INDIRECT(RV64_TOP)
+                    TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, base);
+  Operand(1, simm12, offset);
+  Relocatable(1);
+
+  Instruction_Group("return", TOP_ret, TOP_UNDEFINED);
+  Operand(0, gpr, target);
 
   // The stack adjustment is a CG pseudo, expanded after its frame is known.
   Instruction_Group("stack adjustment pseudo", TOP_spadjust, TOP_UNDEFINED);

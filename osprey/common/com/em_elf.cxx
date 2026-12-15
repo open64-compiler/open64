@@ -281,8 +281,8 @@ Em_Add_Address_To_Scn (
 
 /* Write out a section displacement expression at the current location
  * in the section 'scninfo'.  The 'symindex' points to the symbol and
- * 'addend' is the constant value.  This will be similar to a Address
- * expression above, but will instead be an offset from the section.
+ * 'addend' is the constant value. This uses a target section displacement
+ * relocation when one is defined.
  */
 Elf64_Xword
 Em_Add_Displacement_To_Scn (
@@ -291,12 +291,17 @@ Em_Add_Displacement_To_Scn (
     Elf64_Sxword addend,
     Elf64_Word align)
 {
+#ifdef R_SCN_DISP
     Elf64_Xword index;
     INT32 value = addend;
 
     index = Em_Add_Bytes_To_Scn (scninfo, &value, sizeof(value), align);
     Em_Add_New_Rel (symindex, R_SCN_DISP, index, scninfo);
     return index;
+#else
+    FmtAssert(FALSE, ("target has no single section displacement relocation"));
+    return 0;
+#endif
 }
 
 
@@ -977,6 +982,7 @@ Update_Addr_Reset_Size (pSCNINFO ev_scn)
 void
 Generate_Addr_Reset (pSCNINFO scn, BOOL is_events, Elf64_Xword ev_ofst)
 {
+#ifdef R_SCN_DISP
     Elf64_Xword evscn_ofst; 
     char opcode = EK_ADDR_RESET;
     Elf64_Xword dummy = 0;
@@ -1002,6 +1008,9 @@ Generate_Addr_Reset (pSCNINFO scn, BOOL is_events, Elf64_Xword ev_ofst)
 	SCNINFO_ev_offset(scn) = ev_ofst;
     else
 	SCNINFO_con_offset(scn) = ev_ofst;
+#else
+    FmtAssert(FALSE, ("target has no ELF event address reset record"));
+#endif
 }
 
 /* The maximum number of bytes in the .events section between two
@@ -1068,12 +1077,16 @@ Em_Add_New_Interface (
     Elf64_Word length, 
     Elf64_Byte *data )
 {
+#ifdef SECT_IFACE_NAME
     if ( Interface_Scn == NULL) {
 	Interface_Scn = Em_New_Section (SECT_IFACE_NAME, SHT_IRIX_IFACE,
 		      SHF_NOSTRIP, ELF32_FSZ_WORD, ELF32_FSZ_WORD);
 	Em_Set_sh_link (Interface_Scn, SCNINFO_index(Symtab_Info));
     }
     Em_Add_Bytes_To_Scn (Interface_Scn, data, length, ELF32_FSZ_WORD);
+#else
+    FmtAssert(FALSE, ("target has no ELF interfaces section"));
+#endif
 }
 
 /* Add a comment string; 

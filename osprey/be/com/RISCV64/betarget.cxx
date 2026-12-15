@@ -25,14 +25,24 @@ TOP OPCODE_To_TOP(OPCODE opcode)
   }
 }
 
-// Same-width integer type assertions do not change the register value.
+// Select the bit copy for a same-width integer and FP type assertion.
+// Type assertions within the integer register file preserve the input TN.
 TOP TAS_To_TOP(WN *tas)
 {
   const TYPE_ID source = WN_rtype(WN_kid0(tas));
   const TYPE_ID result = WN_rtype(tas);
-  if (MTYPE_is_integral(source) && MTYPE_is_integral(result) &&
-      MTYPE_byte_size(source) == MTYPE_byte_size(result)) {
-    return TOP_noop;
+  if (MTYPE_byte_size(source) != MTYPE_byte_size(result)) {
+    return TOP_UNDEFINED;
+  }
+  if (MTYPE_is_integral(source)) {
+    if (MTYPE_is_integral(result)) {
+      return TOP_noop;
+    }
+    if (result == MTYPE_F4) return TOP_fmv_w_x;
+    if (result == MTYPE_F8) return TOP_fmv_d_x;
+  } else if (MTYPE_is_integral(result)) {
+    if (source == MTYPE_F4) return TOP_fmv_x_w;
+    if (source == MTYPE_F8) return TOP_fmv_x_d;
   }
   return TOP_UNDEFINED;
 }

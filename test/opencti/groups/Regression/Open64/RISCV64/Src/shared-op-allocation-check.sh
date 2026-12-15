@@ -12,14 +12,22 @@ run_stage writer.log "$bin_dir/riscv64_whirl_fixture" --add64 "$PWD/rv64-add64.c
 mv add64.B.pending add64.B
 LD_LIBRARY_PATH="$phase_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export LD_LIBRARY_PATH
-run_stage compile.log "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" \
-    -Wb,-tt14:0xffffffff,-tt39:1,-tt41:3,-tt54:3 add64.B -o add64.s
+compile_status=0
+"$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" \
+    -Wb,-tt14:0xffffffff,-tt39:1,-tt41:3,-tt54:3 add64.B -o add64.s.pending \
+    > compile.log 2>&1 || compile_status=$?
 if [ -f add64.t ]; then
     mv add64.t add64.shared-cg.t
 fi
 run_stage inspector.log "$bin_dir/ir_b2a" -st -src add64.B add64.T
 grep -Fq 'return a + b; /* RV64 add64 source fixture */' add64.T
 grep -Eq '^[[:space:]]+U8ADD$' add64.T
+if [ "$compile_status" -ne 0 ]; then
+    printf '%s\n' 'Stage failed: compile.log' >&2
+    cat compile.log >&2
+    exit "$compile_status"
+fi
+mv add64.s.pending add64.s
 test -s add64.s
 test ! -e add64.o
 
@@ -36,13 +44,12 @@ for vector in carry wraparound; do
     )
 done
 
-# Accept allocation of an ADD input or result. The return PREG can already
-# be dedicated, so requiring an unassigned result would reject a valid OP.
-# Match the same unassigned TN in a register assignment. A successful
+# Require whole-PU expansion and a register assignment for an ADD input
+# or result. The return PREG can already be dedicated, and a successful
 # preference can bypass the allocator's "Allocated register" message.
 if [ ! -s add64.shared-cg.t ] ||
-    ! grep -Eq '^WHIRL (expression input to Convert_WHIRL_Binary_To_OPs: OPC_U8ADD|tree input to Convert_WHIRL_To_OPs:)' add64.shared-cg.t; then
-    printf '%s\n' 'Missing shared WHIRL-to-OP trace for add64' >&2
+    ! grep -Fq 'WHIRL tree input to Convert_WHIRL_To_OPs:' add64.shared-cg.t; then
+    printf '%s\n' 'Missing shared whole-procedure WHIRL-to-OP trace for add64' >&2
     exit 1
 fi
 if ! awk '
