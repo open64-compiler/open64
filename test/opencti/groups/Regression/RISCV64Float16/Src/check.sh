@@ -15,11 +15,14 @@ stem=${case_name%.case}
 frontend=${OPEN64_RV64_CLANG_FRONTEND:-mapclang}
 inspector=${OPEN64_RV64_IR_TOOLS:-/opt/open64-rv64/bin}/ir_b2a
 language=c
+abi=lp64d
 source=storage.c
 set --
 case "$stem" in
     storage-c) ;;
+    align-lp64|align-lp64d) abi=${stem#align-}; source=alignment.c ;;
     indexed-storage|qemu-indexed-storage) source=indexed-storage.c ;;
+    qemu-indexed-storage-lp64) abi=lp64; source=indexed-storage.c ;;
     storage-cxx) language=c++ ;;
     dependent-initializer) source=dependent-initializer.C; language=c++ ;;
     reject-abi) source=rejected.c; set -- -DTEST_ABI ;;
@@ -32,11 +35,23 @@ esac
 source=$(readlink -f "$source")
 mkdir "$stem.artifacts"
 cd "$stem.artifacts"
-set -- "$frontend" -cc1 -emit-llvm -O0 -triple riscv64-unknown-linux-gnu -target-abi lp64d \
+set -- "$frontend" -cc1 -emit-llvm -O0 -triple riscv64-unknown-linux-gnu -target-abi "$abi" \
     -target-feature +m -target-feature +a -target-feature +f -target-feature +d \
     -target-feature +c -x "$language" "$@" "$source" -o "$stem.B"
 
 case "$stem" in
+    align-*)
+        "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
+        "$inspector" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1 ||
+            { cat inspect.log >&2; exit 1; }
+        awk '
+            /FUNC_ENTRY.*natural_half_alignment/ { expected = 2 }
+            /FUNC_ENTRY.*required_half_alignment/ { expected = 8 }
+            /FUNC_ENTRY.*half_size/ { expected = 2 }
+            expected && $1 == "I4INTCONST" && $2 == expected { matched++; expected = 0 }
+            END { exit matched != 3 }
+        ' "$stem.T"
+        ;;
     dependent-initializer)
         "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
         "$inspector" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1 ||
@@ -44,7 +59,7 @@ case "$stem" in
         grep -Fq 'return 42;' "$stem.T"
         grep -Fq 'I4INTCONST 42' "$stem.T"
         ;;
-    indexed-storage|qemu-indexed-storage)
+    indexed-storage|qemu-indexed-storage|qemu-indexed-storage-lp64)
         "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
         "$inspector" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1 ||
             { cat inspect.log >&2; exit 1; }
@@ -52,13 +67,16 @@ case "$stem" in
         grep -Fq 'out[i] = in[i];' "$stem.T"
         test "$(grep -Ec 'U(4|8)U2ILOAD' "$stem.T")" -eq 3
         test "$(grep -c 'U2ISTORE' "$stem.T")" -eq 2
-        test "$(grep -c 'F4CALL.*__extendhfsf2' "$stem.T")" -eq 2
-        test "$(grep -c 'F8CALL.*__truncsfhf2' "$stem.T")" -eq 1
+        widen_carrier=F4
+        narrow_carrier=F8
+        if [ "$abi" = lp64 ]; then widen_carrier=U4; narrow_carrier=U4; fi
+        test "$(grep -c "${widen_carrier}CALL.*__extendhfsf2" "$stem.T")" -eq 2
+        test "$(grep -c "${narrow_carrier}CALL.*__truncsfhf2" "$stem.T")" -eq 1
         grep -Fq 'F4ADD' "$stem.T"
         if grep -q 'F8F8ILOAD' "$stem.T"; then exit 1; fi
-        if [ "$stem" = qemu-indexed-storage ]; then
-            sh ../indexed-storage-run.sh "$stem"
-        fi
+        case "$stem" in
+            qemu-*) sh ../indexed-storage-run.sh "$stem" "$abi" ;;
+        esac
         ;;
     storage-*)
         "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
@@ -98,7 +116,7 @@ case "$stem" in
         "$@" > frontend.log 2>&1 || status=$?
         printf 'Exit status: %s\n' "$status" >> frontend.log
         if [ "$status" -ne 1 ] || [ -e "$stem.B" ] ||
-            ! grep -Fq -- '-O0 LP64D register arguments and returns in scalar leaf or forwarding functions' frontend.log; then
+            ! grep -Fq -- '-O0 LP64 or LP64D register arguments and returns in scalar leaf or forwarding functions' frontend.log; then
             cat frontend.log >&2
             exit 1
         fi

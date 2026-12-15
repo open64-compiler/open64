@@ -999,39 +999,45 @@ WhirlExprBuilder::Update_pointee_ty(QualType type, TY_IDX ty_idx) {
 #ifdef TARG_RISCV64
 // Narrow a computed F4 value with the runtime helper and return the U2 payload.
 static WN *
-RV64_Narrow_To_Half_Storage(WN *value, SRCPOS position)
+RV64_Narrow_To_Half_Storage(WN *value, TY_IDX half_ty, SRCPOS position)
 {
-  WN *boxed = RV64_Emit_Binary16_Conversion(value, false, position);
-  WN *bits = WN_Tas(MTYPE_U8, MTYPE_To_TY(MTYPE_U8), boxed);
-  WN *word = WN_Cvt(MTYPE_U8, MTYPE_U4, bits);
-  return WN_CreateCvtl(OPR_CVTL, MTYPE_U4, MTYPE_V, 16, word);
+  WN *carrier = RV64_Emit_Binary16_Conversion(value, half_ty, false, position);
+  if (TY_mtype(half_ty) == MTYPE_F8) {
+    WN *bits = WN_Tas(MTYPE_U8, MTYPE_To_TY(MTYPE_U8), carrier);
+    carrier = WN_Cvt(MTYPE_U8, MTYPE_U4, bits);
+  }
+  return WN_CreateCvtl(OPR_CVTL, MTYPE_U4, MTYPE_V, 16, carrier);
 }
 
 // Convert admitted half loads to F4 and compute signs and arithmetic at that
 // precision. Keep a left result safe across conversion calls on the right.
 static WN *
-RV64_Widen_Half_Store_Value(WhirlExprBuilder &builder, const Expr *expr, SRCPOS position)
+RV64_Widen_Half_Store_Value(WhirlExprBuilder &builder, const Expr *expr,
+                           TY_IDX half_ty, SRCPOS position)
 {
   const Expr *source = expr->IgnoreParens();
   if (const auto *unary = dyn_cast<UnaryOperator>(source)) {
-    WN *value = RV64_Widen_Half_Store_Value(builder, unary->getSubExpr(), position);
+    WN *value = RV64_Widen_Half_Store_Value(builder, unary->getSubExpr(), half_ty, position);
     return unary->getOpcode() == UO_Minus ? WN_Neg(MTYPE_F4, value) : value;
   }
   const auto *binary = dyn_cast<BinaryOperator>(source);
   if (!binary) {
     WN *payload = builder.ConvertToNode(expr);
     Is_True(WN_rtype(payload) == MTYPE_U4, ("expected an unsigned halfword load"));
-    WN *bits = WN_Cvt(WN_rtype(payload), MTYPE_U8, payload);
-    WN *box = WN_Bior(MTYPE_U8, bits, WN_Intconst(MTYPE_U8, -65536));
-    return RV64_Emit_Binary16_Conversion(WN_Tas(MTYPE_F8, MTYPE_To_TY(MTYPE_F8), box), true, position);
+    if (TY_mtype(half_ty) == MTYPE_F8) {
+      WN *bits = WN_Cvt(WN_rtype(payload), MTYPE_U8, payload);
+      WN *box = WN_Bior(MTYPE_U8, bits, WN_Intconst(MTYPE_U8, -65536));
+      payload = WN_Tas(MTYPE_F8, half_ty, box);
+    }
+    return RV64_Emit_Binary16_Conversion(payload, half_ty, true, position);
   }
-  WN *left = RV64_Widen_Half_Store_Value(builder, binary->getLHS(), position);
+  WN *left = RV64_Widen_Half_Store_Value(builder, binary->getLHS(), half_ty, position);
   const PREG_NUM saved = Create_Preg(MTYPE_F4, ".half.left");
   WN *save = WN_StidIntoPreg(MTYPE_F4, saved, MTYPE_To_PREG(MTYPE_F4), left);
   WN_Set_Linenum(save, position);
   WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
   left = WN_LdidPreg(MTYPE_F4, saved);
-  WN *right = RV64_Widen_Half_Store_Value(builder, binary->getRHS(), position);
+  WN *right = RV64_Widen_Half_Store_Value(builder, binary->getRHS(), half_ty, position);
   switch (binary->getOpcode()) {
     case BO_Add: return WN_Add(MTYPE_F4, left, right);
     case BO_Sub: return WN_Sub(MTYPE_F4, left, right);
@@ -1159,8 +1165,9 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
 #ifdef TARG_RISCV64
     else if (lhs_type->isFloat16Type() &&
              isa<BinaryOperator, UnaryOperator>(rhs_expr->IgnoreParens())) {
-      WN *value = RV64_Widen_Half_Store_Value(*this, rhs_expr, spos);
-      rhs_r = Result::nwNode(RV64_Narrow_To_Half_Storage(value, spos), ty_idx);
+      const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(lhs_type);
+      WN *value = RV64_Widen_Half_Store_Value(*this, rhs_expr, half_ty, spos);
+      rhs_r = Result::nwNode(RV64_Narrow_To_Half_Storage(value, half_ty, spos), ty_idx);
     }
 #endif
     else {
@@ -3886,7 +3893,8 @@ WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
     WN *value = ConvertToNode(sub);
     // Admission limits this case to integer widths that are exact in F4.
     WN *widened = WN_Cvt(WN_rtype(value), MTYPE_F4, value);
-    return Result::nwNode(RV64_Narrow_To_Half_Storage(widened, spos), to_ty);
+    const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(expr->getType());
+    return Result::nwNode(RV64_Narrow_To_Half_Storage(widened, half_ty, spos), to_ty);
   }
 #endif
   switch (kind) {

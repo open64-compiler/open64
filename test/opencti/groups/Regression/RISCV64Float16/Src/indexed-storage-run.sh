@@ -2,12 +2,16 @@
 # Compile the mapped indexed operations and check them with an assembly peer.
 set -eu
 stem=$1
+abi=$2
 driver=${OPEN64_RV64_DRIVER:-/opt/open64-rv64/bin/opencc}
 phase=${OPEN64_RV64_PHASE_DIR:-/opt/open64-rv64/libexec}
 inspector=${OPEN64_RV64_IR_TOOLS:-/opt/open64-rv64/bin}/ir_b2a
 cross=${OPEN64_RV64_CROSS_PREFIX:-riscv64-linux-gnu-}
 qemu=${OPEN64_QEMU_RISCV64:-qemu-riscv64}
-runtime=${OPEN64_RV64_COMPILER_RT:?set the LLVM LP64D compiler-rt objects directory}
+case "$abi" in
+    lp64) runtime=${OPEN64_RV64_LP64_COMPILER_RT:?set the LLVM LP64 compiler-rt objects directory} ;;
+    lp64d) runtime=${OPEN64_RV64_COMPILER_RT:?set the LLVM LP64D compiler-rt objects directory} ;;
+esac
 export LD_LIBRARY_PATH="$phase${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" LD_BIND_NOW=1
 
 # Keep stage diagnostics visible and retain each artifact for review.
@@ -25,7 +29,7 @@ run_stage()
 mv "$stem.T" "$stem.before-cg.T"
 status=0
 "$driver" -show -O0 -S -fno-inline -x whirl "-Yb,$phase" \
-    -march=rv64gc -mabi=lp64d -Wb,-tt14:0xffffffff \
+    -march=rv64gc -mabi="$abi" -Wb,-tt14:0xffffffff \
     "$stem.B" -o "$stem.s.pending" > compile.log 2>&1 || status=$?
 if [ -f "$stem.t" ]; then
     mv "$stem.t" "$stem.cg.t"
@@ -36,9 +40,9 @@ if [ "$status" -ne 0 ]; then
     exit "$status"
 fi
 mv "$stem.s.pending" "$stem.s"
-run_stage assemble.log "${cross}as" -march=rv64gc -mabi=lp64d -mno-relax \
+run_stage assemble.log "${cross}as" -march=rv64gc -mabi="$abi" -mno-relax \
     -o "$stem.o" "$stem.s"
-run_stage start.log "${cross}as" -march=rv64gc -mabi=lp64d -mno-relax \
+run_stage start.log "${cross}as" -march=rv64gc -mabi="$abi" -mno-relax \
     -o start.o ../indexed-storage-start.s
 run_stage relocations.log "${cross}readelf" -Wr "$stem.o"
 grep -Fq '__extendhfsf2' relocations.log

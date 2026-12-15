@@ -2931,13 +2931,14 @@ static WN *
 Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder, SRCPOS position)
 {
   WhirlExprBuilder expr_builder(builder);
-  WN *left = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getLHS()), true, position);
+  const TY_IDX half_ty = builder->TB().Convert_abi_value_type(binary->getLHS()->getType());
+  WN *left = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getLHS()), half_ty, true, position);
   const PREG_NUM saved = Create_Preg(MTYPE_F4, ".half.left");
   WN *save = WN_StidIntoPreg(MTYPE_F4, saved, MTYPE_To_PREG(MTYPE_F4), left);
   WN_Set_Linenum(save, position);
   WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
   left = WN_LdidPreg(MTYPE_F4, saved);
-  WN *right = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getRHS()), true, position);
+  WN *right = RV64_Emit_Binary16_Conversion(expr_builder.ConvertToNode(binary->getRHS()), half_ty, true, position);
   WN *value;
   switch (binary->getOpcode()) {
     case BO_EQ: return WN_EQ(MTYPE_F4, left, right);
@@ -2951,7 +2952,7 @@ Emit_RV64_Binary16_Operation(const BinaryOperator *binary, WhirlBuilder *builder
     case BO_Mul: value = WN_Mpy(MTYPE_F4, left, right); break;
     default: FmtAssert(FALSE, ("unsupported admitted RV64 binary16 operation")); return NULL;
   }
-  return RV64_Emit_Binary16_Conversion(value, false, position);
+  return RV64_Emit_Binary16_Conversion(value, half_ty, false, position);
 }
 #endif
 

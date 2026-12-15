@@ -147,8 +147,7 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   bool
   Is_binary16_operation(const FunctionDecl *decl) const
   {
-    if (!_allow_abi || decl->getASTContext().getTargetInfo().getABI() != "lp64d" ||
-        decl->getNumParams() != 2 || decl->hasAttrs() ||
+    if (!_allow_abi || decl->getNumParams() != 2 || decl->hasAttrs() ||
         decl->getStorageClass() == SC_Static || isa<CXXMethodDecl>(decl) ||
         decl->getTemplatedKind() != FunctionDecl::TK_NonTemplate)
       return false;
@@ -190,8 +189,7 @@ public:
       return true;
     if (!decl->getReturnType()->isFloat16Type()) {
       const bool previous = _allow_half_store;
-      _allow_half_store = _allow_abi && decl->getASTContext().getTargetInfo().getABI() == "lp64d" &&
-          decl->getReturnType()->isVoidType() &&
+      _allow_half_store = _allow_abi && decl->getReturnType()->isVoidType() &&
           !decl->getASTContext().getLangOpts().CPlusPlus && decl->hasPrototype() && !decl->isVariadic();
       const bool valid = RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseFunctionDecl(decl);
       _allow_half_store = previous;
@@ -283,6 +281,23 @@ public:
         return Reject(decl->getLocation());
     }
     return true;
+  }
+
+  // Scalar aliases do not create storage or require binary16 code generation.
+  bool TraverseTypedefDecl(TypedefDecl *decl) {
+    return decl->getUnderlyingType()->isFloat16Type() ||
+           RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseTypedefDecl(decl);
+  }
+
+  // Defer a fixed-size query to the common AST constant evaluator. In
+  // particular, an unevaluated binary16 operand needs no runtime lowering.
+  bool TraverseUnaryExprOrTypeTraitExpr(UnaryExprOrTypeTraitExpr *expr) {
+    if ((expr->getKind() == UETT_SizeOf || expr->getKind() == UETT_AlignOf ||
+         expr->getKind() == UETT_PreferredAlignOf) && !expr->isValueDependent() &&
+        !expr->getTypeOfArgument()->isVariablyModifiedType()) {
+      return true;
+    }
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseUnaryExprOrTypeTraitExpr(expr);
   }
 
   // Reject binary16 types outside the explicitly validated declarations above.
