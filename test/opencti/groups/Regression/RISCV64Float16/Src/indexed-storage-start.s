@@ -21,6 +21,16 @@ _start:
     lhu t1,2(t0)
     li t2,0x3e00
     bne t1,t2,.Lfail
+
+    la a0,out
+    la a1,right
+    li a2,1
+    call half_volatile_copy
+
+    la t0,out
+    lhu t1,2(t0)
+    li t2,0x4000
+    bne t1,t2,.Lfail
     lhu t1,0(t0)
     li t2,0x5555
     bne t1,t2,.Lfail

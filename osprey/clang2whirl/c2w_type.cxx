@@ -264,10 +264,28 @@ WhirlTypeBuilder::ConvertBuiltinType(const BuiltinType *type) {
   return MTYPE_To_TY(mtype);
 }
 
+// Map the complex object layout. A binary16 pair has two consecutive
+// payloads and uses existing record layout until complex expressions lower.
 TY_IDX
 WhirlTypeBuilder::ConvertComplexType(const ComplexType *type) {
   TRACE_FUNC();
   TY_IDX elem_ty = ConvertType(type->getElementType());
+#ifdef TARG_RISCV64
+  if (type->getElementType()->isFloat16Type()) {
+    TY_IDX pair_ty;
+    TY &pair = New_TY(pair_ty);
+    const UINT64 elem_size = TY_size(elem_ty);
+    TY_Init(pair, 2 * elem_size, KIND_STRUCT, MTYPE_M, Save_Str(".complex_half"));
+    Set_TY_align(pair_ty, TY_align(elem_ty));
+    FLD_HANDLE real = New_FLD();
+    FLD_Init(real, Save_Str("real"), elem_ty, 0);
+    FLD_HANDLE imag = New_FLD();
+    FLD_Init(imag, Save_Str("imag"), elem_ty, elem_size);
+    Set_FLD_last_field(imag);
+    Set_TY_fld(pair, real);
+    return pair_ty;
+  }
+#endif
   TYPE_ID mtype;
   INT64 ty_size = TY_size(elem_ty) * 2;
   switch (ty_size) {

@@ -17,8 +17,13 @@ phase=${OPEN64_RV64_PHASE_DIR:-/opt/open64-rv64/libexec}
 inspector=${OPEN64_RV64_IR_TOOLS:-/opt/open64-rv64/bin}/ir_b2a
 cross=${OPEN64_RV64_CROSS_PREFIX:-riscv64-linux-gnu-}
 qemu=${OPEN64_QEMU_RISCV64:-qemu-riscv64}
-source=$(readlink -f globals.c)
-start=$(readlink -f globals-start.s)
+case "$mode" in
+    qemu-complex-globals) data=complex-globals ;;
+    qemu-array-globals) data=array-globals ;;
+    *) data=globals ;;
+esac
+source=$(readlink -f "$data.c")
+start=$(readlink -f "$data-start.s")
 export LD_LIBRARY_PATH="$phase${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" LD_BIND_NOW=1
 
 # Retain the full command and diagnostics in the case directory.
@@ -70,6 +75,16 @@ case "$abi" in
     lp64) grep -Eq 'Flags:[[:space:]]+0x[01]([[:space:]]|,|$)' elf.log ;;
     lp64d) grep -Fq 'double-float ABI' elf.log ;;
 esac
+if [ "$mode" = qemu-complex-globals ]; then
+    grep -Eq '\.complex_half.*size 4.*STRUCT' globals.T
+    grep -Eq '[[:space:]]g[[:space:]]+O[[:space:]]+\.data[[:space:]]+0*4[[:space:]]+c2_data$' symbols.log
+    grep -Eq '[[:space:]]g[[:space:]]+O[[:space:]]+\.rodata[[:space:]]+0*4[[:space:]]+c2_const$' symbols.log
+    grep -Eq '[[:space:]]g[[:space:]]+O[[:space:]]+\.bss[[:space:]]+0*4[[:space:]]+c2_bss$' symbols.log
+elif [ "$mode" = qemu-array-globals ]; then
+    grep -Eq '[[:space:]]g[[:space:]]+O[[:space:]]+\.data[[:space:]]+0*8[[:space:]]+half_initialized$' symbols.log
+    grep -Eq '[[:space:]]g[[:space:]]+O[[:space:]]+\.bss[[:space:]]+0*6[[:space:]]+half_tentative$' symbols.log
+    grep -Eq 'size 8 M: ARRAY' globals.T
+else
 awk '
     BEGIN {
         expected["half_one_and_half"] = ".data"
@@ -93,8 +108,10 @@ awk '
 ' symbols.log
 grep -Eiq '003e0080[[:space:]]+0100003c[[:space:]]+00000040' bytes.log
 grep -Eiq '^[[:space:]]*0+[[:space:]]+00c0[[:space:]]' bytes.log
+fi
 
-if [ "$mode" = qemu-globals ]; then
+case "$mode" in
+qemu-*)
     run_stage start-as.log "${cross}as" -march=rv64gc -mabi="$abi" -mno-relax \
         -o start.o "$start"
     run_stage link.log "${cross}ld" -m elf64lriscv --no-relax -static -e _start \
@@ -102,4 +119,5 @@ if [ "$mode" = qemu-globals ]; then
     run_stage executable-elf.log "${cross}readelf" -hSWs globals.elf
     run_stage qemu.log timeout -k 2s 10s "$qemu" ./globals.elf
     printf '%s\n' 'QEMU exit status: 0' >> qemu.log
-fi
+    ;;
+esac

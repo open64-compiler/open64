@@ -1042,6 +1042,7 @@ RV64_Widen_Half_Store_Value(WhirlExprBuilder &builder, const Expr *expr,
     case BO_Add: return WN_Add(MTYPE_F4, left, right);
     case BO_Sub: return WN_Sub(MTYPE_F4, left, right);
     case BO_Mul: return WN_Mpy(MTYPE_F4, left, right);
+    case BO_Div: return WN_Div(MTYPE_F4, left, right);
     default: FmtAssert(FALSE, ("unsupported admitted RV64 half store expression")); return NULL;
   }
 }

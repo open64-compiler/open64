@@ -331,6 +331,18 @@ WhirlDeclBuilder::ConvertAPValue(QualType type, const APValue *value, INT repeat
     break;
   case APValue::ValueKind::ComplexFloat:
     {
+#ifdef TARG_RISCV64
+      const QualType element_type = type->castAs<ComplexType>()->getElementType();
+      if (element_type->isFloat16Type()) {
+        const APValue real(value->getComplexFloatReal());
+        const APValue imag(value->getComplexFloatImag());
+        const INITV_IDX real_init = ConvertAPValue(element_type, &real);
+        Set_INITV_next(real_init, ConvertAPValue(element_type, &imag));
+        inv = New_INITV();
+        INITV_Init_Block(inv, real_init, repeat);
+        break;
+      }
+#endif
       TY_IDX ty = _builder->TB().ConvertType(type);
       Is_True(MTYPE_is_complex(TY_mtype(ty)), ("bad ty"));
       TCON_IDX tcon = Convert_complex_float_to_tcon(ty,

@@ -94,6 +94,8 @@ int main(int argc, char **argv)
         {TOP_sc_w_rl, atomic_enabled}, {TOP_fence_rw_rw, atomic_enabled},
         {TOP_fadd_d, float_enabled}, {TOP_fld, float_enabled},
         {TOP_fcvt_d_s, float_enabled}, {TOP_fsgnjn_s, float_enabled},
+        {TOP_fmv_w_x, float_enabled}, {TOP_fmv_d_x, float_enabled},
+        {TOP_fmv_x_w, float_enabled}, {TOP_fmv_x_d, float_enabled},
         {TOP_vsetvli_e32m1, vector_enabled}, {TOP_vadd_vv, vector_enabled},
         {TOP_vle64_v_masked, vector_enabled}, {TOP_vse64_v_masked, vector_enabled},
     };
@@ -182,6 +184,12 @@ int main(int argc, char **argv)
     assert(TI_ASM_Pack_Inst(TOP_fadd_d, results, operands, word) == 1);
     assert(word[0] == 0x02b57553);
     assert(TOP_is_flop(TOP_fadd_d) && TOP_is_defs_fcr(TOP_fadd_d) && TOP_is_refs_fcr(TOP_fadd_d));
+    assert(TI_ASM_Pack_Inst(TOP_fmv_d_x, results, operands, word) == 1);
+    assert(word[0] == 0xf2050553);
+    assert(TI_ASM_Pack_Inst(TOP_fmv_x_d, results, operands, word) == 1);
+    assert(word[0] == 0xe2050553);
+    assert(!TOP_is_defs_fcr(TOP_fmv_d_x) && !TOP_is_refs_fcr(TOP_fmv_d_x));
+    assert(!TOP_is_defs_fcr(TOP_fmv_x_d) && !TOP_is_refs_fcr(TOP_fmv_x_d));
     assert(TI_ASM_Pack_Inst(TOP_add, results, operands, word) == 1);
     assert(word[0] == 0x00b50533);
     results[0] = 1;

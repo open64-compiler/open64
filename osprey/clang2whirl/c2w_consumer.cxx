@@ -174,7 +174,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     if (binary->isComparisonOp() && binary->getOpcode() != BO_Cmp)
       return decl->getReturnType()->isSpecificBuiltinType(BuiltinType::Int);
     return decl->getReturnType()->isFloat16Type() &&
-           (binary->getOpcode() == BO_Add || binary->getOpcode() == BO_Sub || binary->getOpcode() == BO_Mul);
+           (binary->getOpcode() == BO_Add || binary->getOpcode() == BO_Sub ||
+            binary->getOpcode() == BO_Mul || binary->getOpcode() == BO_Div);
   }
 
 public:
@@ -218,14 +219,31 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseParmVarDecl(decl);
   }
 
-  // Admit a GCC-style single-precision expression built only from indexed
-  // binary16 parameter loads. Visit index expressions with the normal checks.
+  // A binary16 load from its two-byte object uses the existing scalar mapper.
+  bool
+  Check_half_storage_read(Expr *expr)
+  {
+    auto *load = dyn_cast<ImplicitCastExpr>(expr->IgnoreParens());
+    if (!load || load->getCastKind() != CK_LValueToRValue || !load->getType()->isFloat16Type())
+      return false;
+    Expr *operand = load->getSubExpr()->IgnoreParens();
+    if (auto *ref = dyn_cast<DeclRefExpr>(operand)) {
+      const auto *variable = dyn_cast<VarDecl>(ref->getDecl());
+      return variable && !isa<ParmVarDecl>(variable) && variable->hasLocalStorage();
+    }
+    auto *element = dyn_cast<ArraySubscriptExpr>(operand);
+    return element && Read_parameter(element->getBase()) &&
+           TraverseStmt(element->getBase()) && TraverseStmt(element->getIdx());
+  }
+
+  // Validate the scalar computation and its underlying storage reads.
   bool
   Check_half_store_value(Expr *expr)
   {
     if (auto *binary = dyn_cast<BinaryOperator>(expr->IgnoreParens())) {
       if (!binary->getType()->isFloat16Type() ||
-          (binary->getOpcode() != BO_Add && binary->getOpcode() != BO_Sub && binary->getOpcode() != BO_Mul))
+          (binary->getOpcode() != BO_Add && binary->getOpcode() != BO_Sub &&
+           binary->getOpcode() != BO_Mul && binary->getOpcode() != BO_Div))
         return false;
       return Check_half_store_value(binary->getLHS()) && Check_half_store_value(binary->getRHS());
     }
@@ -234,12 +252,7 @@ public:
              (unary->getOpcode() == UO_Plus || unary->getOpcode() == UO_Minus) &&
              Check_half_store_value(unary->getSubExpr());
     }
-    auto *load = dyn_cast<ImplicitCastExpr>(expr->IgnoreParens());
-    if (!load || load->getCastKind() != CK_LValueToRValue)
-      return false;
-    auto *element = dyn_cast<ArraySubscriptExpr>(load->getSubExpr()->IgnoreParens());
-    return element && element->getType()->isFloat16Type() && Read_parameter(element->getBase()) &&
-           TraverseStmt(element->getBase()) && TraverseStmt(element->getIdx());
+    return Check_half_storage_read(expr);
   }
 
   // Admit a narrow integer conversion or simple half arithmetic stored
@@ -267,18 +280,33 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseBinaryOperator(expr);
   }
 
-  // A constant APFloat holds the complete initializer of an admitted global.
+  // Automatic storage can copy a scalar through normal declaration lowering.
+  // Fixed-size global arrays and complex pairs use the common initializer walker.
   bool TraverseVarDecl(VarDecl *decl) {
-    if (!decl->getType()->isFloat16Type())
+    const QualType type = decl->getType();
+    ASTContext &context = decl->getASTContext();
+    const auto *complex = type->getAs<ComplexType>();
+    const bool half_pair = complex && complex->getElementType()->isFloat16Type();
+    const bool half_array = context.getAsConstantArrayType(type) &&
+                            context.getBaseElementType(type)->isFloat16Type();
+    const bool half_scalar = type->isFloat16Type();
+    if (!half_scalar && !half_pair && !half_array)
       return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVarDecl(decl);
+    if (half_scalar && _allow_half_store && decl->hasLocalStorage()) {
+      return !decl->hasInit() || Check_half_storage_read(decl->getInit()) ||
+             Reject(decl->getInit()->getExprLoc());
+    }
     if (!decl->isFileVarDecl() || decl->isStaticDataMember() ||
         decl->getTLSKind() != VarDecl::TLS_None)
       return Reject(decl->getLocation());
     if (decl->hasInit()) {
       const APValue *value = decl->evaluateValue();
-      if (!value || !value->isFloat() ||
-          !decl->getInit()->isConstantInitializer(decl->getASTContext(), false))
+      if (!value || !decl->getInit()->isConstantInitializer(context, false))
         return Reject(decl->getLocation());
+      if ((half_scalar && !value->isFloat()) || (half_pair && !value->isComplexFloat()) ||
+          (half_array && !value->isArray())) {
+        return Reject(decl->getLocation());
+      }
     }
     return true;
   }
@@ -310,7 +338,12 @@ public:
   // still checks their child expressions.
   bool VisitExpr(Expr *expr) {
     const QualType type = expr->getType();
-    return type.isNull() || !type->isFloat16Type() || Reject(expr->getExprLoc());
+    if (type.isNull())
+      return true;
+    const auto *complex = type->getAs<ComplexType>();
+    if (type->isFloat16Type() || (complex && complex->getElementType()->isFloat16Type()))
+      return Reject(expr->getExprLoc());
+    return true;
   }
 };
 #endif
