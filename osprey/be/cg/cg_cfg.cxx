@@ -50,8 +50,19 @@ using namespace __gnu_cxx;
 
 // VCG helper utilities
 #include <sstream>
-extern void help_image_op(std::stringstream &ss, OP *op, INT indent);
-extern void help_image_stmt(std::stringstream &ss, OP * op, INT indent);
+// Render the CFG label from the lowered operation. This facility is shared
+// across targets, and the graph's textual labels use the generated TOP name.
+static void Image_Operation(std::stringstream &out, const OP *op, BOOL operands)
+{
+  out << TOP_Name(OP_code(op));
+  if (operands) {
+    for (INT index = 0; index < OP_opnds(op); ++index) {
+      const TN *tn = OP_opnd(op, index);
+      if (tn) out << " TN" << TN_number(tn);
+    }
+  }
+  out << '\n';
+}
 
 namespace CFG_UTIL {
 //===================================================================
@@ -182,12 +193,7 @@ CG_STMT_CONTAINER::VCG_dump(MEM_POOL* mpool, VCGGraph& vcg, INT32 dump_flag) con
   if (dump_flag & DUMP_AIR) {
     std::stringstream ss;
     for (OP* op = _first_stmt; op != NULL; op = Next_stmt(op)) {
-      if (dump_flag & DUMP_EXPR) {
-        help_image_stmt(ss, op, 0);
-      }
-      else {
-        help_image_op(ss, op, 0);
-      }
+      Image_Operation(ss, op, (dump_flag & DUMP_EXPR) != 0);
     }
     char* label = (char *) MEM_POOL_Alloc(mpool, ss.str().size()+1);
     strcpy(label, ss.str().c_str());

@@ -93,6 +93,21 @@ That replay records the ten historical diagnostics and the ten exclusions
 before scalar alignment support landed. Current eligibility is determined
 by the compiler profile and the verified index.
 
+## RV64 generated target information for shared CG
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The target-table probe failed on integer-only and F/D profiles. Shared CG could see a full FP register bank on an integer-only ISA. | Register descriptions exposed FPRs in every ISA. The probe inferred FP allocatability from LP64D and inferred instruction legality from enum ordering. | Select the FPR bank by ISA subset and keep the ABI register roles independent. Check named opcode membership and both RV64GC ABIs. The OpenCTI consistency and reproducibility checks pass. [Probe](../Open64/RISCV64/Src/target-tables-probe.c) |
+| Generated RV64 metadata could not distinguish calls and returns from ordinary jumps. Compiling additional shared CG passes exposed missing instruction property queries. | The call group was empty and both kinds of control transfer used the same TOPs. The tables described the classifiers used by the private emitter rather than all classifiers exercised by shared CG. | Generate separate call and return forms, with operand, encoding, print, and resource descriptions. Expose the shared floating arithmetic, fill, and issue-group queries. OpenCTI verifies the table contracts. Whole-procedure expansion and common emitter validation are separate gates. [Table checks](../Open64/RISCV64/Src/target-tables-check.sh) |
+
+## RV64 shared CG assembly and execution
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The standard `cg.so` build could not compile the ELF, DWARF, and assembly emitter or load all of its callbacks. | The earlier RV64 module supplied its own emitter and omitted the hooks linked and called by normal CG. The shared ELF code also assumed legacy machine-specific records. | Build the standard CG module and supply RV64 section, ABI, and assembly hooks. Share ELF section bookkeeping with SL and MIPS. Reject integrated object, debug, and unwind output at the emitter entry. Eager symbol binding succeeds with the normal backend. |
+| Shared CG could not expand and allocate the formal and stack-local `add64` fixtures. | The separate RV64 phase owned opcode dispatch, stack adjustment, and assembly. The native target directory lacked the hooks used by shared WN-to-OP expansion, allocation, and frame finalization. | Move RV64 expansion, addressing, and entry/exit to the standard CG hooks and use the shared instruction printer. The native trace records allocation of both operands of `U8ADD`. |
+| The linked RV64IM objects stopped at the architecture-attribute check before QEMU. | The harness accepted only the older ISA spelling. The installed assembler reports `Zmmul` along with its parent `M` extension. | Accept the implied `Zmmul` suffix on RV64IM. Both C++ storage fixtures and the mapped-WHIRL allocation fixture pass carry and wraparound under QEMU at `-O0 -march=rv64im -mabi=lp64`. |
+
 ## Index status
 
 The five `_Float16-*.c` entries cover the historical RV64GC/LP64D

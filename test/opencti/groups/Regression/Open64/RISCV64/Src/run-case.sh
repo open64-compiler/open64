@@ -12,6 +12,8 @@ case "${1##*/}" in
     frontend-accept-lp64d.case|frontend-reject-*.case) exec ./frontend-abi-check.sh "$1" ;;
     asm-rvv-*.case|qemu-rvv-*.case|reject-rvv-*.case) exec ./rvv-array-check.sh "$1" ;;
     opt-rv64-*.case) exec ./optimized-native-check.sh "$1" ;;
+    asm-add64-formals.case|asm-add64-locals.case)
+        exec sh ./add64-cxx-check.sh "$1" ;;
     asm-shared-op-allocation.case) exec ./shared-op-allocation-check.sh ;;
     asm-leaf.case|qemu-leaf.case|asm-add64.case|qemu-add64-*.case|\
     asm-u32-to-u64.case|qemu-u32-to-u64.case|\

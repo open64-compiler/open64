@@ -17,41 +17,7 @@ extern "C" {
 #endif
 
 
-struct section_info {
-    Elf_Scn *scnptr;		/* ptr to the elf section. */
-    char *buffer;		/* data buffer for section. */
-    Elf64_Xword limit;		/* maximum size of data buffer. */
-    Elf64_Xword size;		/* current size of data buffer. */
-    Elf64_Xword offset;		/* current offset in data buffer. */
-    Elf64_Word align;		/* alignment of the section. */
-    Elf64_Word scnidx;		/* symbol index of the section symbol. */
-    pSCNINFO relinfo;		/* associated REL section. */
-    pSCNINFO relainfo;		/* associated RELA section. */
-    pSCNINFO events;		/* associated EVENTS section.  */
-    Elf64_Word ev_offset;	/* offset of last entry in events scn. */
-    pSCNINFO contents;		/* associated CONTENTS section. */
-    Elf64_Word con_offset;	/* offset of last entry in contents scn. */
-}; 
-
-#define SCNINFO_scnptr(t)	((t)->scnptr)
-#define SCNINFO_buffer(t)	((t)->buffer)
-#define SCNINFO_limit(t)	((t)->limit)
-#define SCNINFO_size(t)		((t)->size)
-#define SCNINFO_offset(t)	((t)->offset)
-#define SCNINFO_align(t)	((t)->align)
-#define SCNINFO_scnidx(t)	((t)->scnidx)
-#define SCNINFO_relinfo(t)	((t)->relinfo)
-#define SCNINFO_relainfo(t)	((t)->relainfo)
-#define SCNINFO_events(t)	((t)->events)
-#define SCNINFO_ev_offset(t)	((t)->ev_offset)
-#define SCNINFO_contents(t)	((t)->contents)
-#define SCNINFO_con_offset(t)	((t)->con_offset)
-
-#define SCNINFO_index(t)	(elf_ndxscn(SCNINFO_scnptr(t)))
-extern char *Get_Section_Name (pSCNINFO scninfo);
-extern void Generate_Addr_Reset (pSCNINFO scn, BOOL is_events, Elf64_Xword ev_ofst);
-extern void Set_Current_Location (pSCNINFO scn, BOOL is_events, Elf64_Word ev_ofst);
-extern pSCNINFO Interface_Scn;
+#include "em_elf_section.h"
 
 /* this defines the common, other than name and enum value,
  *  parts of code for both IA-64 and Mips

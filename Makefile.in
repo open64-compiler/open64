@@ -290,11 +290,7 @@ $(NATIVE_BUILD_DIR)/be/be be: be.so
 $(NATIVE_BUILD_DIR)/be/be.so be.so: include libiberty targ_info
 	$(MAKE) -C $(NATIVE_BUILD_DIR)/be
 
-ifeq ($(BUILD_TARGET), RISCV64)
-$(NATIVE_BUILD_DIR)/cg/cg.so cg.so: be.so
-else
 $(NATIVE_BUILD_DIR)/cg/cg.so cg.so: be.so libelf libelfutil libdwarf libunwindP
-endif
 	$(MAKE) -C $(NATIVE_BUILD_DIR)/cg
 
 $(NATIVE_BUILD_DIR)/vsa/vsa.so vsa.so: be.so wopt.so

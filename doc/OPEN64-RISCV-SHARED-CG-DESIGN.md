@@ -42,6 +42,12 @@ needs another target callback, define its inputs, outputs, invariants and
 existing-target behavior at the shared call site, and put the
 architecture-specific implementation in the target directory.
 
+Global and static initialization follows Open64's existing initializer
+records through common data layout and `Process_Initos_And_Literals` in the
+shared emitter. The RV64 hooks provide assembler directives, scalar bit
+representations, and relocation rules at the relevant target boundaries.
+Static object offsets and byte counts come from shared layout.
+
 ## Qualification and migration
 
 1. Build the standard `cg.so` and load it from the expected phase directory.

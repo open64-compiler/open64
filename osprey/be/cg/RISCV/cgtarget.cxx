@@ -6,10 +6,18 @@
 #include "cg_dep_graph.h"
 #include "targ_isa_lits.h"
 #include "targ_sim.h"
+#include "cgexp.h"
+#include "erglob.h"
 
 UINT32 CGTARG_branch_taken_penalty;
 BOOL CGTARG_branch_taken_penalty_overridden = FALSE;
 TOP CGTARG_Invert_Table[TOP_count + 1];
+
+// Hyperblock conversion must respect CGTARG_Can_Predicate on RV64.
+void Make_Branch_Conditional(BB *)
+{
+  FmtAssert(FALSE, ("RV64 does not provide predicated branches"));
+}
 
 // Set up the shared inversion query once CG has selected RV64IM.
 // Leave operations without an exact inverse at TOP_UNDEFINED.
@@ -143,4 +151,123 @@ UINT32 CGTARG_Mem_Ref_Bytes(const OP *op)
     default: FmtAssert(FALSE, ("RV64 dependence query requires a memory instruction"));
   }
   return 0;
+}
+
+// A branch has at most one local label. An indirect transfer has none.
+void CGTARG_Branch_Info(const OP *op, INT *first, INT *count)
+{
+  const INT target = OP_find_opnd_use(op, OU_target);
+  const BOOL local = target >= 0 && TN_is_label(OP_opnd(op, target));
+  *first = local ? target : -1;
+  *count = local ? 1 : 0;
+}
+
+VARIANT CGTARG_Analyze_Branch(OP *op, TN **first, TN **second)
+{
+  VARIANT variant;
+  switch (OP_code(op)) {
+    case TOP_beq: variant = V_BR_I8EQ; break;
+    case TOP_bne: variant = V_BR_I8NE; break;
+    case TOP_blt: variant = V_BR_I8LT; break;
+    case TOP_bge: variant = V_BR_I8GE; break;
+    case TOP_bltu: variant = V_BR_U8LT; break;
+    case TOP_bgeu: variant = V_BR_U8GE; break;
+    default:
+      *first = *second = NULL;
+      return OP_code(op) == TOP_jal ? V_BR_ALWAYS : V_BR_NONE;
+  }
+  *first = OP_opnd(op, 0);
+  *second = OP_opnd(op, 1);
+  return variant;
+}
+
+// RV64 conditional branches compare their own operands.
+VARIANT CGTARG_Analyze_Compare(OP *op, TN **first, TN **second, OP **compare)
+{
+  *compare = NULL;
+  return CGTARG_Analyze_Branch(op, first, second);
+}
+
+// The ABI supplies the spill type and shared frame layout supplies its slot.
+void CGTARG_Load_From_Memory(TN *tn, ST *slot, OPS *ops)
+{
+  const TYPE_ID type = TY_mtype(ST_type(slot));
+  Exp_Load(type, type, tn, slot, 0, ops, V_NONE);
+}
+
+void CGTARG_Store_To_Memory(TN *tn, ST *slot, OPS *ops)
+{
+  Exp_Store(TY_mtype(ST_type(slot)), tn, slot, 0, ops, V_NONE);
+}
+
+// The generic RV64 model uses normal arcs without target-specific bypass.
+INT CGTARG_ARC_Sched_Latency(ARC *arc) { return ARC_latency(arc); }
+INT32 CGTARG_Special_Min_II(BB *, BOOL) { return 0; }
+void CGTARG_Compute_Branch_Parameters(INT32 *miss, INT32 *fixed, INT32 *taken, double *factor)
+{
+  *miss = *fixed = 0;
+  *taken = CGTARG_branch_taken_penalty;
+  *factor = 0.0;
+}
+
+void CGTARG_Compute_PRC_INFO(BB *bb, PRC_INFO *info)
+{
+  memset(info, 0, sizeof(*info));
+  OP *op;
+  FOR_ALL_BB_OPs_FWD(bb, op) {
+    if (OP_dummy(op)) continue;
+    ++info->refs[PRC_INST];
+    if (OP_memory(op)) ++info->refs[PRC_MEMREF];
+    if (OP_flop(op)) ++info->refs[PRC_FLOP];
+  }
+}
+
+void CGTARG_Print_PRC_INFO(FILE *file, PRC_INFO *info, INT, const char *prefix, const char *suffix)
+{
+  fprintf(file, "%s%d instructions, %d memory operations%s", prefix,
+          info->refs[PRC_INST], info->refs[PRC_MEMREF], suffix);
+}
+
+// The baseline has no implicit TNs, conditional register-bank conflicts,
+// hardware loop, likely branch, or speculative load forms.
+BOOL CGTARG_OP_Defs_TN(OP *, TN *) { return FALSE; }
+BOOL CGTARG_OP_Refs_TN(OP *, TN *) { return FALSE; }
+BOOL CGTARG_Interference_Required() { return FALSE; }
+void CGTARG_Interference_Initialize(INT32, BOOL, void (*)(void *, void *)) {}
+void CGTARG_Interference_Finalize() {}
+void CGTARG_Result_Live_Range(void *, OP *, INT32) {}
+void CGTARG_Operand_Live_Range(void *, INT, OP *, INT32) {}
+BOOL CGTARG_Is_OP_Speculative(OP *) { return FALSE; }
+BOOL CGTARG_OP_is_counted_loop(OP *) { return FALSE; }
+BOOL CGTARG_Can_Change_To_Brlikely(OP *, TOP *) { return FALSE; }
+BOOL CGTARG_Check_OP_For_HB_Suitability(OP *) { return FALSE; }
+TOP CGTARG_Which_OP_Select(UINT16, BOOL, BOOL) { return TOP_UNDEFINED; }
+TOP CGTARG_Equiv_Nonindex_Memory_Op(OP *) { return TOP_UNDEFINED; }
+
+void CGTARG_Perform_THR_Code_Generation(OP *, OP *, THR_TYPE)
+{
+  FmtAssert(FALSE, ("RV64 has no speculative recovery instruction"));
+}
+
+void CGTARG_Handle_Errata_Hazard(OP *, INT, INT)
+{
+  FmtAssert(FALSE, ("generic RV64 model has no target errata hazard"));
+}
+
+void CGTARG_Init_Asm_Constraints() {}
+
+// This callback also covers inline assembly with no operands.
+void CGTARG_Postprocess_Asm_String(char *)
+{
+  ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support inline assembly");
+}
+
+// The generic processor has no target-specific hardware workaround.
+void Hardware_Workarounds() {}
+
+TN *CGTARG_TN_For_Asm_Operand(const char *, const WN *, TN *,
+                             ISA_REGISTER_SUBCLASS *, const WN *, TY_IDX)
+{
+  ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support inline assembly");
+  return NULL;
 }
