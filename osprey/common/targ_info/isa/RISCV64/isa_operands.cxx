@@ -7,7 +7,8 @@
 #include "isa_operands_gen.h"
 #include "rv64_ops.h"
 
-// Describe explicit operands, including dependencies on the fixed RVV predicate.
+// Describe explicit operands, including mixed register classes for FP
+// comparisons and dependencies on the fixed RVV predicate.
 int main()
 {
   ISA_Operands_Begin("RISCV64");
@@ -50,10 +51,27 @@ int main()
   Operand(0, gpr, opnd1);
   Operand(1, gpr, opnd2);
 
-  Instruction_Group("floating-point ALU", RV64_FP(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("floating-point ALU", RV64_FP(RV64_TOP) RV64_FP_NEGATE(RV64_TOP) TOP_UNDEFINED);
   Result(0, fpr);
   Operand(0, fpr, opnd1);
   Operand(1, fpr, opnd2);
+
+  Instruction_Group("floating-point comparison", RV64_FP_COMPARE(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, fpr, opnd1);
+  Operand(1, fpr, opnd2);
+
+  Instruction_Group("integer to floating-point", RV64_FP_FROM_INT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, gpr, opnd1);
+
+  Instruction_Group("truncate floating-point to integer", RV64_FP_TRUNC_INT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, fpr, opnd1);
+
+  Instruction_Group("floating-point conversion", RV64_FP_CONVERT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, fpr, opnd1);
 
   Instruction_Group("immediate ALU", RV64_I(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
@@ -78,6 +96,18 @@ int main()
 
   Instruction_Group("store", RV64_STORE(RV64_TOP) TOP_UNDEFINED);
   Operand(0, gpr, storeval);
+  Operand(1, gpr, base);
+  Operand(2, simm12, offset);
+  Relocatable(2);
+
+  Instruction_Group("floating-point load", RV64_FP_LOAD(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, gpr, base);
+  Operand(1, simm12, offset);
+  Relocatable(1);
+
+  Instruction_Group("floating-point store", RV64_FP_STORE(RV64_TOP) TOP_UNDEFINED);
+  Operand(0, fpr, storeval);
   Operand(1, gpr, base);
   Operand(2, simm12, offset);
   Relocatable(2);
@@ -179,16 +209,21 @@ int main()
   Operand(0, uimm20, opnd1);
   Relocatable(0);
 
-  Instruction_Group("direct jump", RV64_J(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("direct jump or call", RV64_J(RV64_TOP) RV64_CALL_DIRECT(RV64_TOP)
+                    TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, jump, target);
   Relocatable(0);
 
-  Instruction_Group("register jump", RV64_JR(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("register jump or call", RV64_JR(RV64_TOP) RV64_CALL_INDIRECT(RV64_TOP)
+                    TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, gpr, base);
   Operand(1, simm12, offset);
   Relocatable(1);
+
+  Instruction_Group("return", TOP_ret, TOP_UNDEFINED);
+  Operand(0, gpr, target);
 
   // The stack adjustment is a CG pseudo, expanded after its frame is known.
   Instruction_Group("stack adjustment pseudo", TOP_spadjust, TOP_UNDEFINED);

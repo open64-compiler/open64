@@ -44,6 +44,7 @@ case "$mode" in
         for profile in rv64im rv64ima rv64gc rv64gcv; do
             ./probe "$profile" > "probe-$profile.log" 2>&1 || { cat "probe-$profile.log" >&2; exit 1; }
         done
+        ./probe rv64gc lp64 > probe-rv64gc-lp64.log 2>&1 || { cat probe-rv64gc-lp64.log >&2; exit 1; }
         ;;
     reproducible)
         second=${OPEN64_RV64_TABLES_B:-$PWD/second}

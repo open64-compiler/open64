@@ -16,15 +16,16 @@
 #include "ti_init.h"
 #include "ti_si.h"
 
-/* Initialize one profile per process, then check generated scalar and RVV tables. */
+/* Initialize one ISA and ABI per process and verify their independent contracts. */
 int main(int argc, char **argv)
 {
-    assert(argc == 2);
+    assert(argc == 2 || (argc == 3 && strcmp(argv[2], "lp64") == 0));
     const int vector_enabled = strcmp(argv[1], "rv64gcv") == 0;
-    const int hard_float = vector_enabled || strcmp(argv[1], "rv64gc") == 0;
-    const int atomic_enabled = strcmp(argv[1], "rv64ima") == 0;
-    assert(hard_float || atomic_enabled || strcmp(argv[1], "rv64im") == 0);
-    const ISA_SUBSET subset = vector_enabled ? ISA_SUBSET_rv64gcv : hard_float ? ISA_SUBSET_rv64gc :
+    const int float_enabled = vector_enabled || strcmp(argv[1], "rv64gc") == 0;
+    const int hard_float = float_enabled && argc == 2;
+    const int atomic_enabled = float_enabled || strcmp(argv[1], "rv64ima") == 0;
+    assert(atomic_enabled || strcmp(argv[1], "rv64im") == 0);
+    const ISA_SUBSET subset = vector_enabled ? ISA_SUBSET_rv64gcv : float_enabled ? ISA_SUBSET_rv64gc :
         atomic_enabled ? ISA_SUBSET_rv64ima : ISA_SUBSET_rv64im;
     const ABI_PROPERTIES_ABI abi = hard_float ? ABI_PROPERTIES_ABI_lp64d : ABI_PROPERTIES_ABI_lp64;
     const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
@@ -55,12 +56,13 @@ int main(int argc, char **argv)
     assert(strcmp(ABI_PROPERTY_Reg_Name(gpr, 10), "a0") == 0);
     const ISA_REGISTER_CLASS fpr = ISA_REGISTER_CLASS_float;
     const ISA_REGISTER_CLASS_INFO *float_registers = ISA_REGISTER_CLASS_Info(fpr);
-    assert(ISA_REGISTER_CLASS_INFO_Last_Reg(float_registers) == 31);
+    assert(ISA_REGISTER_CLASS_INFO_Last_Reg(float_registers) == (float_enabled ? 31 : 0));
     assert(ISA_REGISTER_CLASS_INFO_Bit_Size(float_registers) == 64);
     for (int reg = 0; reg < 32; ++reg) {
         const int saved = reg == 8 || reg == 9 || (reg >= 18 && reg <= 27);
-        assert(ABI_PROPERTY_Is_allocatable(fpr, reg) == hard_float);
+        assert(ABI_PROPERTY_Is_allocatable(fpr, reg));
         assert(ABI_PROPERTY_Is_callee(fpr, reg) == (hard_float && saved));
+        assert(ABI_PROPERTY_Is_caller(fpr, reg) == (!hard_float || !saved));
         assert(ABI_PROPERTY_Is_func_arg(fpr, reg) == (hard_float && reg >= 10 && reg <= 17));
     }
     if (hard_float) {
@@ -79,11 +81,27 @@ int main(int argc, char **argv)
         }
     }
 
+    /* Membership follows the ISA, independently of TOP enumeration order. */
+    const struct {
+        TOP top;
+        int available;
+    } members[] = {
+        {TOP_add, 1}, {TOP_addi, 1}, {TOP_ld, 1}, {TOP_sd, 1},
+        {TOP_mul, 1}, {TOP_div, 1}, {TOP_jal, 1}, {TOP_jalr, 1},
+        {TOP_jal_call, 1}, {TOP_jalr_call, 1}, {TOP_ret, 1},
+        {TOP_spadjust, 1},
+        {TOP_amoadd_d_aqrl, atomic_enabled}, {TOP_lr_w, atomic_enabled},
+        {TOP_cmpxchg_masked_w, atomic_enabled}, {TOP_fence_rw_rw, atomic_enabled},
+        {TOP_fadd_d, float_enabled}, {TOP_fld, float_enabled},
+        {TOP_fcvt_d_s, float_enabled}, {TOP_fsgnjn_s, float_enabled},
+        {TOP_vsetvli_e32m1, vector_enabled}, {TOP_vadd_vv, vector_enabled},
+        {TOP_vle64_v_masked, vector_enabled}, {TOP_vse64_v_masked, vector_enabled},
+    };
+    for (size_t index = 0; index < sizeof(members) / sizeof(members[0]); ++index) {
+        assert(ISA_SUBSET_Member(subset, members[index].top) == members[index].available);
+    }
     for (int index = 0; index < TOP_count; ++index) {
         TOP top = (TOP)index;
-        assert(ISA_SUBSET_Member(ISA_SUBSET_rv64im, top) == (top < TOP_amoadd_d_aqrl));
-        assert(ISA_SUBSET_Member(ISA_SUBSET_rv64ima, top) == (top <= TOP_fence_rw_rw));
-        assert(ISA_SUBSET_Member(ISA_SUBSET_rv64gc, top) == (top < TOP_vsetvli_e32m1));
         assert(ISA_SUBSET_Member(ISA_SUBSET_rv64gcv, top));
         assert(TSI_Id(top) != 0);
         if (!TOP_is_dummy(top) && !TOP_is_simulated(top)) {
@@ -96,6 +114,27 @@ int main(int argc, char **argv)
     assert(TOP_is_store(TOP_sd));
     assert(TOP_is_cond(TOP_beq) && TOP_is_xfer(TOP_beq));
     assert(TOP_is_imul(TOP_mulw) && TOP_is_idiv(TOP_remuw));
+    assert(TOP_is_fadd(TOP_fadd_d) && TOP_is_fsub(TOP_fsub_d));
+    assert(TOP_is_fmul(TOP_fmul_d) && TOP_is_fdiv(TOP_fdiv_d));
+    assert(!TOP_is_mem_fill_type(TOP_ld));
+    assert(!TOP_is_f_group(TOP_add) && !TOP_is_l_group(TOP_add));
+    assert(TOP_is_xfer(TOP_jal_call) && TOP_is_call(TOP_jal_call));
+    assert(TOP_is_xfer(TOP_jalr_call) && TOP_is_call(TOP_jalr_call));
+    assert(!TOP_is_call(TOP_jal) && !TOP_is_call(TOP_jalr));
+    assert(TOP_is_xfer(TOP_ret) && TOP_is_ijump(TOP_ret) && !TOP_is_call(TOP_ret));
+    const ISA_OPERAND_INFO *addition = ISA_OPERAND_Info(TOP_add);
+    assert(ISA_OPERAND_INFO_Results(addition) == 1);
+    assert(ISA_OPERAND_INFO_Operands(addition) == 2);
+    assert(ISA_OPERAND_INFO_Use(addition, 0) == OU_opnd1);
+    assert(ISA_OPERAND_INFO_Use(addition, 1) == OU_opnd2);
+    assert(ISA_OPERAND_VALTYP_Register_Class(ISA_OPERAND_INFO_Result(addition, 0)) == gpr);
+    assert(ISA_OPERAND_VALTYP_Register_Class(ISA_OPERAND_INFO_Operand(addition, 0)) == gpr);
+    assert(ISA_OPERAND_VALTYP_Register_Class(ISA_OPERAND_INFO_Operand(addition, 1)) == gpr);
+    const ISA_OPERAND_INFO *ret = ISA_OPERAND_Info(TOP_ret);
+    assert(ISA_OPERAND_INFO_Results(ret) == 0);
+    assert(ISA_OPERAND_INFO_Operands(ret) == 1);
+    assert(ISA_OPERAND_INFO_Use(ret, 0) == OU_target);
+    assert(ISA_OPERAND_VALTYP_Register_Class(ISA_OPERAND_INFO_Operand(ret, 0)) == gpr);
     const TOP amo = TOP_amoadd_d_aqrl;
     const ISA_OPERAND_INFO *atomic_operands = ISA_OPERAND_Info(amo);
     assert(TOP_is_load(amo) && TOP_is_store(amo) && TOP_is_side_effects(amo) && TOP_is_memtrap(amo));
@@ -143,6 +182,19 @@ int main(int argc, char **argv)
     assert(TI_ASM_Pack_Inst(TOP_fadd_d, results, operands, word) == 1);
     assert(word[0] == 0x02b57553);
     assert(TOP_is_flop(TOP_fadd_d) && TOP_is_defs_fcr(TOP_fadd_d) && TOP_is_refs_fcr(TOP_fadd_d));
+    assert(TI_ASM_Pack_Inst(TOP_add, results, operands, word) == 1);
+    assert(word[0] == 0x00b50533);
+    results[0] = 1;
+    operands[0] = 0;
+    assert(TI_ASM_Pack_Inst(TOP_jal_call, results, operands, word) == 1);
+    assert(word[0] == 0x000000ef);
+    operands[0] = 11;
+    operands[1] = 0;
+    assert(TI_ASM_Pack_Inst(TOP_jalr_call, results, operands, word) == 1);
+    assert(word[0] == 0x000580e7);
+    operands[0] = 1;
+    assert(TI_ASM_Pack_Inst(TOP_ret, results, operands, word) == 1);
+    assert(word[0] == 0x00008067);
 
     const char *print_operands[ISA_OPERAND_max_operands] = {"x10", "x2", "2047"};
     const char *print_results[ISA_OPERAND_max_results] = {NULL};
@@ -163,6 +215,14 @@ int main(int argc, char **argv)
     rewind(stream);
     assert(fgets(output, sizeof(output), stream) != NULL);
     assert(strcmp(output, "amoadd.d.aqrl a0,a1,(a0)") == 0);
+    fclose(stream);
+    print_operands[0] = "ra";
+    stream = tmpfile();
+    assert(stream != NULL);
+    assert(TI_ASM_Print_Inst(TOP_ret, print_results, print_operands, stream) > 0);
+    rewind(stream);
+    assert(fgets(output, sizeof(output), stream) != NULL);
+    assert(strcmp(output, "jalr zero,0(ra)") == 0);
     fclose(stream);
     assert(TOP_is_side_effects(TOP_vsetvli_e32m1));
     assert(TOP_is_load(TOP_vle32_v) && TOP_is_store(TOP_vse32_v));

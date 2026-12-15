@@ -98,6 +98,25 @@
   X(fmul_s, 0x10007053) X(fmul_d, 0x12007053) \
   X(fdiv_s, 0x18007053) X(fdiv_d, 0x1a007053)
 #define RV64_FP(X) RV64_FP_ARITH(X) X(fsgnj_s, 0x20000053) X(fsgnj_d, 0x22000053)
+// F4 comparisons use two FPR sources and write a Boolean to a GPR.
+#define RV64_FP_COMPARE(X) \
+  X(feq_s, 0xa0002053) \
+  X(flt_s, 0xa0001053) \
+  X(fle_s, 0xa0000053)
+// Conversion encodings carry their rounding mode. C truncation uses RTZ.
+#define RV64_FP_FROM_INT(X) \
+  X(fcvt_s_w, 0xd0007053) X(fcvt_s_wu, 0xd0107053) \
+  X(fcvt_s_l, 0xd0207053) X(fcvt_s_lu, 0xd0307053)
+#define RV64_FP_TRUNC_INT(X) \
+  X(fcvt_w_s, 0xc0001053) X(fcvt_wu_s, 0xc0101053) \
+  X(fcvt_l_s, 0xc0201053) X(fcvt_lu_s, 0xc0301053)
+#define RV64_FP_CONVERT(X) X(fcvt_d_s, 0x42000053) X(fcvt_s_d, 0x40107053)
+#define RV64_FP_NEGATE(X) X(fsgnjn_s, 0x20001053) X(fsgnjn_d, 0x22001053)
+#define RV64_FP_CONVERSIONS(X) RV64_FP_FROM_INT(X) RV64_FP_TRUNC_INT(X) RV64_FP_CONVERT(X)
+// F/D memory uses the same offset encodings as the integer forms.
+#define RV64_FP_LOAD(X) X(flw, 0x00002007) X(fld, 0x00003007)
+#define RV64_FP_STORE(X) X(fsw, 0x00002027) X(fsd, 0x00003027)
+#define RV64_FP_MEMORY(X) RV64_FP_LOAD(X) RV64_FP_STORE(X)
 #define RV64_IM_OPS(X) RV64_REAL_OPS(X) RV64_DUMMY_OPS(X) RV64_SIMULATED_OPS(X)
 // Each RVV configuration fixes SEW, LMUL=1 and agnostic register policies.
 #define RV64_VSET(X) X(vsetvli_e32m1, 0x0d007057)
@@ -119,8 +138,15 @@
 #define RV64_VECTOR(X) RV64_VSET(X) RV64_VLOAD(X) RV64_VSTORE(X) RV64_VADD(X) \
   RV64_VMASK(X) RV64_VLOAD_MASKED(X) RV64_VSTORE_MASKED(X) RV64_VADD_MASKED(X) \
   RV64_VSET64(X) RV64_VLOAD64(X) RV64_VSTORE64(X) RV64_VLOAD64_MASKED(X) RV64_VSTORE64_MASKED(X)
+// CG calls define a link register. The return reads the link register and
+// encodes rd=x0 and an immediate of zero.
+#define RV64_CALL_DIRECT(X) X(jal_call, 0x0000006f)
+#define RV64_CALL_INDIRECT(X) X(jalr_call, 0x00000067)
+#define RV64_RETURN(X) X(ret, 0x00000067)
+#define RV64_LINK_TRANSFERS(X) RV64_CALL_DIRECT(X) RV64_CALL_INDIRECT(X) RV64_RETURN(X)
 #define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_LR(X) RV64_SC(X) \
-  RV64_RESERVATION_PSEUDOS(X) RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X)
+  RV64_RESERVATION_PSEUDOS(X) RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X) RV64_FP_MEMORY(X) RV64_FP_COMPARE(X) \
+  RV64_FP_CONVERSIONS(X) RV64_FP_NEGATE(X) RV64_LINK_TRANSFERS(X)
 #define RV64_TOP(name, bits) TOP_##name,
 
 #endif
