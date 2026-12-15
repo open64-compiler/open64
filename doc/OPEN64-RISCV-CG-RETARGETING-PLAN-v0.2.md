@@ -2,6 +2,10 @@
 
 Version v0.2 · December 5, 2026 · Planning draft
 
+The December 14 [shared-CG design decision](OPEN64-RISCV-SHARED-CG-DESIGN.md)
+governs the native RV64 backend architecture and qualification. The
+checkpoints below record the path to that decision.
+
 The first native target remains little-endian RV64IM with the integer LP64 ABI,
 hosted by an x86-64 Linux Open64 build. Open64 will consume target-matched
 binary WHIRL and produce a GNU-style RISC-V `.s` file under `-S`. The
@@ -17,7 +21,7 @@ Sections 2 and 3 of v0.1 retain the ISA comparison and SimpLight examples.
 Sections 5 and 6 retain the later roadmap for broader LP64 interoperability,
 optimized CG, hosted RV64GC/LP64D, and eventual RVV or a specific accelerator.
 
-## Checkout and evidence
+## Original planning checkout and evidence
 
 Planning was reconciled against commit `cf2919101a5ef0aee40b5bdc7596dfca260dbca0`
 on `codex/non-comment-dsl-node`. The imported baseline `2fc99993` is absent
@@ -26,7 +30,7 @@ computer's worktree. Its §2.1 Clang comparison is a prior reported result. The
 linked source, commands, object reports, and checksums are absent here and may
 be recovered or recreated as an independent reference.
 
-| Area | Current checkout evidence |
+| Area | Evidence at the original planning checkout |
 | --- | --- |
 | Configure | The build-system switch has a RISC-V host case. The output-target switch has no RV64 native CG case. An out-of-tree configure probe with x86-64 Linux build and host triplets and `--target=riscv64-unknown-linux-gnu` exits 1 with `open64 is not supported on riscv64-unknown-linux-gnu`. [configure.ac](../configure.ac#L261) · [output-target switch](../configure.ac#L283) |
 | Existing RISC-V route | The wrapper invokes LLVM with a RISC-V LP64D configuration. The checked-in RISC-V runner selects `xcalcc` or `xcalc++` and compiles with `-c`. Those results cover the wrapper route. [xcalcc](../osprey/driver/xcalcc#L24) · [RISC-V regression runner](../test/riscv/runregr.py#L9) |
