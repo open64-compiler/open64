@@ -65,6 +65,16 @@ int main()
   Result(0, fpr);
   Operand(0, gpr, opnd1);
 
+  Instruction_Group("copy bits from integer to floating-point",
+                    RV64_FP_MOVE_FROM_INT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, fpr);
+  Operand(0, gpr, opnd1);
+
+  Instruction_Group("copy bits from floating-point to integer",
+                    RV64_FP_MOVE_TO_INT(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, fpr, opnd1);
+
   Instruction_Group("truncate floating-point to integer", RV64_FP_TRUNC_INT(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, fpr, opnd1);

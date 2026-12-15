@@ -48,6 +48,10 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_feq_s: return "feq.s";
     case TOP_flt_s: return "flt.s";
     case TOP_fle_s: return "fle.s";
+    case TOP_fmv_w_x: return "fmv.w.x";
+    case TOP_fmv_d_x: return "fmv.d.x";
+    case TOP_fmv_x_w: return "fmv.x.w";
+    case TOP_fmv_x_d: return "fmv.x.d";
     case TOP_fsgnjn_s: return "fsgnjn.s";
     case TOP_fsgnjn_d: return "fsgnjn.d";
     case TOP_fcvt_s_w: return "fcvt.s.w";
@@ -96,12 +100,12 @@ int main()
                           RV64_FP_NEGATE(RV64_TOP) RV64_I(RV64_TOP) TOP_vadd_vv,
                           RV64_SHIFT6(RV64_TOP) RV64_SHIFT5(RV64_TOP) TOP_UNDEFINED);
 
-  ISA_PRINT_TYPE convert = ISA_Print_Type_Create("floating-point conversion", "%s %s,%s");
+  ISA_PRINT_TYPE convert = ISA_Print_Type_Create("unary floating-point conversion or bit copy", "%s %s,%s");
   Name();
   Result(0);
   Operand(0);
   Instruction_Print_Group(convert, RV64_FP_FROM_INT(RV64_TOP) RV64_FP_CONVERT(RV64_TOP)
-                          TOP_UNDEFINED);
+                          RV64_FP_MOVES(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE truncate = ISA_Print_Type_Create("floating-point truncation", "%s %s,%s,rtz");
   Name();

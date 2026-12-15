@@ -1585,8 +1585,9 @@ WhirlDeclBuilder::IsStaticInitialized(const Expr *init_expr, bool &no_need_initi
   return TRUE;
 }
 
-// Emit the symbol and initializer. An admitted RV64 binary16 global always
-// uses Clang's evaluated constant, including in C++ translation units.
+// Emit the symbol and initializer. Mark statically initialized scalar const
+// objects for shared read-only layout. An admitted RV64 binary16 global uses
+// Clang's evaluated constant, including in C++ translation units.
 void
 WhirlDeclBuilder::ConvertVar(const VarDecl *decl) {
   TRACE_FUNC();
@@ -1676,6 +1677,8 @@ WhirlDeclBuilder::ConvertVar(const VarDecl *decl) {
     if (inv == INITV_IDX_ZERO)
       return;
     New_INITO(st, inv);
+    if (type->isScalarType() && type.isConstQualified() && !type.isVolatileQualified())
+      Set_ST_is_const_var(st);
   } else {
     // for C
     if (_builder->Lang_C())

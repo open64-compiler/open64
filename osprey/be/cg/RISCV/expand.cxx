@@ -13,6 +13,7 @@
 #include "fp_opcode.h"
 #include "expand_riscv.h"
 #include "targ_const.h"
+#include "targ_const_private.h"
 
 extern BOOL Trace_Exp;
 BOOL Reuse_Temp_TNs = FALSE;
@@ -406,15 +407,27 @@ void Expand_Abs(TN *r, TN *input, TYPE_ID t, OPS *ops)
   Expand_Max(r, input, negative, t, ops);
 }
 
-// Constants owned by the symbol table keep their existing TCON identity.
+// Materialize a scalar TCON in the requested register class. FP bit copies
+// preserve the payload and sign, including NaN-boxed half values.
 void Expand_Const(TN *result, TN *source, TYPE_ID type, OPS *ops)
 {
   FmtAssert(TN_is_symbol(source), ("RV64 constant expansion requires a TCON symbol"));
+  const TCON value = STC_val(TN_var(source));
   if (MTYPE_is_integral(type)) {
-    const INT64 value = Targ_To_Host(STC_val(TN_var(source)));
-    Expand_Immediate(result, Gen_Literal_TN(value, 8), MTYPE_is_signed(type), ops);
+    Expand_Immediate(result, Gen_Literal_TN(Targ_To_Host(value), 8),
+                     MTYPE_is_signed(type), ops);
+  } else if (type == MTYPE_F4 || type == MTYPE_F8) {
+    INT64 bits;
+    if (type == MTYPE_F4) {
+      bits = static_cast<INT32>(TCON_word0(value));
+    } else {
+      memcpy(&bits, &TCON_R8(value), sizeof(bits));
+    }
+    TN *integer = Build_TN_Of_Mtype(MTYPE_I8);
+    Expand_Immediate(integer, Gen_Literal_TN(bits, 8), TRUE, ops);
+    Build_OP(type == MTYPE_F4 ? TOP_fmv_w_x : TOP_fmv_d_x, result, integer, ops);
   } else {
-    ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support a floating constant pool");
+    ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support this constant type");
   }
 }
 

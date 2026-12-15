@@ -6,7 +6,8 @@ ulimit -c 0
 
 case_name=${1##*/}
 case "$case_name" in
-    asm-globals.case|qemu-globals.case) exec ./globals-check.sh "$case_name" ;;
+    asm-globals.case|qemu-globals.case|asm-globals-lp64.case|qemu-globals-lp64.case)
+        exec ./globals-check.sh "$case_name" ;;
     asm-abi.case|asm-abi-cxx.case|qemu-abi.case) exec ./abi-check.sh "$case_name" ;;
 esac
 stem=${case_name%.case}
@@ -17,7 +18,7 @@ source=storage.c
 set --
 case "$stem" in
     storage-c) ;;
-    indexed-storage) source=indexed-storage.c ;;
+    indexed-storage|qemu-indexed-storage) source=indexed-storage.c ;;
     storage-cxx) language=c++ ;;
     dependent-initializer) source=dependent-initializer.C; language=c++ ;;
     reject-abi) source=rejected.c; set -- -DTEST_ABI ;;
@@ -42,7 +43,7 @@ case "$stem" in
         grep -Fq 'return 42;' "$stem.T"
         grep -Fq 'I4INTCONST 42' "$stem.T"
         ;;
-    indexed-storage)
+    indexed-storage|qemu-indexed-storage)
         "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
         "$inspector" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1 ||
             { cat inspect.log >&2; exit 1; }
@@ -54,6 +55,9 @@ case "$stem" in
         test "$(grep -c 'F8CALL.*__truncsfhf2' "$stem.T")" -eq 1
         grep -Fq 'F4ADD' "$stem.T"
         if grep -q 'F8F8ILOAD' "$stem.T"; then exit 1; fi
+        if [ "$stem" = qemu-indexed-storage ]; then
+            sh ../indexed-storage-run.sh "$stem"
+        fi
         ;;
     storage-*)
         "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }

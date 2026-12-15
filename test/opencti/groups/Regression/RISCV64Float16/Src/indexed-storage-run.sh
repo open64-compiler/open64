@@ -1,0 +1,51 @@
+#!/bin/sh
+# Compile the mapped indexed operations and check them with an assembly peer.
+set -eu
+stem=$1
+driver=${OPEN64_RV64_DRIVER:-/opt/open64-rv64/bin/opencc}
+phase=${OPEN64_RV64_PHASE_DIR:-/opt/open64-rv64/libexec}
+inspector=${OPEN64_RV64_IR_TOOLS:-/opt/open64-rv64/bin}/ir_b2a
+cross=${OPEN64_RV64_CROSS_PREFIX:-riscv64-linux-gnu-}
+qemu=${OPEN64_QEMU_RISCV64:-qemu-riscv64}
+runtime=${OPEN64_RV64_COMPILER_RT:?set the LLVM LP64D compiler-rt objects directory}
+export LD_LIBRARY_PATH="$phase${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" LD_BIND_NOW=1
+
+# Keep stage diagnostics visible and retain each artifact for review.
+run_stage()
+{
+    log=$1
+    shift
+    if ! "$@" > "$log" 2>&1; then
+        cat "$log" >&2
+        exit 1
+    fi
+}
+
+# Assembly generation writes a trace whose lowercase suffix may alias the listing.
+mv "$stem.T" "$stem.before-cg.T"
+status=0
+"$driver" -show -O0 -S -fno-inline -x whirl "-Yb,$phase" \
+    -march=rv64gc -mabi=lp64d -Wb,-tt14:0xffffffff \
+    "$stem.B" -o "$stem.s.pending" > compile.log 2>&1 || status=$?
+if [ -f "$stem.t" ]; then
+    mv "$stem.t" "$stem.cg.t"
+fi
+run_stage inspect-after-cg.log "$inspector" -st -src "$stem.B" "$stem.T"
+if [ "$status" -ne 0 ]; then
+    cat compile.log >&2
+    exit "$status"
+fi
+mv "$stem.s.pending" "$stem.s"
+run_stage assemble.log "${cross}as" -march=rv64gc -mabi=lp64d -mno-relax \
+    -o "$stem.o" "$stem.s"
+run_stage start.log "${cross}as" -march=rv64gc -mabi=lp64d -mno-relax \
+    -o start.o ../indexed-storage-start.s
+run_stage relocations.log "${cross}readelf" -Wr "$stem.o"
+grep -Fq '__extendhfsf2' relocations.log
+grep -Fq '__truncsfhf2' relocations.log
+grep -Eq '^[[:space:]]+lhu[[:space:]]' "$stem.s"
+grep -Eq '^[[:space:]]+sh[[:space:]]' "$stem.s"
+run_stage link.log "${cross}ld" -m elf64lriscv --no-relax -static -e _start \
+    -o "$stem.elf" start.o "$stem.o" "$runtime/extendhfsf2.o" "$runtime/truncsfhf2.o"
+run_stage qemu.log timeout -k 2s 10s "$qemu" "./$stem.elf"
+printf '%s\n' 'QEMU exit status: 0' >> qemu.log

@@ -19,7 +19,7 @@ int main()
                     RV64_FENCE(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(rv64gc, RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
                     RV64_FP_MEMORY(RV64_TOP) RV64_FP_CONVERSIONS(RV64_TOP)
-                    RV64_FP_NEGATE(RV64_TOP) TOP_UNDEFINED);
+                    RV64_FP_MOVES(RV64_TOP) RV64_FP_NEGATE(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(rv64gcv, RV64_VECTOR(RV64_TOP) TOP_UNDEFINED);
   ISA_Subset_End();
   return 0;

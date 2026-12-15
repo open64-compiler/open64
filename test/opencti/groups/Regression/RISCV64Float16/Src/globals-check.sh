@@ -6,6 +6,11 @@ ulimit -c 0
 
 case_name=${1##*/}
 stem=${case_name%.case}
+abi=lp64d
+mode=$stem
+case "$stem" in
+    *-lp64) abi=lp64; mode=${stem%-lp64} ;;
+esac
 frontend=${OPEN64_RV64_CLANG_FRONTEND:-mapclang}
 driver=${OPEN64_RV64_DRIVER:-/opt/open64-rv64/bin/opencc}
 phase=${OPEN64_RV64_PHASE_DIR:-/opt/open64-rv64/libexec}
@@ -29,23 +34,23 @@ run_stage()
 }
 
 set --
-if [ "$stem" = qemu-globals ]; then
+if [ "$mode" = qemu-globals ]; then
     set -- -DDATA_ONLY
 fi
 mkdir "$stem.artifacts"
 cd "$stem.artifacts"
 run_stage frontend.log "$frontend" -cc1 -emit-llvm -O0 -triple riscv64-unknown-linux-gnu \
-    -target-abi lp64d -target-feature +m -target-feature +a -target-feature +f \
+    -target-abi "$abi" -target-feature +m -target-feature +a -target-feature +f \
     -target-feature +d -target-feature +c "$@" "$source" -o globals.B.pending
 mv globals.B.pending globals.B
 run_stage compile.log "$driver" -show -O0 -S -fno-inline -x whirl "-Yb,$phase" \
-    -march=rv64gc -mabi=lp64d globals.B -o globals.s
+    -march=rv64gc -mabi="$abi" globals.B -o globals.s
 if [ -f globals.t ]; then
     mv globals.t globals.cg.t
 fi
 run_stage inspect.log "$inspector" -st -src globals.B globals.T
 
-if [ "$stem" = asm-globals ]; then
+if [ "$mode" = asm-globals ]; then
     grep -Fq 'return 23;' globals.T
     grep -E -A1 '^\[[0-9]+\]: half_minus_zero \[' globals.T | grep -Fq 'VAL: 32768'
 else
@@ -55,13 +60,16 @@ else
     fi
 fi
 
-run_stage assembler.log "${cross}as" -march=rv64gc -mabi=lp64d -mno-relax \
+run_stage assembler.log "${cross}as" -march=rv64gc -mabi="$abi" -mno-relax \
     -o globals.o globals.s
 run_stage elf.log "${cross}readelf" -hSWs globals.o
 run_stage symbols.log "${cross}objdump" -t globals.o
 run_stage bytes.log "${cross}objdump" -s -j .data -j .rodata globals.o
 grep -Eq '\.bss[[:space:]]+NOBITS' elf.log
-grep -Fq 'double-float ABI' elf.log
+case "$abi" in
+    lp64) grep -Eq 'Flags:[[:space:]]+0x[01]([[:space:]]|,|$)' elf.log ;;
+    lp64d) grep -Fq 'double-float ABI' elf.log ;;
+esac
 awk '
     BEGIN {
         expected["half_one_and_half"] = ".data"
@@ -86,8 +94,8 @@ awk '
 grep -Eiq '003e0080[[:space:]]+0100003c[[:space:]]+00000040' bytes.log
 grep -Eiq '^[[:space:]]*0+[[:space:]]+00c0[[:space:]]' bytes.log
 
-if [ "$stem" = qemu-globals ]; then
-    run_stage start-as.log "${cross}as" -march=rv64gc -mabi=lp64d -mno-relax \
+if [ "$mode" = qemu-globals ]; then
+    run_stage start-as.log "${cross}as" -march=rv64gc -mabi="$abi" -mno-relax \
         -o start.o "$start"
     run_stage link.log "${cross}ld" -m elf64lriscv --no-relax -static -e _start \
         -o globals.elf start.o globals.o

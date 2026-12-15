@@ -43,7 +43,12 @@ _start:
     li a0,0x5555
     pass_box fa0,0x8000
     pass_box fa1,0x7e71
+    mv s2,sp
+    li s0,0x731
     call half_forward
+    bne sp,s2,bad_frame
+    li t0,0x731
+    bne s0,t0,bad_frame
     expect_box 0x7e35,bad_forward_result
 
     call half_literal
@@ -69,6 +74,9 @@ bad_literal:
     j exit
 bad_forward_arguments:
     li a0,6
+    j exit
+bad_frame:
+    li a0,7
 exit:
     li a7,93
     ecall

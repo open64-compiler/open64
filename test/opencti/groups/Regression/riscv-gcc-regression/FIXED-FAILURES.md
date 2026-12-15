@@ -109,6 +109,14 @@ by the compiler profile and the verified index.
 | The linked RV64IM objects stopped at the architecture-attribute check before QEMU. | The harness accepted only the older ISA spelling. The installed assembler reports `Zmmul` along with its parent `M` extension. | Accept the implied `Zmmul` suffix on RV64IM. Both C++ storage fixtures and the mapped-WHIRL allocation fixture pass carry and wraparound under QEMU at `-O0 -march=rv64im -mabi=lp64`. |
 | The RV64 tree retained a second CG module, a leaf-only allocator, and reservation pseudos specific to that module. | The earlier generator bypassed shared procedure generation and expanded reservations with its private emitter. | Remove the parallel module, its LRA exception, and its private pseudos. Keep architectural AMO, LR and SC records and test fixtures for requalification through shared CG. |
 
+## RV64 binary16 through shared CG
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The shared RV64 emitter placed a constant two-byte object in writable data. | Clang-to-WHIRL emitted the constant initializer without setting the existing read-only symbol flag. | Mark statically initialized, nonvolatile scalar const objects when the frontend writes their initializer records. The existing layout and emitter place them in read-only storage. LP64 and LP64D pass the OpenCTI assembly and QEMU checks, and the same storage peer passes with GCC 14.3. |
+| The LP64D by-value fixture stopped on NaN-boxed binary16 literals. | Shared lowering supplied an F8 TCON to the RV64 constant-expansion hook, which only materialized integer constants. | Materialize scalar FP payloads through generated integer-to-FPR bit copies in the existing target hook. The assembly peer verifies boxed finite values, NaN payloads, negative zero, subnormals, argument registers, stack alignment, and restoration at `-O0`. |
+| The indexed binary16 case passed WHIRL inspection without exercising native arithmetic. | The required integer-to-FPR and FPR-to-integer type assertions had no RV64 TOP mapping. | Select the generated register moves through the existing `TAS_To_TOP` callback. The LP64D QEMU case runs indexed addition and copying with LLVM compiler-rt and checks exact element bits and adjacent elements. |
+
 ## Index status
 
 The five `_Float16-*.c` entries cover the historical RV64GC/LP64D

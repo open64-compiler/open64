@@ -20,10 +20,10 @@ int main()
   Instruction_Pack_Group(format, RV64_R(RV64_PACK) RV64_FP(RV64_PACK)
                          RV64_FP_COMPARE(RV64_PACK) RV64_FP_NEGATE(RV64_PACK) TOP_UNDEFINED);
 
-  format = ISA_Pack_Type_Create("floating-point conversion");
+  format = ISA_Pack_Type_Create("unary floating-point conversion or bit copy");
   Result(0, 7, 5);
   Operand(0, 0, 15, 5);
-  Instruction_Pack_Group(format, RV64_FP_CONVERSIONS(RV64_PACK) TOP_UNDEFINED);
+  Instruction_Pack_Group(format, RV64_FP_CONVERSIONS(RV64_PACK) RV64_FP_MOVES(RV64_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("immediate ALU, load and register jump");
   Result(0, 7, 5);

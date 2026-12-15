@@ -103,6 +103,10 @@
   X(fcvt_w_s, 0xc0001053) X(fcvt_wu_s, 0xc0101053) \
   X(fcvt_l_s, 0xc0201053) X(fcvt_lu_s, 0xc0301053)
 #define RV64_FP_CONVERT(X) X(fcvt_d_s, 0x42000053) X(fcvt_s_d, 0x40107053)
+// Integer-to-FP bit copies do not round or set FP flags.
+#define RV64_FP_MOVE_FROM_INT(X) X(fmv_w_x, 0xf0000053) X(fmv_d_x, 0xf2000053)
+#define RV64_FP_MOVE_TO_INT(X) X(fmv_x_w, 0xe0000053) X(fmv_x_d, 0xe2000053)
+#define RV64_FP_MOVES(X) RV64_FP_MOVE_FROM_INT(X) RV64_FP_MOVE_TO_INT(X)
 #define RV64_FP_NEGATE(X) X(fsgnjn_s, 0x20001053) X(fsgnjn_d, 0x22001053)
 #define RV64_FP_CONVERSIONS(X) RV64_FP_FROM_INT(X) RV64_FP_TRUNC_INT(X) RV64_FP_CONVERT(X)
 // F/D memory uses the same offset encodings as the integer forms.
@@ -138,7 +142,7 @@
 #define RV64_LINK_TRANSFERS(X) RV64_CALL_DIRECT(X) RV64_CALL_INDIRECT(X) RV64_RETURN(X)
 #define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_LR(X) RV64_SC(X) \
   RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X) RV64_FP_MEMORY(X) RV64_FP_COMPARE(X) \
-  RV64_FP_CONVERSIONS(X) RV64_FP_NEGATE(X) RV64_LINK_TRANSFERS(X)
+  RV64_FP_CONVERSIONS(X) RV64_FP_MOVES(X) RV64_FP_NEGATE(X) RV64_LINK_TRANSFERS(X)
 #define RV64_TOP(name, bits) TOP_##name,
 
 #endif
