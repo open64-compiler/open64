@@ -83,6 +83,12 @@ int main()
   Result(0, fpr);
   Operand(0, fpr, opnd1);
 
+  // The symbolic displacement is resolved before any instruction is emitted.
+  Instruction_Group("frame address", TOP_frame_addr, TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, base);
+  Operand(1, simm12, offset);
+
   Instruction_Group("immediate ALU", RV64_I(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, gpr, opnd1);

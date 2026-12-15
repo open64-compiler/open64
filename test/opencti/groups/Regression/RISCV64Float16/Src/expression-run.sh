@@ -92,8 +92,29 @@ case "$stem" in
         grep -Eq '^[[:space:]]+lhu[[:space:]]' "$stem.s"
         grep -Eq '^[[:space:]]+sh[[:space:]]' "$stem.s"
         for local in initialized temporary; do
-            grep -Eq ":- sh .*sym:$local.*volatile" "$stem.cg.t"
-            grep -Eq ":- lhu .*sym:$local.*volatile" "$stem.cg.t"
+            # Check each local through either a direct symbolic operand or
+            # the address TN defined by its symbolic frame operation.
+            awk -v symbol="sym:$local+" '
+                /:- frame_addr/ && index($0, symbol) && match($0, /TN[0-9]+/) {
+                    addresses[substr($0, RSTART, RLENGTH)] = 1
+                }
+                /:- (sh|lhu) / && /volatile/ {
+                    split($0, parts, ":- ")
+                    split(parts[2], fields, " ")
+                    op = fields[1]
+                    base = fields[op == "sh" ? 3 : 2]
+                    sub(/\(.*/, "", base)
+                    if (index($0, symbol)) saw[op] = 1
+                    else if (base ~ /^TN[0-9]+$/) references[op, base] = 1
+                }
+                END {
+                    for (base in addresses) {
+                        if (references["sh", base]) saw["sh"] = 1
+                        if (references["lhu", base]) saw["lhu"] = 1
+                    }
+                    if (!saw["sh"] || !saw["lhu"]) exit 1
+                }
+            ' "$stem.cg.t"
         done
         ;;
     qemu-scalar-*)

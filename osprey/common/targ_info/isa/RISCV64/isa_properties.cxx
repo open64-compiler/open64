@@ -40,7 +40,7 @@ int main()
   Instruction_Group(ISA_Property_Create("select"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("prefetch"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("likely"), TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("uniq_res"), TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("uniq_res"), TOP_frame_addr, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("predicated"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("defs_fpu_int"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("unalign_ld"), TOP_UNDEFINED);

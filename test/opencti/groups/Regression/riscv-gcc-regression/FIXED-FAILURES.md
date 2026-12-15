@@ -180,6 +180,13 @@ blockers with 124 exposed by the word branch batch. Of those 312 cases,
 68 now stop at double-precision inequality. The original recipes and
 source digests match the retained campaign.
 
+## Shared RV64 empty compiler barriers and frame offsets at -O0
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| 28 saved cases reported that RV64 CG does not support inline assembly. | The mapped volatile ASM_STMT already carried a memory clobber. The backend admission and target callback rejected the empty template along with other forms. | Admit the exact operand-free empty barrier. Reuse the common ASM OP and preserve its dependency through CG. The shared assembler callback emits the empty template. Both ABIs passed OpenCTI WHIRL, assembly and QEMU. Twenty-one pinned cases compiled and seven advanced to integer-to-double conversion. |
+| The assembler rejected finalized stack immediates in 24 cases. | A symbolic stack address reached assembly even when the final displacement exceeded the signed 12-bit field. | Allocate an address TN in the normal shared pipeline. Resolve it before final branch layout and use the native signed offset or the high-address plus signed-residue sequence. Both ABI controls passed GCC comparison and QEMU, and all 24 saved recipes compiled. |
+
 ## Open frontend feature boundaries
 
 | Symptom | Root cause | Required support |

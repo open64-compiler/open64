@@ -57,7 +57,7 @@
   X(label, 0) X(noop, 0)
 
 #define RV64_FIXED_SIMULATED_OPS(X) X(intrncall, 0) X(asm, 0)
-#define RV64_SIMULATED_OPS(X) RV64_FIXED_SIMULATED_OPS(X) X(spadjust, 0)
+#define RV64_SIMULATED_OPS(X) RV64_FIXED_SIMULATED_OPS(X) X(spadjust, 0) X(frame_addr, 0)
 // Native RMW functions and the four architectural aq/rl combinations.
 #define RV64_RMW_FUNCTIONS(ADAPT, X) \
   ADAPT(X, amoadd, 0x00000000) ADAPT(X, amoswap, 0x08000000) \

@@ -106,34 +106,44 @@ void Expand_Flop(OPCODE opcode, TN *result, TN *first, TN *second, TN *, OPS *op
   }
 }
 
-// Materialize an integer literal through signed 12-bit chunks. Splitting
-// with quotient and remainder also handles the signed XLEN extrema.
-void Expand_Immediate(TN *result, TN *source, BOOL, OPS *ops)
+// Materialize an integer through signed 12-bit chunks. Post-allocation
+// frame expansion owns one GPR for the entire sequence.
+static void Expand_Integer_Immediate(TN *result, INT64 value, bool allocated, OPS *ops)
 {
-  FmtAssert(TN_has_value(source), ("RV64 immediate expansion requires an integer literal"));
-  const INT64 value = TN_value(source);
   if (ISA_LC_Value_In_Class(value, LC_simm12)) {
     Build_OP(TOP_addi, result, Zero_TN, Gen_Literal_TN(value, 4), ops);
     return;
   }
-  INT low = static_cast<UINT64>(value) & 0xfff;
-  if (low >= 2048) {
-    low -= 4096;
-  }
+  const INT64 low = RV64_Immediate_Low(value);
   const INT64 upper = value / 4096 + (value % 4096 - low) / 4096;
   const bool word = INT32(value) == value;
-  TN *high = low != 0 || !word ? Build_TN_Like(result) : result;
+  TN *high = !allocated && (low != 0 || !word) ? Build_TN_Like(result) : result;
   if (word) {
     Build_OP(TOP_lui, high, Gen_Literal_TN(upper & 0xfffff, 4), ops);
   } else {
-    TN *chunk = Build_TN_Like(result);
-    Expand_Immediate(chunk, Gen_Literal_TN(upper, 8), TRUE, ops);
+    TN *chunk = allocated ? result : Build_TN_Like(result);
+    Expand_Integer_Immediate(chunk, upper, allocated, ops);
     TN *shifted = low != 0 ? high : result;
     Build_OP(TOP_slli, shifted, chunk, Gen_Literal_TN(12, 4), ops);
   }
   if (low != 0) {
     Build_OP(word ? TOP_addiw : TOP_addi, result, high, Gen_Literal_TN(low, 4), ops);
   }
+}
+
+// Expand a literal while ordinary CG can still allocate intermediate TNs.
+void Expand_Immediate(TN *result, TN *source, BOOL, OPS *ops)
+{
+  FmtAssert(TN_has_value(source), ("RV64 immediate expansion requires an integer literal"));
+  Expand_Integer_Immediate(result, TN_value(source), false, ops);
+}
+
+// Build a literal in one assigned register during late frame legalization.
+void RV64_Expand_Allocated_Immediate(TN *result, INT64 value, OPS *ops)
+{
+  FmtAssert(TN_register(result) != REGISTER_UNDEFINED,
+            ("RV64 late immediate expansion needs an assigned register"));
+  Expand_Integer_Immediate(result, value, true, ops);
 }
 
 // Preserve an entire register value. Integer and floating copies carry the
@@ -460,10 +470,11 @@ void Exp_Deposit_Bits(TYPE_ID rtype, TYPE_ID, UINT offset, UINT size,
   Expand_Convert_Length(result, merged, Gen_Literal_TN(MTYPE_bit_size(rtype), 4), rtype, TRUE, ops);
 }
 
-// Shared frame finalization consumes frame-adjust markers before emission.
+// Frame markers are replaced before layout. Give them a unit cost during
+// allocation and scheduling, while the empty asm has no machine words.
 INT Simulated_Op_Real_Ops(const OP *op)
 {
-  return OP_code(op) == TOP_spadjust ? 1 : 0;
+  return OP_code(op) == TOP_spadjust || OP_code(op) == TOP_frame_addr ? 1 : 0;
 }
 INT Simulated_Op_Real_Inst_Words(const OP *op)
 {

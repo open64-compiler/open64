@@ -8,6 +8,7 @@
 #include "targ_sim.h"
 #include "cgexp.h"
 #include "erglob.h"
+#include "expand_riscv.h"
 
 UINT32 CGTARG_branch_taken_penalty;
 BOOL CGTARG_branch_taken_penalty_overridden = FALSE;
@@ -257,14 +258,19 @@ void CGTARG_Handle_Errata_Hazard(OP *, INT, INT)
 
 void CGTARG_Init_Asm_Constraints() {}
 
-// This callback also covers inline assembly with no operands.
-void CGTARG_Postprocess_Asm_String(char *)
+// The shared emitter reaches this callback for the admitted empty template.
+// Its compiler barrier is carried by the ASM OP, so it emits no instruction.
+void CGTARG_Postprocess_Asm_String(char *text)
 {
-  ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support inline assembly");
+  FmtAssert(text[0] == '\0', ("RV64 expected an empty inline assembly template"));
 }
 
-// The generic processor has no target-specific hardware workaround.
-void Hardware_Workarounds() {}
+// Shared emission calls this target fixup after allocation and frame layout,
+// before determining label and branch distances.
+void Hardware_Workarounds()
+{
+  RV64_Legalize_Frame_Addresses();
+}
 
 TN *CGTARG_TN_For_Asm_Operand(const char *, const WN *, TN *,
                              ISA_REGISTER_SUBCLASS *, const WN *, TY_IDX)

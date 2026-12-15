@@ -2202,6 +2202,7 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
 
 // Inspect one mapped node while its original opcode and call type are intact.
 // Admit supported atomic intrinsic IDs on A profiles and scalar F/D on RV64GC/V.
+// Operand-free compiler barriers use the existing WHIRL asm statement.
 // CG validates each atomic intrinsic's operands, ordering and lowering scope.
 static const char *
 RV64_Node_Rejection(const WN *wn)
@@ -2213,6 +2214,15 @@ RV64_Node_Rejection(const WN *wn)
       }
       return RV64_Prototype_Rejection(ST_pu_type(WN_st(wn)), false);
     case OPR_ASM_STMT:
+      if (WN_kid_count(wn) == 2 && WN_asm_string(wn)[0] == '\0' &&
+          WN_Asm_Volatile(wn) && WN_Asm_Clobbers_Mem(wn) && !WN_Asm_Clobbers_Cc(wn) &&
+          WN_asm_clobbers(wn) && WN_operator(WN_asm_clobbers(wn)) == OPR_BLOCK &&
+          WN_first(WN_asm_clobbers(wn)) == NULL &&
+          WN_asm_constraints(wn) && WN_operator(WN_asm_constraints(wn)) == OPR_BLOCK &&
+          WN_first(WN_asm_constraints(wn)) == NULL) {
+        return NULL;
+      }
+      return "RV64 CG does not support inline assembly";
     case OPR_ASM_EXPR:
       return "RV64 CG does not support inline assembly";
     case OPR_INTRINSIC_CALL:
