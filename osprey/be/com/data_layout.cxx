@@ -921,7 +921,8 @@ Add_Object_To_Frame_Segment ( ST *sym, SF_SEGMENT seg, BOOL allocate )
      /* formal overlaps both formal and upformal area,
       * so reset the blksizes of the segments.
       */
-      if (STB_size(formal) > Formal_Save_Area_Size)
+      if (STB_size(formal) > Formal_Save_Area_Size &&
+          !(Has_Linear_Varargs() && TY_is_varargs(ST_pu_type(Get_Current_PU_ST()))))
       {
 	ST *upformal = SF_Block(SFSEG_UPFORMAL);
 
@@ -1600,6 +1601,16 @@ static TY_IDX Formal_ST_type(ST *sym)
   return type;
 }
 
+// Set while laying out a procedure using the linear va_list contract.
+static INT linear_vararg_start_offset;
+
+// Return the cursor displacement from the incoming stack-argument base.
+INT
+Get_Linear_Vararg_Start_Offset(void)
+{
+  return linear_vararg_start_offset;
+}
+
 /* indexed list of vararg symbols */
 #if MAX_NUMBER_OF_REGISTER_PARAMETERS > 0
 static ST *vararg_symbols[MAX_NUMBER_OF_REGISTER_PARAMETERS];	
@@ -1672,8 +1683,8 @@ ST *Get_Vararg_Save_Area_Info(int &fixed_int_parms,
 #endif
 
 /*
- * Search for all formals, including alt-entry formals,
- * and allocate them.  This way regions can always access the formals.
+ * Allocate named and alternate-entry formals before regional lowering.
+ * For variadic procedures also allocate the ABI's register save symbols.
  */
 static void
 Allocate_All_Formals (WN *pu)
@@ -1824,6 +1835,32 @@ Allocate_All_Formals (WN *pu)
     }
   }
 #else 
+  if (varargs && Has_Linear_Varargs()) {
+    ploc = Get_Vararg_Input_Parameter_Location(ploc);
+    linear_vararg_start_offset = PLOC_offset(ploc) - Formal_Save_Area_Size;
+    // The register saves occupy the top of the frame. Their addresses use
+    // the incoming stack-argument segment so alignment leaves no gap.
+    if (linear_vararg_start_offset < 0) {
+      ST *formal = SF_Block(SFSEG_FORMAL);
+      Set_STB_size(formal, STB_size(formal) - linear_vararg_start_offset);
+      Clear_ST_is_not_used(formal);
+    }
+    Set_STB_align(SF_Block(SFSEG_UPFORMAL), stack_align);
+    TY_IDX save_type = Copy_TY(MTYPE_To_TY(Spill_Int_Mtype));
+    Set_TY_no_ansi_alias(save_type);
+    while (!PLOC_on_stack(ploc)) {
+      ST *save = Gen_Temp_Symbol(save_type, "vararg");
+      Set_ST_Srcpos(*save, WN_Get_Linenum(pu));
+      Set_ST_sclass(save, SCLASS_FORMAL);
+      Set_ST_is_value_parm(save);
+      Set_ST_addr_saved(save);
+      vararg_symbols[PLOC_reg(ploc) - First_Int_Preg_Param_Offset] = save;
+      Assign_Object_To_Frame_Segment(save, SFSEG_UPFORMAL,
+                                     PLOC_offset(ploc) - Formal_Save_Area_Size);
+      ploc = Get_Vararg_Input_Parameter_Location(ploc);
+    }
+    return;
+  }
   if (varargs) {
 	/*
 	 *  For varargs, the func-entry just has the list of fixed
@@ -1966,11 +2003,16 @@ Calc_Formal_Area (WN *pu_tree, INT32 *formal_size, INT32 *upformal_size)
        extern INT Float_Formal_Save_Area_Size;
        *formal_size = Formal_Save_Area_Size + Float_Formal_Save_Area_Size;
 #else
-	*formal_size = Formal_Save_Area_Size;
+    *formal_size = Formal_Save_Area_Size;
 #endif
-	*upformal_size = 0;
-	/* don't set PU_arg_area_size, cause changes with each call */
-	return;
+    if (Has_Linear_Varargs()) {
+      // Reserve space for the named register homes and the linear save area.
+      // The ordinary PLOC walk in Allocate_All_Formals assigns actual offsets.
+      *formal_size += WN_num_formals(pu_tree) * MTYPE_RegisterSize(Spill_Int_Mtype);
+    }
+    *upformal_size = 0;
+    /* The argument area can change with each call. */
+    return;
   } 
 #ifndef TARG_UWASM
   // uwasm always calculate the formal reg usage

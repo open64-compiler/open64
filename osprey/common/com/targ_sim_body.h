@@ -159,6 +159,9 @@ typedef struct subprogram_interface {
 					 * implicit arg. */
 
 
+// The integer register save slots extend the incoming stack argument stream.
+#define SIM_LINEAR_VARARGS 0x4000
+
 // gcc and edg have different restrictions on how to do a forward decl
 // of an initialized object.
 #if (__GNUC__ == 2)
@@ -167,6 +170,13 @@ static SIM SIM_Info[];
 extern SIM SIM_Info[];
 #endif
 #define SIM_INFO	SIM_Info[Target_ABI]
+
+// True when va_start uses the shared contiguous register and stack area.
+extern "C" BOOL
+Has_Linear_Varargs(void)
+{
+    return (SIM_INFO.flags & SIM_LINEAR_VARARGS) != 0;
+}
 
 #define SIM_varargs_floats	((SIM_INFO.flags & SIM_VARARGS_FLOATS) != 0)
 #define SIM_flt_after_int	((SIM_INFO.flags & SIM_FLT_AFTER_INT) != 0)

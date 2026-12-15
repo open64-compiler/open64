@@ -113,6 +113,7 @@ by the compiler profile and the verified index.
 
 | Symptom | Root cause | Resolution |
 | --- | --- | --- |
+| At RV64GC `-O0`, `float16-basic.c` rejected the variadic definition `vafn(TYPE arg1, ...)`. | The mapper excluded variadic binary16 signatures and had no LP64 pointer-list `va_arg` path. The RV64 classifier tracked register banks but did not distinguish named arguments from the variadic tail. Shared layout based register saves on the last named formal, which can belong to the independent floating-point bank. | Use the named binary16 ABI carrier only for fixed arguments and transport variadic binary16 as integer payload bits. Shared frame layout places unused integer saves next to stack arguments. `VA_START` uses the resulting frame address, and `va_arg` reads a halfword while advancing by eight bytes. The focused OpenCTI cases pass GCC-to-Open64, Open64-to-GCC, and Open64-to-Open64 execution on LP64 and LP64D at `-O0`. [Focused OpenCTI checks](../RISCV64Float16/Src/variadic-check.sh) |
 | The shared RV64 emitter placed a constant two-byte object in writable data. | Clang-to-WHIRL emitted the constant initializer without setting the existing read-only symbol flag. | Mark statically initialized, nonvolatile scalar const objects when the frontend writes their initializer records. The existing layout and emitter place them in read-only storage. LP64 and LP64D pass the OpenCTI assembly and QEMU checks, and the same storage peer passes with GCC 14.3. |
 | The LP64D by-value fixture stopped on NaN-boxed binary16 literals. | Shared lowering supplied an F8 TCON to the RV64 constant-expansion hook, which only materialized integer constants. | Materialize scalar FP payloads through generated integer-to-FPR bit copies in the existing target hook. The assembly peer verifies boxed finite values, NaN payloads, negative zero, subnormals, argument registers, stack alignment, and restoration at `-O0`. |
 | The indexed binary16 case passed WHIRL inspection without exercising native arithmetic. | The required integer-to-FPR and FPR-to-integer type assertions had no RV64 TOP mapping. | Select the generated register moves through the existing `TAS_To_TOP` callback. The LP64D QEMU case runs indexed addition and copying with LLVM compiler-rt and checks exact element bits and adjacent elements. |
@@ -137,6 +138,12 @@ profiles. Use `--project-targets` to reproduce the recorded compile checks.
   mode. An empty alignment field means the profile default.
 - `frontend-pass` means the original fixture produced a valid mapped WHIRL
   image. Evidence records whether the later stage was deferred or rejected.
+
+## Upstream binary16 follow-up
+
+| Symptom | Root cause | Resolution status |
+| --- | --- | --- |
+| After the variadic fix, `float16-basic.c` reaches `return arg + 1;` in `krfn` at `floatn-basic.h:47` on both profiles. | The current fixed binary16 return-expression gate rejects mixed arithmetic in the K&R definition. The translation unit is rejected before it can reach shared CG. | OpenCTI ran the unmodified fixture at `-O0` for LP64 and LP64D. GCC 14.3 compiled and ran it in both profiles. Open64 acceptance remains open and the source has no fixed-cases index entry for this batch. [Upstream OpenCTI replay](../RISCV64Float16/Src/variadic-check.sh) |
 
 ## Open frontend feature boundaries
 

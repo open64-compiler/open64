@@ -223,10 +223,20 @@ arithmetic, and the shared volatile load/store flag on LP64 and LP64D.
 Set `OPEN64_RV64_COMPILER_RT` and `OPEN64_RV64_LP64_COMPILER_RT` to the
 matching compiler-rt object directories for the execution checks.
 
-General half expressions, variadic and unprototyped calls, register-bank
-overflow, and complex-half expressions and calls still require qualification.
-The complex globals checks use Clang 23 because Clang 19 rejects the source
-type during parsing.
+Prototyped scalar variadic calls use the integer bank and overflow stack
+slots for unnamed binary16 values on both ABIs. The shared entry lowerer
+saves the unused integer argument registers. Shared layout places those
+saves next to the incoming stack arguments. The linear `va_list` cursor
+advances by eight bytes and reads binary16 with a two-byte load.
+
+The `qemu-variadic-*` checks use GCC 14.3 as the independent ABI oracle
+through `OPEN64_RV64_GCC14`. The `gcc-float16-basic-*` checks replay the
+unmodified upstream fixture with `OPEN64_GCC_RISCV_TESTSUITE` pointing to
+the GCC testsuite and `OPEN64_RV64_CLANG_RESOURCE_INCLUDE` pointing to
+Clang's builtin headers. Unprototyped calls, named floating-point
+register-bank overflow, and general complex-half expressions and calls
+still require qualification. The complex globals checks use Clang 23
+because Clang 19 rejects the source type during parsing.
 
 RV64 C tentative definitions
 ----------------------------

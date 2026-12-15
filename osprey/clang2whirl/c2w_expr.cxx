@@ -997,16 +997,33 @@ WhirlExprBuilder::Update_pointee_ty(QualType type, TY_IDX ty_idx) {
 }
 
 #ifdef TARG_RISCV64
+// Select the low 16 bits of an ABI carrier for memory or an integer argument.
+static WN *
+RV64_Binary16_Payload(WN *value)
+{
+  if (WN_rtype(value) == MTYPE_F8) {
+    WN *bits = WN_Tas(MTYPE_U8, MTYPE_To_TY(MTYPE_U8), value);
+    value = WN_Cvt(MTYPE_U8, MTYPE_U4, bits);
+  }
+  return WN_CreateCvtl(OPR_CVTL, MTYPE_U4, MTYPE_V, 16, value);
+}
+
+// Box a payload when crossing a named hard-float argument boundary.
+static WN *
+RV64_Binary16_Carrier(WN *value, TY_IDX carrier)
+{
+  if (TY_mtype(carrier) != MTYPE_F8 || WN_rtype(value) == MTYPE_F8)
+    return value;
+  WN *bits = WN_Cvt(MTYPE_U4, MTYPE_U8, value);
+  WN *box = WN_Bior(MTYPE_U8, bits, WN_Intconst(MTYPE_U8, -65536));
+  return WN_Tas(MTYPE_F8, carrier, box);
+}
+
 // Narrow a computed F4 value with the runtime helper and return the U2 payload.
 static WN *
 RV64_Narrow_To_Half_Storage(WN *value, TY_IDX half_ty, SRCPOS position)
 {
-  WN *carrier = RV64_Emit_Binary16_Conversion(value, half_ty, false, position);
-  if (TY_mtype(half_ty) == MTYPE_F8) {
-    WN *bits = WN_Tas(MTYPE_U8, MTYPE_To_TY(MTYPE_U8), carrier);
-    carrier = WN_Cvt(MTYPE_U8, MTYPE_U4, bits);
-  }
-  return WN_CreateCvtl(OPR_CVTL, MTYPE_U4, MTYPE_V, 16, carrier);
+  return RV64_Binary16_Payload(RV64_Emit_Binary16_Conversion(value, half_ty, false, position));
 }
 
 // Convert admitted half loads to F4 and compute signs and arithmetic at that
@@ -1022,14 +1039,9 @@ RV64_Widen_Half_Store_Value(WhirlExprBuilder &builder, const Expr *expr,
   }
   const auto *binary = dyn_cast<BinaryOperator>(source);
   if (!binary) {
-    WN *payload = builder.ConvertToNode(expr);
-    Is_True(WN_rtype(payload) == MTYPE_U4, ("expected an unsigned halfword load"));
-    if (TY_mtype(half_ty) == MTYPE_F8) {
-      WN *bits = WN_Cvt(WN_rtype(payload), MTYPE_U8, payload);
-      WN *box = WN_Bior(MTYPE_U8, bits, WN_Intconst(MTYPE_U8, -65536));
-      payload = WN_Tas(MTYPE_F8, half_ty, box);
-    }
-    return RV64_Emit_Binary16_Conversion(payload, half_ty, true, position);
+    WN *value = builder.ConvertToNode(expr);
+    return RV64_Emit_Binary16_Conversion(RV64_Binary16_Carrier(value, half_ty),
+                                        half_ty, true, position);
   }
   WN *left = RV64_Widen_Half_Store_Value(builder, binary->getLHS(), half_ty, position);
   const PREG_NUM saved = Create_Preg(MTYPE_F4, ".half.left");
@@ -1329,16 +1341,30 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
   return r;
 }
 
-// Fill the call's by-value parameter nodes with the same ABI types as the
-// callee's signature and advance the caller's insertion index.
+// Fill the call's by-value parameter nodes and advance the insertion index.
+// An unnamed RV64 binary16 uses the integer payload carrier on either ABI.
 void
 WhirlExprBuilder::SetCallParm(const clang::CallExpr *expr, WN *wn, int &start_offset) {
   int parm_idx = start_offset;
-  const FunctionDecl *callee = expr->getDirectCallee();
+#ifdef TARG_RISCV64
+  const auto *pointer = expr->getCallee()->getType()->getAs<clang::PointerType>();
+  const auto *prototype = pointer ? pointer->getPointeeType()->getAs<FunctionProtoType>() : nullptr;
+#endif
   for (const Expr *args : expr->arguments()) {
-    int i = parm_idx - start_offset;
     WN *arg_wn = ConvertToNode(args);
     TY_IDX arg_ty_idx = _builder->TB().Convert_abi_value_type(args->getType());
+#ifdef TARG_RISCV64
+    if (args->getType()->isFloat16Type()) {
+      const bool unnamed = prototype && prototype->isVariadic() &&
+                           parm_idx - start_offset >= prototype->getNumParams();
+      if (unnamed) {
+        arg_ty_idx = MTYPE_To_TY(MTYPE_U4);
+        arg_wn = RV64_Binary16_Payload(arg_wn);
+      } else {
+        arg_wn = RV64_Binary16_Carrier(arg_wn, arg_ty_idx);
+      }
+    }
+#endif
     Is_True(arg_ty_idx != (TY_IDX) 0 && arg_wn != NULL, ("arg is null"));
 
     if (args->isGLValue())
@@ -4812,6 +4838,10 @@ Result
 WhirlExprBuilder::ConvertFloatingLiteral(const FloatingLiteral *expr) {
   TRACE_FUNC();
   TY_IDX ty_idx = _builder->TB().ConvertType(expr->getType());
+#ifdef TARG_RISCV64
+  if (expr->getType()->isFloat16Type())
+    return Result::nwIntConst(expr->getValue().bitcastToAPInt().getZExtValue(), ty_idx);
+#endif
   TCON_IDX tcon = Convert_float_to_tcon(ty_idx, expr->getValue());
   Result r = Result::nwTcon(tcon, ty_idx);
   r.SetType(ty_idx);
@@ -5510,8 +5540,8 @@ WhirlExprBuilder::ConvertPrePostIncDec(
   }
 }
 
-// Convert unary syntax, preserving an implicit C11 increment or decrement
-// as one ordered read-modify-write rather than a separate load and store.
+// Convert unary syntax. A binary16 sign change preserves the payload bits.
+// An implicit C11 increment or decrement remains an ordered read-modify-write.
 Result
 WhirlExprBuilder::ConvertUnaryOperator(const UnaryOperator *expr, BOOL retv) {
   TRACE_FUNC();
@@ -5602,6 +5632,13 @@ WhirlExprBuilder::ConvertUnaryOperator(const UnaryOperator *expr, BOOL retv) {
   WN *wn_sub = ConvertToNode(expr->getSubExpr());
   switch (expr->getOpcode()) {
     case clang::UO_Minus:
+#ifdef TARG_RISCV64
+      if (expr->getType()->isFloat16Type()) {
+        wn_rt = WN_Bxor(MTYPE_U4, RV64_Binary16_Payload(wn_sub),
+                        WN_Intconst(MTYPE_U4, 0x8000));
+        break;
+      }
+#endif
       wn_rt = WN_Unary(OPR_NEG, WN_rtype(wn_sub), wn_sub);
       break;
     case clang::UO_Not: {
@@ -6013,6 +6050,9 @@ Gen_x8664_va_arg_2_float(WN *ap_wn, TY_IDX ty_idx, SRCPOS spos)
 
 Result
 WhirlExprBuilder::ConvertVAArgExpr(const VAArgExpr *expr) {
+#ifdef TARG_RISCV64
+  return Convert_Linear_VAArg(expr, MTYPE_byte_size(Pointer_Mtype));
+#else
   TRACE_FUNC();
   QualType type = expr->getType();
   WN *ap_wn, *wn, *wn0, *wn1;
@@ -6106,69 +6146,52 @@ WhirlExprBuilder::ConvertVAArgExpr(const VAArgExpr *expr) {
   Is_True(false, ("TODO: not supported varg for non-x86 yet"));
   return Result::nwNone();
 #endif
+#endif
 }
 
+// Advance a pointer va_list by whole ABI slots and load at the old cursor.
+// Keep both effects inside the expression and evaluate the lvalue once.
 Result
-WhirlExprBuilder::ConvertVAArgExpr32Bit(const VAArgExpr *expr) {
+WhirlExprBuilder::Convert_Linear_VAArg(const VAArgExpr *expr, INT slot_size)
+{
   SRCPOS spos = SetSrcPos(getLocation(expr));
-  TY_IDX ty_idx = _builder->TB().ConvertType(expr->getType());
-  TYPE_ID mtype = TY_mtype(ty_idx);
-  INT64 rounded_size = ((TY_size(ty_idx) + 3) / 4) * 4;
+  TY_IDX type = _builder->TB().ConvertType(expr->getType());
+  TYPE_ID mtype = TY_mtype(type);
+  const INT64 size = ((TY_size(type) + slot_size - 1) / slot_size) * slot_size;
+  const Expr *list = expr->getSubExpr();
+  TY_IDX list_type = _builder->TB().ConvertType(list->getType());
+  TY_IDX list_pointer = Make_Pointer_Type(list_type);
+  WN *block = WhirlBlockUtil::nwBlock();
+  WN *address = ConvertExpr(list).GetLValue();
+  ST *address_temp = Create_tmp_sym(list_pointer, ".va.address", spos);
+  WN *save_address = WN_Stid(Pointer_Mtype, 0, address_temp, list_pointer, address);
+  WN_Set_Linenum(save_address, spos);
+  WN_INSERT_BlockLast(block, save_address);
 
-  Result ap_ret = ConvertExpr(expr->getSubExpr());
-  WN *ap_wn = ap_ret.GetRValue();
-  Is_True(WN_operator(ap_wn) == OPR_LDID ||
-          WN_operator(ap_wn) == OPR_ILOAD,
-          ("unexpected ap_wn operator"));
+  WN *address_load = WN_Ldid(Pointer_Mtype, 0, address_temp, list_pointer);
+  WN *cursor = WN_Iload(Pointer_Mtype, 0, list_type, WN_COPY_Tree(address_load));
+  ST *cursor_temp = Create_tmp_sym(list_type, ".va.cursor", spos);
+  WN *save_cursor = WN_Stid(Pointer_Mtype, 0, cursor_temp, list_type, cursor);
+  WN_Set_Linenum(save_cursor, spos);
+  WN_INSERT_BlockLast(block, save_cursor);
 
-  TY_IDX ap_ty_idx = _builder->TB().ConvertType(expr->getSubExpr()->getType());
-  WN *ap_addr = NULL;
-  TY_IDX ap_addr_ty = TY_IDX_ZERO;
-  ST *ap_st = NULL;
-  WN_OFFSET ap_offset = 0;
-  UINT32 ap_field_id = 0;
-  if (WN_operator(ap_wn) == OPR_LDID) {
-    ap_st = WN_st(ap_wn);
-    ap_offset = WN_offset(ap_wn);
-    ap_field_id = WN_field_id(ap_wn);
-  }
-  else if (WN_operator(ap_wn) == OPR_ILOAD) {
-    ap_offset = WN_offset(ap_wn);
-    ap_field_id = WN_field_id(ap_wn);
-    ap_addr = WN_COPY_Tree(WN_kid0(ap_wn));
-    ap_addr_ty = WN_load_addr_ty(ap_wn);
-  }
-  else {
-    Is_True(FALSE, ("unsupported ap_wn operator"));
-    return Result::nwNone();
-  }
-
-  // set wn to the next slot
-  WN *wn = WN_Binary(OPR_ADD, Pointer_Mtype, ap_wn,
-                     WN_Intconst(Pointer_Mtype, rounded_size));
-
-  // pad wn for vector types to 8-byte aligned
+  WN *old_cursor = WN_Ldid(Pointer_Mtype, 0, cursor_temp, list_type);
+  WN *next_cursor = WN_Add(Pointer_Mtype, WN_COPY_Tree(old_cursor),
+                           WN_Intconst(Pointer_Mtype, size));
+  // Preserve the legacy 32-bit vector slot adjustment.
   if (MTYPE_is_vector(mtype)) {
-    wn = WN_Add(Pointer_Mtype, wn, WN_Intconst(Pointer_Mtype, 7));
-    wn = WN_Div(Pointer_Mtype, wn, WN_Intconst(Pointer_Mtype, 8));
-    wn = WN_Mpy(Pointer_Mtype, wn, WN_Intconst(Pointer_Mtype, 8));
+    next_cursor = WN_Add(Pointer_Mtype, next_cursor, WN_Intconst(Pointer_Mtype, 7));
+    next_cursor = WN_Band(Pointer_Mtype, next_cursor, WN_Intconst(Pointer_Mtype, -8));
+    old_cursor = WN_Sub(Pointer_Mtype, WN_COPY_Tree(next_cursor),
+                        WN_Intconst(Pointer_Mtype, size));
   }
-
-  // store wn to ad addr
-  if (ap_st)
-    wn = WN_Stid (Pointer_Mtype, ap_offset, ap_st, ap_ty_idx, wn, ap_field_id);
-  else
-    wn = WN_CreateIstore(OPR_ISTORE, MTYPE_V, Pointer_Mtype, ap_offset,
-                         ap_addr_ty, wn,
-                         WN_COPY_Tree(ap_wn), ap_field_id);
-  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), wn);
-  WN_Set_Linenum(wn, spos);
-
-  // load value from ap addr
-  wn = WN_CreateIload(OPR_ILOAD, Mtype_comparison(mtype), mtype, -rounded_size,
-                      ty_idx, Make_Pointer_Type(ty_idx, FALSE),
-                      WN_COPY_Tree(ap_wn));
-  return Result::nwNode(wn, ty_idx);
+  WN *advance = WN_Istore(Pointer_Mtype, 0, list_pointer, address_load, next_cursor);
+  WN_Set_Linenum(advance, spos);
+  WN_INSERT_BlockLast(block, advance);
+  WN *value = WN_CreateIload(OPR_ILOAD, Mtype_comparison(mtype), mtype, 0,
+                            type, Make_Pointer_Type(type), old_cursor);
+  WhirlBlockUtil::popCurrentBlock();
+  return Result::nwNode(WGEN_CreateComma(WN_rtype(value), block, value), type);
 }
 
 Result
@@ -6627,7 +6650,7 @@ WhirlExprBuilder::ConvertExpr(const Expr *expr, Result dest, BOOL retv) {
       break;
     case Expr::VAArgExprClass:
       r = TARGET_64BIT ? ConvertVAArgExpr(cast<VAArgExpr>(expr))
-                       : ConvertVAArgExpr32Bit(cast<VAArgExpr>(expr));
+                       : Convert_Linear_VAArg(cast<VAArgExpr>(expr), 4);
       break;
     case Expr::UnaryExprOrTypeTraitExprClass:
       r = ConvertUnaryExprOrTypeTraitExpr(cast<UnaryExprOrTypeTraitExpr>(expr));

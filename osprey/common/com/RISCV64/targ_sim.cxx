@@ -12,7 +12,7 @@
 SIM SIM_Info[] = {
     {},
     {
-        0,
+        SIM_LINEAR_VARARGS,
         {First_Int_Preg_Param_Offset, Last_Int_Preg_Param_Offset, 1}, {1, 0, 1}, {1, 0, 1},
         {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1}, {1, 0, 1}, {1, 0, 1},
         MTYPE_I8, MTYPE_V, MTYPE_V,
@@ -20,7 +20,7 @@ SIM SIM_Info[] = {
         0, 0, 0, 0
     },
     {
-        0,
+        SIM_LINEAR_VARARGS,
         {First_Int_Preg_Param_Offset, Last_Int_Preg_Param_Offset, 1},
         {RV64_FIRST_FP_PARAM_PREG, RV64_LAST_FP_PARAM_PREG, 1}, {1, 0, 1},
         {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1},
@@ -38,6 +38,7 @@ INT Formal_Save_Area_Size = 64;
 INT Stack_Offset_Adjustment = 0;
 BOOL Is_Caller_Save_GP = FALSE;
 static INT next_float_param;
+static INT next_argument;
 
 // Recognize the dedicated a0/a1 return pseudos.
 BOOL Is_Int_Return_Preg(PREG_NUM preg)
@@ -126,21 +127,29 @@ void Get_Return_Pregs(TYPE_ID first_type, TYPE_ID second_type, PREG_NUM *first, 
     *second = second_type == MTYPE_V ? 0 : First_Int_Preg_Return_Offset + 1;
 }
 
-// Reset integer locations and the independent floating register sequence.
-static PLOC Setup_Parameter_Locations(TY_IDX)
+// Reset both register banks and find the last named argument in the prototype.
+static PLOC Setup_Parameter_Locations(TY_IDX type)
 {
     Current_Param_Num = -1;
     Last_Param_Offset = 0;
     next_float_param = 0;
+    next_argument = 0;
+    Last_Fixed_Param = INT_MAX;
+    if (TY_kind(type) == KIND_FUNCTION && TY_is_varargs(type)) {
+        Last_Fixed_Param = -1;
+        for (TYLIST_IDX parm = TY_parms(type); Tylist_Table[parm]; ++parm)
+            ++Last_Fixed_Param;
+    }
     return PLOC();
 }
 
-// Assign a named scalar real to fa0-fa7. The admitted real signatures fit
-// that bank. LP64 real values use the same word stream as integer values.
+// Named LP64D reals use fa0-fa7 independently of the integer slots.
+// The variadic tail uses only the integer register and stack sequence.
 static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
 {
     PLOC location = {};
-    if (RV64_LP64D_Real(TY_mtype(type))) {
+    const bool named = next_argument++ <= Last_Fixed_Param;
+    if (named && RV64_LP64D_Real(TY_mtype(type))) {
         FmtAssert(next_float_param < MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS,
                   ("RV64 LP64D requires a floating point argument register"));
         PLOC_reg(location) = First_Float_Preg_Param_Offset + next_float_param;

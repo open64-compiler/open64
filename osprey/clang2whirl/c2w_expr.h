@@ -241,7 +241,8 @@ private:
   
   Result ConvertVAArgExpr(const clang::VAArgExpr *expr);
 
-  Result ConvertVAArgExpr32Bit(const clang::VAArgExpr *expr);
+  // Lower a value and cursor update for a pointer-based va_list.
+  Result Convert_Linear_VAArg(const clang::VAArgExpr *expr, INT slot_size);
 
   Result ConvertCXXThisExpr(const clang::CXXThisExpr *expr);
 

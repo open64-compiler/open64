@@ -139,6 +139,10 @@ extern void Reset_UPFORMAL_Segment(void );
 /* get vararg symbol that corresponds to ploc value */
 extern ST* Get_Vararg_Symbol (PLOC);
 
+// Target ABI policy and entry-SP-relative cursor for a linear varargs area.
+extern BOOL Has_Linear_Varargs(void);
+extern INT Get_Linear_Vararg_Start_Offset(void);
+
 /* get the symbol corresponding to the upformal area */
 extern ST* Get_Upformal_Segment(void);
 /* 

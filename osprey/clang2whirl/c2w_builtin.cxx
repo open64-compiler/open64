@@ -599,6 +599,22 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     }
 
   case Builtin::BI__builtin_va_start:
+#ifdef TARG_RISCV64
+#if LLVM_VERSION_MAJOR >= 19
+  case Builtin::BI__builtin_c23_va_start:
+#endif
+    {
+      // Shared entry lowering supplies the address of the first unnamed slot.
+      // The C anchor is checked by Sema and needs no runtime evaluation.
+      Result list = ConvertExpr(expr->getArg(0));
+      TY_IDX pointer = Make_Pointer_Type(_builder->TB().ConvertType(expr->getArg(0)->getType()));
+      WN *start = WN_Create(OPR_INTRINSIC_CALL, MTYPE_V, MTYPE_V, 1);
+      WN_intrinsic(start) = INTRN_VA_START;
+      WN_kid0(start) = WGEN_CreateParm(Pointer_Mtype, list.GetLValue(), pointer);
+      WN_Set_Linenum(start, GetSrcPos());
+      return Result::nwNode(start, ty);
+    }
+#else
     Is_True(expr->getNumArgs() == 2, ("wrong arg num for va_start"));
     if (TARGET_64BIT) {
       iopc = INTRN_VA_START;
@@ -612,6 +628,7 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
       return Result::nwNode(wn, ty);
     }
     break;
+#endif
 
   case Builtin::BI__builtin_va_end:
     {
@@ -623,6 +640,17 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
 
   case Builtin::BI__builtin_va_copy:
     {
+#ifdef TARG_RISCV64
+      // Linear va_list has value semantics and copies as an ordinary pointer.
+      const Expr *dest = expr->getArg(0);
+      const Expr *source = expr->getArg(1);
+      TY_IDX list_type = _builder->TB().ConvertType(dest->getType());
+      WN *address = ConvertExpr(dest).GetLValue();
+      WN *value = ConvertExpr(source).GetRValue();
+      WN *store = WN_Istore(Pointer_Mtype, 0, Make_Pointer_Type(list_type), address, value);
+      WN_Set_Linenum(store, GetSrcPos());
+      return Result::nwNode(store, ty);
+#else
       Is_True(expr->getNumArgs() == 2, ("wrong arg num for va_start"));
       WN *arg0 = ConvertToNode(expr->getArg(0));
       WN *arg1 = ConvertToNode(expr->getArg(1));
@@ -645,6 +673,7 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
         WN *wn = WN_Istore(Pointer_Mtype, 0, ty_idx, arg1, arg0, 0);
         return Result::nwNode(wn, ty);
       }
+#endif
     }
 
   case Builtin::BI__builtin_stdarg_start:

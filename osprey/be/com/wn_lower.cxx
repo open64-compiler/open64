@@ -12854,6 +12854,25 @@ static WN *lower_intrinsic_call(WN *block, WN *tree, LOWER_ACTIONS actions)
       WN_kid(tree,i) = lower_expr(block, WN_kid(tree,i), actions);
   }
 
+  // Frame layout assigns the cursor base before the shared CG lowering pass.
+  if (id == INTRN_VA_START && Has_Linear_Varargs()) {
+    if (NotAction(LOWER_TO_CG))
+      return tree;
+    WN *address = WN_kid0(WN_kid0(tree));
+    TY_IDX list_pointer = WN_ty(WN_kid0(tree));
+    ST *base = Get_Upformal_Segment();
+    WN *start = WN_CreateLda(OPR_LDA, Pointer_Mtype, MTYPE_V,
+                             Get_Linear_Vararg_Start_Offset(),
+                             TY_pointed(list_pointer), base);
+    WN *store = WN_Istore(Pointer_Mtype, 0, list_pointer, address, start);
+    WN_Set_Linenum(store, srcpos);
+    WN_Delete(WN_kid0(tree));
+    for (INT index = 1; index < WN_kid_count(tree); ++index)
+      WN_DELETE_Tree(WN_kid(tree, index));
+    WN_Delete(tree);
+    return lower_store(block, store, actions);
+  }
+
   if (INTRN_cg_intrinsic(id))
     return tree;
 
@@ -15669,11 +15688,7 @@ static WN *lower_entry(WN *tree, LOWER_ACTIONS actions)
       *  For varargs, the func-entry just has the list of fixed
       *  parameters, so also have to store the vararg registers. 
       */
-#ifdef TARG_RISCV64
-      TYPE_ID type = MTYPE_I8; // The LP64 save area preserves the entire GPR.
-#else
-      TYPE_ID	type = Def_Int_Mtype;
-#endif
+      TYPE_ID type = Has_Linear_Varargs() ? Spill_Int_Mtype : Def_Int_Mtype;
 
 #ifdef TARG_X8664
       INT num_vararg_xmms = 0;
@@ -15688,10 +15703,9 @@ static WN *lower_entry(WN *tree, LOWER_ACTIONS actions)
 #ifdef TARG_PPC32
 	ploc = Get_Vararg_Input_Parameter_Location (ploc);
 #else
-	if (PLOC_is_nonempty(ploc) && !PLOC_on_stack(ploc)) {
-	  /* don't do if already reached stack params */
-	  ploc = Get_Vararg_Input_Parameter_Location (ploc);
-	}
+        if (Has_Linear_Varargs() || (PLOC_is_nonempty(ploc) && !PLOC_on_stack(ploc))) {
+          ploc = Get_Vararg_Input_Parameter_Location(ploc);
+        }
 #endif
       while (!PLOC_on_stack(ploc))
       {

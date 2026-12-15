@@ -51,6 +51,7 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   ASTContext &_context;
   bool _allow_abi;
   bool _allow_half_store = false;
+  bool _variadic_scalar_body = false;
 
   // Stop at the first binary16 use outside the supported storage and ABI paths.
   bool Reject(SourceLocation location) {
@@ -62,17 +63,19 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     return false;
   }
 
-  // Check the register-only subset. LP64 uses one argument bank. LP64D
-  // uses an independent floating-point bank and still diagnoses overflow.
+  // Validate named scalar operands for binary16 calls. Only the variadic
+  // tail may use integer stack slots beyond the current register-only subset.
   bool
   Is_abi_function(const FunctionDecl *decl) const
   {
     const auto *proto = decl->getType()->getAs<FunctionProtoType>();
-    if (!_allow_abi || !proto || proto->isVariadic() || proto->getCallConv() != CC_C ||
+    if (!_allow_abi || !proto || proto->getCallConv() != CC_C ||
         decl->getStorageClass() == SC_Static || decl->hasAttrs() ||
         decl->getTemplatedKind() != FunctionDecl::TK_NonTemplate ||
         (decl->getASTContext().getLangOpts().CPlusPlus && !decl->isExternC()) ||
-        !decl->getReturnType()->isFloat16Type())
+        (!decl->getReturnType()->isFloat16Type() &&
+         !(proto->isVariadic() &&
+           (decl->getReturnType()->isVoidType() || Is_linear_arg(decl->getReturnType())))))
       return false;
 
     unsigned fp_count = 0, int_count = 0;
@@ -85,7 +88,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
           type->isSpecificBuiltinType(BuiltinType::Double)) {
         ++fp_count;
       } else if (type->isSpecificBuiltinType(BuiltinType::UInt) ||
-                 (type->isIntegerType() && decl->getASTContext().getTypeSize(type) == 64)) {
+                 (type->isIntegerType() && _context.getTypeSize(type) == 64) ||
+                 (proto->isVariadic() && Is_linear_arg(type))) {
         ++int_count;
       } else {
         return false;
@@ -110,6 +114,55 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     return ref ? dyn_cast<ParmVarDecl>(ref->getDecl()) : nullptr;
   }
 
+  // Admit only scalar va_arg types that fit in one integer argument slot.
+  bool
+  Is_linear_arg(QualType type) const
+  {
+    return (type->isIntegerType() && _context.getTypeSize(type) <= 64) ||
+           type->isPointerType() || type->isFloat16Type() ||
+           type->isSpecificBuiltinType(BuiltinType::Double);
+  }
+
+  // The call mapper transports the exact bits of an admitted half operand.
+  bool
+  Check_half_argument(Expr *expr)
+  {
+    if (Check_half_storage_read(expr) || Read_parameter(expr))
+      return true;
+    if (auto *argument = dyn_cast<VAArgExpr>(expr->IgnoreParens()))
+      return TraverseStmt(argument->getSubExpr());
+    const Expr *literal = expr->IgnoreParens();
+    if (const auto *sign = dyn_cast<UnaryOperator>(literal)) {
+      if (sign->getOpcode() != UO_Plus && sign->getOpcode() != UO_Minus)
+        return false;
+      literal = sign->getSubExpr()->IgnoreParens();
+    }
+    if (isa<FloatingLiteral>(literal))
+      return literal->getType()->isFloat16Type();
+    return false;
+  }
+
+  // Validate the argument list of a prototyped scalar variadic half call.
+  bool
+  Check_variadic_call(CallExpr *expr)
+  {
+    const FunctionDecl *callee = expr->getDirectCallee();
+    if (!callee || !callee->isVariadic() || !Is_abi_function(callee))
+      return false;
+    for (unsigned i = 0; i < expr->getNumArgs(); ++i) {
+      Expr *value = expr->getArg(i);
+      if (i >= callee->getNumParams() && !Is_linear_arg(value->getType()))
+        return false;
+      if (value->getType()->isFloat16Type()) {
+        if (!Check_half_argument(value))
+          return false;
+      } else if (!TraverseStmt(value)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   // Admit a half storage read, an unchanged formal, a literal, or a direct
   // call with the validated signature. The return builder selects the carrier.
   bool
@@ -121,8 +174,10 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
       return parm->getDeclContext() == decl && parm->getType()->isFloat16Type();
     if (Check_half_storage_read(value))
       return true;
-    if (const auto *call = dyn_cast<CallExpr>(value->IgnoreParens())) {
+    if (auto *call = dyn_cast<CallExpr>(value->IgnoreParens())) {
       const FunctionDecl *callee = call->getDirectCallee();
+      if (callee && callee->isVariadic())
+        return Check_variadic_call(call);
       if (!callee || !Is_abi_function(callee) ||
           call->getNumArgs() != decl->getNumParams() ||
           decl->getType().getCanonicalType() != callee->getType().getCanonicalType())
@@ -186,11 +241,22 @@ public:
   RV64_FLOAT16_CHECKER(DiagnosticsEngine &diags, ASTContext &context, bool allow_abi)
     : _diags(diags), _context(context), _allow_abi(allow_abi) {}
 
-  // Validate binary16 register functions and operations as a whole before
-  // bypassing generic type and expression checks.
+  // Validate each supported signature before traversing a scalar variadic
+  // body or checking a fixed binary16 operation as a whole.
   bool TraverseFunctionDecl(FunctionDecl *decl) {
     if (Is_binary16_operation(decl))
       return true;
+    if (decl->isVariadic() && Is_abi_function(decl)) {
+      if (!decl->doesThisDeclarationHaveABody())
+        return true;
+      const bool previous_store = _allow_half_store;
+      const bool previous_variadic = _variadic_scalar_body;
+      _allow_half_store = _variadic_scalar_body = true;
+      const bool valid = TraverseStmt(decl->getBody());
+      _allow_half_store = previous_store;
+      _variadic_scalar_body = previous_variadic;
+      return valid;
+    }
     if (!decl->getReturnType()->isFloat16Type()) {
       const bool previous = _allow_half_store;
       _allow_half_store = _allow_abi && decl->getReturnType()->isVoidType() &&
@@ -269,7 +335,54 @@ public:
              (unary->getOpcode() == UO_Plus || unary->getOpcode() == UO_Minus) &&
              Check_half_store_value(unary->getSubExpr());
     }
-    return Check_half_storage_read(expr);
+    return Check_half_storage_read(expr) ||
+           (_variadic_scalar_body && Check_half_argument(expr));
+  }
+
+  // Sema checks the va_start anchor. Only its cursor operand is evaluated.
+  bool
+  TraverseCallExpr(CallExpr *expr)
+  {
+    if (const FunctionDecl *callee = expr->getDirectCallee()) {
+      if (_allow_abi && callee->isVariadic() && !callee->getBuiltinID()) {
+        for (const Expr *arg : expr->arguments()) {
+          if (arg->getType()->isFloat16Type())
+            return Check_variadic_call(expr) || Reject(arg->getExprLoc());
+        }
+      }
+      switch (callee->getBuiltinID()) {
+      case Builtin::BI__builtin_va_start:
+#if LLVM_VERSION_MAJOR >= 19
+      case Builtin::BI__builtin_c23_va_start:
+#endif
+        return TraverseStmt(expr->getArg(0));
+      default:
+        break;
+      }
+    }
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseCallExpr(expr);
+  }
+
+  // Preserve the va_arg source type and check that it fits the scalar slot.
+  bool
+  TraverseVAArgExpr(VAArgExpr *expr)
+  {
+    if (!Is_linear_arg(expr->getType()))
+      return Reject(expr->getExprLoc());
+    if (expr->getType()->isFloat16Type())
+      return (_allow_abi && TraverseStmt(expr->getSubExpr())) || Reject(expr->getExprLoc());
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVAArgExpr(expr);
+  }
+
+  // In a validated variadic half function, ordinary return lowering selects
+  // the named return carrier after reading the payload.
+  bool
+  TraverseReturnStmt(ReturnStmt *stmt)
+  {
+    if (_variadic_scalar_body && stmt->getRetValue() &&
+        stmt->getRetValue()->getType()->isFloat16Type())
+      return Check_half_argument(stmt->getRetValue()) || Reject(stmt->getReturnLoc());
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseReturnStmt(stmt);
   }
 
   // Admit scalar copies and the validated arithmetic into ordinary half
@@ -307,6 +420,7 @@ public:
       return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVarDecl(decl);
     if (half_scalar && _allow_half_store && decl->hasLocalStorage()) {
       return !decl->hasInit() || Check_half_storage_read(decl->getInit()) ||
+             (_variadic_scalar_body && Check_half_argument(decl->getInit())) ||
              Reject(decl->getInit()->getExprLoc());
     }
     if (!decl->isFileVarDecl() || decl->isStaticDataMember() ||

@@ -6,6 +6,8 @@ ulimit -c 0
 
 case_name=${1##*/}
 case "$case_name" in
+    qemu-variadic-*.case|gcc-float16-basic-*.case)
+        exec sh ./variadic-check.sh "$case_name" ;;
     asm-globals.case|qemu-globals.case|asm-globals-lp64.case|qemu-globals-lp64.case|qemu-complex-globals*.case|qemu-array-globals*.case)
         exec ./globals-check.sh "$case_name" ;;
     asm-abi.case|asm-abi-cxx.case|qemu-abi.case|asm-abi-lp64.case|asm-abi-cxx-lp64.case|qemu-abi-lp64.case)
