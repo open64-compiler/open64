@@ -298,6 +298,12 @@ public:
   WN     *EmitCXXConstructCall(const clang::CXXConstructorDecl *decl, Result dest,
                               clang::CXXCtorType ctor, const WN_VECTOR &args);
 
+#ifdef TARG_RISCV64
+  // Lower an admitted binary16 expression at F4 precision, or produce the
+  // integer result of a comparison. The caller owns the rounding boundary.
+  WN *Convert_RV64_Binary16_Expr(const clang::Expr *expr, TY_IDX half_ty, SRCPOS position);
+#endif
+
   WN    *ConvertToNode(const clang::Expr *expr, Result dest = Result::nwNone(), BOOL retv = TRUE, BOOL *lvtorv = NULL);
 
   Result ConvertExpr(const clang::Expr *expr, Result dest = Result::nwNone(), BOOL retv = TRUE);

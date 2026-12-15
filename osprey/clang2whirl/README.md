@@ -233,10 +233,19 @@ The `qemu-variadic-*` checks use GCC 14.3 as the independent ABI oracle
 through `OPEN64_RV64_GCC14`. The `gcc-float16-basic-*` checks replay the
 unmodified upstream fixture with `OPEN64_GCC_RISCV_TESTSUITE` pointing to
 the GCC testsuite and `OPEN64_RV64_CLANG_RESOURCE_INCLUDE` pointing to
-Clang's builtin headers. Unprototyped calls, named floating-point
-register-bank overflow, and general complex-half expressions and calls
-still require qualification. The complex globals checks use Clang 23
-because Clang 19 rejects the source type during parsing.
+Clang's builtin headers.
+
+At `-O0`, binary16 arithmetic returns accept exact literal conversions
+through the same F4 expression builder that handles assignments. The
+mapper accepts direct K&R calls when Clang supplies the fixed parameter
+types and the promoted actuals match. Such calls use the existing shared
+argument and return assignment. A stored result uses the halfword
+payload. The `qemu-kr-*` checks cover GCC interoperability on both ABIs.
+
+Unknown parameter lists, named floating-point register-bank overflow,
+and general complex-half expressions and calls still require qualification.
+The complex globals checks use Clang 23 because Clang 19 rejects the source
+type during parsing.
 
 RV64 C tentative definitions
 ----------------------------

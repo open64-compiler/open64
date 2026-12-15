@@ -40,16 +40,21 @@ compile_gcc()
         -o "$name.gcc.o" "$name.gcc.s"
 }
 
+# Use the same target options for successful and rejected frontend inputs.
+emit_whirl()
+{
+    "$frontend" -cc1 -emit-llvm -O0 \
+        -triple riscv64-unknown-linux-gnu -target-abi "$abi" -target-feature +m \
+        -target-feature +a -target-feature +f -target-feature +d -target-feature +c "$@"
+}
+
 # Materialize the frontend boundary before invoking the shared backend.
 compile_open64()
 {
     name=$1
     source=$2
     shift 2
-    run_stage "$name.frontend.log" "$frontend" -cc1 -emit-llvm -O0 \
-        -triple riscv64-unknown-linux-gnu -target-abi "$abi" -target-feature +m \
-        -target-feature +a -target-feature +f -target-feature +d -target-feature +c \
-        "$@" "$source" -o "$name.B"
+    run_stage "$name.frontend.log" emit_whirl "$@" "$source" -o "$name.B"
     run_stage "$name.inspect.log" "$inspector" -st -src "$name.B" "$name.T"
     mv "$name.T" "$name.before-cg.T"
     status=0
@@ -92,6 +97,38 @@ case "$stem" in
         link_and_run gcc-reference float16-basic.gcc.o
         compile_open64 float16-basic "$PWD/float16-basic.c" -std=gnu17 -internal-isystem "$headers"
         link_and_run open64 float16-basic.o
+        ;;
+    qemu-kr-*)
+        invalid=$(readlink -f ../kr-invalid-call.c)
+        for form in mismatched unknown; do
+            set --
+            if [ "$form" = unknown ]; then set -- -DUNKNOWN_KR_CALLEE; fi
+            status=0
+            emit_whirl -std=gnu17 "$@" "$invalid" -o "$form.B" > "$form.log" 2>&1 || status=$?
+            test "$status" -eq 1
+            test ! -e "$form.B"
+            grep -Fq 'error: RISC-V clang2whirl supports _Float16' "$form.log"
+        done
+        for name in kr-arithmetic kr-caller; do
+            source=$(readlink -f "../$name.c")
+            compile_gcc "$name" "$source"
+            compile_open64 "$name" "$source" -std=gnu17
+        done
+        for op in F4ADD F4MPY F4DIV; do
+            grep -Fq "$op" kr-arithmetic.T
+        done
+        for op in fadd.s fmul.s fdiv.s; do
+            grep -Fq "$op" kr-arithmetic.s
+            grep -Fq "$op" kr-arithmetic.gcc.s
+        done
+        grep -Fq 'return kr_half_add(kr_half_input);' kr-arithmetic.T
+        grep -Eq 'U2STID.*kr_half_result.*,[Vv]>' kr-arithmetic.T
+        run_stage start.log "${cross}as" -march=rv64gc -mabi="$abi" -mno-relax \
+            --defsym HALF_LP64="$integer_abi" -o start.o ../kr-start.s
+        link_and_run gcc-reference kr-caller.gcc.o kr-arithmetic.gcc.o
+        link_and_run gcc-to-open64 kr-caller.gcc.o kr-arithmetic.o
+        link_and_run open64-to-gcc kr-caller.o kr-arithmetic.gcc.o
+        link_and_run open64 kr-caller.o kr-arithmetic.o
         ;;
     qemu-variadic-*)
         for name in variadic-callee variadic-caller; do
