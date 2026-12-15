@@ -144,17 +144,22 @@ static PLOC Setup_Parameter_Locations(TY_IDX type)
 }
 
 // Named LP64D reals use fa0-fa7 independently of the integer slots.
+// Complex formals use a pair in the same bank. Shared complex lowering
+// splits the incoming pseudo into its real and imaginary components.
 // The variadic tail uses only the integer register and stack sequence.
 static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
 {
     PLOC location = {};
     const bool named = next_argument++ <= Last_Fixed_Param;
-    if (named && RV64_LP64D_Real(TY_mtype(type))) {
-        FmtAssert(next_float_param < MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS,
-                  ("RV64 LP64D requires a floating point argument register"));
+    const bool complex_formal = RV64_LP64D_Complex_Formal(TY_mtype(type));
+    if (named && (RV64_LP64D_Real(TY_mtype(type)) || complex_formal)) {
+        const INT slots = complex_formal ? 2 : 1;
+        FmtAssert(next_float_param + slots <= MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS,
+                  ("RV64 LP64D requires floating-point argument registers"));
         PLOC_reg(location) = First_Float_Preg_Param_Offset + next_float_param;
-        PLOC_offset(location) = 8 * next_float_param++;
+        PLOC_offset(location) = 8 * next_float_param;
         PLOC_size(location) = TY_size(type);
+        next_float_param += slots;
         return location;
     }
     const INT words = RV64_LP64_Integer_Struct_Words(type);

@@ -2163,6 +2163,7 @@ RV64_ABI_Value_Rejection(TY_IDX type)
 }
 
 // Validate scalar variadic and fixed ABI signatures before shared lowering.
+// LP64D entries can receive a complex float in the named FP register bank.
 // The legacy no-prototype type for zero-formal definitions is still admitted.
 static const char *
 RV64_Prototype_Rejection(TY_IDX type, bool call)
@@ -2189,11 +2190,17 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
     if (variadic && TY_mtype(Tylist_Table[parm]) == MTYPE_M) {
       return "RV64 CG does not support variadic calling conventions";
     }
-    if (const char *reason = RV64_ABI_Value_Rejection(Tylist_Table[parm])) {
-      return reason;
+    const TYPE_ID mtype = TY_mtype(Tylist_Table[parm]);
+    if (!call && RV64_LP64D_Complex_Formal(mtype)) {
+      float_params += 2;
+    } else {
+      if (const char *reason = RV64_ABI_Value_Rejection(Tylist_Table[parm])) {
+        return reason;
+      }
+      if (RV64_LP64D_Real(mtype))
+        ++float_params;
     }
-    if (RV64_LP64D_Real(TY_mtype(Tylist_Table[parm])) &&
-        ++float_params > MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
+    if (float_params > MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
       return "RV64 LP64D CG does not support floating-point arguments outside fa0-fa7";
     }
   }
@@ -2201,7 +2208,8 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
 }
 
 // Inspect one mapped node while its original opcode and call type are intact.
-// Admit supported atomic intrinsic IDs on A profiles and scalar F/D on RV64GC/V.
+// Admit supported atomic IDs on A profiles and scalar F/D on RV64GC/V.
+// Shared lowering decomposes LP64D single-precision complex expressions.
 // Operand-free compiler barriers use the existing WHIRL asm statement.
 // CG validates each atomic intrinsic's operands, ordering and lowering scope.
 static const char *
@@ -2277,9 +2285,13 @@ RV64_Node_Rejection(const WN *wn)
     default:
       break;
   }
-  if ((RV64_Floating_Mtype(WN_rtype(wn)) && !RV64_Real_Registers_Enabled(WN_rtype(wn))) ||
-      (RV64_Floating_Mtype(WN_desc(wn)) && !RV64_Real_Registers_Enabled(WN_desc(wn)))) {
-    return "RV64 CG does not support floating-point or complex values";
+  const TYPE_ID types[] = {WN_rtype(wn), WN_desc(wn)};
+  for (UINT index = 0; index < sizeof(types) / sizeof(types[0]); ++index) {
+    const TYPE_ID mtype = types[index];
+    if (RV64_Floating_Mtype(mtype) && !RV64_Real_Registers_Enabled(mtype) &&
+        !RV64_LP64D_Complex_Formal(mtype)) {
+      return "RV64 CG does not support floating-point or complex values";
+    }
   }
   return NULL;
 }

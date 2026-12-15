@@ -64,18 +64,23 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     return false;
   }
 
-  // Validate named scalar operands for binary16 calls. Only the variadic
-  // tail may use integer stack slots beyond the current register-only subset.
+  // Validate the named scalar operands of a free function. C++ linkage
+  // affects the symbol name. The scalar register ABI is the same. A C
+  // zero-formal definition can use the return ABI without describing calls
+  // made through a non-prototype function type.
   bool
-  Is_abi_function(const FunctionDecl *decl) const
+  Is_abi_function(const FunctionDecl *decl, bool definition = false) const
   {
-    const auto *proto = decl->getType()->getAs<FunctionProtoType>();
-    if (!_allow_abi || !proto || proto->getCallConv() != CC_C ||
-        decl->getStorageClass() == SC_Static || decl->hasAttrs() ||
+    const auto *function_type = decl->getType()->castAs<clang::FunctionType>();
+    const auto *proto = dyn_cast<FunctionProtoType>(function_type);
+    const bool no_formal_definition = definition &&
+                                      !decl->getASTContext().getLangOpts().CPlusPlus &&
+                                      decl->doesThisDeclarationHaveABody() && decl->getNumParams() == 0;
+    if (!_allow_abi || (!proto && !no_formal_definition) || function_type->getCallConv() != CC_C ||
+        decl->getStorageClass() == SC_Static || decl->hasAttrs() || isa<CXXMethodDecl>(decl) ||
         decl->getTemplatedKind() != FunctionDecl::TK_NonTemplate ||
-        (decl->getASTContext().getLangOpts().CPlusPlus && !decl->isExternC()) ||
         (!decl->getReturnType()->isFloat16Type() &&
-         !(proto->isVariadic() &&
+         !(proto && proto->isVariadic() &&
            (decl->getReturnType()->isVoidType() || Is_linear_arg(decl->getReturnType())))))
       return false;
 
@@ -307,7 +312,7 @@ public:
       _allow_half_store = previous;
       return valid;
     }
-    if (!Is_abi_function(decl))
+    if (!Is_abi_function(decl, true))
       return Reject(decl->getLocation());
     if (!decl->doesThisDeclarationHaveABody())
       return true;

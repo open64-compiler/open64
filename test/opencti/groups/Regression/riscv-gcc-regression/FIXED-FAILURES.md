@@ -152,6 +152,19 @@ profiles. Use `--project-targets` to reproduce the recorded compile checks.
 | `r = vafn (a, c)` at line 92 was rejected after the integer cast was admitted. | Half assignment used the fixed-call validator even for a supported direct variadic call. | Use the same direct-call validator as half returns. Keep the existing ABI rules for the named argument, variadic tail and return payload. |
 | The fixture reached mapped WHIRL and failed in CG at `if (i != -7)` with `unsupported RV64 branch variant I4EQ`. | Shared branch expansion inverted the inequality to skip the abort on equality. The RV64 target hook lacked the 32-bit equality variants. | Use existing word subtraction to compare low 32 bits, then branch on zero or nonzero through the target hook. The unmodified fixture now passes under QEMU on LP64 and LP64D in OpenCTI with both Open64 and GCC 14.3. [Upstream OpenCTI replay](../RISCV64Float16/Src/variadic-check.sh) |
 
+## Shared CG recovery from the RV64 -O0 compile screen
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The C++ fixture `_Float16.C` stopped at the declaration of `foo1` after the shared CG change. | The mapper required C linkage for free functions with a binary16 return. These functions have C++ names and ordinary scalar argument and return locations. | Preserve the C++ names and admit the free functions through the existing binary16 path. The original source passes OpenCTI on RV64GC LP64 and LP64D at `-O0`. A GCC 14.3 caller checks addition, multiplication and both comparison outcomes under QEMU. |
+| `_Float16-zfhmin-4.c` and `_Float16-zhinxmin-4.c` rejected the definition of `foo()`. | C represents the empty parameter list in these definitions with a no-prototype function type. The mapper required a prototype even to lower a definition with zero formals. | Admit the zero-formal definition through scalar return lowering. Continue to validate calls according to their own types. Both originals pass OpenCTI with RV64GC LP64 and LP64D at `-O0`. A GCC caller checks the returned payload `0x3b2e`. This verifies the campaign's scalar ABI projection. |
+| `pr111533-1.c` rejected a scalar `_Complex float` formal in the RV64GCV/LP64D screen. The first replay after ABI admission stopped at `I8LT` during branch expansion. | RV64 lacked the named complex float register pair and the signed XLEN ordering cases in its branch hook. Shared WHIRL already lowered the complex operations and formed the signed loop condition. | Assign the scalar formal two consecutive FP registers through the existing ABI classifier. Reuse shared complex lowering and select native `blt`/`bge` via the RV64 branch hook. A GCC 14.3 caller verifies the values in memory for the loop and zero-trip path under QEMU. The original passes the scalar OpenCTI replay at `-O0`. This covers the register-pair ABI and finite complex arithmetic. |
+
+OpenCTI also passed all 41 existing `RISCV64Float16` checks. The seven
+focused replays retained the source, binary WHIRL, `ir_b2a -st -src` output,
+phase trace, assembly, ELF objects and QEMU logs in the workspace under
+`artifacts/riscv-cg-m1-whirl/gcc-regression/narrow-formals-o0.W7RkQN/shared-cg.mzvn48Aa/design-pr.rzPSudFW/binary16-expansion-review/final`.
+
 ## Shared RV64 word branch selection at -O0
 
 | Symptom | Root cause | Resolution |
