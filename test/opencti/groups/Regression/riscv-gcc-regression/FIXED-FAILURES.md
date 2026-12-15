@@ -165,6 +165,21 @@ variant failure. The remaining branch diagnostics comprised 124 XLEN
 integer comparisons and 30 double-precision comparisons. All 41 existing
 binary16 OpenCTI checks passed.
 
+## Shared RV64 XLEN integer branch selection at -O0
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The saved signed 64-bit ordering fixtures reported unsupported `I8LT`, `I8GE`, `I8GT`, or `I8LE`. | The original target hook lacked signed XLEN ordering. The word-branch checkpoint carries the signed ordering introduced for the complex loop. | Verify both `blt` and `bge` under LP64 and LP64D, including signed extrema and a wide negative literal. Reuse shared relation reversal and the target inverse table. |
+| Signed and unsigned 64-bit equality reached the RV64 hook as unsupported `I8EQ/NE` or `U8EQ/NE`. | The target hook had only the existing low-word equality path. The typed XLEN comparison needs both full register operands. | Map the four variants to `beq` or `bne`, materializing literals through the existing operand helper. Both ABI checks verify unequal upper halves with equal low words under QEMU. |
+| Unsigned 64-bit ordering reached the RV64 hook as unsupported `U8LT/LE/GT/GE`. | The shared branch dispatcher supplied the unsigned relation, while the target hook implemented only signed XLEN ordering. | Use `bltu` and `bgeu`. Reuse `Invert_BR_Variant` for operand reversal and `CGTARG_Invert` for the false branch sense. Both ABI checks cross bit 63 and compare register and literal operands. |
+
+Six focused OpenCTI assembly and QEMU checks and both word-branch regression
+checks passed. The compile-only replay combined 188 saved XLEN first
+blockers with 124 exposed by the word branch batch. Of those 312 cases,
+244 passed and 68 reported a different first diagnostic. Eight of those
+68 now stop at double-precision inequality. The original recipes and
+source digests match the retained campaign.
+
 ## Open frontend feature boundaries
 
 | Symptom | Root cause | Required support |

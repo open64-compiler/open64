@@ -10,6 +10,7 @@
 #include "op.h"
 #include "tn.h"
 #include "bb.h"
+#include "cgtarget.h"
 
 // Return an operand whose high bits agree with bit 31. A TN's size does
 // not guarantee the value of its high bits, because RV64 copies all of XLEN.
@@ -28,8 +29,8 @@ static TN *Sign_Extend_Word(TN *operand, OPS *ops)
 }
 
 // Append the branch for shared CFG expansion. Word comparisons use only
-// the low 32 bits. F4 comparisons write an integer predicate so reversing
-// the branch sense preserves unordered cases.
+// the low 32 bits. Integer branches use the target inverse table for the
+// false sense. F4 branches test the predicate to preserve unordered cases.
 void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
 {
   const VARIANT condition = V_br_condition(variant);
@@ -45,12 +46,27 @@ void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
     case V_BR_I4EQ:
     case V_BR_I4NE:
     case V_BR_U4EQ:
-    case V_BR_U4NE: {
-      // A word difference makes equality independent of the high XLEN bits.
-      TN *difference = Build_TN_Of_Mtype(MTYPE_I4);
-      Expand_Sub(difference, first, second, MTYPE_I4, ops);
-      const bool equal = condition == V_BR_I4EQ || condition == V_BR_U4EQ;
-      Build_OP(equal != false_branch ? TOP_beq : TOP_bne, difference, Zero_TN, target, ops);
+    case V_BR_U4NE:
+    case V_BR_I8EQ:
+    case V_BR_I8NE:
+    case V_BR_U8EQ:
+    case V_BR_U8NE: {
+      const bool word = condition == V_BR_I4EQ || condition == V_BR_I4NE ||
+                        condition == V_BR_U4EQ || condition == V_BR_U4NE;
+      const bool equal = condition == V_BR_I4EQ || condition == V_BR_U4EQ ||
+                         condition == V_BR_I8EQ || condition == V_BR_U8EQ;
+      if (word) {
+        // A word difference makes equality independent of the high XLEN bits.
+        TN *difference = Build_TN_Of_Mtype(MTYPE_I4);
+        Expand_Sub(difference, first, second, MTYPE_I4, ops);
+        first = difference;
+        second = Zero_TN;
+      } else {
+        first = RV64_Integral_Operand(first, MTYPE_I8, ops);
+        second = RV64_Integral_Operand(second, MTYPE_I8, ops);
+      }
+      const TOP opcode = equal ? TOP_beq : TOP_bne;
+      Build_OP(false_branch ? CGTARG_Invert(opcode) : opcode, first, second, target, ops);
       return;
     }
     case V_BR_I4LT:
@@ -64,21 +80,35 @@ void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
     case V_BR_I8LT:
     case V_BR_I8GE:
     case V_BR_I8GT:
-    case V_BR_I8LE: {
+    case V_BR_I8LE:
+    case V_BR_U8LT:
+    case V_BR_U8GE:
+    case V_BR_U8GT:
+    case V_BR_U8LE: {
       const bool word = condition == V_BR_I4LT || condition == V_BR_I4GE ||
                         condition == V_BR_I4GT || condition == V_BR_I4LE ||
                         condition == V_BR_U4LT || condition == V_BR_U4GE ||
                         condition == V_BR_U4GT || condition == V_BR_U4LE;
       const bool unsigned_order = condition == V_BR_U4LT || condition == V_BR_U4GE ||
-                                  condition == V_BR_U4GT || condition == V_BR_U4LE;
-      const bool swap = condition == V_BR_I4GT || condition == V_BR_I4LE ||
-                        condition == V_BR_U4GT || condition == V_BR_U4LE ||
-                        condition == V_BR_I8GT || condition == V_BR_I8LE;
-      const bool less = condition == V_BR_I4LT || condition == V_BR_I4GT ||
-                        condition == V_BR_U4LT || condition == V_BR_U4GT ||
-                        condition == V_BR_I8LT || condition == V_BR_I8GT;
-      TN *lhs = swap ? second : first;
-      TN *rhs = swap ? first : second;
+                                  condition == V_BR_U4GT || condition == V_BR_U4LE ||
+                                  condition == V_BR_U8LT || condition == V_BR_U8GE ||
+                                  condition == V_BR_U8GT || condition == V_BR_U8LE;
+      VARIANT relation = condition;
+      TN *lhs = first;
+      TN *rhs = second;
+      switch (relation) {
+        case V_BR_I4GT: case V_BR_I4LE:
+        case V_BR_U4GT: case V_BR_U4LE:
+        case V_BR_I8GT: case V_BR_I8LE:
+        case V_BR_U8GT: case V_BR_U8LE:
+          // A > B becomes B < A. A <= B becomes B >= A.
+          lhs = second;
+          rhs = first;
+          relation = Invert_BR_Variant(relation);
+          break;
+        default:
+          break;
+      }
       if (word) {
         // Sign extension preserves unsigned order when applied to both inputs.
         lhs = Sign_Extend_Word(lhs, ops);
@@ -87,9 +117,12 @@ void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
         lhs = RV64_Integral_Operand(lhs, MTYPE_I8, ops);
         rhs = RV64_Integral_Operand(rhs, MTYPE_I8, ops);
       }
+      const bool less = relation == V_BR_I4LT || relation == V_BR_U4LT ||
+                        relation == V_BR_I8LT || relation == V_BR_U8LT;
       const TOP lt = unsigned_order ? TOP_bltu : TOP_blt;
       const TOP ge = unsigned_order ? TOP_bgeu : TOP_bge;
-      Build_OP(less != false_branch ? lt : ge, lhs, rhs, target, ops);
+      const TOP opcode = less ? lt : ge;
+      Build_OP(false_branch ? CGTARG_Invert(opcode) : opcode, lhs, rhs, target, ops);
       return;
     }
     case V_BR_FEQ:
