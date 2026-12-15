@@ -5,10 +5,10 @@ December 14, 2026 · Design change for review
 The native RV64 backend uses the standard Open64 code generator. The backend
 driver loads the standard `cg.so` and enters CG through its ordinary
 registration and procedure dispatch. Future RV64 work extends this path.
-The earlier RV64 procedure generator is a source of individual target
-routines during migration. Results from that generator describe earlier
-coverage. Shared-CG qualification requires a fresh run through the standard
-module.
+The earlier RV64 procedure generator and its leaf-only allocator entry point
+are removed. Repository history preserves individual target routines for
+migration through shared CG hooks. Each migrated feature is qualified
+through the standard module.
 
 This decision updates the implementation and qualification path in the
 [RV64 retargeting plan](OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md).

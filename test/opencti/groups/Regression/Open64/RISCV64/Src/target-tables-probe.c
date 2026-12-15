@@ -91,7 +91,7 @@ int main(int argc, char **argv)
         {TOP_jal_call, 1}, {TOP_jalr_call, 1}, {TOP_ret, 1},
         {TOP_spadjust, 1},
         {TOP_amoadd_d_aqrl, atomic_enabled}, {TOP_lr_w, atomic_enabled},
-        {TOP_cmpxchg_masked_w, atomic_enabled}, {TOP_fence_rw_rw, atomic_enabled},
+        {TOP_sc_w_rl, atomic_enabled}, {TOP_fence_rw_rw, atomic_enabled},
         {TOP_fadd_d, float_enabled}, {TOP_fld, float_enabled},
         {TOP_fcvt_d_s, float_enabled}, {TOP_fsgnjn_s, float_enabled},
         {TOP_vsetvli_e32m1, vector_enabled}, {TOP_vadd_vv, vector_enabled},

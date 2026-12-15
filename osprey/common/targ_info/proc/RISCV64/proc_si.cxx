@@ -27,19 +27,6 @@ int main()
   Any_Result_Available_Time(1);
   Resource_Requirement(issue, 0);
 
-  // A reservation attempt expands to at most five instructions. A retry
-  // stays inside the pseudo and has no scheduling boundary.
-  Instruction_Group("reservation loop", RV64_DIRECT_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
-  Any_Operand_Access_Time(0);
-  Any_Result_Available_Time(5);
-  for (int cycle = 0; cycle < 5; ++cycle)
-    Resource_Requirement(issue, cycle);
-  // The masked NAND and CAS attempts expand to at most eight instructions.
-  Instruction_Group("masked reservation loop", RV64_MASKED_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
-  Any_Operand_Access_Time(0);
-  Any_Result_Available_Time(8);
-  for (int cycle = 0; cycle < 8; ++cycle)
-    Resource_Requirement(issue, cycle);
   Machine_Done();
   Targ_SI_Done("targ_si");
   return 0;

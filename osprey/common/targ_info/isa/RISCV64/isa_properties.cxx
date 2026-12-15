@@ -10,11 +10,11 @@ int main()
 {
   ISA_Properties_Begin("RISCV64");
   Instruction_Group(ISA_Property_Create("load"), RV64_LOAD(RV64_TOP) RV64_FP_LOAD(RV64_TOP)
-                    RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_RESERVATION_PSEUDOS(RV64_TOP)
+                    RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP)
                     RV64_VLOAD(RV64_TOP) RV64_VLOAD_MASKED(RV64_TOP)
                     RV64_VLOAD64(RV64_TOP) RV64_VLOAD64_MASKED(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("store"), RV64_STORE(RV64_TOP) RV64_FP_STORE(RV64_TOP)
-                    RV64_ATOMIC(RV64_TOP) RV64_SC(RV64_TOP) RV64_RESERVATION_PSEUDOS(RV64_TOP)
+                    RV64_ATOMIC(RV64_TOP) RV64_SC(RV64_TOP)
                     RV64_VSTORE(RV64_TOP) RV64_VSTORE_MASKED(RV64_TOP)
                     RV64_VSTORE64(RV64_TOP) RV64_VSTORE64_MASKED(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("xfer"), RV64_BRANCH(RV64_TOP)
@@ -36,12 +36,11 @@ int main()
                     TOP_mul, TOP_mulh, TOP_mulhu, TOP_mulw, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("noop"), TOP_nop, TOP_noop, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("dummy"), RV64_DUMMY_OPS(RV64_TOP) TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("simulated"), RV64_SIMULATED_OPS(RV64_TOP)
-                    RV64_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("simulated"), RV64_SIMULATED_OPS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("select"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("prefetch"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("likely"), TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("uniq_res"), RV64_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("uniq_res"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("predicated"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("defs_fpu_int"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("unalign_ld"), TOP_UNDEFINED);
@@ -65,13 +64,10 @@ int main()
   Instruction_Group(ISA_Property_Create("var_opnds"), TOP_asm, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("call"), RV64_CALL_DIRECT(RV64_TOP)
                     RV64_CALL_INDIRECT(RV64_TOP) TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("atomic_rmw"), RV64_ATOMIC(RV64_TOP)
-                    RV64_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("atomic_word"), RV64_ATOMIC_WORD(RV64_TOP)
-                    TOP_nand_rmw_w, TOP_cmpxchg_rmw_w,
-                    RV64_MASKED_RESERVATION_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("atomic_rmw"), RV64_ATOMIC(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("atomic_word"), RV64_ATOMIC_WORD(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("side_effects"), RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP)
-                    RV64_SC(RV64_TOP) RV64_RESERVATION_PSEUDOS(RV64_TOP) RV64_FENCE(RV64_TOP)
+                    RV64_SC(RV64_TOP) RV64_FENCE(RV64_TOP)
                     RV64_VSET(RV64_TOP) RV64_VSET64(RV64_TOP) TOP_ecall, TOP_ebreak, TOP_UNDEFINED);
   // IEEE arithmetic accrues flags without taking a trap, and integer
   // division defines its result even for a zero divisor.
@@ -81,14 +77,14 @@ int main()
   Instruction_Group(ISA_Property_Create("memtrap"), RV64_LOAD(RV64_TOP) RV64_STORE(RV64_TOP)
                     RV64_FP_MEMORY(RV64_TOP)
                     RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_SC(RV64_TOP)
-                    RV64_RESERVATION_PSEUDOS(RV64_TOP) RV64_VLOAD(RV64_TOP) RV64_VSTORE(RV64_TOP)
+                    RV64_VLOAD(RV64_TOP) RV64_VSTORE(RV64_TOP)
                     RV64_VLOAD_MASKED(RV64_TOP) RV64_VSTORE_MASKED(RV64_TOP)
                     RV64_VLOAD64(RV64_TOP) RV64_VSTORE64(RV64_TOP)
                     RV64_VLOAD64_MASKED(RV64_TOP) RV64_VSTORE64_MASKED(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("unsafe"), RV64_STORE(RV64_TOP) RV64_FP_STORE(RV64_TOP)
                     RV64_BRANCH(RV64_TOP)
                     RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_SC(RV64_TOP)
-                    RV64_RESERVATION_PSEUDOS(RV64_TOP) RV64_FENCE(RV64_TOP) RV64_VECTOR(RV64_TOP)
+                    RV64_FENCE(RV64_TOP) RV64_VECTOR(RV64_TOP)
                     RV64_J(RV64_TOP) RV64_JR(RV64_TOP)
                     TOP_ecall, TOP_ebreak, TOP_UNDEFINED);
   ISA_Properties_End();

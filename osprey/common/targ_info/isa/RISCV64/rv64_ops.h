@@ -78,14 +78,6 @@
 #define RV64_SC(X) \
   X(sc_w, 0x1800202f) X(sc_w_rl, 0x1a00202f) \
   X(sc_d, 0x1800302f) X(sc_d_rl, 0x1a00302f)
-// Allocated before expansion into a constrained reservation loop.
-#define RV64_DIRECT_RESERVATION_PSEUDOS(X) \
-  X(nand_rmw_w, 0) X(nand_rmw_d, 0) X(cmpxchg_rmw_w, 0) X(cmpxchg_rmw_d, 0)
-
-#define RV64_MASKED_RESERVATION_PSEUDOS(X) X(masked_rmw_w, 0) X(cmpxchg_masked_w, 0)
-
-#define RV64_RESERVATION_PSEUDOS(X) \
-  RV64_DIRECT_RESERVATION_PSEUDOS(X) RV64_MASKED_RESERVATION_PSEUDOS(X)
 // A6S data fences. The fm field is nonzero for the TSO fence.
 #define RV64_FENCE(X) \
   X(fence_rw_rw, 0x0330000f) X(fence_r_rw, 0x0230000f) \
@@ -145,7 +137,7 @@
 #define RV64_RETURN(X) X(ret, 0x00000067)
 #define RV64_LINK_TRANSFERS(X) RV64_CALL_DIRECT(X) RV64_CALL_INDIRECT(X) RV64_RETURN(X)
 #define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_LR(X) RV64_SC(X) \
-  RV64_RESERVATION_PSEUDOS(X) RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X) RV64_FP_MEMORY(X) RV64_FP_COMPARE(X) \
+  RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X) RV64_FP_MEMORY(X) RV64_FP_COMPARE(X) \
   RV64_FP_CONVERSIONS(X) RV64_FP_NEGATE(X) RV64_LINK_TRANSFERS(X)
 #define RV64_TOP(name, bits) TOP_##name,
 
