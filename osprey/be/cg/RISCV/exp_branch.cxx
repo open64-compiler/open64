@@ -10,16 +10,36 @@
 #include "tn.h"
 #include "bb.h"
 
-// Lower the unconditional case shared by the CFG and coverage passes.
-// Conditional variants require separate operand normalization and selection.
-void Expand_Branch(TN *target, TN *, TN *, VARIANT variant, OPS *ops)
+// Append the branch for shared CFG expansion. F4 comparisons write an
+// integer predicate, and reversing the branch sense preserves unordered cases.
+void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
 {
   const VARIANT condition = V_br_condition(variant);
-  FmtAssert(condition == V_BR_ALWAYS || condition == V_BR_NEVER,
-            ("RV64 conditional branch expansion is unavailable"));
-  if ((condition == V_BR_ALWAYS) != (V_false_br(variant) != 0)) {
-    Build_OP(TOP_jal, Zero_TN, target, ops);
+  const bool false_branch = V_false_br(variant) != 0;
+  OPCODE comparison;
+  switch (condition) {
+    case V_BR_ALWAYS:
+    case V_BR_NEVER:
+      if ((condition == V_BR_ALWAYS) != false_branch) {
+        Build_OP(TOP_jal, Zero_TN, target, ops);
+      }
+      return;
+    case V_BR_FEQ:
+    case V_BR_FNE: comparison = OPC_I4F4EQ; break;
+    case V_BR_FLT: comparison = OPC_I4F4LT; break;
+    case V_BR_FLE: comparison = OPC_I4F4LE; break;
+    case V_BR_FGT: comparison = OPC_I4F4GT; break;
+    case V_BR_FGE: comparison = OPC_I4F4GE; break;
+    default:
+      FmtAssert(FALSE, ("unsupported RV64 branch variant %s", BR_Variant_Name(condition)));
+      return;
   }
+
+  // Inequality branches on a false FEQ result, including unordered operands.
+  const bool branch_on_zero = false_branch != (condition == V_BR_FNE);
+  TN *predicate = Build_TN_Of_Mtype(MTYPE_I4);
+  Expand_Flop(comparison, predicate, first, second, NULL, ops);
+  Build_OP(branch_on_zero ? TOP_beq : TOP_bne, predicate, Zero_TN, target, ops);
 }
 
 // Preserve the return-address dependency until common CG emits the block.

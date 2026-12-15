@@ -1140,6 +1140,7 @@ WhirlExprBuilder::Convert_Implicit_Atomic(const Expr *lvalue, INTRINSIC intrinsi
 
 // Build a binary operator or assignment. RV64 atomic assignments preserve
 // sequential consistency, and half stores use the existing U2 storage type.
+// Keep runtime half conversions inside the comparison's evaluation scope.
 Result
 WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1162,6 +1163,16 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
   SRCPOS spos = SetSrcPos(getLocation(expr));
 
   BinaryOperatorKind opcode = expr->getOpcode();
+#ifdef TARG_RISCV64
+  if (expr->isComparisonOp() && opcode != BO_Cmp &&
+      lhs_type->isFloat16Type() && rhs_type->isFloat16Type()) {
+    WN *block = WhirlBlockUtil::nwBlock();
+    const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(lhs_type);
+    WN *comparison = Convert_RV64_Binary16_Expr(expr, half_ty, spos);
+    WhirlBlockUtil::popCurrentBlock();
+    return Result::nwNode(WGEN_CreateComma(WN_rtype(comparison), block, comparison), ty_idx);
+  }
+#endif
   if (opcode == clang::BO_Assign) {
 #ifdef TARG_RISCV64
     if (lhs_type->isAtomicType()) {

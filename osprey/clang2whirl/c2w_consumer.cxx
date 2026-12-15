@@ -420,11 +420,35 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseReturnStmt(stmt);
   }
 
-  // Admit scalar copies, validated arithmetic, and fixed calls into ordinary
-  // half storage. The common assignment mapper owns the store.
+  // Admit scalar comparisons of half object reads and exact literals.
+  // Permit a sign on a literal so the expression builder can preserve -0.
+  bool
+  Check_half_comparison_operand(Expr *expr)
+  {
+    if (!expr->getType()->isFloat16Type())
+      return false;
+    if (Check_half_storage_read(expr))
+      return true;
+    const Expr *literal = expr->IgnoreParens();
+    if (const auto *sign = dyn_cast<UnaryOperator>(literal)) {
+      if (sign->getOpcode() != UO_Plus && sign->getOpcode() != UO_Minus)
+        return false;
+      literal = sign->getSubExpr();
+    }
+    float value;
+    return C2W_Binary16_Literal_Operand(literal, value);
+  }
+
+  // Admit half comparisons and the existing scalar assignments in ordinary
+  // C bodies. Expression lowering owns conversion and stores.
   bool
   TraverseBinaryOperator(BinaryOperator *expr)
   {
+    if (_allow_half_store && expr->isComparisonOp() && expr->getOpcode() != BO_Cmp &&
+        expr->getLHS()->getType()->isFloat16Type() && expr->getRHS()->getType()->isFloat16Type()) {
+      return (Check_half_comparison_operand(expr->getLHS()) &&
+              Check_half_comparison_operand(expr->getRHS())) || Reject(expr->getOperatorLoc());
+    }
     if (_allow_half_store && expr->getOpcode() == BO_Assign && expr->getType()->isFloat16Type()) {
       auto *conversion = dyn_cast<CastExpr>(expr->getRHS()->IgnoreParens());
       if (Check_half_storage_ref(expr->getLHS())) {

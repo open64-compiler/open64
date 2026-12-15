@@ -144,9 +144,10 @@ profiles. Use `--project-targets` to reproduce the recorded compile checks.
 
 ## Upstream binary16 follow-up
 
-| Symptom | Root cause | Resolution status |
+| Symptom | Root cause | Resolution |
 | --- | --- | --- |
-| The unmodified `float16-basic.c` clears the volatile local declaration and its first assignment. It stops at the `r` operand of `if (r != c)` in `main` at `floatn-basic.h:69` on both ABIs. | The binary16 capability check recognizes comparisons in dedicated functions that return a comparison of two half formals. It rejects the binary16 operands of a comparison in an ordinary branch condition. | The original LP64 and LP64D OpenCTI runs still fail before WHIRL emission. GCC 14.3 compiles and runs both untouched sources. The original fixture remains outside the fixed-cases index pending branch-condition support. [Upstream OpenCTI replay](../RISCV64Float16/Src/variadic-check.sh) |
+| On LP64 and LP64D at `-O0`, `float16-basic.c` stopped at `if (r != c)` in `floatn-basic.h:69`. A focused reproduction reached shared CG after frontend admission and failed during conditional branch expansion. | The frontend admitted half comparisons only in a special return path. The RV64 `Expand_Branch` hook did not handle the single-precision branch variant issued by shared CG after binary16 widening. | Admit half storage reads and exact literals as comparison operands in ordinary C expressions. Lower to F4 comparison WHIRL with conversions scoped to the expression. The existing RV64 branch hook emits the F4 predicate and tests it with the requested branch sense. The focused OpenCTI cases compare GCC 14.3 and Open64 on both ABIs, covering all six relations, signed zero, quiet NaN, volatile halfword accesses, and short-circuit evaluation. A reduced copy of the upstream fixture runs its first three checks under QEMU on both ABIs. [Focused comparison checks](../RISCV64Float16/Src/variadic-check.sh) |
+| The original fixture advances to `r = 2 * c` at `floatn-basic.h:77` on both ABIs. | Clang inserts an integer-to-binary16 cast for `2`. The admission check for arithmetic assigned to half storage does not accept that literal operand. | Open. The original fixture still fails frontend admission. GCC 14.3 compiles and runs the unmodified fixture on both ABIs. [Upstream OpenCTI replay](../RISCV64Float16/Src/variadic-check.sh) |
 
 ## Open frontend feature boundaries
 
