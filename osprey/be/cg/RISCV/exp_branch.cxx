@@ -10,8 +10,9 @@
 #include "tn.h"
 #include "bb.h"
 
-// Append the branch for shared CFG expansion. F4 comparisons write an
-// integer predicate, and reversing the branch sense preserves unordered cases.
+// Append the branch for shared CFG expansion. Word equality compares the
+// low 32 bits. F4 comparisons write an integer predicate, and reversing the
+// branch sense preserves unordered cases.
 void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
 {
   const VARIANT condition = V_br_condition(variant);
@@ -24,6 +25,17 @@ void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
         Build_OP(TOP_jal, Zero_TN, target, ops);
       }
       return;
+    case V_BR_I4EQ:
+    case V_BR_I4NE:
+    case V_BR_U4EQ:
+    case V_BR_U4NE: {
+      // A word difference makes equality independent of the high XLEN bits.
+      TN *difference = Build_TN_Of_Mtype(MTYPE_I4);
+      Expand_Sub(difference, first, second, MTYPE_I4, ops);
+      const bool equal = condition == V_BR_I4EQ || condition == V_BR_U4EQ;
+      Build_OP(equal != false_branch ? TOP_beq : TOP_bne, difference, Zero_TN, target, ops);
+      return;
+    }
     case V_BR_FEQ:
     case V_BR_FNE: comparison = OPC_I4F4EQ; break;
     case V_BR_FLT: comparison = OPC_I4F4LT; break;

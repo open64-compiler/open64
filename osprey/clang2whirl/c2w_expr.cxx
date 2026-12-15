@@ -3925,8 +3925,9 @@ Find_non_derived_to_base(const CastExpr* expr) {
   return sub;
 }
 
-// Convert the Clang AST cast to WHIRL. A validated RV64 integer-to-half
-// store narrows an exact F4 value with the runtime helper before extracting its U2 bits.
+// Convert the Clang AST cast to WHIRL. RV64 integer-to-half stores narrow
+// an exact F4 value to U2. Half-to-integer casts widen the payload to F4 before
+// truncating toward zero; their runtime call stays inside the cast expression.
 Result
 WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
   TRACE_FUNC();
@@ -3944,6 +3945,16 @@ WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
     WN *widened = WN_Cvt(WN_rtype(value), MTYPE_F4, value);
     const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(expr->getType());
     return Result::nwNode(RV64_Narrow_To_Half_Storage(widened, half_ty, spos), to_ty);
+  }
+  if (kind == CK_FloatingToIntegral && sub->getType()->isFloat16Type()) {
+    WN *block = WhirlBlockUtil::nwBlock();
+    const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(sub->getType());
+    WN *widened = Convert_RV64_Binary16_Expr(sub, half_ty, spos);
+    const TYPE_ID integer = TY_mtype(to_ty);
+    WN *truncated = WN_Trunc(MTYPE_F4, Mtype_comparison(integer), widened);
+    WN *result = WN_Int_Type_Conversion(truncated, integer);
+    WhirlBlockUtil::popCurrentBlock();
+    return Result::nwNode(WGEN_CreateComma(WN_rtype(result), block, result), to_ty);
   }
 #endif
   switch (kind) {

@@ -200,8 +200,8 @@ Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty) 
   return st;
 }
 
-// Recognize literals and implicit integer-literal conversions whose values
-// are exact in binary16, so the arithmetic may consume them directly in F4.
+// Recognize half literals and implicit conversions of optionally signed
+// integer literals. Report only values that can enter F4 as exact half operands.
 bool
 C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value)
 {
@@ -220,12 +220,24 @@ C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value)
   const auto *cast = llvm::dyn_cast<clang::ImplicitCastExpr>(source);
   if (!cast || cast->getCastKind() != clang::CK_IntegralToFloating)
     return false;
-  const auto *literal = llvm::dyn_cast<clang::IntegerLiteral>(cast->getSubExpr()->IgnoreParens());
-  if (!literal)
+  const clang::Expr *operand = cast->getSubExpr()->IgnoreParens();
+  const auto *sign = llvm::dyn_cast<clang::UnaryOperator>(operand);
+  if (sign && sign->getOpcode() != clang::UO_Plus && sign->getOpcode() != clang::UO_Minus)
     return false;
+  const auto *literal = llvm::dyn_cast<clang::IntegerLiteral>(
+      sign ? sign->getSubExpr()->IgnoreParens() : operand);
+  if (!literal || literal->getType() != operand->getType())
+    return false;
+  llvm::APInt integer = literal->getValue();
+  const bool is_signed = operand->getType()->isSignedIntegerType();
+  if (sign && sign->getOpcode() == clang::UO_Minus) {
+    if (is_signed && integer.isMinSignedValue())
+      return false;
+    integer = -integer;
+  }
+
   llvm::APFloat converted(llvm::APFloat::IEEEhalf());
-  if (converted.convertFromAPInt(literal->getValue(),
-                                 literal->getType()->isSignedIntegerType(),
+  if (converted.convertFromAPInt(integer, is_signed,
                                  llvm::APFloat::rmNearestTiesToEven) != llvm::APFloat::opOK)
     return false;
   bool loses_info = false;

@@ -191,6 +191,16 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     return true;
   }
 
+  // Validate the direct callee and its arguments before admitting a half
+  // result at a return or store boundary. Variadic tails have their own ABI.
+  bool
+  Check_direct_half_call(CallExpr *expr)
+  {
+    const FunctionDecl *callee = expr->getDirectCallee();
+    return callee && callee->isVariadic() ? Check_variadic_call(expr)
+                                         : Check_fixed_half_call(expr);
+  }
+
   // Identify the leaves whose binary16 values the arithmetic builder can
   // widen directly from a formal, an object, or an exact literal conversion.
   bool
@@ -221,11 +231,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
              Check_half_return_operand(decl, binary->getLHS()) &&
              Check_half_return_operand(decl, binary->getRHS());
     }
-    if (auto *call = dyn_cast<CallExpr>(value->IgnoreParens())) {
-      const FunctionDecl *callee = call->getDirectCallee();
-      return callee && callee->isVariadic() ? Check_variadic_call(call)
-                                           : Check_fixed_half_call(call);
-    }
+    if (auto *call = dyn_cast<CallExpr>(value->IgnoreParens()))
+      return Check_direct_half_call(call);
     const Expr *literal = value->IgnoreParenImpCasts();
     if (const auto *sign = dyn_cast<UnaryOperator>(literal)) {
       if (sign->getOpcode() != UO_Plus && sign->getOpcode() != UO_Minus)
@@ -354,23 +361,27 @@ public:
            load->getType()->isFloat16Type() && Check_half_storage_ref(load->getSubExpr());
   }
 
-  // Validate the scalar computation and its underlying storage reads.
+  // Validate a half store. Arithmetic operands may also be exact literals
+  // because the arithmetic mapper widens those values directly to F4.
   bool
-  Check_half_store_value(Expr *expr)
+  Check_half_store_value(Expr *expr, bool arithmetic_operand = false)
   {
     if (auto *binary = dyn_cast<BinaryOperator>(expr->IgnoreParens())) {
       if (!binary->getType()->isFloat16Type() ||
           (binary->getOpcode() != BO_Add && binary->getOpcode() != BO_Sub &&
            binary->getOpcode() != BO_Mul && binary->getOpcode() != BO_Div))
         return false;
-      return Check_half_store_value(binary->getLHS()) && Check_half_store_value(binary->getRHS());
+      return Check_half_store_value(binary->getLHS(), true) &&
+             Check_half_store_value(binary->getRHS(), true);
     }
     if (auto *unary = dyn_cast<UnaryOperator>(expr->IgnoreParens())) {
       return unary->getType()->isFloat16Type() &&
              (unary->getOpcode() == UO_Plus || unary->getOpcode() == UO_Minus) &&
-             Check_half_store_value(unary->getSubExpr());
+             Check_half_store_value(unary->getSubExpr(), true);
     }
+    float literal;
     return Check_half_storage_read(expr) ||
+           (arithmetic_operand && C2W_Binary16_Literal_Operand(expr, literal)) ||
            (_variadic_scalar_body && Check_half_argument(expr));
   }
 
@@ -396,6 +407,21 @@ public:
       }
     }
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseCallExpr(expr);
+  }
+
+  // A halfword storage read may be widened before truncating to an ordinary
+  // integer type supported by the scalar mapper.
+  bool
+  TraverseImplicitCastExpr(ImplicitCastExpr *expr)
+  {
+    const QualType target = expr->getType();
+    if (_allow_half_store && expr->getCastKind() == CK_FloatingToIntegral &&
+        expr->getSubExpr()->getType()->isFloat16Type() &&
+        target->isIntegerType() && target->isBuiltinType() &&
+        _context.getTypeSize(target) <= 64) {
+      return Check_half_storage_read(expr->getSubExpr()) || Reject(expr->getExprLoc());
+    }
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseImplicitCastExpr(expr);
   }
 
   // Preserve the va_arg source type and check that it fits the scalar slot.
@@ -439,8 +465,8 @@ public:
     return C2W_Binary16_Literal_Operand(literal, value);
   }
 
-  // Admit half comparisons and the existing scalar assignments in ordinary
-  // C bodies. Expression lowering owns conversion and stores.
+  // Admit half comparisons and scalar assignments, including results of
+  // validated direct calls. Expression lowering owns conversion and stores.
   bool
   TraverseBinaryOperator(BinaryOperator *expr)
   {
@@ -457,7 +483,7 @@ public:
           if (input->getType()->isIntegerType() && _context.getTypeSize(input->getType()) <= 16)
             return TraverseStmt(input);
         } else if (auto *call = dyn_cast<CallExpr>(expr->getRHS()->IgnoreParens())) {
-          if (Check_fixed_half_call(call))
+          if (Check_direct_half_call(call))
             return true;
         } else if (Check_half_store_value(expr->getRHS())) {
           return true;
