@@ -276,8 +276,8 @@ public:
   RV64_FLOAT16_CHECKER(DiagnosticsEngine &diags, ASTContext &context, bool allow_abi)
     : _diags(diags), _context(context), _allow_abi(allow_abi) {}
 
-  // Validate each supported signature before traversing a scalar variadic
-  // body or checking a fixed binary16 operation as a whole.
+  // Check binary16 ABI boundaries separately from ordinary half storage.
+  // A fixed-prototype C function's result type does not govern its locals.
   bool TraverseFunctionDecl(FunctionDecl *decl) {
     if (Is_binary16_comparison(decl))
       return true;
@@ -294,8 +294,8 @@ public:
     }
     if (!decl->getReturnType()->isFloat16Type()) {
       const bool previous = _allow_half_store;
-      _allow_half_store = _allow_abi && decl->getReturnType()->isVoidType() &&
-          !decl->getASTContext().getLangOpts().CPlusPlus && decl->hasPrototype() && !decl->isVariadic();
+      _allow_half_store = _allow_abi && !decl->getASTContext().getLangOpts().CPlusPlus &&
+                          decl->hasPrototype() && !decl->isVariadic();
       const bool valid = RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseFunctionDecl(decl);
       _allow_half_store = previous;
       return valid;

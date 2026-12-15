@@ -91,8 +91,10 @@ case "$stem" in
     qemu-indexed-*)
         grep -Eq '^[[:space:]]+lhu[[:space:]]' "$stem.s"
         grep -Eq '^[[:space:]]+sh[[:space:]]' "$stem.s"
-        grep -Eq ':- sh .*sym:temporary.*volatile' "$stem.cg.t"
-        grep -Eq ':- lhu .*sym:temporary.*volatile' "$stem.cg.t"
+        for local in initialized temporary; do
+            grep -Eq ":- sh .*sym:$local.*volatile" "$stem.cg.t"
+            grep -Eq ":- lhu .*sym:$local.*volatile" "$stem.cg.t"
+        done
         ;;
     qemu-scalar-*)
         for op in fadd.s fsub.s fmul.s fdiv.s flt.s; do
