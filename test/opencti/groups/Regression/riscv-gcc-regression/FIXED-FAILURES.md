@@ -297,6 +297,29 @@ output and a double-precision tied output. The original `spill-12.c`
 assembles when projected to RV64GCV/LP64D at `-O0`. Its GCC test
 oracle requires RV32GCV/ILP32, save/restore helpers, and `-O3`.
 
+### RV64 LP64 floating-point register transfers at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Both native GCC interoperability checks aborted during LP64 assembly emission for a function returning `double a + b`. Passing a computed `float` in the integer argument bank also required a 32-bit payload in an XLEN register. | Shared ABI lowering assigned the integer argument and result registers correctly. RV64 handed the return TN directly to an F/D instruction, and TAS selection rejected an F4 payload destined for an XLEN GPR. | Use the existing RV64 `Expand_Flop` hook to move payloads between integer and FP banks around native arithmetic and to keep comparisons' integer results. Select `fmv.x.w` for an F4 argument to an XLEN register. The shared call classifier, return lowering, register allocator and emitter are reused. |
+
+Both `Regression/RISCV64LP64` interoperability directions pass under
+QEMU with GCC 14.3. The generated LP64 assembly uses an FPR destination
+for `fadd.d` and `fmul.s` and then transfers the result to `a0`. The
+work uses the normal Clang-to-WHIRL path and shared backend.
+
+The seven original compile-screen call ABI cases each require RV32, skip
+`-O0`, or request a distinct Zcmp `-Os` profile. The LP64 interoperability
+tests qualify the scalar ABI bug found during the follow-up.
+
+### Open RV64 vector shuffle and legacy builtin boundaries
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Six RVV shuffle entries reject GCC's runtime-mask `__builtin_shuffle`. | Clang does not recognize that spelling. Its indexed `__builtin_shufflevector` reaches the separate RV64 fixed-size WHIRL type rejection. The existing mapper's constant shuffle path also needs a backend implementation. | Pending. Establish fixed-vector type and call support, then lower runtime mask indices modulo the number of elements in the concatenated input vectors. `perm_run-7.c` is the original `-O0` runtime case. |
+| The original GNU89 `pr114639-1.c` still rejects `__builtin_apply` after dialect selection. | ABI capture and reapplication are separate from K&R argument syntax. This builtin has no Clang mapping in the tested frontend. | Pending. Its original run explicitly selects GNU89 and `-O3`. |
+| `abi-call-error-1.c` stops before the expected vector call rejection. | The Clang mapper diagnoses scalable vector representation before lowering of the unprototyped call. | Pending. Recheck its precise diagnostic once scalable RVV types can reach the call boundary. |
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |
