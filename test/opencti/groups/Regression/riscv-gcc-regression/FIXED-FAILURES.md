@@ -257,6 +257,21 @@ confirms the invalid asm line is absent from the assembly prefix.
 The scalar QEMU check passes with ordinary operands and an escaped
 `%%A0` in the same template.
 
+### RV64 driver profiles and diagnostic qualification at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The normal driver selected `-march=rv64gcv`, but Clang received the scalar G/C features only. | The driver formed the backend RV64GCV/LP64D tuple without enabling V in the frontend phase arguments. | Forward Clang's `+v` for the existing RV64GCV profile. The native driver check verifies both phases and a compiled scalar control checks `__riscv_vector`. |
+| Twenty saved atomic recipes passed GCC and failed Clang on their value argument. | The fixtures pass a pointer to the builtin's integer value parameter. Correctly typed atomics already reach shared lowering. | OpenCTI checks the original error, the equivalent typed integer case, and the original with explicit `-Wf,-Wno-error=int-conversion`. The typed and explicitly opted-in cases assemble with their expected word AMO or subword LR/SC operations under RV64GC at `-O0`. |
+| Four malformed target-attribute fixtures appeared as compile failures. | The saved compile-only verdict does not check the intentional diagnostic at the invalid declaration. | Score the non-string argument and duplicate `arch`, `cpu`, and `tune` diagnostics in OpenCTI under RV64GC/LP64 at `-O0`. |
+
+The 24 qualification checks passed. The atomic results concern the
+RV64GC `-O0` projection. Word fixtures with explicit `-O3` and fixtures
+that request Ztso retain their original profile requirements. With V
+forwarded and freestanding headers, the saved vector ABI source reaches
+the scalable WHIRL admission diagnostic. Its specific unprototyped
+vector-call diagnostic requires an admitted vector representation.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |

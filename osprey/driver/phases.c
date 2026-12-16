@@ -867,8 +867,7 @@ clang_target_cpu_name(const char *cpu) {
   return cpu;
 }
 
-// Like add_file_args but add args that must precede options specified on the
-// command line.
+// Add phase defaults before user options, including the selected Clang ISA.
 static void
 add_file_args_first (string_list_t *args, phases_t index)
 {
@@ -945,6 +944,10 @@ add_file_args_first (string_list_t *args, phases_t index)
       if (has_c) {
         add_string(args, "-target-feature");
         add_string(args, "+c");
+      }
+      if (isa == ISA_RV64GCV) {
+        add_string(args, "-target-feature");
+        add_string(args, "+v");
       }
       if (cache_feature != NULL) {
         add_string(args, "-target-feature");
