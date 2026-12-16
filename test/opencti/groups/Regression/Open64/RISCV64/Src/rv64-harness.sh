@@ -81,7 +81,9 @@ run_rv64_executable()
         rv64ima) profile=RV64IMA; isa_attr="${isa_attr}_a${version}" ;;
         rv64gc)
             profile=RV64GC
+            # Assemblers may list the implied G and M extensions explicitly.
             isa_attr="${isa_attr}_a${version}_f${version}_d${version}_c${version}"
+            isa_attr="${isa_attr}(_zicsr${version})?(_zifencei${version})?(_zmmul${version})?"
             elf_flags='0x[45],'
             abi=double-float
             ;;

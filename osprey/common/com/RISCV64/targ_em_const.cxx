@@ -16,7 +16,9 @@ void Targ_Emit_String(FILE *file, char *bytes, INT32 length, INTSC)
     fprintf(file, "\t.byte %u\n", (unsigned)(unsigned char)bytes[index]);
 }
 
-// Emit scalar bit patterns at the widths provided by the TCON type.
+// Emit exact scalar bit patterns. Each complex repetition emits the real
+// component followed by the imaginary component using its scalar width.
+// The shared initializer emitter owns the object size and section offset.
 void Targ_Emit_Const(FILE *file, TCON value, BOOL add_null, INTSC count, INTSC)
 {
   const TYPE_ID type = TCON_ty(value);
@@ -42,6 +44,10 @@ void Targ_Emit_Const(FILE *file, TCON value, BOOL add_null, INTSC count, INTSC)
         fprintf(file, "\t.8byte 0x%llx\n", (unsigned long long)bits);
         break;
       }
+      case MTYPE_C4: case MTYPE_C8:
+        Targ_Emit_Const(file, Extract_Complex_Real(value), FALSE, 1, 0);
+        Targ_Emit_Const(file, Extract_Complex_Imag(value), FALSE, 1, 0);
+        break;
       case MTYPE_STRING:
         Targ_Emit_String(file, Index_to_char_array(TCON_cp(value)),
                          TCON_len(value) + (add_null ? 1 : 0), 0);

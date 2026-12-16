@@ -172,6 +172,26 @@ packed scalar loads and stores, mixed LP64D returns in both directions,
 both original C++ empty-record fixtures with their constructors, and
 Open64/LLVM single-real record calls including FP-register exhaustion.
 
+## RV64 P0 complex global constants and profile qualification
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The saved `rvv/autovec/bug-3.c` projection and a scalar RV64GC/LP64D control hit `Invalid machine type C4 in RV64 Targ_Emit_Const` at `-O0`. | Shared layout and initializer traversal produced a valid complex TCON. The RV64 assembly constant hook accepted scalar components but lacked C4 and C8 cases. | Use the existing TCON extractors and scalar directive emission for the real and imaginary component of each repetition. Shared CG still calculates the section offsets and initializer sizes. SimpLight emits the same component order in its `Targ_Emit_Const` hook. |
+| A C8 initializer with real value −3 and imaginary value 4 held `(-3,-3)` in mapped WHIRL. A subnormal imaginary component was also replaced. | The common Clang mapper passed the evaluated real component twice to the C8 TCON constructor. | Pass the evaluated imaginary component independently. The source-interleaved WHIRL now retains both components. This common frontend change applies before target CG, including SimpLight when using the mapper. |
+| `predef-6.c` reported medlow under the saved recipe while the original source expects PIC to select medany. | The saved compile-only recipe omitted the fixture's `-fpic` directive. | Both compilers accept the fixture with `-fpic` restored. Record it as a recipe correction. |
+| `target-attr-bad-{04,08,09,10}.c` appeared as four raw compile failures. | These intentionally invalid sources expect rejection. The frozen GCC image warns that the target attribute is unsupported. | The declared RV64GC/LP64 profile produces four Open64 errors at the intended declarations for a non-string or duplicate attribute field. Score these as expected diagnostics. |
+| Fourteen vector and cryptography records remained raw failures after the scalar repair. | The saved commands project tests for vector ABI, big-endian RVV, Zvfh and Zve profiles, RV32 crypto, or individual RV64 crypto extensions onto a broader RV64 screen. | Preserve the raw results. Assign eight vector records to P3, three crypto cases to RV32, and three to their RV64 extension lane. The two RVV overload tests completed with frontend diagnostics on replay. Their original timeouts remain in the historical snapshot. |
+
+The exact saved projection of `rvv/autovec/bug-3.c` passed the OpenCTI
+compile-only replay. Its original RVV `-O2` assembly expectations are a
+separate test. The other 19 saved compile-only checks and the corrected
+profiles are recorded independently. The C4/C8 OpenCTI assembly and QEMU
+checks passed. Four symbols totaling 96 initialized bytes match the
+frozen GCC reference, including signed zeros, subnormals, repeated
+components, and a scalar in read-only storage. Shared layout places the
+const-qualified C8 array in `.data` and GCC places it in `.rodata`. The
+scalar read-only control lands in `.rodata` with both compilers.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |
