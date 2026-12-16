@@ -109,6 +109,26 @@ _start:
     li t1, 42
     li a0, 12
     bne s1, t1, .Lexit
+    # Call through the LP64D FP argument and return registers.
+    li t0, 0x420c0000
+    fmv.w.x fa0, t0
+    li t0, 0x40e00000
+    fmv.w.x fa1, t0
+    call asm_float_add
+    fmv.x.w t0, fa0
+    li t1, 0x42280000
+    li a0, 13
+    bne t0, t1, .Lexit
+
+    li t0, 0x4041800000000000
+    fmv.d.x fa0, t0
+    li t0, 0x401c000000000000
+    fmv.d.x fa1, t0
+    call asm_double_tied
+    fmv.x.d t0, fa0
+    li t1, 0x4045000000000000
+    li a0, 14
+    bne t0, t1, .Lexit
     li a0, 0
 .Lexit:
     li a7, 93

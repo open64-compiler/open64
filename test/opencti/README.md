@@ -36,7 +36,7 @@ scalar check to its stable case ID.
 | `target-options-rv64ima-targ-group.case` | `-TARG:isa=rv64ima:abi=lp64` selects the same ISA and ABI through the standard target option group. |
 | `target-options-rv64gc.case` | `-march=rv64gc -mabi=lp64d` selects the hosted profile and preserves an unrelated optimizer option. |
 | `target-options-rv64gc-lp64.case` | The driver forwards RV64GC with the explicitly selected LP64 integer calling convention and preserves an unrelated optimizer option. |
-| `target-options-rv64gcv.case` | The driver forwards the explicit RV64GCV/LP64D tuple and preserves an unrelated optimizer option. |
+| `target-options-rv64gcv.case` | The driver enables V in Clang, forwards the RV64GCV/LP64D tuple to the backend, and preserves an unrelated optimizer option. |
 | `target-options-rv64gcv-lp64-rejected.case` | The driver diagnoses an incompatible soft-float ABI selection with RV64GCV. |
 | `target-options-rv32-rejected.case` | The driver rejects `-march=rv32im`. |
 | `target-options-extension-rejected.case` | The driver rejects `-march=rv64im_zba`. |

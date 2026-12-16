@@ -25,6 +25,7 @@ void Initialize_Targ_Info(void)
     case TARGET_ISA_rv64gc_zicbom: subset = ISA_SUBSET_rv64gc_zicbom; break;
     case TARGET_ISA_rv64gc_zicbop: subset = ISA_SUBSET_rv64gc_zicbop; break;
     case TARGET_ISA_rv64gc_zicboz: subset = ISA_SUBSET_rv64gc_zicboz; break;
+    case TARGET_ISA_rv64gc_zbb: subset = ISA_SUBSET_rv64gc_zbb; break;
     default: break;
   }
   const ABI_PROPERTIES_ABI abi = Target_ABI == ABI_lp64d

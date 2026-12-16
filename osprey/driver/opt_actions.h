@@ -108,6 +108,7 @@ typedef enum {
   ISA_RV64GC_ZICBOM = 27,
   ISA_RV64GC_ZICBOP = 28,
   ISA_RV64GC_ZICBOZ = 29,
+  ISA_RV64GC_ZBB = 30,
 #ifdef TARG_LOONGSON /* add support for 2e,2f and 3 decoding*/
   ISA_LOONGSON2e =14,
   ISA_LOONGSON2f =15,
@@ -162,7 +163,7 @@ extern void Set_RISCV_Scalar_Alignment(boolean strict);
 extern const char *RISCV_Scalar_Alignment_Flag(void);
 extern char *RISCV_ABI_Option(void);
 extern boolean RISCV_Has_Zihintntl(void);
-extern const char *RISCV_Cache_Feature(void);
+extern const char *RISCV_GC_Extension_Feature(void);
 #endif
 
 /* process -F option (different for Fortran and C++) */

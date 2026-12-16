@@ -25,13 +25,16 @@ TOP OPCODE_To_TOP(OPCODE opcode)
   }
 }
 
-// Select the bit copy for a same-width integer and FP type assertion.
+// Select the bit copy for an integer and FP type assertion. Shared call
+// lowering can place an F4 payload in an XLEN-wide argument register.
 // Type assertions within the integer register file preserve the input TN.
 TOP TAS_To_TOP(WN *tas)
 {
   const TYPE_ID source = WN_rtype(WN_kid0(tas));
   const TYPE_ID result = WN_rtype(tas);
-  if (MTYPE_byte_size(source) != MTYPE_byte_size(result)) {
+  const bool word_in_xlen = source == MTYPE_F4 && MTYPE_is_integral(result) &&
+                           MTYPE_byte_size(result) == 8;
+  if (!word_in_xlen && MTYPE_byte_size(source) != MTYPE_byte_size(result)) {
     return TOP_UNDEFINED;
   }
   if (MTYPE_is_integral(source)) {

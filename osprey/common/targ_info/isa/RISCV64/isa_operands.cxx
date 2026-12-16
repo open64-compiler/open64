@@ -51,6 +51,10 @@ int main()
   Operand(0, gpr, opnd1);
   Operand(1, gpr, opnd2);
 
+  Instruction_Group("integer bit count", RV64_ZBB_CTZ(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, opnd1);
+
   Instruction_Group("floating-point ALU", RV64_FP(RV64_TOP) RV64_FP_NEGATE(RV64_TOP) TOP_UNDEFINED);
   Result(0, fpr);
   Operand(0, fpr, opnd1);

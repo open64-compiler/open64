@@ -86,13 +86,29 @@ void Expand_Sub(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
   Build_OP(word ? TOP_subw : TOP_sub, result, first, second, ops);
 }
 
-// Append a scalar F/D operation with caller-supplied operand TNs.
-// Arithmetic produces an FP value with dynamic rounding. F/D comparisons write
-// a Boolean to an integer TN and retain the architectural NaN behavior.
+// Append a scalar F/D operation. Float values assigned to integer ABI
+// registers cross register banks as bits. Comparisons still produce an
+// integer Boolean, with the architectural NaN behavior.
 void Expand_Flop(OPCODE opcode, TN *result, TN *first, TN *second, TN *, OPS *ops)
 {
   const TOP top = RV64_Floating_Binary_TOP(opcode);
   FmtAssert(top != TOP_UNDEFINED, ("unsupported RV64 floating-point operation"));
+  const TYPE_ID result_type = OPCODE_rtype(opcode);
+  const bool floating_result = MTYPE_is_float(result_type);
+  const TYPE_ID operand_type = floating_result ? result_type : OPCODE_desc(opcode);
+  const TOP from_integer = operand_type == MTYPE_F4 ? TOP_fmv_w_x : TOP_fmv_d_x;
+  if (!TN_is_float(first)) {
+    TN *fp_operand = Build_TN_Of_Mtype(operand_type);
+    Build_OP(from_integer, fp_operand, first, ops);
+    first = fp_operand;
+  }
+  if (!TN_is_float(second)) {
+    TN *fp_operand = Build_TN_Of_Mtype(operand_type);
+    Build_OP(from_integer, fp_operand, second, ops);
+    second = fp_operand;
+  }
+  TN *op_result = floating_result && !TN_is_float(result)
+      ? Build_TN_Of_Mtype(result_type) : result;
   const OPERATOR op = OPCODE_operator(opcode);
   if (op == OPR_NE) {
     // IEEE inequality is true for unordered operands as well as unequal ones.
@@ -100,9 +116,13 @@ void Expand_Flop(OPCODE opcode, TN *result, TN *first, TN *second, TN *, OPS *op
     Build_OP(top, equal, first, second, ops);
     Build_OP(TOP_xori, result, equal, Gen_Literal_TN(1, 4), ops);
   } else if (op == OPR_GT || op == OPR_GE) {
-    Build_OP(top, result, second, first, ops);
+    Build_OP(top, op_result, second, first, ops);
   } else {
-    Build_OP(top, result, first, second, ops);
+    Build_OP(top, op_result, first, second, ops);
+  }
+  if (op_result != result) {
+    const TOP to_integer = result_type == MTYPE_F4 ? TOP_fmv_x_w : TOP_fmv_x_d;
+    Build_OP(to_integer, result, op_result, ops);
   }
 }
 

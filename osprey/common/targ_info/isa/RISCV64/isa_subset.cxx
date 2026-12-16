@@ -16,6 +16,8 @@ int main()
   ISA_SUBSET zicbom = ISA_Subset_Create(rv64gc, "rv64gc_zicbom");
   ISA_SUBSET zicbop = ISA_Subset_Create(rv64gc, "rv64gc_zicbop");
   ISA_SUBSET zicboz = ISA_Subset_Create(rv64gc, "rv64gc_zicboz");
+  ISA_SUBSET zbb = ISA_Subset_Create(rv64gc, "rv64gc_zbb");
+  Instruction_Group(zbb, RV64_ZBB_CTZ(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(zicbom, RV64_ZICBOM(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(zicbop, RV64_ZICBOP(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(zicboz, RV64_ZICBOZ(RV64_TOP) TOP_UNDEFINED);

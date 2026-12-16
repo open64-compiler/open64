@@ -867,8 +867,7 @@ clang_target_cpu_name(const char *cpu) {
   return cpu;
 }
 
-// Like add_file_args but add args that must precede options specified on the
-// command line.
+// Add phase defaults before user options, including the selected Clang ISA.
 static void
 add_file_args_first (string_list_t *args, phases_t index)
 {
@@ -933,9 +932,9 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, "-target-feature");
         add_string(args, "+a");
       }
-      const char *cache_feature = RISCV_Cache_Feature();
+      const char *extension_feature = RISCV_GC_Extension_Feature();
       const boolean has_c = isa == ISA_RV64IMAFDC || isa == ISA_RV64GC ||
-                            isa == ISA_RV64GCV || cache_feature != NULL;
+                            isa == ISA_RV64GCV || extension_feature != NULL;
       if (has_c || isa == ISA_RV64GZK) {
         add_string(args, "-target-feature");
         add_string(args, "+f");
@@ -946,9 +945,13 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, "-target-feature");
         add_string(args, "+c");
       }
-      if (cache_feature != NULL) {
+      if (isa == ISA_RV64GCV) {
         add_string(args, "-target-feature");
-        add_string(args, (char *)cache_feature);
+        add_string(args, "+v");
+      }
+      if (extension_feature != NULL) {
+        add_string(args, "-target-feature");
+        add_string(args, (char *)extension_feature);
       }
       if (isa == ISA_RV64IMAFDC) {
         // Match the exact extension set before forwarding user macro options.

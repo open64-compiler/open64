@@ -244,6 +244,82 @@ assembler and diagnosed 2048 outside the signed 12-bit range. Nearby
 checks passed for generated target tables, complex globals, unaligned
 loads and stores, both binary16 ABIs, and atomic execution.
 
+### RV64 asm operand diagnostic at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `pr106544.c` compiled even though the extended asm template uses an invalid `%A0` operand modifier. | The shared formatter validated operand index zero but left the RV64 modifier unresolved. The assembler ignored it as part of a comment. | Keep shared operand substitution and use the existing RV64 postprocessing hook to reject unresolved references at the asm source line. The hook still unescapes `%%A0` as literal comment text. SimpLight reaches the same hook and has no target postprocessing for this syntax. |
+
+The RV64GC/LP64D `-O0` replay of the original `pr106544.c` reports
+`invalid 'asm': invalid operand reference` at line 5 and exits with
+status 2. The OpenCTI expected-error case checks the diagnostic and
+confirms the invalid asm line is absent from the assembly prefix.
+The scalar QEMU check passes with ordinary operands and an escaped
+`%%A0` in the same template.
+
+### RV64 driver profiles and diagnostic qualification at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The normal driver selected `-march=rv64gcv`, but Clang received the scalar G/C features only. | The driver formed the backend RV64GCV/LP64D tuple without enabling V in the frontend phase arguments. | Forward Clang's `+v` for the existing RV64GCV profile. The native driver check verifies both phases and a compiled scalar control checks `__riscv_vector`. |
+| Twenty saved atomic recipes passed GCC and failed Clang on their value argument. | The fixtures pass a pointer to the builtin's integer value parameter. Correctly typed atomics already reach shared lowering. | OpenCTI checks the original error, the equivalent typed integer case, and the original with explicit `-Wf,-Wno-error=int-conversion`. The typed and explicitly opted-in cases assemble with their expected word AMO or subword LR/SC operations under RV64GC at `-O0`. |
+| Four malformed target-attribute fixtures appeared as compile failures. | The saved compile-only verdict does not check the intentional diagnostic at the invalid declaration. | Score the non-string argument and duplicate `arch`, `cpu`, and `tune` diagnostics in OpenCTI under RV64GC/LP64 at `-O0`. |
+
+The 24 qualification checks passed. The atomic results concern the
+RV64GC `-O0` projection. Word fixtures with explicit `-O3` and fixtures
+that request Ztso retain their original profile requirements. With V
+forwarded and freestanding headers, the saved vector ABI source reaches
+the scalable WHIRL admission diagnostic. Its specific unprototyped
+vector-call diagnostic requires an admitted vector representation.
+
+### RV64 Zbb count trailing zeros at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The saved `pr106888.c` reached WHIRL as `CTZ` and stopped in RV64 intrinsic expansion. The driver also rejected the fixture's declared `rv64gc_zbb` profile. | Clang had a mapping for the builtin, but the generated RV64 ISA had no Zbb subset and the target hook had no width-specific selection. | Pass Zbb through the ordinary driver target tuple and Clang feature arguments. Generate `ctzw` and `ctz` using the standard operand, packer, and printer tables. Select the appropriate instruction from the shared intrinsic operand type. |
+
+The original source assembles at `-O0` with one `ctzw` on RV64GC/Zbb
+and LP64. Its mask remains in the unoptimized result. The two OpenCTI
+ABI controls verify both widths in WHIRL and assembly and run the
+resulting ELF under QEMU. The selected input bits distinguish 31 for
+the word case from 40 for the XLEN case.
+
+### RV64 floating-point inline asm and frontend diagnostics at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The RV64 projection of `spill-12.c` rejected a floating-point asm output and could print a corrupt constraint spelling. | The mapper accepted integer register constraints only. Clang 23 returns a temporary string for the constraint, while validation kept a non-owning view into it. The RV64 asm TN hook also had no F4/F8 register case. | Keep the constraint spelling alive and admit scalar `f` operands. Select an FP TN in the existing target asm operand hook, following SimpLight. Shared WHIRL mapping, tying, allocation and assembly substitution handle the rest. |
+| The compile screen treated three RV64 crypto operand tests and a malformed vector calling-convention attribute as failures. | The screen counted rejection as failure without checking the intended semantic diagnostic. | OpenCTI checked required constant arguments, both immediate-range endpoints, and the invalid vector attribute under the corresponding Clang frontend profiles. These checks stop at the diagnostic boundary. |
+| The GNU89 fixtures appeared to fail on implicit `int`. | The compile-only projection omitted the C dialect option. | Verify an implicit-`int` K&R control under explicit `-std=gnu89` through assembly and check its modern-dialect rejection. With GNU89, `pr114639-1.c` proceeds to the unsupported `__builtin_apply` extension. |
+
+The scalar QEMU control passes with a single-precision early-clobber
+output and a double-precision tied output. The original `spill-12.c`
+assembles when projected to RV64GCV/LP64D at `-O0`. Its GCC test
+oracle requires RV32GCV/ILP32, save/restore helpers, and `-O3`.
+
+### RV64 LP64 floating-point register transfers at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Both native GCC interoperability checks aborted during LP64 assembly emission for a function returning `double a + b`. Passing a computed `float` in the integer argument bank also required a 32-bit payload in an XLEN register. | Shared ABI lowering assigned the integer argument and result registers correctly. RV64 handed the return TN directly to an F/D instruction, and TAS selection rejected an F4 payload destined for an XLEN GPR. | Use the existing RV64 `Expand_Flop` hook to move payloads between integer and FP banks around native arithmetic and to keep comparisons' integer results. Select `fmv.x.w` for an F4 argument to an XLEN register. The shared call classifier, return lowering, register allocator and emitter are reused. |
+
+Both `Regression/RISCV64LP64` interoperability directions pass under
+QEMU with GCC 14.3. The generated LP64 assembly uses an FPR destination
+for `fadd.d` and `fmul.s` and then transfers the result to `a0`. The
+work uses the normal Clang-to-WHIRL path and shared backend.
+
+The seven original compile-screen call ABI cases each require RV32, skip
+`-O0`, or request a distinct Zcmp `-Os` profile. The LP64 interoperability
+tests qualify the scalar ABI bug found during the follow-up.
+
+### Open RV64 vector shuffle and legacy builtin boundaries
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Six RVV shuffle entries reject GCC's runtime-mask `__builtin_shuffle`. | Clang does not recognize that spelling. Its indexed `__builtin_shufflevector` reaches the separate RV64 fixed-size WHIRL type rejection. The existing mapper's constant shuffle path also needs a backend implementation. | Pending. Establish fixed-vector type and call support, then lower runtime mask indices modulo the number of elements in the concatenated input vectors. `perm_run-7.c` is the original `-O0` runtime case. |
+| The original GNU89 `pr114639-1.c` still rejects `__builtin_apply` after dialect selection. | ABI capture and reapplication are separate from K&R argument syntax. This builtin has no Clang mapping in the tested frontend. | Pending. Its original run explicitly selects GNU89 and `-O3`. |
+| `abi-call-error-1.c` stops before the expected vector call rejection. | The Clang mapper diagnoses scalable vector representation before lowering of the unprototyped call. | Pending. Recheck its precise diagnostic once scalable RVV types can reach the call boundary. |
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |

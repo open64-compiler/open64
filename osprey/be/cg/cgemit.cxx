@@ -4028,6 +4028,7 @@ char*
 #else
 static char*
 #endif
+// Format an allocated asm statement and give target diagnostics its source line.
 Generate_Asm_String (OP* asm_op, BB *bb)
 {
   UINT i;
@@ -4163,7 +4164,9 @@ Generate_Asm_String (OP* asm_op, BB *bb)
   }
 
 #if !defined(TARG_X8664) && !defined(TARG_LOONGSON)
+  Set_Error_Line(Srcpos_To_Line(OP_srcpos(asm_op)));
   CGTARG_Postprocess_Asm_String(asm_string);
+  Set_Error_Line(ERROR_LINE_UNKNOWN);
 #else
   if (strstr(asm_string, "%%")) {
     char replace[3] = { '%', '%', '\0' };

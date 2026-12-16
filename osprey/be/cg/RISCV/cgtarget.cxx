@@ -8,6 +8,7 @@
 #include "targ_isa_lits.h"
 #include "targ_sim.h"
 #include "cgexp.h"
+#include "config_targ.h"
 #include "erglob.h"
 #include "expand_riscv.h"
 #include "wn.h"
@@ -268,15 +269,23 @@ void CGTARG_Init_Asm_Constraints()
   asm_operand_count = 0;
 }
 
-// Interpret GCC's escaped percent once the common emitter has substituted
-// operands. The assembler expands instruction aliases and immediates.
+// After shared operand substitution, diagnose unresolved references before
+// unescaping literal percent signs. The caller supplies the source line.
 void CGTARG_Postprocess_Asm_String(char *text)
 {
   char *out = text;
   for (const char *scan = text; *scan; ++scan) {
+    if (*scan == '%') {
+      const unsigned char next = scan[1];
+      if (next == '%') {
+        ++scan;
+      } else if (isdigit(next) ||
+                 (isalpha(next) && isdigit(static_cast<unsigned char>(scan[2])))) {
+        ErrMsg(EC_Misc_User_Abort, "invalid 'asm': invalid operand reference");
+        return;
+      }
+    }
     *out++ = *scan;
-    if (scan[0] == '%' && scan[1] == '%')
-      ++scan;
   }
   *out = '\0';
 }
@@ -288,8 +297,9 @@ void Hardware_Workarounds()
   RV64_Legalize_Frame_Addresses();
 }
 
-// Return the register or literal TN consumed by shared ASM expansion.
-// Matching inputs reuse the already selected output TN.
+// Select an integer or floating-point register TN or an immediate for shared
+// ASM expansion. Matching inputs reuse an output TN, and unsupported forms
+// report an error before returning a placeholder for the caller.
 TN *CGTARG_TN_For_Asm_Operand(const char *constraint, const WN *value, TN *preferred,
                              ISA_REGISTER_SUBCLASS *subclass, const WN *, TY_IDX type)
 {
@@ -301,6 +311,10 @@ TN *CGTARG_TN_For_Asm_Operand(const char *constraint, const WN *value, TN *prefe
   if (*constraint == 'r' && constraint[1] == '\0') {
     const TYPE_ID mtype = value ? WN_rtype(value) : type;
     if (MTYPE_is_integral(mtype) || mtype == MTYPE_A8)
+      operand = preferred ? preferred : Build_TN_Of_Mtype(mtype);
+  } else if (*constraint == 'f' && constraint[1] == '\0') {
+    const TYPE_ID mtype = value ? WN_rtype(value) : type;
+    if (RV64_Has_FD(Target_ISA) && (mtype == MTYPE_F4 || mtype == MTYPE_F8))
       operand = preferred ? preferred : Build_TN_Of_Mtype(mtype);
   } else if ((*constraint == 'i' || *constraint == 'n') && constraint[1] == '\0') {
     if (value && WN_operator(value) == OPR_INTCONST)

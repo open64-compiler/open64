@@ -271,11 +271,20 @@ TN *Read_Modify_Write(const ATOMIC_RMW_FORM &form, TYPE_ID type, TN *base,
 } // namespace
 
 // Select RV64 intrinsic operations after shared expansion evaluates their operands.
+// Diagnose instructions that the active ISA subset cannot encode.
 void Exp_Intrinsic_Op(INTRINSIC id, TN *result, TN *base, TN *second, TYPE_ID type,
                       OPS *ops, const WN *expr)
 {
   if (RV64_Expand_Quiet_Comparison(id, result, base, second, type, ops))
     return;
+  if (id == INTRN_CTZ) {
+    const TOP top = MTYPE_byte_size(type) == 8 ? TOP_ctz : TOP_ctzw;
+    if (ISA_SUBSET_Member(ISA_SUBSET_Value, top))
+      Build_OP(top, result, base, ops);
+    else
+      ErrMsg(EC_Misc_User_Abort, "RV64 count-trailing-zeros requires Zbb");
+    return;
+  }
   if (id == INTRN_BSWAP16) {
     TN *low = Build_TN_Of_Mtype(MTYPE_U4);
     TN *high = Build_TN_Of_Mtype(MTYPE_U4);

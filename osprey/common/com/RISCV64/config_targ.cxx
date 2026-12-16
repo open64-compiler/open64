@@ -65,6 +65,7 @@ const char *Isa_Name(TARGET_ISA isa)
     case TARGET_ISA_rv64gc_zicbom: return "rv64gc_zicbom";
     case TARGET_ISA_rv64gc_zicbop: return "rv64gc_zicbop";
     case TARGET_ISA_rv64gc_zicboz: return "rv64gc_zicboz";
+    case TARGET_ISA_rv64gc_zbb: return "rv64gc_zbb";
     default: return "undefined";
   }
 }
@@ -133,6 +134,8 @@ void Configure_Target(void)
     isa = TARGET_ISA_rv64gc_zicbop;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zicboz") == 0) {
     isa = TARGET_ISA_rv64gc_zicboz;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zbb") == 0) {
+    isa = TARGET_ISA_rv64gc_zbb;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gcv") == 0) {
     isa = TARGET_ISA_rv64gcv;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gzk") == 0) {

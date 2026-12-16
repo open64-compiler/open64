@@ -405,14 +405,16 @@ Create_RV64_Asm_Clobber(const TargetInfo &target, llvm::StringRef name)
 
 // Check the RV64 operands before constructing an asm block. Return false
 // after a source diagnostic when the shared mapper cannot carry the constraints.
+// Keep the constraint spelling alive through validation and diagnostics.
 static bool
 Check_RV64_Asm(const GCCAsmStmt *stmt, ASTContext &context, DiagnosticsEngine &diags)
 {
   SourceLocation location = stmt->getAsmLoc();
   if (!stmt->isAsmGoto() && stmt->getNumOutputs() + stmt->getNumInputs() < MAX_ASM_OPERANDS) {
     for (unsigned index = 0; index < stmt->getNumOutputs(); ++index) {
-      const llvm::StringRef constraint = stmt->getOutputConstraint(index);
-      if (constraint != "=r" && constraint != "=&r" && constraint != "+r") {
+      const auto constraint = stmt->getOutputConstraint(index);
+      if (constraint != "=r" && constraint != "=&r" && constraint != "+r" &&
+          constraint != "=f" && constraint != "=&f" && constraint != "+f") {
         const unsigned id = diags.getCustomDiagID(DiagnosticsEngine::Error,
             "unsupported RISC-V WHIRL asm output constraint '%0'");
         diags.Report(stmt->getOutputExpr(index)->getExprLoc(), id) << constraint;
@@ -420,9 +422,10 @@ Check_RV64_Asm(const GCCAsmStmt *stmt, ASTContext &context, DiagnosticsEngine &d
       }
     }
     for (unsigned index = 0; index < stmt->getNumInputs(); ++index) {
-      const llvm::StringRef constraint = stmt->getInputConstraint(index);
+      const auto constraint = stmt->getInputConstraint(index);
       const Expr *input = stmt->getInputExpr(index);
-      if (constraint != "i" && constraint != "n" && constraint != "r" && constraint != "s") {
+      if (constraint != "i" && constraint != "n" && constraint != "r" &&
+          constraint != "f" && constraint != "s") {
         const unsigned id = diags.getCustomDiagID(DiagnosticsEngine::Error,
             "unsupported RISC-V WHIRL asm input constraint '%0'");
         diags.Report(input->getExprLoc(), id) << constraint;
