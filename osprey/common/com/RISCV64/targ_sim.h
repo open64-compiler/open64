@@ -57,6 +57,13 @@ static inline BOOL RV64_LP64D_Real(TYPE_ID mtype)
     return Target_ABI == ABI_lp64d && (mtype == MTYPE_F4 || mtype == MTYPE_F8);
 }
 
+// A named single-precision complex formal uses two consecutive FP argument
+// registers under LP64D. The admission check verifies that both are available.
+static inline BOOL RV64_LP64D_Complex_Formal(TYPE_ID mtype)
+{
+    return Target_ABI == ABI_lp64d && RV64_Real_Registers_Enabled(MTYPE_F4) && mtype == MTYPE_C4;
+}
+
 // Return the number of contiguous XLEN integer fields supported by the
 // current aggregate ABI, or zero for an unsupported layout.
 static inline INT RV64_LP64_Integer_Struct_Words(TY_IDX type)

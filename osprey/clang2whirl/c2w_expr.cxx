@@ -1019,7 +1019,7 @@ RV64_Binary16_Carrier(WN *value, TY_IDX carrier)
   return WN_Tas(MTYPE_F8, carrier, box);
 }
 
-// Narrow a computed F4 value with the runtime helper and return the U2 payload.
+// Narrow an F4 or F8 value directly with the runtime helper and return its payload.
 static WN *
 RV64_Narrow_To_Half_Storage(WN *value, TY_IDX half_ty, SRCPOS position)
 {
@@ -1140,6 +1140,7 @@ WhirlExprBuilder::Convert_Implicit_Atomic(const Expr *lvalue, INTRINSIC intrinsi
 
 // Build a binary operator or assignment. RV64 atomic assignments preserve
 // sequential consistency, and half stores use the existing U2 storage type.
+// Keep runtime half conversions inside the comparison's evaluation scope.
 Result
 WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1162,6 +1163,16 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
   SRCPOS spos = SetSrcPos(getLocation(expr));
 
   BinaryOperatorKind opcode = expr->getOpcode();
+#ifdef TARG_RISCV64
+  if (expr->isComparisonOp() && opcode != BO_Cmp &&
+      lhs_type->isFloat16Type() && rhs_type->isFloat16Type()) {
+    WN *block = WhirlBlockUtil::nwBlock();
+    const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(lhs_type);
+    WN *comparison = Convert_RV64_Binary16_Expr(expr, half_ty, spos);
+    WhirlBlockUtil::popCurrentBlock();
+    return Result::nwNode(WGEN_CreateComma(WN_rtype(comparison), block, comparison), ty_idx);
+  }
+#endif
   if (opcode == clang::BO_Assign) {
 #ifdef TARG_RISCV64
     if (lhs_type->isAtomicType()) {
@@ -1185,7 +1196,8 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
     }
 #ifdef TARG_RISCV64
     else if (lhs_type->isFloat16Type() &&
-             isa<BinaryOperator, UnaryOperator>(rhs_expr->IgnoreParens())) {
+             isa<BinaryOperator, UnaryOperator>(rhs_expr->IgnoreParens()) &&
+             !C2W_Is_Binary16_Literal(rhs_expr)) {
       const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(lhs_type);
       WN *value = Convert_RV64_Binary16_Expr(rhs_expr, half_ty, spos);
       rhs_r = Result::nwNode(RV64_Narrow_To_Half_Storage(value, half_ty, spos), ty_idx);
@@ -3914,8 +3926,10 @@ Find_non_derived_to_base(const CastExpr* expr) {
   return sub;
 }
 
-// Convert the Clang AST cast to WHIRL. A validated RV64 integer-to-half
-// store narrows an exact F4 value with the runtime helper before extracting its U2 bits.
+// Convert the Clang AST cast to WHIRL. RV64 integer-to-half stores narrow
+// an exact F4 value to U2. Half-to-integer casts widen the payload to F4 before
+// truncating toward zero. Real-to-half casts round directly from their
+// original width. Runtime calls stay inside the cast expression.
 Result
 WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
   TRACE_FUNC();
@@ -3933,6 +3947,27 @@ WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
     WN *widened = WN_Cvt(WN_rtype(value), MTYPE_F4, value);
     const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(expr->getType());
     return Result::nwNode(RV64_Narrow_To_Half_Storage(widened, half_ty, spos), to_ty);
+  }
+  if (kind == CK_FloatingCast &&
+      (expr->getType()->isFloat16Type() || sub->getType()->isFloat16Type())) {
+    WN *block = WhirlBlockUtil::nwBlock();
+    const bool widen = sub->getType()->isFloat16Type();
+    const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(
+        widen ? sub->getType() : expr->getType());
+    WN *value = widen ? Convert_RV64_Binary16_Expr(sub, half_ty, spos)
+                      : RV64_Narrow_To_Half_Storage(ConvertToNode(sub), half_ty, spos);
+    WhirlBlockUtil::popCurrentBlock();
+    return Result::nwNode(WGEN_CreateComma(WN_rtype(value), block, value), to_ty);
+  }
+  if (kind == CK_FloatingToIntegral && sub->getType()->isFloat16Type()) {
+    WN *block = WhirlBlockUtil::nwBlock();
+    const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(sub->getType());
+    WN *widened = Convert_RV64_Binary16_Expr(sub, half_ty, spos);
+    const TYPE_ID integer = TY_mtype(to_ty);
+    WN *truncated = WN_Trunc(MTYPE_F4, Mtype_comparison(integer), widened);
+    WN *result = WN_Int_Type_Conversion(truncated, integer);
+    WhirlBlockUtil::popCurrentBlock();
+    return Result::nwNode(WGEN_CreateComma(WN_rtype(result), block, result), to_ty);
   }
 #endif
   switch (kind) {
@@ -4905,7 +4940,7 @@ WhirlExprBuilder::ConvertLambdaExpr(const LambdaExpr *expr, Result dest) {
 }
 
 // Load an lvalue as a WHIRL rvalue. RV64 preserves implicit atomic loads
-// and uses the two-byte storage type for indexed binary16 objects.
+// and uses the two-byte storage type for indirect binary16 objects.
 Result
 WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
 #ifdef TARG_RISCV64
@@ -4921,7 +4956,7 @@ WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
     return r;
   }
 #ifdef TARG_RISCV64
-  if (expr->getType()->isFloat16Type() && r.IsArray()) {
+  if (expr->getType()->isFloat16Type() && (r.IsArray() || r.IsDeref())) {
     return r.ConvertToRValue(_builder->TB().ConvertType(expr->getType()));
   }
 #endif
@@ -5551,7 +5586,8 @@ WhirlExprBuilder::ConvertPrePostIncDec(
   }
 }
 
-// Convert unary syntax. A binary16 sign change preserves the payload bits.
+// Convert unary syntax. A binary16 sign change preserves the payload bits,
+// and a complex binary16 projection selects the matching halfword lvalue.
 // An implicit C11 increment or decrement remains an ordered read-modify-write.
 Result
 WhirlExprBuilder::ConvertUnaryOperator(const UnaryOperator *expr, BOOL retv) {
@@ -5594,6 +5630,18 @@ WhirlExprBuilder::ConvertUnaryOperator(const UnaryOperator *expr, BOOL retv) {
 
   WN *wn;
   TY_IDX dst_ty = _builder->TB().ConvertType(expr->getType());
+#ifdef TARG_RISCV64
+  if (expr->isGLValue() && expr->getType()->isFloat16Type() &&
+      (expr->getOpcode() == UO_Real || expr->getOpcode() == UO_Imag)) {
+    const Expr *operand = expr->getSubExpr();
+    const auto *complex = operand->getType()->getAs<ComplexType>();
+    if (complex && complex->getElementType()->isFloat16Type()) {
+      Result object = ConvertExpr(operand);
+      object.SetFieldId(expr->getOpcode() == UO_Real ? 1 : 2);
+      return object;
+    }
+  }
+#endif
   WN *wn_rt = NULL;
   if (expr->getOpcode() == UO_PostInc ||
       expr->getOpcode() == UO_PostDec ||

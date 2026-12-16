@@ -12,6 +12,7 @@
 #include "vstring.h"
 #include "cgemit.h"
 #include "cgemit_targ.h"
+#include "expand_riscv.h"
 
 // Section attributes were obtained from the shared section descriptor.
 void CGEMIT_Prn_Scn_In_Asm(FILE *file, const char *name, Elf64_Word type,
@@ -79,9 +80,13 @@ BOOL CGEMIT_Use_Base_ST_For_Reloc(INT, ST *)
   return FALSE;
 }
 
-INT CGEMIT_Relocs_In_Asm(TN *, ST *, vstring *, INT64 *)
+// Shared CG appends the addend. The ISA print template owns the enclosing
+// %pcrel_hi or %got_pcrel_hi syntax.
+INT CGEMIT_Relocs_In_Asm(TN *tn, ST *symbol, vstring *buffer, INT64 *)
 {
-  FmtAssert(FALSE, ("RV64 relocation has no shared assembly spelling"));
+  FmtAssert(TN_relocs(tn) == TN_RELOC_RV64_NAMED_SYMBOL,
+            ("unexpected RV64 assembly relocation"));
+  EMT_Append_Qualified_Name(buffer, symbol);
   return 0;
 }
 

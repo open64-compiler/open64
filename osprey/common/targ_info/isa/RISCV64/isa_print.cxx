@@ -51,6 +51,9 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_feq_s: return "feq.s";
     case TOP_flt_s: return "flt.s";
     case TOP_fle_s: return "fle.s";
+    case TOP_feq_d: return "feq.d";
+    case TOP_flt_d: return "flt.d";
+    case TOP_fle_d: return "fle.d";
     case TOP_fmv_w_x: return "fmv.w.x";
     case TOP_fmv_d_x: return "fmv.d.x";
     case TOP_fmv_x_w: return "fmv.x.w";
@@ -61,6 +64,10 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_fcvt_s_wu: return "fcvt.s.wu";
     case TOP_fcvt_s_l: return "fcvt.s.l";
     case TOP_fcvt_s_lu: return "fcvt.s.lu";
+    case TOP_fcvt_d_w: return "fcvt.d.w";
+    case TOP_fcvt_d_wu: return "fcvt.d.wu";
+    case TOP_fcvt_d_l: return "fcvt.d.l";
+    case TOP_fcvt_d_lu: return "fcvt.d.lu";
     case TOP_fcvt_w_s: return "fcvt.w.s";
     case TOP_fcvt_wu_s: return "fcvt.wu.s";
     case TOP_fcvt_l_s: return "fcvt.l.s";

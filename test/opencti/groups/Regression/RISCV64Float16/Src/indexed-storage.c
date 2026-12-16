@@ -9,8 +9,12 @@ void half_copy(_Float16 *out, const _Float16 *in, unsigned long i)
     out[i] = in[i];
 }
 
-void half_volatile_copy(_Float16 *out, const _Float16 *in, unsigned long i)
+/* Exercise automatic binary16 storage in a function with an integer result. */
+int half_volatile_copy(_Float16 *out, const _Float16 *in, unsigned long i)
 {
-    volatile _Float16 temporary = in[i];
+    volatile _Float16 initialized = in[i];
+    volatile _Float16 temporary;
+    temporary = initialized;
     out[i] = temporary;
+    return 17;
 }

@@ -39,11 +39,13 @@ inline TOP CGTARG_Simulated_Top(OP *op, ISA_EXEC_UNIT_PROPERTY)
   return OP_code(op);
 }
 
-// Preserve ordering at barriers and at the vector-state configuration operation.
+// Preserve ordering at barriers, including the admitted empty volatile asm,
+// and at vector-state configuration operations.
 inline BOOL CGTARG_Is_OP_Barrier(OP *op)
 {
   const TOP top = OP_code(op);
-  return top == TOP_fwd_bar || top == TOP_bwd_bar || top == TOP_fence_rw_rw ||
+  return top == TOP_asm || top == TOP_fwd_bar || top == TOP_bwd_bar ||
+         top == TOP_fence_rw_rw ||
          top == TOP_fence_r_rw || top == TOP_fence_rw_w || top == TOP_fence_tso ||
          top == TOP_vsetvli_e32m1 || top == TOP_vsetvli_e64m1 ||
          TOP_is_atomic_rmw(top) || top == TOP_ecall || top == TOP_ebreak;

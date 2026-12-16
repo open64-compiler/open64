@@ -6,7 +6,7 @@ ulimit -c 0
 
 case_name=${1##*/}
 case "$case_name" in
-    qemu-variadic-*.case|qemu-kr-*.case|gcc-float16-basic-*.case)
+    qemu-variadic-*.case|qemu-kr-*.case|gcc-float16-basic-*.case|qemu-half-branch-*.case)
         exec sh ./variadic-check.sh "$case_name" ;;
     asm-globals.case|qemu-globals.case|asm-globals-lp64.case|qemu-globals-lp64.case|qemu-complex-globals*.case|qemu-array-globals*.case)
         exec ./globals-check.sh "$case_name" ;;
@@ -88,8 +88,10 @@ case "$stem" in
         grep -Fq 'out[i] = in[i];' "$stem.T"
         test "$(grep -Ec 'U(4|8)U2ILOAD' "$stem.T")" -eq 4
         test "$(grep -c 'U2ISTORE' "$stem.T")" -eq 3
-        grep -Eq 'U2STID.*temporary.*,[Vv]>' "$stem.T"
-        grep -Eq 'U(4|8)U2LDID.*temporary.*,[Vv]>' "$stem.T"
+        for local in initialized temporary; do
+            grep -Eq "U2STID.*$local.*,[Vv]>" "$stem.T"
+            grep -Eq "U(4|8)U2LDID.*$local.*,[Vv]>" "$stem.T"
+        done
         widen_carrier=F4
         narrow_carrier=F8
         if [ "$abi" = lp64 ]; then widen_carrier=U4; narrow_carrier=U4; fi

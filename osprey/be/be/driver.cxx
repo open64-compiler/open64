@@ -2163,19 +2163,30 @@ RV64_ABI_Value_Rejection(TY_IDX type)
 }
 
 // Validate scalar variadic and fixed ABI signatures before shared lowering.
-// The legacy no-prototype type for zero-formal definitions is still admitted.
+// LP64D entries can receive a complex float in the named FP register bank.
+// A null call node checks a definition. An unprototyped call can use the
+// ordinary ABI when it is direct, has no actuals, and has a scalar or void result.
 static const char *
-RV64_Prototype_Rejection(TY_IDX type, bool call)
+RV64_Prototype_Rejection(TY_IDX type, const WN *call)
 {
   const bool variadic = TY_is_varargs(type);
   if (variadic && (!TY_has_prototype(type) || Tylist_Table[TY_parms(type)] == 0 ||
                    TY_mtype(TY_ret_type(type)) == MTYPE_M)) {
     return "RV64 CG does not support variadic calling conventions";
   }
-  if ((call && !TY_has_prototype(type)) || TY_has_optional_args(type)) {
+  if (TY_has_optional_args(type)) {
     return "RV64 CG requires fixed, prototyped scalar calls";
   }
   const TY_IDX result = TY_ret_type(type);
+  if (call && !TY_has_prototype(type)) {
+    const bool scalar_or_void = TY_kind(result) == KIND_SCALAR ||
+                                TY_kind(result) == KIND_POINTER ||
+                                TY_mtype(result) == MTYPE_V;
+    if (WN_operator(call) != OPR_CALL || WN_num_actuals(call) != 0 ||
+        Tylist_Table[TY_parms(type)] != 0 || !scalar_or_void) {
+      return "RV64 CG requires fixed, prototyped scalar calls";
+    }
+  }
   if (TY_return_to_param(type) || TY_return_in_mem(result)) {
     return "RV64 CG does not support aggregate or wide calling conventions";
   }
@@ -2189,11 +2200,17 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
     if (variadic && TY_mtype(Tylist_Table[parm]) == MTYPE_M) {
       return "RV64 CG does not support variadic calling conventions";
     }
-    if (const char *reason = RV64_ABI_Value_Rejection(Tylist_Table[parm])) {
-      return reason;
+    const TYPE_ID mtype = TY_mtype(Tylist_Table[parm]);
+    if (!call && RV64_LP64D_Complex_Formal(mtype)) {
+      float_params += 2;
+    } else {
+      if (const char *reason = RV64_ABI_Value_Rejection(Tylist_Table[parm])) {
+        return reason;
+      }
+      if (RV64_LP64D_Real(mtype))
+        ++float_params;
     }
-    if (RV64_LP64D_Real(TY_mtype(Tylist_Table[parm])) &&
-        ++float_params > MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
+    if (float_params > MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS) {
       return "RV64 LP64D CG does not support floating-point arguments outside fa0-fa7";
     }
   }
@@ -2201,7 +2218,9 @@ RV64_Prototype_Rejection(TY_IDX type, bool call)
 }
 
 // Inspect one mapped node while its original opcode and call type are intact.
-// Admit supported atomic intrinsic IDs on A profiles and scalar F/D on RV64GC/V.
+// Admit supported atomic IDs on A profiles and scalar F/D on RV64GC/V.
+// Shared lowering decomposes LP64D single-precision complex expressions.
+// Operand-free compiler barriers use the existing WHIRL asm statement.
 // CG validates each atomic intrinsic's operands, ordering and lowering scope.
 static const char *
 RV64_Node_Rejection(const WN *wn)
@@ -2211,8 +2230,17 @@ RV64_Node_Rejection(const WN *wn)
       if (ST_asm_function_st(*WN_st(wn))) {
         return "RV64 CG does not support inline assembly";
       }
-      return RV64_Prototype_Rejection(ST_pu_type(WN_st(wn)), false);
+      return RV64_Prototype_Rejection(ST_pu_type(WN_st(wn)), NULL);
     case OPR_ASM_STMT:
+      if (WN_kid_count(wn) == 2 && WN_asm_string(wn)[0] == '\0' &&
+          WN_Asm_Volatile(wn) && WN_Asm_Clobbers_Mem(wn) && !WN_Asm_Clobbers_Cc(wn) &&
+          WN_asm_clobbers(wn) && WN_operator(WN_asm_clobbers(wn)) == OPR_BLOCK &&
+          WN_first(WN_asm_clobbers(wn)) == NULL &&
+          WN_asm_constraints(wn) && WN_operator(WN_asm_constraints(wn)) == OPR_BLOCK &&
+          WN_first(WN_asm_constraints(wn)) == NULL) {
+        return NULL;
+      }
+      return "RV64 CG does not support inline assembly";
     case OPR_ASM_EXPR:
       return "RV64 CG does not support inline assembly";
     case OPR_INTRINSIC_CALL:
@@ -2255,7 +2283,7 @@ RV64_Node_Rejection(const WN *wn)
           }
         }
       }
-      return RV64_Prototype_Rejection(type, true);
+      return RV64_Prototype_Rejection(type, wn);
     }
     case OPR_PARM:
       return RV64_ABI_Value_Rejection(WN_ty(wn));
@@ -2267,9 +2295,13 @@ RV64_Node_Rejection(const WN *wn)
     default:
       break;
   }
-  if ((RV64_Floating_Mtype(WN_rtype(wn)) && !RV64_Real_Registers_Enabled(WN_rtype(wn))) ||
-      (RV64_Floating_Mtype(WN_desc(wn)) && !RV64_Real_Registers_Enabled(WN_desc(wn)))) {
-    return "RV64 CG does not support floating-point or complex values";
+  const TYPE_ID types[] = {WN_rtype(wn), WN_desc(wn)};
+  for (UINT index = 0; index < sizeof(types) / sizeof(types[0]); ++index) {
+    const TYPE_ID mtype = types[index];
+    if (RV64_Floating_Mtype(mtype) && !RV64_Real_Registers_Enabled(mtype) &&
+        !RV64_LP64D_Complex_Formal(mtype)) {
+      return "RV64 CG does not support floating-point or complex values";
+    }
   }
   return NULL;
 }

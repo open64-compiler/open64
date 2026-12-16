@@ -215,6 +215,18 @@ preserve the 48 high NaN-box bits. The shared parameter and return classifier
 assigns the ABI registers. The RV64 target hooks emit the required register
 moves and width-specific memory operations.
 
+Constant procedure statics use the same evaluated initializer path as
+file-scope data. Direct dereferences of scalar half pointer parameters
+load and store halfwords. A named complex binary16 object supports
+`__real__` and `__imag__` component lvalues through the existing record
+fields. Executable complex binary16 arithmetic and by-value calls
+receive separate diagnostics.
+
+The admitted scalar casts widen a halfword read to `float`, or narrow
+`float` and `double` expressions directly to halfword storage. They use
+the corresponding LLVM compiler-rt conversion at the cast so a double
+input is rounded directly to binary16.
+
 Admitted scalar arithmetic widens binary16 operands to `F4`, uses the common
 WHIRL arithmetic and comparisons, and narrows an arithmetic result once.
 Baseline RV64GC uses LLVM compiler-rt conversion helpers. The OpenCTI

@@ -98,6 +98,32 @@ case "$stem" in
         compile_open64 float16-basic "$PWD/float16-basic.c" -std=gnu17 -internal-isystem "$headers"
         link_and_run open64 float16-basic.o
         ;;
+    qemu-half-branch-*)
+        source=$(readlink -f ../half-branch.c)
+        compile_gcc half-branch "$source"
+        run_stage start.log "${cross}as" -march=rv64gc -mabi="$abi" -mno-relax \
+            -o start.o ../half-branch-start.s
+        link_and_run gcc-reference half-branch.gcc.o
+        compile_open64 half-branch "$source"
+        for relation in EQ NE LT LE GT GE; do
+            grep -Eq "(I4|B)F4$relation" half-branch.T
+        done
+        grep -Eq 'U4U2LDID.*half_branch_rhs.*,[Vv]>' half-branch.T
+        for listing in half-branch.s half-branch.gcc.s; do
+            for instruction in 'feq.s' 'flt.s' 'fle.s' lhu sh; do
+                grep -Fwq "$instruction" "$listing"
+            done
+            # One halfword read per volatile operand, plus local initialization.
+            awk '
+                /^half_ne:/ { in_ne = 1 }
+                /^half_eq:/ { in_ne = 0 }
+                in_ne && $1 == "lhu" { loads++ }
+                in_ne && $1 == "sh" { stores++ }
+                END { exit !(loads == 3 && stores == 1) }
+            ' "$listing"
+        done
+        link_and_run open64 half-branch.o
+        ;;
     qemu-kr-*)
         invalid=$(readlink -f ../kr-invalid-call.c)
         for form in mismatched unknown; do

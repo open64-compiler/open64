@@ -2973,8 +2973,13 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
           retw = RV64_Emit_Binary16_Conversion(retw, half_ty, false, GetSrcPos());
       }
     }
+    const Expr *literal = value;
+    if (const auto *sign = dyn_cast<UnaryOperator>(value)) {
+      if (sign->getOpcode() == UO_Plus || sign->getOpcode() == UO_Minus)
+        literal = sign->getSubExpr()->IgnoreParenImpCasts();
+    }
     if (!retw && retv->getType()->isFloat16Type() &&
-        isa<FloatingLiteral, IntegerLiteral, UnaryOperator>(value)) {
+        isa<FloatingLiteral, IntegerLiteral>(literal)) {
       Expr::EvalResult evaluated;
       FmtAssert(retv->EvaluateAsRValue(evaluated, *_builder->Context()) &&
                 !evaluated.HasSideEffects && evaluated.Val.isFloat(),

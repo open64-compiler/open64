@@ -47,6 +47,7 @@ static char *cgemit_rcs_id = "$Source: /scratch/mee/2.4-65/kpro64-pending/be/cg/
 
 #include "dwarf_DST_mem.h"
 #include "symtab.h"
+#include "vstring.h"
 
 /* Initialize for emitting of a source file: */
 extern void EMT_Begin_File (
@@ -98,6 +99,9 @@ extern BOOL CG_inhibit_size_directive;
 
 /* Write a qualified name to a file. */
 extern void EMT_Write_Qualified_Name (FILE *f, ST *st);
+
+// Append the assembler spelling of a named symbol to an existing buffer.
+extern void EMT_Append_Qualified_Name(vstring *buffer, ST *st);
 
 #if defined(BUILD_OS_DARWIN)
 /* Return log base two of an integer (used for .align) */

@@ -1,6 +1,6 @@
 // Expand scalar RV64 addressing from shared symbol and frame layout.
-// Stack offsets are finalized by the shared emitter. Assembler relocations
-// resolve addresses of objects with static storage duration.
+// Frame displacements are legalized after shared frame layout. Assembler
+// relocations resolve addresses of objects with static storage duration.
 // See doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include "defs.h"
@@ -16,6 +16,9 @@
 #include "targ_isa_lits.h"
 #include "tn.h"
 #include "tag.h"
+#include "bb.h"
+#include "tn_map.h"
+#include "expand_riscv.h"
 
 // Select the memory width and extension. An LP64 real value held in an
 // integer ABI register is transported at its existing width.
@@ -52,7 +55,8 @@ static TOP Store_TOP(TYPE_ID storage_type, const TN *value)
 }
 
 // Use the existing OP tag service to pair the high relocation with its
-// consumer. The GOT path materializes the symbol itself before adding offsets.
+// consumer. The high operand uses the shared assembler symbol spelling.
+// The GOT path materializes the symbol itself before adding offsets.
 static void Expand_Static_Address(TN *result, ST *symbol, INT64 offset, OPS *ops)
 {
   if (ST_is_thread_local(symbol)) {
@@ -65,7 +69,7 @@ static void Expand_Static_Address(TN *result, ST *symbol, INT64 offset, OPS *ops
   TN *high = Build_TN_Of_Mtype(Pointer_Mtype);
   const LABEL_IDX tag = Gen_Tag();
   Build_OP(got ? TOP_auipc_got : TOP_auipc_pcrel, high,
-           Gen_Symbol_TN(symbol, got ? 0 : offset, TN_RELOC_NONE), ops);
+           Gen_Symbol_TN(symbol, got ? 0 : offset, TN_RELOC_RV64_NAMED_SYMBOL), ops);
   Set_OP_Tag(OPS_last(ops), tag);
   TN *address = got && offset != 0 ? Build_TN_Of_Mtype(Pointer_Mtype) : result;
   Build_OP(got ? TOP_ld_pcrel : TOP_addi_pcrel, address, high, Gen_Tag_TN(tag), ops);
@@ -74,9 +78,16 @@ static void Expand_Static_Address(TN *result, ST *symbol, INT64 offset, OPS *ops
   }
 }
 
-// Preserve a symbolic frame displacement for late resolution. A static
-// symbol instead uses a relocated address and a zero memory displacement.
-static void Resolve_Symbol_Address(ST *symbol, INT64 offset, TN *&base, TN *&disp, OPS *ops)
+// A frame marker with this variant produces the private address of one
+// memory operation. The late selector can then move the signed residue
+// into that operation when it still directly follows the marker.
+static const VARIANT Frame_Memory_Address = 1;
+
+// Preserve frame symbols with a real allocated address result. Static
+// symbols continue to use their relocation pairs. A supplied result is
+// the destination of a standalone address expression.
+static void Resolve_Symbol_Address(ST *symbol, INT64 offset, TN *&base, TN *&disp,
+                                   OPS *ops, TN *result = NULL)
 {
   Allocate_Object(symbol);
   ST *base_symbol;
@@ -90,7 +101,11 @@ static void Resolve_Symbol_Address(ST *symbol, INT64 offset, TN *&base, TN *&dis
   }
   base = base_symbol == SP_Sym ? SP_TN : FP_TN;
   if (symbol != base_symbol) {
-    disp = Gen_Symbol_TN(symbol, offset, TN_RELOC_NONE);
+    TN *address = result ? result : Build_TN_Of_Mtype(Pointer_Mtype);
+    Build_OP(TOP_frame_addr, address, base, Gen_Symbol_TN(symbol, offset, TN_RELOC_NONE), ops);
+    if (result == NULL) OP_variant(OPS_last(ops)) = Frame_Memory_Address;
+    base = address;
+    disp = Gen_Literal_TN(0, 4);
   } else if (ISA_LC_Value_In_Class(base_offset, LC_simm12)) {
     disp = Gen_Literal_TN(base_offset, 4);
   } else {
@@ -131,8 +146,95 @@ void Exp_Lda(TYPE_ID, TN *result, ST *symbol, INT64 offset, OPERATOR, OPS *ops)
 {
   TN *base;
   TN *disp;
-  Resolve_Symbol_Address(symbol, offset, base, disp, ops);
-  Build_OP(TOP_addi, result, base, disp, ops);
+  Resolve_Symbol_Address(symbol, offset, base, disp, ops, result);
+  if (base != result || !TN_is_zero(disp)) {
+    Build_OP(TOP_addi, result, base, disp, ops);
+  }
+}
+
+// Replace a frame marker using only its assigned register. If its sole
+// user is the adjacent memory operation, use that operation's immediate
+// field for the signed residue. Otherwise compute the full address here.
+static void Legalize_Frame_Address(BB *bb, OP *op, const hTN_MAP32 uses)
+{
+  TN *address = OP_result(op, 0);
+  TN *base = OP_opnd(op, 0);
+  TN *symbol = OP_opnd(op, 1);
+  ST *frame_base;
+  INT64 displacement;
+  Base_Symbol_And_Offset_For_Addressing(TN_var(symbol), TN_offset(symbol),
+                                       &frame_base, &displacement);
+  FmtAssert((frame_base == SP_Sym && base == SP_TN) ||
+            (frame_base == FP_Sym && base == FP_TN),
+            ("RV64 frame address base changed after register allocation"));
+
+  OPS expanded = OPS_EMPTY;
+  OP *next = OP_next(op);
+  bool folded = false;
+  const INT64 low = RV64_Immediate_Low(displacement);
+  if (OP_variant(op) == Frame_Memory_Address && !TN_is_dedicated(address) &&
+      hTN_MAP32_Get(uses, address) == 2 && next && (OP_load(next) || OP_store(next))) {
+    const INT base_index = OP_find_opnd_use(next, OU_base);
+    const INT offset_index = OP_find_opnd_use(next, OU_offset);
+    if (base_index >= 0 && offset_index >= 0 && OP_opnd(next, base_index) == address &&
+        TN_is_zero(OP_opnd(next, offset_index))) {
+      if (low == displacement) {
+        Set_OP_opnd(next, base_index, base);
+        Set_OP_opnd(next, offset_index, symbol);
+      } else {
+        const INT64 high = static_cast<INT64>(static_cast<UINT64>(displacement) -
+                                             static_cast<UINT64>(low));
+        RV64_Expand_Allocated_Immediate(address, high, &expanded);
+        Build_OP(TOP_add, address, base, address, &expanded);
+        Set_OP_opnd(next, offset_index, Gen_Literal_TN(low, 4));
+      }
+      folded = true;
+    }
+  }
+
+  if (!folded) {
+    if (low == displacement) {
+      Build_OP(TOP_addi, address, base, Gen_Literal_TN(displacement, 4), &expanded);
+    } else {
+      RV64_Expand_Allocated_Immediate(address, displacement, &expanded);
+      Build_OP(TOP_add, address, base, address, &expanded);
+    }
+  }
+
+  OP *native_op;
+  FOR_ALL_OPS_OPs_FWD(&expanded, native_op) OP_srcpos(native_op) = OP_srcpos(op);
+  BB_Insert_Ops_Before(bb, op, &expanded);
+  BB_Remove_Op(bb, op);
+}
+
+// Legalize before branch layout so PC accounting sees the native sequence.
+// Count references to private addresses before rewriting their producers.
+void RV64_Legalize_Frame_Addresses()
+{
+  hTN_MAP32 uses = hTN_MAP32_Create(&MEM_pu_pool);
+  for (BB *bb = REGION_First_BB; bb; bb = BB_next(bb)) {
+    for (OP *op = BB_first_op(bb); op; op = OP_next(op)) {
+      if (OP_code(op) == TOP_frame_addr && OP_variant(op) == Frame_Memory_Address) {
+        hTN_MAP32_Set(uses, OP_result(op, 0), 1);
+      }
+    }
+  }
+  for (BB *bb = REGION_First_BB; bb; bb = BB_next(bb)) {
+    for (OP *op = BB_first_op(bb); op; op = OP_next(op)) {
+      for (INT i = 0; i < OP_opnds(op); ++i) {
+        TN *operand = OP_opnd(op, i);
+        const INT count = hTN_MAP32_Get(uses, operand);
+        if (count != 0) hTN_MAP32_Set(uses, operand, count + 1);
+      }
+    }
+  }
+  for (BB *bb = REGION_First_BB; bb; bb = BB_next(bb)) {
+    for (OP *op = BB_first_op(bb); op; ) {
+      OP *next = OP_next(op);
+      if (OP_code(op) == TOP_frame_addr) Legalize_Frame_Address(bb, op, uses);
+      op = next;
+    }
+  }
 }
 
 // Normalize an explicit displacement before register assignment.
