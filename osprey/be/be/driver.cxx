@@ -2164,19 +2164,29 @@ RV64_ABI_Value_Rejection(TY_IDX type)
 
 // Validate scalar variadic and fixed ABI signatures before shared lowering.
 // LP64D entries can receive a complex float in the named FP register bank.
-// The legacy no-prototype type for zero-formal definitions is still admitted.
+// A null call node checks a definition. An unprototyped call can use the
+// ordinary ABI when it is direct, has no actuals, and has a scalar or void result.
 static const char *
-RV64_Prototype_Rejection(TY_IDX type, bool call)
+RV64_Prototype_Rejection(TY_IDX type, const WN *call)
 {
   const bool variadic = TY_is_varargs(type);
   if (variadic && (!TY_has_prototype(type) || Tylist_Table[TY_parms(type)] == 0 ||
                    TY_mtype(TY_ret_type(type)) == MTYPE_M)) {
     return "RV64 CG does not support variadic calling conventions";
   }
-  if ((call && !TY_has_prototype(type)) || TY_has_optional_args(type)) {
+  if (TY_has_optional_args(type)) {
     return "RV64 CG requires fixed, prototyped scalar calls";
   }
   const TY_IDX result = TY_ret_type(type);
+  if (call && !TY_has_prototype(type)) {
+    const bool scalar_or_void = TY_kind(result) == KIND_SCALAR ||
+                                TY_kind(result) == KIND_POINTER ||
+                                TY_mtype(result) == MTYPE_V;
+    if (WN_operator(call) != OPR_CALL || WN_num_actuals(call) != 0 ||
+        Tylist_Table[TY_parms(type)] != 0 || !scalar_or_void) {
+      return "RV64 CG requires fixed, prototyped scalar calls";
+    }
+  }
   if (TY_return_to_param(type) || TY_return_in_mem(result)) {
     return "RV64 CG does not support aggregate or wide calling conventions";
   }
@@ -2220,7 +2230,7 @@ RV64_Node_Rejection(const WN *wn)
       if (ST_asm_function_st(*WN_st(wn))) {
         return "RV64 CG does not support inline assembly";
       }
-      return RV64_Prototype_Rejection(ST_pu_type(WN_st(wn)), false);
+      return RV64_Prototype_Rejection(ST_pu_type(WN_st(wn)), NULL);
     case OPR_ASM_STMT:
       if (WN_kid_count(wn) == 2 && WN_asm_string(wn)[0] == '\0' &&
           WN_Asm_Volatile(wn) && WN_Asm_Clobbers_Mem(wn) && !WN_Asm_Clobbers_Cc(wn) &&
@@ -2273,7 +2283,7 @@ RV64_Node_Rejection(const WN *wn)
           }
         }
       }
-      return RV64_Prototype_Rejection(type, true);
+      return RV64_Prototype_Rejection(type, wn);
     }
     case OPR_PARM:
       return RV64_ABI_Value_Rejection(WN_ty(wn));

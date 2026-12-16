@@ -30,7 +30,7 @@ static TN *Sign_Extend_Word(TN *operand, OPS *ops)
 
 // Append the branch for shared CFG expansion. Word comparisons use only
 // the low 32 bits. Integer branches use the target inverse table for the
-// false sense. F4 branches test the predicate to preserve unordered cases.
+// false sense. F/D branches test the predicate to preserve unordered cases.
 void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
 {
   const VARIANT condition = V_br_condition(variant);
@@ -131,13 +131,20 @@ void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
     case V_BR_FLE: comparison = OPC_I4F4LE; break;
     case V_BR_FGT: comparison = OPC_I4F4GT; break;
     case V_BR_FGE: comparison = OPC_I4F4GE; break;
+    case V_BR_DEQ:
+    case V_BR_DNE: comparison = OPC_I4F8EQ; break;
+    case V_BR_DLT: comparison = OPC_I4F8LT; break;
+    case V_BR_DLE: comparison = OPC_I4F8LE; break;
+    case V_BR_DGT: comparison = OPC_I4F8GT; break;
+    case V_BR_DGE: comparison = OPC_I4F8GE; break;
     default:
       FmtAssert(FALSE, ("unsupported RV64 branch variant %s", BR_Variant_Name(condition)));
       return;
   }
 
   // Inequality branches on a false FEQ result, including unordered operands.
-  const bool branch_on_zero = false_branch != (condition == V_BR_FNE);
+  const bool not_equal = condition == V_BR_FNE || condition == V_BR_DNE;
+  const bool branch_on_zero = false_branch != not_equal;
   TN *predicate = Build_TN_Of_Mtype(MTYPE_I4);
   Expand_Flop(comparison, predicate, first, second, NULL, ops);
   Build_OP(branch_on_zero ? TOP_beq : TOP_bne, predicate, Zero_TN, target, ops);

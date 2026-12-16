@@ -90,15 +90,18 @@
   X(fmul_s, 0x10007053) X(fmul_d, 0x12007053) \
   X(fdiv_s, 0x18007053) X(fdiv_d, 0x1a007053)
 #define RV64_FP(X) RV64_FP_ARITH(X) X(fsgnj_s, 0x20000053) X(fsgnj_d, 0x22000053)
-// F4 comparisons use two FPR sources and write a Boolean to a GPR.
+// Scalar F/D comparisons use two FPR sources and write a Boolean to a GPR.
 #define RV64_FP_COMPARE(X) \
   X(feq_s, 0xa0002053) \
   X(flt_s, 0xa0001053) \
-  X(fle_s, 0xa0000053)
+  X(fle_s, 0xa0000053) \
+  X(feq_d, 0xa2002053) X(flt_d, 0xa2001053) X(fle_d, 0xa2000053)
 // Conversion encodings carry their rounding mode. C truncation uses RTZ.
 #define RV64_FP_FROM_INT(X) \
   X(fcvt_s_w, 0xd0007053) X(fcvt_s_wu, 0xd0107053) \
-  X(fcvt_s_l, 0xd0207053) X(fcvt_s_lu, 0xd0307053)
+  X(fcvt_s_l, 0xd0207053) X(fcvt_s_lu, 0xd0307053) \
+  X(fcvt_d_w, 0xd2000053) X(fcvt_d_wu, 0xd2100053) \
+  X(fcvt_d_l, 0xd2207053) X(fcvt_d_lu, 0xd2307053)
 #define RV64_FP_TRUNC_INT(X) \
   X(fcvt_w_s, 0xc0001053) X(fcvt_wu_s, 0xc0101053) \
   X(fcvt_l_s, 0xc0201053) X(fcvt_lu_s, 0xc0301053)

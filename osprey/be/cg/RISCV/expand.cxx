@@ -87,7 +87,7 @@ void Expand_Sub(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
 }
 
 // Append a scalar F/D operation with caller-supplied operand TNs.
-// Arithmetic produces an FP value with dynamic rounding. F4 comparisons write
+// Arithmetic produces an FP value with dynamic rounding. F/D comparisons write
 // a Boolean to an integer TN and retain the architectural NaN behavior.
 void Expand_Flop(OPCODE opcode, TN *result, TN *first, TN *second, TN *, OPS *ops)
 {
