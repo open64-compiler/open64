@@ -6308,11 +6308,18 @@ static void Pad_BB_With_Noops(BB *bb, INT num)
 #endif
 }
 
+// Targets opt in when their assembler resolves branch encodings from
+// symbolic local labels. Object output still needs compiler branch fixups.
+#ifndef CGTARG_ASSEMBLER_RELAXES_BRANCHES
+#define CGTARG_ASSEMBLER_RELAXES_BRANCHES FALSE
+#endif
+
 /* ====================================================================
  *
  * R_Resolve_Branches
  *
- * Assign addresses to all local labels. Fixup long branches.
+ * Assign addresses to local labels. Fix up long branches for targets or
+ * output modes that rely on the compiler to resolve their encodings.
  *
  * ====================================================================
  */
@@ -6375,9 +6382,11 @@ R_Resolve_Branches (ST *pu_st)
 
   // if large text size or has branch predicts (which are limited in size),
   // then check for long branches.
-  if (hot_size >= MIN_BRANCH_DISP || cold_size >= MIN_BRANCH_DISP
-    || CGTARG_Has_Branch_Predict()) 
-  {
+  const BOOL assembler_relaxes_branches =
+      Assembly && !Object_Code && CGTARG_ASSEMBLER_RELAXES_BRANCHES;
+  if (!assembler_relaxes_branches &&
+      (hot_size >= MIN_BRANCH_DISP || cold_size >= MIN_BRANCH_DISP ||
+       CGTARG_Has_Branch_Predict())) {
     Fixup_Long_Branches (&hot_size, &cold_size);
   }
 

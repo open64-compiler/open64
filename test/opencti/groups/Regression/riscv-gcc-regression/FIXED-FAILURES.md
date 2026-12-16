@@ -175,9 +175,21 @@ The original object has ten verified section-based HI20/LO12 pairs.
 The reduced object has two constant-pool pairs and retains the literal
 suffix addend. Its QEMU check also validates the named-static address.
 The counted QEMU harness verified all 100 comparisons in the original
-object. Its direct execution still exits with status 10 because the
-frontend emits a bare return when `main` falls through. That result
-remains an independent runtime blocker.
+object. At that revision, direct execution exited with status 10 because
+the frontend emitted a bare return when `main` fell through.
+
+## RV64 string comparisons at -O0
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| After the shared-layout relocation fix, the unmodified `strcmp-run.c` finished its comparisons but exited with status 10 under QEMU. | The shared Clang mapper emitted a valueless WHIRL return at the end of `main`. The previously computed value was left in the ABI return register. | Honor Clang's implicit-return-zero flag and emit a typed WHIRL return of zero on fallthrough. Explicit returns use the existing path. The unmodified fixture passes OpenCTI and exits 0 under QEMU. |
+| `strncmp-run.c` was killed or timed out at `-O0` when shared CG emitted the assembly. | Shared long-branch fixup repeatedly inserted stubs that left the original branch out of range. The generic stub search uses a 16 KiB placement window while the RV64 conditional branch displacement is about 4 KiB. | Keep shared CFG, allocation and label layout. For RV64 assembly output, let the LLVM integrated assembler relax symbolic branches once their offsets are known. It expanded all four long branches into an inverted condition and `jal`. SimpLight and MIPS use the default shared stub path. The unmodified fixture passes OpenCTI and exits 0 under QEMU. |
+
+All ten string comparison fixtures passed the saved GCC regression
+compile-only profiles at `-O0` in OpenCTI. Both runtime fixtures used
+RV64GCV/LP64D under QEMU at VLEN 128 with LLVM-built freestanding
+comparison routines. These results cover the saved `-O0` projection.
+GCC's `-O3 -minline-strcmp` assembly directives are outside that projection.
 
 ## Index status
 
