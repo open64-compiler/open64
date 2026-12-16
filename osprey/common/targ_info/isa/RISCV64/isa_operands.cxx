@@ -198,7 +198,7 @@ int main()
   Operand(0, uimm20, offset);
   Relocatable(0);
 
-  Instruction_Group("PC-relative low address", RV64_PCREL_LO(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("PC-relative low address", RV64_PCREL_LO(RV64_TOP) RV32_PCREL_LOAD(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, gpr, base);
   Operand(1, simm12, offset);

@@ -2,6 +2,7 @@
 #include "config.h"
 #include "errors.h"
 #include "ti_init.h"
+#include "targ_sim.h"
 
 // Install the validated ABI and ISA independently in the generated tables
 // before the backend creates machine operations or loads CG. RV64IMAFDC
@@ -10,13 +11,15 @@
 void Initialize_Targ_Info(void)
 {
   FmtAssert(Target == TARGET_generic &&
-            ((Target_ABI == ABI_lp64d && RV64_Has_FD(Target_ISA)) ||
+            ((Target_ABI == ABI_ilp32 && Target_ISA == TARGET_ISA_rv32i) ||
+             (Target_ABI == ABI_lp64d && RV64_Has_FD(Target_ISA)) ||
              (Target_ABI == ABI_lp64 &&
               (Target_ISA == TARGET_ISA_rv64im || Target_ISA == TARGET_ISA_rv64ima ||
                (RV64_Has_FD(Target_ISA) && Target_ISA != TARGET_ISA_rv64gcv)))),
-            ("invalid RV64 target configuration"));
+            ("invalid RISC-V target configuration"));
   ISA_SUBSET subset = ISA_SUBSET_rv64im;
   switch (Target_ISA) {
+    case TARGET_ISA_rv32i: subset = ISA_SUBSET_rv32i; break;
     case TARGET_ISA_rv64ima: subset = ISA_SUBSET_rv64ima; break;
     case TARGET_ISA_rv64imafdc:
     case TARGET_ISA_rv64gzk:
@@ -28,7 +31,9 @@ void Initialize_Targ_Info(void)
     case TARGET_ISA_rv64gc_zbb: subset = ISA_SUBSET_rv64gc_zbb; break;
     default: break;
   }
-  const ABI_PROPERTIES_ABI abi = Target_ABI == ABI_lp64d
-      ? ABI_PROPERTIES_ABI_lp64d : ABI_PROPERTIES_ABI_lp64;
+  ABI_PROPERTIES_ABI abi = ABI_PROPERTIES_ABI_lp64;
+  if (Target_ABI == ABI_ilp32) abi = ABI_PROPERTIES_ABI_ilp32;
+  if (Target_ABI == ABI_lp64d) abi = ABI_PROPERTIES_ABI_lp64d;
   TI_Initialize(abi, subset, PROCESSOR_generic);
+  Init_Targ_Sim();
 }

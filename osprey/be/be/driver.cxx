@@ -2152,6 +2152,9 @@ RV64_ABI_Value_Rejection(TY_IDX type, bool argument = false)
   if (RV64_Floating_Mtype(TY_mtype(type)) && !RV64_Real_Registers_Enabled(TY_mtype(type))) {
     return "RV64 CG does not support floating-point or complex values";
   }
+  if (Is_Target_32bit() && (!Is_Simple_Type(Ty_Table[type]) || TY_size(type) > 4)) {
+    return "RV32I CG does not yet support aggregate or multi-register arguments and returns";
+  }
   const INT words = RV64_LP64_Integer_Struct_Words(type);
   if (words == 1 || words == 2) {
     return NULL;
@@ -2191,8 +2194,8 @@ RV64_Prototype_Rejection(TY_IDX type, const WN *call)
   if (TY_return_to_param(type) || TY_return_in_mem(result)) {
     return "RV64 CG does not support aggregate or wide calling conventions";
   }
-  if (RV64_LP64_Integer_Struct_Words(result) != 3 &&
-      RV64_LP64D_Mixed_Return_FP_Slot(result) < 0) {
+  if (Is_Target_32bit() || (RV64_LP64_Integer_Struct_Words(result) != 3 &&
+                           RV64_LP64D_Mixed_Return_FP_Slot(result) < 0)) {
     if (const char *reason = RV64_ABI_Value_Rejection(result)) {
       return reason;
     }
@@ -2237,6 +2240,14 @@ RV64_Node_Rejection(const WN *wn)
         return "RV64 CG does not support inline assembly";
       }
       return RV64_Prototype_Rejection(ST_pu_type(WN_st(wn)), NULL);
+    case OPR_MPY:
+    case OPR_DIV:
+    case OPR_REM:
+    case OPR_MOD:
+      if (Is_Target_32bit()) {
+        return "RV32I CG does not yet lower multiply, divide or remainder to runtime calls";
+      }
+      break;
     case OPR_ASM_STMT:
       return NULL;
     case OPR_ASM_EXPR:
@@ -2244,6 +2255,9 @@ RV64_Node_Rejection(const WN *wn)
     case OPR_INTRINSIC_CALL:
     case OPR_INTRINSIC_OP:
       if (RV64_Atomic_Intrinsic(WN_intrinsic(wn))) {
+        if (Is_Target_32bit()) {
+          return "RV32I CG requires an atomic extension for this operation";
+        }
         if (Target_ISA == TARGET_ISA_rv64im) {
           return "RV64 CG does not support atomic operations under RV64IM";
         }
@@ -2299,6 +2313,9 @@ RV64_Node_Rejection(const WN *wn)
   const TYPE_ID types[] = {WN_rtype(wn), WN_desc(wn)};
   for (UINT index = 0; index < sizeof(types) / sizeof(types[0]); ++index) {
     const TYPE_ID mtype = types[index];
+    if (Is_Target_32bit() && (mtype == MTYPE_I8 || mtype == MTYPE_U8 || mtype == MTYPE_A8)) {
+      return "RV32I CG does not yet support multi-register integer expressions";
+    }
     if (RV64_Floating_Mtype(mtype) && !RV64_Real_Registers_Enabled(mtype) &&
         !RV64_LP64D_Complex_Formal(mtype)) {
       return "RV64 CG does not support floating-point or complex values";
@@ -2307,7 +2324,7 @@ RV64_Node_Rejection(const WN *wn)
   return NULL;
 }
 
-// Reject unsupported RV64 input without mutating it or starting lowering.
+// Reject unsupported RISC-V input without mutating it or starting lowering.
 // Release the iterator before issuing the fatal, source-positioned diagnostic.
 static void
 Check_RV64_CG_Admission(WN *pu)
@@ -2317,7 +2334,7 @@ Check_RV64_CG_Admission(WN *pu)
     if (const char *reason = RV64_Node_Rejection(wn)) {
       const SRCPOS position = WN_Get_Linenum(wn);
       WN_WALK_Abort(iter);
-      Set_Error_Phase("RV64 admission");
+      Set_Error_Phase(Is_Target_32bit() ? "RV32 admission" : "RV64 admission");
       ErrMsgSrcpos(EC_Misc_User_Abort, position, reason);
       return;
     }

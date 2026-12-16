@@ -3,6 +3,7 @@
 
 #include "defs.h"
 #include "errors.h"
+#include "config.h"
 #include "erglob.h"
 #include "cgexp.h"
 #include "cgexp_internals.h"
@@ -34,15 +35,18 @@ void Init_CG_Expand()
   Trace_Exp = Get_Trace(TP_CGEXP, 1);
 }
 
-// Append a word or XLEN add. Address-typed stack adjustments use XLEN.
+// Append a word or XLEN add. RV32 uses base ADD for all native words.
+// Address-typed stack adjustments use XLEN.
 // A legal 12-bit literal uses ADDI. Other operands are materialized as
 // needed before allocation.
 // The result TN may be unallocated so shared CG can assign its register.
 void Expand_Add(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
 {
   const BOOL word = mtype == MTYPE_I4 || mtype == MTYPE_U4;
-  FmtAssert(word || mtype == MTYPE_I8 || mtype == MTYPE_U8 || mtype == MTYPE_A8,
-            ("RV64 CG integer add requires a 32-bit or 64-bit result"));
+  const bool word_instruction = word && Is_Target_64bit();
+  FmtAssert(word || mtype == Pointer_Mtype || mtype == MTYPE_I8 ||
+            mtype == MTYPE_U8 || mtype == MTYPE_A8,
+            ("RISC-V CG integer add requires an integer or address result"));
   if (TN_is_constant(first)) {
     TN *literal = first;
     first = second;
@@ -50,9 +54,9 @@ void Expand_Add(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
   }
   first = RV64_Integral_Operand(first, mtype, ops);
   if (TN_has_value(second) && ISA_LC_Value_In_Class(TN_value(second), LC_simm12))
-    Build_OP(word ? TOP_addiw : TOP_addi, result, first, second, ops);
+    Build_OP(word_instruction ? TOP_addiw : TOP_addi, result, first, second, ops);
   else
-    Build_OP(word ? TOP_addw : TOP_add, result, first,
+    Build_OP(word_instruction ? TOP_addw : TOP_add, result, first,
              RV64_Integral_Operand(second, mtype, ops), ops);
 }
 
@@ -62,8 +66,10 @@ void Expand_Add(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
 void Expand_Sub(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
 {
   const BOOL word = mtype == MTYPE_I4 || mtype == MTYPE_U4;
-  FmtAssert(word || mtype == MTYPE_I8 || mtype == MTYPE_U8 || mtype == MTYPE_A8,
-            ("RV64 CG integer subtract requires a 32-bit or 64-bit result"));
+  const bool word_instruction = word && Is_Target_64bit();
+  FmtAssert(word || mtype == Pointer_Mtype || mtype == MTYPE_I8 ||
+            mtype == MTYPE_U8 || mtype == MTYPE_A8,
+            ("RISC-V CG integer subtract requires an integer or address result"));
 
   if (TN_has_value(first)) {
     TN *source = first;
@@ -75,7 +81,8 @@ void Expand_Sub(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
   if (TN_has_value(second)) {
     const INT64 value = TN_value(second);
     if (value >= -2047 && value <= 2048) {
-      Build_OP(word ? TOP_addiw : TOP_addi, result, first, Gen_Literal_TN(-value, 4), ops);
+      Build_OP(word_instruction ? TOP_addiw : TOP_addi, result, first,
+               Gen_Literal_TN(-value, 4), ops);
       return;
     }
     TN *source = second;
@@ -83,7 +90,7 @@ void Expand_Sub(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
     Expand_Immediate(second, source, TRUE, ops);
   }
   FmtAssert(TN_is_register(second), ("RV64 subtraction requires a register or integer literal"));
-  Build_OP(word ? TOP_subw : TOP_sub, result, first, second, ops);
+  Build_OP(word_instruction ? TOP_subw : TOP_sub, result, first, second, ops);
 }
 
 // Append a scalar F/D operation. Float values assigned to integer ABI
@@ -127,9 +134,11 @@ void Expand_Flop(OPCODE opcode, TN *result, TN *first, TN *second, TN *, OPS *op
 }
 
 // Materialize an integer through signed 12-bit chunks. Post-allocation
-// frame expansion owns one GPR for the entire sequence.
+// frame expansion owns one GPR for the entire sequence. RV32 LUI/ADDI
+// reconstructs one word modulo XLEN.
 static void Expand_Integer_Immediate(TN *result, INT64 value, bool allocated, OPS *ops)
 {
+  if (Is_Target_32bit()) value = static_cast<INT32>(value);
   if (ISA_LC_Value_In_Class(value, LC_simm12)) {
     Build_OP(TOP_addi, result, Zero_TN, Gen_Literal_TN(value, 4), ops);
     return;
@@ -147,7 +156,8 @@ static void Expand_Integer_Immediate(TN *result, INT64 value, bool allocated, OP
     Build_OP(TOP_slli, shifted, chunk, Gen_Literal_TN(12, 4), ops);
   }
   if (low != 0) {
-    Build_OP(word ? TOP_addiw : TOP_addi, result, high, Gen_Literal_TN(low, 4), ops);
+    Build_OP(word && Is_Target_64bit() ? TOP_addiw : TOP_addi,
+             result, high, Gen_Literal_TN(low, 4), ops);
   }
 }
 
@@ -221,7 +231,7 @@ void Expand_Neg(TN *result, TN *source, TYPE_ID type, OPS *ops)
   }
 }
 
-// Word shifts preserve the RV64 sign-extension invariant for 32-bit values.
+// RV64 word shifts sign-extend; RV32 shifts operate at native word width.
 void Expand_Shift(TN *result, TN *value, TN *count, TYPE_ID type,
                   SHIFT_DIRECTION direction, OPS *ops)
 {
@@ -232,12 +242,13 @@ void Expand_Shift(TN *result, TN *value, TN *count, TYPE_ID type,
     { TOP_slliw, TOP_sraiw, TOP_srliw }, { TOP_slli, TOP_srai, TOP_srli }
   };
   const BOOL full = MTYPE_byte_size(type) == 8;
+  const BOOL native = full || Is_Target_32bit();
   TN *input = RV64_Integral_Operand(value, type, ops);
   if (TN_has_value(count)) {
-    const INT64 shift = TN_value(count) & (full ? 63 : 31);
-    Build_OP(imm[full][direction], result, input, Gen_Literal_TN(shift, 4), ops);
+    const INT64 shift = TN_value(count) & (full && Is_Target_64bit() ? 63 : 31);
+    Build_OP(imm[native][direction], result, input, Gen_Literal_TN(shift, 4), ops);
   } else {
-    Build_OP(reg[full][direction], result, input, count, ops);
+    Build_OP(reg[native][direction], result, input, count, ops);
   }
 }
 
@@ -299,19 +310,19 @@ void Expand_Binary_Nor(TN *result, TN *lhs, TN *rhs, TYPE_ID type, OPS *ops)
 
 void Expand_Logical_Not(TN *result, TN *input, VARIANT, OPS *ops)
 {
-  Build_OP(TOP_sltiu, result, RV64_Integral_Operand(input, MTYPE_U8, ops),
+  Build_OP(TOP_sltiu, result, RV64_Integral_Operand(input, Pointer_Mtype, ops),
            Gen_Literal_TN(1, 4), ops);
 }
 
 static void Boolize(TN *result, TN *input, OPS *ops)
 {
-  Build_OP(TOP_sltu, result, Zero_TN, RV64_Integral_Operand(input, MTYPE_U8, ops), ops);
+  Build_OP(TOP_sltu, result, Zero_TN, RV64_Integral_Operand(input, Pointer_Mtype, ops), ops);
 }
 
 void Expand_Logical_And(TN *result, TN *lhs, TN *rhs, VARIANT, OPS *ops)
 {
-  TN *first = Build_TN_Of_Mtype(MTYPE_U8);
-  TN *second = Build_TN_Of_Mtype(MTYPE_U8);
+  TN *first = Build_TN_Of_Mtype(Pointer_Mtype);
+  TN *second = Build_TN_Of_Mtype(Pointer_Mtype);
   Boolize(first, lhs, ops);
   Boolize(second, rhs, ops);
   Build_OP(TOP_and, result, first, second, ops);
@@ -319,8 +330,8 @@ void Expand_Logical_And(TN *result, TN *lhs, TN *rhs, VARIANT, OPS *ops)
 
 void Expand_Logical_Or(TN *result, TN *lhs, TN *rhs, VARIANT, OPS *ops)
 {
-  TN *combined = Build_TN_Of_Mtype(MTYPE_U8);
-  Expand_Binary_Or(combined, lhs, rhs, MTYPE_U8, ops);
+  TN *combined = Build_TN_Of_Mtype(Pointer_Mtype);
+  Expand_Binary_Or(combined, lhs, rhs, Pointer_Mtype, ops);
   Boolize(result, combined, ops);
 }
 
@@ -332,7 +343,7 @@ void Expand_Int_Greater(TN *r, TN *a, TN *b, TYPE_ID t, OPS *ops)
 // Invert normalized compare results to implement the complementary relation.
 static void Compare_Not_Less(TN *r, TN *a, TN *b, TYPE_ID t, OPS *ops)
 {
-  TN *less = Build_TN_Of_Mtype(MTYPE_U8);
+  TN *less = Build_TN_Of_Mtype(Pointer_Mtype);
   Expand_Int_Less(less, a, b, t, ops);
   Build_OP(TOP_xori, r, less, Gen_Literal_TN(1, 4), ops);
 }
@@ -344,22 +355,22 @@ void Expand_Int_Greater_Equal(TN *r, TN *a, TN *b, TYPE_ID t, OPS *ops)
 
 void Expand_Int_Equal(TN *r, TN *a, TN *b, TYPE_ID t, OPS *ops)
 {
-  TN *difference = Build_TN_Of_Mtype(MTYPE_U8);
+  TN *difference = Build_TN_Of_Mtype(Pointer_Mtype);
   Expand_Binary_Xor(difference, a, b, t, ops);
   Expand_Logical_Not(r, difference, V_NONE, ops);
 }
 
 void Expand_Int_Not_Equal(TN *r, TN *a, TN *b, TYPE_ID t, OPS *ops)
 {
-  TN *difference = Build_TN_Of_Mtype(MTYPE_U8);
+  TN *difference = Build_TN_Of_Mtype(Pointer_Mtype);
   Expand_Binary_Xor(difference, a, b, t, ops);
   Boolize(r, difference, ops);
 }
 
 void Expand_Bool_Equal(TN *r, TN *a, TN *b, OPS *ops)
-{ Expand_Int_Equal(r, a, b, MTYPE_U8, ops); }
+{ Expand_Int_Equal(r, a, b, Pointer_Mtype, ops); }
 void Expand_Bool_Not_Equal(TN *r, TN *a, TN *b, OPS *ops)
-{ Expand_Int_Not_Equal(r, a, b, MTYPE_U8, ops); }
+{ Expand_Int_Not_Equal(r, a, b, Pointer_Mtype, ops); }
 void Expand_Bool_To_Int(TN *r, TN *input, TYPE_ID, OPS *ops)
 { Boolize(r, input, ops); }
 
@@ -368,14 +379,15 @@ void Expand_Convert_Length(TN *r, TN *input, TN *length, TYPE_ID type, BOOL sign
 {
   FmtAssert(TN_has_value(length), ("RV64 conversion requires a fixed length"));
   const INT64 bits = TN_value(length);
-  FmtAssert(bits > 0 && bits <= 64, ("RV64 conversion width is out of range"));
-  if (bits == 64) {
+  const INT xlen = Pointer_Size * 8;
+  FmtAssert(bits > 0 && bits <= xlen, ("RISC-V conversion width is out of range"));
+  if (bits == xlen) {
     Expand_Copy(r, input, type, ops);
     return;
   }
-  TN *shifted = Build_TN_Of_Mtype(MTYPE_U8);
-  TN *count = Gen_Literal_TN(64 - bits, 4);
-  Build_OP(TOP_slli, shifted, RV64_Integral_Operand(input, MTYPE_U8, ops), count, ops);
+  TN *shifted = Build_TN_Of_Mtype(Pointer_Mtype);
+  TN *count = Gen_Literal_TN(xlen - bits, 4);
+  Build_OP(TOP_slli, shifted, RV64_Integral_Operand(input, Pointer_Mtype, ops), count, ops);
   Build_OP(sign ? TOP_srai : TOP_srli, r, shifted, count, ops);
 }
 
@@ -388,10 +400,10 @@ void Expand_Select(TN *r, TN *condition, TN *yes, TN *no, TYPE_ID type, BOOL flo
   }
   yes = RV64_Integral_Operand(yes, type, ops);
   no = RV64_Integral_Operand(no, type, ops);
-  TN *predicate = Build_TN_Of_Mtype(MTYPE_U8);
-  TN *mask = Build_TN_Of_Mtype(MTYPE_U8);
-  TN *difference = Build_TN_Of_Mtype(MTYPE_U8);
-  TN *selected = Build_TN_Of_Mtype(MTYPE_U8);
+  TN *predicate = Build_TN_Of_Mtype(Pointer_Mtype);
+  TN *mask = Build_TN_Of_Mtype(Pointer_Mtype);
+  TN *difference = Build_TN_Of_Mtype(Pointer_Mtype);
+  TN *selected = Build_TN_Of_Mtype(Pointer_Mtype);
   Boolize(predicate, condition, ops);
   Build_OP(TOP_sub, mask, Zero_TN, predicate, ops);
   Build_OP(TOP_xor, difference, yes, no, ops);
@@ -411,13 +423,13 @@ void Exp_Select_And_Condition(OPCODE select, TN *r, TN *yes, TN *no,
 
 void Expand_Min(TN *r, TN *a, TN *b, TYPE_ID t, OPS *ops)
 {
-  TN *condition = Build_TN_Of_Mtype(MTYPE_U8);
+  TN *condition = Build_TN_Of_Mtype(Pointer_Mtype);
   Expand_Int_Less(condition, a, b, t, ops);
   Expand_Select(r, condition, a, b, t, FALSE, ops);
 }
 void Expand_Max(TN *r, TN *a, TN *b, TYPE_ID t, OPS *ops)
 {
-  TN *condition = Build_TN_Of_Mtype(MTYPE_U8);
+  TN *condition = Build_TN_Of_Mtype(Pointer_Mtype);
   Expand_Int_Less(condition, a, b, t, ops);
   Expand_Select(r, condition, b, a, t, FALSE, ops);
 }
@@ -465,10 +477,11 @@ void Expand_Const(TN *result, TN *source, TYPE_ID type, OPS *ops)
 void Exp_Extract_Bits(TYPE_ID rtype, TYPE_ID, UINT offset, UINT size,
                       TN *result, TN *source, OPS *ops)
 {
-  FmtAssert(size > 0 && offset < 64 && size <= 64 - offset,
-            ("RV64 extraction field outside XLEN"));
-  TN *shifted = Build_TN_Of_Mtype(MTYPE_U8);
-  Expand_Shift(shifted, source, Gen_Literal_TN(offset, 4), MTYPE_U8, shift_lright, ops);
+  const UINT xlen = Pointer_Size * 8;
+  FmtAssert(size > 0 && offset < xlen && size <= xlen - offset,
+            ("RISC-V extraction field outside XLEN"));
+  TN *shifted = Build_TN_Of_Mtype(Pointer_Mtype);
+  Expand_Shift(shifted, source, Gen_Literal_TN(offset, 4), Pointer_Mtype, shift_lright, ops);
   Expand_Convert_Length(result, shifted, Gen_Literal_TN(size, 4), rtype,
                         MTYPE_is_signed(rtype), ops);
 }
@@ -476,17 +489,18 @@ void Exp_Extract_Bits(TYPE_ID rtype, TYPE_ID, UINT offset, UINT size,
 void Exp_Deposit_Bits(TYPE_ID rtype, TYPE_ID, UINT offset, UINT size,
                       TN *result, TN *base, TN *field, OPS *ops)
 {
-  FmtAssert(size > 0 && offset < 64 && size <= 64 - offset,
-            ("RV64 deposit field outside XLEN"));
-  TN *incoming = Build_TN_Of_Mtype(MTYPE_U8);
-  TN *unmasked = Build_TN_Of_Mtype(MTYPE_U8);
-  TN *cleared = Build_TN_Of_Mtype(MTYPE_U8);
-  TN *merged = Build_TN_Of_Mtype(MTYPE_U8);
+  const UINT xlen = Pointer_Size * 8;
+  FmtAssert(size > 0 && offset < xlen && size <= xlen - offset,
+            ("RISC-V deposit field outside XLEN"));
+  TN *incoming = Build_TN_Of_Mtype(Pointer_Mtype);
+  TN *unmasked = Build_TN_Of_Mtype(Pointer_Mtype);
+  TN *cleared = Build_TN_Of_Mtype(Pointer_Mtype);
+  TN *merged = Build_TN_Of_Mtype(Pointer_Mtype);
   const UINT64 keep = (~UINT64(0) >> (64 - size)) << offset;
-  Expand_Convert_Length(incoming, field, Gen_Literal_TN(size, 4), MTYPE_U8, FALSE, ops);
-  Expand_Shift(unmasked, incoming, Gen_Literal_TN(offset, 4), MTYPE_U8, shift_left, ops);
-  Expand_Binary_And(cleared, base, Gen_Literal_TN(static_cast<INT64>(~keep), 8), MTYPE_U8, ops);
-  Expand_Binary_Or(merged, cleared, unmasked, MTYPE_U8, ops);
+  Expand_Convert_Length(incoming, field, Gen_Literal_TN(size, 4), Pointer_Mtype, FALSE, ops);
+  Expand_Shift(unmasked, incoming, Gen_Literal_TN(offset, 4), Pointer_Mtype, shift_left, ops);
+  Expand_Binary_And(cleared, base, Gen_Literal_TN(static_cast<INT64>(~keep), 8), Pointer_Mtype, ops);
+  Expand_Binary_Or(merged, cleared, unmasked, Pointer_Mtype, ops);
   Expand_Convert_Length(result, merged, Gen_Literal_TN(MTYPE_bit_size(rtype), 4), rtype, TRUE, ops);
 }
 

@@ -458,7 +458,7 @@ Process_Default_Group (char *default_args)
 #include "../common/com/RISCV64/riscv_scalar_align.h"
 
 /* Record ABI spelling separately from the shared driver's pointer width. */
-enum { RISCV_ABI_LP64, RISCV_ABI_LP64D };
+enum { RISCV_ABI_LP64, RISCV_ABI_LP64D, RISCV_ABI_ILP32 };
 static int riscv_abi = UNDEFINED;
 static RV64_SCALAR_ALIGNMENT riscv_scalar_alignment = RV64_SCALAR_ALIGN_DEFAULT;
 static boolean riscv_zihintntl;
@@ -467,6 +467,7 @@ static boolean riscv_zihintntl;
 char *
 RISCV_ABI_Option(void)
 {
+  if (riscv_abi == RISCV_ABI_ILP32) return "ilp32";
   return riscv_abi == RISCV_ABI_LP64D ? "lp64d" : "lp64";
 }
 
@@ -522,7 +523,9 @@ Validate_RISCV_Option(const char *option, const char *value, const char *support
 static boolean
 Select_RISCV_ISA(const char *value, size_t length)
 {
-  if (length == sizeof("rv64im") - 1 && strncmp(value, "rv64im", length) == 0) {
+  if (length == sizeof("rv32i") - 1 && strncmp(value, "rv32i", length) == 0) {
+    toggle(&isa, ISA_RV32I);
+  } else if (length == sizeof("rv64im") - 1 && strncmp(value, "rv64im", length) == 0) {
     toggle(&isa, ISA_RV64IM);
   } else if (length == sizeof("rv64ima") - 1 && strncmp(value, "rv64ima", length) == 0) {
     toggle(&isa, ISA_RV64IMA);
@@ -559,18 +562,20 @@ Parse_RISCV_March(const char *value)
     return;
   }
   if (value == NULL || !Select_RISCV_ISA(value, strlen(value))) {
-    error("unsupported RISC-V option -march=%s (supported: rv64im, rv64ima, rv64imafdc, rv64gc, rv64gc_zihintntl, rv64gc_zicbom, rv64gc_zicbop, rv64gc_zicboz, rv64gc_zbb, rv64gcv, rv64gzk)",
+    error("unsupported RISC-V option -march=%s (supported: rv32i, rv64im, rv64ima, rv64imafdc, rv64gc, rv64gc_zihintntl, rv64gc_zicbom, rv64gc_zicbop, rv64gc_zicboz, rv64gc_zbb, rv64gcv, rv64gzk)",
           value ? value : "");
   } else {
     riscv_zihintntl = FALSE;
   }
 }
 
-/* Select either 64-bit ABI by its complete spelling. */
+/* Select a RISC-V ABI by its complete spelling. */
 static boolean
 Select_RISCV_ABI(const char *value, size_t length)
 {
-  if (length == sizeof("lp64") - 1 && strncmp(value, "lp64", length) == 0) {
+  if (length == sizeof("ilp32") - 1 && strncmp(value, "ilp32", length) == 0) {
+    toggle(&riscv_abi, RISCV_ABI_ILP32);
+  } else if (length == sizeof("lp64") - 1 && strncmp(value, "lp64", length) == 0) {
     toggle(&riscv_abi, RISCV_ABI_LP64);
   } else if (length == sizeof("lp64d") - 1 && strncmp(value, "lp64d", length) == 0) {
     toggle(&riscv_abi, RISCV_ABI_LP64D);
@@ -585,7 +590,7 @@ static void
 Parse_RISCV_ABI(const char *value)
 {
   if (value == NULL || !Select_RISCV_ABI(value, strlen(value))) {
-    error("unsupported RISC-V option -mabi=%s (supported: lp64, lp64d)",
+    error("unsupported RISC-V option -mabi=%s (supported: ilp32, lp64, lp64d)",
           value ? value : "");
   }
 }
@@ -598,7 +603,7 @@ Validate_RISCV_Targ_Token(const char *token)
 
   if (strncasecmp(token, "isa=", 4) == 0) {
     if (!Select_RISCV_ISA(token + 4, token_length - 4)) {
-      error("unsupported RISC-V -TARG option '%.*s' (supported: isa=rv64im, isa=rv64ima, isa=rv64imafdc, isa=rv64gc, isa=rv64gc_zicbom, isa=rv64gc_zicbop, isa=rv64gc_zicboz, isa=rv64gc_zbb, isa=rv64gcv, isa=rv64gzk)",
+      error("unsupported RISC-V -TARG option '%.*s' (supported: isa=rv32i, isa=rv64im, isa=rv64ima, isa=rv64imafdc, isa=rv64gc, isa=rv64gc_zicbom, isa=rv64gc_zicbop, isa=rv64gc_zicboz, isa=rv64gc_zbb, isa=rv64gcv, isa=rv64gzk)",
             (int)token_length, token);
     }
     return;
@@ -606,7 +611,7 @@ Validate_RISCV_Targ_Token(const char *token)
 
   if (strncasecmp(token, "abi=", 4) == 0) {
     if (!Select_RISCV_ABI(token + 4, token_length - 4)) {
-      error("unsupported RISC-V -TARG option '%.*s' (supported: abi=lp64, abi=lp64d)",
+      error("unsupported RISC-V -TARG option '%.*s' (supported: abi=ilp32, abi=lp64, abi=lp64d)",
             (int)token_length, token);
     }
     return;
@@ -628,7 +633,7 @@ Validate_RISCV_Targ_Token(const char *token)
  * We've found a -TARG option group.  Inspect it for ABI, ISA, and/or
  * processor specification, and toggle the state appropriately.
  *
- * The RV64 driver diagnoses incompatible ISA, ABI and processor tokens here.
+ * The RISC-V driver diagnoses incompatible ISA, ABI and processor tokens here.
  * The owning compiler phases handle unrelated group options.
  *
  * ====================================================================
@@ -884,7 +889,7 @@ Process_Targ_Group ( char *targ_args )
  *
  * Check_Target
  *
- * Verify the target selection and set defaults. The RV64 path installs its
+ * Verify the target selection and set defaults. The RISC-V path installs its
  * validated ISA and ABI tuple and passes the effective scalar alignment
  * policy to CG after parsing.
  *
@@ -895,15 +900,20 @@ void
 Check_Target ( void )
 {
 #ifdef TARG_RISCV64
-  abi = ABI_64;
   if (isa == UNDEFINED) {
-    isa = ISA_RV64IM;
+    isa = riscv_abi == RISCV_ABI_ILP32 ? ISA_RV32I : ISA_RV64IM;
   }
+  const boolean rv32 = isa == ISA_RV32I;
+  abi = rv32 ? ABI_N32 : ABI_64;
   const char *extension_feature = RISCV_GC_Extension_Feature();
   const boolean has_fd = isa == ISA_RV64IMAFDC || isa == ISA_RV64GC ||
                          isa == ISA_RV64GCV || isa == ISA_RV64GZK || extension_feature != NULL;
   if (riscv_abi == UNDEFINED) {
-    riscv_abi = has_fd ? RISCV_ABI_LP64D : RISCV_ABI_LP64;
+    riscv_abi = rv32 ? RISCV_ABI_ILP32 : has_fd ? RISCV_ABI_LP64D : RISCV_ABI_LP64;
+  }
+  if (rv32 != (riscv_abi == RISCV_ABI_ILP32)) {
+    error("RISC-V RV32I requires ILP32 and ILP32 requires RV32I");
+    return;
   }
   if (!has_fd && riscv_abi == RISCV_ABI_LP64D) {
     error("RISC-V LP64D requires RV64GC, RV64GCV, RV64IMAFDC, or RV64GZK");
@@ -914,7 +924,9 @@ Check_Target ( void )
     return;
   }
   target_cpu = "generic";
-  if (extension_feature != NULL) {
+  if (rv32) {
+    add_option_seen(add_string_option(O_TARG_, "isa=rv32i:abi=ilp32:processor=generic"));
+  } else if (extension_feature != NULL) {
     const char *abi_options = riscv_abi == RISCV_ABI_LP64D
         ? ":abi=lp64d:processor=generic" : ":abi=lp64:processor=generic";
     add_option_seen(add_string_option(O_TARG_, concat_strings(

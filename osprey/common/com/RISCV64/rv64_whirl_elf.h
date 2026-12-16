@@ -1,4 +1,4 @@
-// Validate the ELF header for a mapped RV64 WHIRL image independently of object emission.
+// Validate the ELF header for a mapped RISC-V WHIRL image independently of object emission.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #ifndef OPEN64_RV64_WHIRL_ELF_H
@@ -20,20 +20,21 @@ enum RV64_WHIRL_HEADER_STATUS {
   RV64_WHIRL_WRONG_TARGET
 };
 
-// Classify the RV64 LP64 or LP64D ELF header after the caller has
-// verified the magic and that an ELF64 header fits in the input. The mapped
-// image remains ET_IR. Check byte order before reading multi-byte fields.
-inline RV64_WHIRL_HEADER_STATUS RV64_WHIRL_Check_Header(const Elf64_Ehdr &header)
+// Classify the typed ELF header after the caller checks magic and size.
+// The shared mapped image uses ET_IR. Read fields in the validated byte order.
+template <class ELF_HEADER>
+inline RV64_WHIRL_HEADER_STATUS RV64_WHIRL_Check_Header(const ELF_HEADER &header,
+                                                      bool elf64)
 {
-  if (header.e_ident[EI_CLASS] != ELFCLASS64 ||
-      header.e_ident[EI_DATA] != ELFDATA2LSB) {
+  if (header.e_ident[EI_DATA] != ELFDATA2LSB) {
     return RV64_WHIRL_WRONG_TARGET;
   }
   if (header.e_type != ET_IR) {
     return RV64_WHIRL_WRONG_FILE_TYPE;
   }
   if (header.e_machine != RV64_WHIRL_MACHINE ||
-      (header.e_flags != RV64_WHIRL_FLAGS && header.e_flags != RV64_WHIRL_LP64D_FLAGS)) {
+      (header.e_flags != RV64_WHIRL_FLAGS &&
+       (!elf64 || header.e_flags != RV64_WHIRL_LP64D_FLAGS))) {
     return RV64_WHIRL_WRONG_TARGET;
   }
   return RV64_WHIRL_HEADER_VALID;

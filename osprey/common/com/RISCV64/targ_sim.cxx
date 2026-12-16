@@ -1,4 +1,4 @@
-// Classify RV64 LP64 and LP64D arguments, returns, and PREGs.
+// Classify RISC-V arguments, returns, and PREGs.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include <limits.h>
@@ -27,6 +27,14 @@ SIM SIM_Info[] = {
         {RV64_FIRST_FP_PARAM_PREG, RV64_FIRST_FP_PARAM_PREG + 1, 1}, {1, 0, 1},
         MTYPE_I8, MTYPE_F8, MTYPE_V,
         0, 64, 0,
+        0, 0, 0, 0
+    },
+    {
+        SIM_LINEAR_VARARGS,
+        {First_Int_Preg_Param_Offset, Last_Int_Preg_Param_Offset, 1}, {1, 0, 1}, {1, 0, 1},
+        {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1}, {1, 0, 1}, {1, 0, 1},
+        MTYPE_I4, MTYPE_V, MTYPE_V,
+        0, 32, 0,
         0, 0, 0, 0
     }
 };
@@ -71,12 +79,12 @@ BOOL Is_Fp_Output_Preg(PREG_NUM preg)
     return preg >= First_Float_Preg_Param_Offset && preg <= Last_Float_Preg_Param_Offset;
 }
 
-// Admit scalars that can occupy one GPR word, including LP64 F/D bit values.
-static BOOL Is_RV64_Scalar(TY_IDX type)
+// Admit scalars that fit one active GPR, including LP64 F/D bit values.
+static BOOL Is_RISCV_Scalar(TY_IDX type)
 {
     return (TY_kind(type) == KIND_SCALAR || TY_kind(type) == KIND_POINTER) &&
            (MTYPE_is_integral(Fix_TY_mtype(type)) || RV64_Real_Registers_Enabled(TY_mtype(type))) &&
-           TY_size(type) <= 8;
+           TY_size(type) <= Pointer_Size;
 }
 
 // Return a real scalar in fa0 under LP64D and a0 under LP64.
@@ -112,7 +120,7 @@ RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level)
         info.mtype[0] = TY_mtype(type);
         info.preg[0] = First_Float_Preg_Return_Offset;
     } else if (TY_mtype(type) != MTYPE_V) {
-        FmtAssert(Is_RV64_Scalar(type), ("RV64 LP64 requires an integer scalar return"));
+        FmtAssert(Is_RISCV_Scalar(type), ("RISC-V requires a supported scalar return"));
         info.count = 1;
         info.mtype[0] = RV64_Real_Registers_Enabled(TY_mtype(type))
             ? TY_mtype(type) : Fix_TY_mtype(type);
@@ -178,16 +186,16 @@ static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
         next_float_param += slots;
         return location;
     }
-    const INT words = fp_record ? (TY_size(type) + 7) / 8 :
+    const INT words = Is_Target_32bit() ? 0 : fp_record ? (TY_size(type) + 7) / 8 :
                                   RV64_LP64_Integer_Struct_Words(type);
-    FmtAssert(Is_RV64_Scalar(type) || words == 1 || words == 2,
-              ("RV64 LP64 requires a supported integer argument"));
+    FmtAssert(Is_RISCV_Scalar(type) || words == 1 || words == 2,
+              ("RISC-V requires a supported integer argument"));
     ++Current_Param_Num;
     PLOC_reg(location) = Get_Current_Preg_Num(SIM_INFO.int_args);
     PLOC_offset(location) = Last_Param_Offset;
     PLOC_size(location) = TY_size(type);
     const INT slots = words == 0 ? 1 : words;
-    Last_Param_Offset += 8 * slots;
+    Last_Param_Offset += Pointer_Size * slots;
     Current_Param_Num += slots - 1;
     return location;
 }
@@ -247,14 +255,15 @@ static PLOC Get_Vararg_Parameter_Location(PLOC)
     PLOC_reg(location) = Get_Current_Preg_Num(SIM_INFO.int_args);
     PLOC_offset(location) = Last_Param_Offset;
     if (!PLOC_on_stack(location)) {
-        PLOC_size(location) = 8;
-        Last_Param_Offset += 8;
+        PLOC_size(location) = Pointer_Size;
+        Last_Param_Offset += Pointer_Size;
     }
     return location;
 }
 
-// The fixed global pointer is preserved across calls.
+// Set the shared logical parameter save area before frame layout.
 void Init_Targ_Sim(void)
 {
+    Formal_Save_Area_Size = MAX_NUMBER_OF_INT_REGISTER_PARAMETERS * Pointer_Size;
     Is_Caller_Save_GP = FALSE;
 }

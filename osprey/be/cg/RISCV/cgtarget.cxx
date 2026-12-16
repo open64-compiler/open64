@@ -141,6 +141,7 @@ UINT32 CGTARG_Mem_Ref_Bytes(const OP *op)
     case TOP_lhu:
     case TOP_sh: return 2;
     case TOP_lw:
+    case TOP_lw_pcrel:
     case TOP_lwu:
     case TOP_sw: return 4;
     case TOP_ld:

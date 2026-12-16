@@ -4,6 +4,8 @@
 #ifndef RISCV64_CGTARGET_ARCH_INCLUDED
 #define RISCV64_CGTARGET_ARCH_INCLUDED
 
+#include "config_targ.h"
+
 #define INST_BYTES 4
 #define DEFAULT_LONG_BRANCH_LIMIT 4092
 #define DEFAULT_BRP_BRANCH_LIMIT DEFAULT_LONG_BRANCH_LIMIT
@@ -12,6 +14,9 @@
 // Local branch encodings are legalized by the target assembly emitter
 // after allocation and BB layout.
 #define CGTARG_HAS_ASM_BRANCH_RELAXATION 1
+
+// RISC-V uses PC-relative GOT references. The psABI reserves gp across calls.
+#define CGTARG_NEEDS_GP_PROLOG 0
 
 // The generic processor model has a single issue slot.
 inline INT32 CGTARG_Issue_Width() { return 1; }
@@ -71,10 +76,10 @@ inline BOOL CGTARG_Is_OP_Addr_Incr(OP *op)
          OP_result(op, 0) == OP_opnd(op, 0);
 }
 
-// With a zero second operand, ADD copies XLEN and ADDW sign-extends a word.
+// ADD copies XLEN; RV64 ADDW also canonicalizes a 32-bit value.
 inline TOP CGTARG_Copy_Op(UINT8 size, BOOL is_float)
 {
-  return is_float ? TOP_UNDEFINED : (size == 4 ? TOP_addw : TOP_add);
+  return is_float ? TOP_UNDEFINED : (size == 4 && Is_Target_64bit() ? TOP_addw : TOP_add);
 }
 
 // A conditional branch has no ISA-level prediction hint.

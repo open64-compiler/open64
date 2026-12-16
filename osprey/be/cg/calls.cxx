@@ -231,6 +231,9 @@ Init_Pregs ( void )
  *
  *  Setup_GP_TN_For_PU
  *
+ *  Preserve the dedicated GP mapping. Targets using PC-relative GOT
+ *  references can suppress the legacy per-procedure GP setup.
+ *
  *  set up GT_TN for the PU.  we may be able to place it in a caller saved
  *  register, and if so, allocate one for that purpose.  if not, use $gp.  
  *
@@ -249,6 +252,11 @@ Setup_GP_TN_For_PU( ST *pu)
 	 * everything in the PU in Adjust_GP_Entry_Exit */
 	;
   }
+#if defined(CGTARG_NEEDS_GP_PROLOG) && !CGTARG_NEEDS_GP_PROLOG
+  else {
+    GP_Setup_Code = never_code;
+  }
+#else
   else if (Force_GP_Prolog) {
 	GP_Setup_Code = need_code;
   }
@@ -275,6 +283,8 @@ Setup_GP_TN_For_PU( ST *pu)
   else {
 	GP_Setup_Code = never_code;
   }
+
+#endif
 
   /* initialize the gp map */
   TN_MAP_Set( TN_To_PREG_Map, GP_TN, (void *)(INTPTR)GP_Preg );

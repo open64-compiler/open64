@@ -9,7 +9,7 @@
 int main()
 {
   ISA_Properties_Begin("RISCV64");
-  Instruction_Group(ISA_Property_Create("load"), RV64_LOAD(RV64_TOP) RV64_FP_LOAD(RV64_TOP) TOP_ld_pcrel,
+  Instruction_Group(ISA_Property_Create("load"), RV64_LOAD(RV64_TOP) RV64_FP_LOAD(RV64_TOP) TOP_ld_pcrel, TOP_lw_pcrel,
                     RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP)
                     RV64_VLOAD(RV64_TOP) RV64_VLOAD_MASKED(RV64_TOP)
                     RV64_VLOAD64(RV64_TOP) RV64_VLOAD64_MASKED(RV64_TOP) TOP_UNDEFINED);
@@ -81,7 +81,7 @@ int main()
   Instruction_Group(ISA_Property_Create("ftrap"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("fdiv"), TOP_fdiv_s, TOP_fdiv_d, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("itrap"), TOP_ecall, TOP_ebreak, TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("memtrap"), RV64_LOAD(RV64_TOP) RV64_STORE(RV64_TOP) TOP_ld_pcrel,
+  Instruction_Group(ISA_Property_Create("memtrap"), RV64_LOAD(RV64_TOP) RV64_STORE(RV64_TOP) TOP_ld_pcrel, TOP_lw_pcrel,
                     RV64_FP_MEMORY(RV64_TOP) RV64_CACHE_BLOCK(RV64_TOP)
                     RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_SC(RV64_TOP)
                     RV64_VLOAD(RV64_TOP) RV64_VSTORE(RV64_TOP)

@@ -3,6 +3,7 @@
 // See doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include "defs.h"
+#include "config.h"
 #include "errors.h"
 #include "cgexp.h"
 #include "cgexp_internals.h"
@@ -29,7 +30,7 @@ static TN *Sign_Extend_Word(TN *operand, OPS *ops)
 }
 
 // Append the branch for shared CFG expansion. Word comparisons use only
-// the low 32 bits. Integer branches use the target inverse table for the
+// the low 32 bits. RV32 already has that width. Integer branches use the target inverse table for the
 // false sense. F/D branches test the predicate to preserve unordered cases.
 void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
 {
@@ -55,15 +56,15 @@ void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
                         condition == V_BR_U4EQ || condition == V_BR_U4NE;
       const bool equal = condition == V_BR_I4EQ || condition == V_BR_U4EQ ||
                          condition == V_BR_I8EQ || condition == V_BR_U8EQ;
-      if (word) {
+      if (word && Is_Target_64bit()) {
         // A word difference makes equality independent of the high XLEN bits.
         TN *difference = Build_TN_Of_Mtype(MTYPE_I4);
         Expand_Sub(difference, first, second, MTYPE_I4, ops);
         first = difference;
         second = Zero_TN;
       } else {
-        first = RV64_Integral_Operand(first, MTYPE_I8, ops);
-        second = RV64_Integral_Operand(second, MTYPE_I8, ops);
+        first = RV64_Integral_Operand(first, Pointer_Mtype, ops);
+        second = RV64_Integral_Operand(second, Pointer_Mtype, ops);
       }
       const TOP opcode = equal ? TOP_beq : TOP_bne;
       Build_OP(false_branch ? CGTARG_Invert(opcode) : opcode, first, second, target, ops);
@@ -109,13 +110,13 @@ void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
         default:
           break;
       }
-      if (word) {
+      if (word && Is_Target_64bit()) {
         // Sign extension preserves unsigned order when applied to both inputs.
         lhs = Sign_Extend_Word(lhs, ops);
         rhs = Sign_Extend_Word(rhs, ops);
       } else {
-        lhs = RV64_Integral_Operand(lhs, MTYPE_I8, ops);
-        rhs = RV64_Integral_Operand(rhs, MTYPE_I8, ops);
+        lhs = RV64_Integral_Operand(lhs, Pointer_Mtype, ops);
+        rhs = RV64_Integral_Operand(rhs, Pointer_Mtype, ops);
       }
       const bool less = relation == V_BR_I4LT || relation == V_BR_U4LT ||
                         relation == V_BR_I8LT || relation == V_BR_U8LT;

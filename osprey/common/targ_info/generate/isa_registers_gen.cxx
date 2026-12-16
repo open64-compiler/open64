@@ -68,6 +68,7 @@
 
 typedef struct isa_register_set {
   int isa_mask;
+  int bit_size;
   int min_regnum;
   int max_regnum;
   const char *def_name_format;
@@ -317,7 +318,8 @@ void ISA_Register_Set(
   int max_regnum,
   const char *def_name_format,
   const char **names,
-  int isa_mask
+  int isa_mask,
+  int bit_size
 )
 /////////////////////////////////////
 //  See interface description.
@@ -330,6 +332,7 @@ void ISA_Register_Set(
   regset->def_name_format = def_name_format;
   regset->names = names;
   regset->isa_mask = isa_mask;
+  regset->bit_size = bit_size == 0 ? rclass->bit_size : bit_size;
   rclass->regsets.push_back(regset);
 }
 
@@ -455,14 +458,23 @@ void ISA_Registers_End(void)
 		 "\t     cl >= ISA_REGISTER_CLASS_MIN; \\\n"
 		 "\t     cl = (ISA_REGISTER_CLASS)(cl - 1))\n");
 
+  // Keep the existing table format for targets with up to eight profiles.
+  bool wide_isa_mask = false;
+  for (rc_iter = rclasses.begin(); rc_iter != rclasses.end(); ++rc_iter) {
+    ISA_REGISTER_CLASS rclass = *rc_iter;
+    for (std::list<ISA_REGISTER_SET>::const_iterator set = rclass->regsets.begin();
+         set != rclass->regsets.end(); ++set) {
+      wide_isa_mask |= ((*set)->isa_mask & ~0xff) != 0;
+    }
+  }
   fprintf(hfile, "\ntypedef struct {\n"
-		 "  mUINT8 isa_mask;\n"
+                 "  %s isa_mask;\n"
 		 "  mUINT8 bit_size;\n"
 		 "  mUINT16 min_regnum;\n"
 		 "  mUINT16 max_regnum;\n"
 		 "  mBOOL can_store;\n"
 		 "  mBOOL multiple_save;\n"
-		 "  const char *name;\n");
+                 "  const char *name;\n", wide_isa_mask ? "mUINT32" : "mUINT8");
 
   if ( many_regs) {
     fprintf(hfile, "  const char *reg_name_format;\n");
@@ -500,7 +512,7 @@ void ISA_Registers_End(void)
       ISA_REGISTER_SET regset = *reg_iter;
       fprintf(cfile, "  { 0x%02x, %2d, %3d, %3d, %1d, %1d, \"%s\",",
 	      regset->isa_mask,
-	      rclass->bit_size,
+              regset->bit_size,
 	      regset->min_regnum,
 	      regset->max_regnum,
 	      rclass->can_store,
