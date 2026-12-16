@@ -222,6 +222,41 @@ int main()
   Operand(0, gpr, opnd1);
   Operand(1, simm12, opnd2);
 
+  // Two unique results hold the observed value and the SC retry status.
+  Instruction_Group("compare-exchange reservation",
+                    TOP_cmpxchg_rmw_w, TOP_cmpxchg_rmw_d, TOP_UNDEFINED);
+  Result(0, gpr);
+  Result(1, gpr);
+  Operand(0, gpr, base);
+  Operand(1, gpr, opnd1);
+  Operand(2, gpr, storeval);
+  Operand(3, simm12, offset);
+
+  Instruction_Group("masked compare-exchange reservation", TOP_cmpxchg_masked_w, TOP_UNDEFINED);
+  Result(0, gpr);
+  Result(1, gpr);
+  Operand(0, gpr, base);
+  Operand(1, gpr, opnd1);
+  Operand(2, gpr, storeval);
+  Operand(3, gpr, opnd2);
+  Operand(4, simm12, offset);
+
+  Instruction_Group("masked read-modify-write reservation", TOP_atomic_masked_rmw_w, TOP_UNDEFINED);
+  Result(0, gpr);
+  Result(1, gpr);
+  Operand(0, gpr, base);
+  Operand(1, gpr, storeval);
+  Operand(2, gpr, opnd2);
+  Operand(3, simm12, offset);
+  Operand(4, simm12, opnd1);
+
+  Instruction_Group("NAND reservation", TOP_atomic_nand_w, TOP_atomic_nand_d, TOP_UNDEFINED);
+  Result(0, gpr);
+  Result(1, gpr);
+  Operand(0, gpr, base);
+  Operand(1, gpr, storeval);
+  Operand(2, simm12, offset);
+
   Instruction_Group("fixed and dummy", RV64_FIXED(RV64_TOP) RV64_FENCE(RV64_TOP)
                     RV64_DUMMY_OPS(RV64_TOP) RV64_FIXED_SIMULATED_OPS(RV64_TOP) TOP_UNDEFINED);
   ISA_Operands_End();

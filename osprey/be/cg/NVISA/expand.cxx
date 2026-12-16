@@ -1948,7 +1948,7 @@ Expand_TOP_intrncall (
 // Otherwise only ops is filled in.
 TN *
 Exp_Intrinsic_Call (INTRINSIC id, TN *op0, TN *op1, TN *op2,
-                    OPS *ops, LABEL_IDX *label, OPS *loop_ops)
+                    OPS *ops, LABEL_IDX *label, OPS *loop_ops, const WN *, TN *const *)
 {
   // spoof calling convention by using first return reg;
   // this is what whirl uses after the call.

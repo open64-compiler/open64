@@ -25,4 +25,10 @@ extern void RV64_Expand_Allocated_Immediate(TN *result, INT64 value, OPS *ops);
 // before the emitter assigns branch and label addresses.
 extern void RV64_Legalize_Frame_Addresses();
 
+// Count the real instructions in a late atomic pseudo.
+extern INT RV64_Reservation_Instruction_Count(const OP *op);
+
+// Expand a fully allocated, indivisible reservation at emission.
+extern void RV64_Expand_Reservation(const OP *op, OPS *ops, INT pc);
+
 #endif

@@ -130,6 +130,23 @@ by the compiler profile and the verified index.
 | A volatile halfword global load reached RV64 expansion and failed the stack-base assertion. Both half and ordinary unsigned halfword objects had the same blocker. | RV64 symbol expansion only handled the stack and frame pointer bases supplied by shared layout. | Select the real AUIPC and low ADDI or LD forms in the existing load, store, and address hooks. The shared OP tag identifies the high relocation for each low relocation. LP64 and LP64D QEMU checks verify volatile loads and stores with direct and GOT addressing. |
 | The half-array fixture's global definition compiled once array admission was enabled, but a returned element was rejected. | Half-return admission excluded storage reads, and the LP64D return needs a boxed carrier after an unsigned halfword load. | Use the common array subscript and load path, then box only at the LP64D boundary. The ELF and QEMU checks verify contents, implicit zero fill, and dynamic indexing that returns negative zero on both ABIs. |
 
+## Shared-CG atomic recovery at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `amo-table-a-6-compare-exchange-1.c` and the other retained compare-exchange cases failed intrinsic expansion on the PR #295 merge. | The mapper already emitted typed compare-exchange WHIRL with the observed value for failure writeback. The RV64 intrinsic hook lacked instruction selection and received only three of the evaluated operands. | Supply the existing hook with typed WHIRL and all evaluated operands. Select one RV64 reservation OP with unique results, then expand it after allocation. Shared WHIRL writes back on failure. The original OpenCTI assembly check counts one `lr.w` and one `sc.w`. LLVM-based QEMU controls verify success, failure writeback, and adjacent subword preservation. |
+| Retained atomic load, store, and fence cases reached shared CG and were rejected. | The RV64 hooks lacked selection for the typed accesses and their ordering operands. | Reuse ordinary memory expansion and select the corresponding RV64 A6S fences. QEMU controls cover value and by-address forms, discarded loads, and RV64 word extension. |
+| After the first repair, `inline-atomics-{1,2,3,4,7,8}.c` and `interrupt-4.c` still failed. | Some already-mapped two-operand legacy RMW and Boolean CAS forms failed backend admission. The RV64 expansion hook lacked ordered arithmetic and bitwise RMW, NAND, and scalar and by-address exchange. | Admit the existing legacy WHIRL forms and use native AMOs, masked word AMOs, or allocated LR/SC OPs. Compute new-value results from the observed value and preserve surrounding lanes. The LLVM and Open64 QEMU control verifies old and new results, wraparound, adjacent lanes, aliased exchange operands, legacy NAND, and Boolean CAS. |
+
+OpenCTI replayed the same 47 source packets and recipes from the
+`d9101e8bb4` PR #295 merge campaign at `-O0` on RV64GC/LP64D.
+The first repair passed 40 of 47 and the completed repair passed 47 of 47.
+The separate original compare-exchange check and all five LLVM comparison
+controls passed. The corpus result covers compile-only replay and any
+recorded assembly checks. Fixtures named Ztso use the saved RV64GC profile.
+The replay leaves full DejaGnu evaluation, upstream inline-atomic flags,
+Ztso-specific instruction selection, and interrupt runtime outside its scope.
+
 ## Index status
 
 The five `_Float16-*.c` entries cover the historical RV64GC/LP64D

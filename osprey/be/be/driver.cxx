@@ -2218,7 +2218,8 @@ RV64_Prototype_Rejection(TY_IDX type, const WN *call)
 }
 
 // Inspect one mapped node while its original opcode and call type are intact.
-// Admit supported atomic IDs on A profiles and scalar F/D on RV64GC/V.
+// Admit typed modern and legacy atomic calls on A profiles and scalar F/D
+// on RV64GC/V.
 // Shared lowering decomposes LP64D single-precision complex expressions.
 // Operand-free compiler barriers use the existing WHIRL asm statement.
 // CG validates each atomic intrinsic's operands, ordering and lowering scope.
@@ -2261,10 +2262,13 @@ RV64_Node_Rejection(const WN *wn)
                            intrinsic == INTRN_ATOM_SIGNAL_FENCE ||
                            (WN_kid_count(wn) == 4 && ATOMIC_Address_Exchange_Width(intrinsic) != 0));
         ATOMIC_RMW_FORM form;
-        const bool native_rmw = WN_operator(wn) == OPR_INTRINSIC_CALL && WN_kid_count(wn) == 3 &&
-                                ATOMIC_Decode_RMW(intrinsic, form);
+        const INT count = WN_kid_count(wn);
+        const bool native_rmw = WN_operator(wn) == OPR_INTRINSIC_CALL &&
+                                (count == 2 || count == 3) && ATOMIC_Decode_RMW(intrinsic, form);
+        bool boolean_cas = false;
         const bool compare_exchange = WN_operator(wn) == OPR_INTRINSIC_CALL &&
-                                      ATOMIC_Ordered_CAS_Width(intrinsic, WN_kid_count(wn)) != 0;
+                                       (ATOMIC_Ordered_CAS_Width(intrinsic, count) != 0 ||
+                                        ATOMIC_Legacy_CAS_Width(intrinsic, count, boolean_cas) != 0);
         if (!read && !call && !native_rmw && !compare_exchange) {
           return "RV64 CG does not support this atomic intrinsic";
         }
