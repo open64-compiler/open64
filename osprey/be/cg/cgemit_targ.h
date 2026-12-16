@@ -95,6 +95,18 @@ extern void CGEMIT_Weak_Alias (ST *sym, ST *strongsym);
 extern void CGEMIT_Alias (ST *sym, ST *strongsym);
 
 extern INT CGEMIT_Print_Inst( OP* op, const char* result[], const char* opnd[], FILE* f );
+#if defined(CGTARG_HAS_ASM_BRANCH_RELAXATION)
+struct op_map;
+
+// Plan assembly-only local branch expansions for the laid-out PU. Return
+// the emitter-owned map of extra words and its byte totals for both sections.
+extern op_map *CGEMIT_Plan_Asm_Branches(BB *first, BOOL (*in_cold_section)(BB *),
+                                        INT32 *hot_bytes, INT32 *cold_bytes);
+
+// Print an expansion using shared operand spellings and the planned width.
+extern INT CGEMIT_Print_Expanded_Branch(OP *op, const char *opnd[],
+                                        INT extra_words, FILE *file);
+#endif
 extern void CGEMIT_Setup_Ctrl_Register( FILE* f );
 
 #ifdef TARG_SL

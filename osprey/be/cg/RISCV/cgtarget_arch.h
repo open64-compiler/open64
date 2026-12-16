@@ -9,9 +9,9 @@
 #define DEFAULT_BRP_BRANCH_LIMIT DEFAULT_LONG_BRANCH_LIMIT
 #define MIN_BRANCH_DISP 4096
 
-// Assembly contains symbolic local branch targets. The assembler chooses
-// their encoding after resolving instruction sizes and symbolic offsets.
-#define CGTARG_ASSEMBLER_RELAXES_BRANCHES TRUE
+// Local branch encodings are legalized by the target assembly emitter
+// after allocation and BB layout.
+#define CGTARG_HAS_ASM_BRANCH_RELAXATION 1
 
 // The generic processor model has a single issue slot.
 inline INT32 CGTARG_Issue_Width() { return 1; }

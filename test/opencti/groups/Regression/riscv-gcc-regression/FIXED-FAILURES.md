@@ -191,6 +191,20 @@ RV64GCV/LP64D under QEMU at VLEN 128 with LLVM-built freestanding
 comparison routines. These results cover the saved `-O0` projection.
 GCC's `-O3 -minline-strcmp` assembly directives are outside that projection.
 
+## RV64 local branch and jump reach at -O0
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Large RV64 procedures could fail to link when a local branch or jump spanned more than the `jal` range. | Conditional relaxation in the assembler could invert the condition over a `jal`, but the resulting jump still had a signed 21-bit displacement. An unconditional `jal` had the same range limit. | Choose a direct conditional, an inverted condition over `jal`, or an inverted condition over `auipc`/`jalr` using GCC's three forms as a reference. An unconditional far jump uses the PC-relative pair directly. Shared CG retains BB and label layout. RV64 reserves `t6` for the late pair and keeps the return address intact. |
+
+All eight enrolled branch checks passed in OpenCTI. They cover the
+4,092-byte direct conditional, the 4,096-byte inverted branch and `jal`,
+a 1,048,568-byte `jal`, and a 1,048,584-byte `auipc`/`jalr` transfer.
+The four QEMU cases each check both outcomes and equality. The ten saved
+string-comparison compile checks and both original QEMU fixtures pass.
+[OpenCTI branch cases](../../../README.md)
+[GCC far-branch reference](https://gcc.gnu.org/pipermail/gcc-cvs/2023-October/390861.html)
+
 ## Index status
 
 The five `_Float16-*.c` entries cover the historical RV64GC/LP64D
