@@ -1511,11 +1511,12 @@ Reset_UPFORMAL_Segment(void)
 }
 
 /*
- *  Allocate each formal parameter on the stack,
- * 
+ * Allocate a formal on the stack. An independent register-bank home uses
+ * the callee's fixed temporaries rather than the ordinary argument stream.
  */
 static void
-Allocate_Entry_Formal(ST *formal, BOOL on_stack, BOOL in_formal_reg)
+Allocate_Entry_Formal(ST *formal, BOOL on_stack, BOOL in_formal_reg,
+                      BOOL separate_home = FALSE)
 {
   if (Has_No_Base_Block(formal))
   {
@@ -1540,6 +1541,10 @@ Allocate_Entry_Formal(ST *formal, BOOL on_stack, BOOL in_formal_reg)
     	Allocate_Object_To_Section(formal, _SEC_BSS, Adjusted_Alignment(formal));
     }
 #endif
+    else if (separate_home)
+    {
+      Add_Object_To_Frame_Segment(formal, SFSEG_FTEMP, TRUE);
+    }
 #ifndef TARG_MIPS // bug 12772
     else if (in_formal_reg)
     {
@@ -1724,7 +1729,10 @@ Allocate_All_Formals (WN *pu)
 #endif
     sym =  Formal_Sym(sym, PLOC_on_stack(ploc) || varargs);
 
-    Allocate_Entry_Formal (sym, PLOC_on_stack(ploc), Is_Formal_Preg(PLOC_reg(ploc)));
+    const BOOL separate_home = !varargs && !PU_has_altentry(Get_Current_PU()) &&
+                               PLOC_separate_home(ploc);
+    Allocate_Entry_Formal(sym, PLOC_on_stack(ploc), Is_Formal_Preg(PLOC_reg(ploc)),
+                          separate_home);
   }
 #if defined(TARG_PPC32)  
   }
@@ -1988,7 +1996,8 @@ Get_Altentry_UpFormal_Symbol (ST *formal, PLOC ploc)
   return upformal;
 }
 
-/* Calculate size needed for formals and upformals */
+/* Calculate size needed in the formal and upformal argument streams.
+ * Independent register homes are accounted for by the fixed-temp segment. */
 /* TODO:  account for FTEMP area needed for alt-entry */
 void
 Calc_Formal_Area (WN *pu_tree, INT32 *formal_size, INT32 *upformal_size)
@@ -2027,15 +2036,21 @@ Calc_Formal_Area (WN *pu_tree, INT32 *formal_size, INT32 *upformal_size)
 	Set_PU_arg_area_size(pu_ty, 0); // initialize to 0
 #endif
 	ploc = Setup_Input_Parameter_Locations(pu_ty);
+        BOOL separate_home = FALSE;
+        INT ordinary_size = 0;
 	for (i = 0; i < WN_num_formals(pu_tree); i++) {
 	  ploc = Get_Input_Parameter_Location (TY_Of_Parameter(WN_formal(pu_tree,i)));
+          if (PLOC_separate_home(ploc) && !PU_has_altentry(Get_Current_PU()))
+            separate_home = TRUE;
+          else
+            ordinary_size = MAX(ordinary_size, PLOC_total_size(ploc));
 #ifdef TARG_X8664
 	  if (ploc.reg == 0)  // not passed in register
 	    Set_PU_arg_area_size(pu_ty, PLOC_total_size(ploc));
 #endif
 	}
 #ifndef TARG_X8664
-	Set_PU_arg_area_size(pu_ty, PLOC_total_size(ploc));
+        Set_PU_arg_area_size(pu_ty, separate_home ? ordinary_size : PLOC_total_size(ploc));
 #endif
   }
   maxsize = Get_PU_arg_area_size(pu_ty);

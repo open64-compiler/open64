@@ -11,6 +11,9 @@
 #include "em_elf.h"
 #include "vstring.h"
 #include "cgemit.h"
+#include "cgtarget.h"
+#include "label_util.h"
+#include "ti_asm.h"
 #include "cgemit_targ.h"
 #include "expand_riscv.h"
 
@@ -95,6 +98,132 @@ INT CGEMIT_Relocs_In_Asm(TN *tn, ST *symbol, vstring *buffer, INT64 *)
 void CGEMIT_Relocs_In_Object(TN *, ST *, INT32, pSCNINFO, INT64 *)
 {
   FmtAssert(FALSE, ("RV64 object relocation requested after output validation"));
+}
+
+// Record only local BB transfers. Calls, indirect transfers and the internal
+// tags emitted by reservation sequences use their existing instruction paths.
+static TN *Local_Branch_Target(OP *op)
+{
+  if (OP_code(op) != TOP_jal && !(OP_xfer(op) && OP_cond(op)))
+    return NULL;
+  const INT target = OP_find_opnd_use(op, OU_target);
+  Is_True(target >= 0, ("RV64 local transfer has no target operand"));
+  TN *tn = OP_opnd(op, target);
+  return TN_is_label(tn) ? tn : NULL;
+}
+
+// Each local transfer contributes its maximum size to the span of other
+// transfers. Inline assembly can emit arbitrary bytes and has no size here.
+static INT Maximum_Asm_Words(const OP *op, const TN *target)
+{
+  return target ? (OP_cond(op) ? 3 : 2) : OP_Real_Inst_Words(op);
+}
+
+// Use an upper bound on the absolute span. Compressed encodings may shorten
+// the span, so also check the endpoint where intervening bytes shrink away.
+static BOOL Branch_Reach(INT64 disp, INT64 minimum_span, ISA_LIT_CLASS reach)
+{
+  return ISA_LC_Value_In_Class(disp, reach) &&
+         ISA_LC_Value_In_Class(minimum_span, reach);
+}
+
+// Choose the shortest form that covers the conservative span. A forward
+// target includes our own reserved size. Substitute the tested form's size
+// before measuring from the actual branch or jump instruction.
+static INT Branch_Extra_Words(BOOL conditional, INT max_words, INT64 span,
+                              INT64 addend)
+{
+  const BOOL forward = span > 0;
+  const INT64 direct = span + addend - (forward ? (max_words - 1) * INST_BYTES : 0);
+  if (!conditional)
+    return Branch_Reach(direct, addend, LC_pcrel21) ? 0 : 1;
+  if (Branch_Reach(direct, addend, LC_pcrel13))
+    return 0;
+
+  const INT64 jump = span + addend - INST_BYTES -
+                     (forward ? (max_words - 2) * INST_BYTES : 0);
+  const INT64 shortest = forward ? addend : addend - INST_BYTES;
+  return Branch_Reach(jump, shortest, LC_pcrel21) ? 1 : 2;
+}
+
+// Plan encodings for the current PU without changing its CFG. Prefix bounds
+// account for all possible branch growth in one sizing pass. Across opaque
+// assembly or sections, PC-relative high/low relocations resolve the span
+// when the assembler and linker can see the actual addresses.
+op_map *CGEMIT_Plan_Asm_Branches(BB *first, BOOL (*in_cold_section)(BB *),
+                                 INT32 *hot_bytes, INT32 *cold_bytes)
+{
+  BB_MAP positions = BB_MAP64_Create();
+  BB_MAP opaque_counts = BB_MAP32_Create();
+  INT64 pc[2] = {0, 0};
+  INT32 opaque[2] = {0, 0};
+  for (BB *bb = first; bb; bb = BB_next(bb)) {
+    const INT section = in_cold_section(bb) ? 1 : 0;
+    BB_MAP64_Set(positions, bb, pc[section]);
+    BB_MAP32_Set(opaque_counts, bb, opaque[section]);
+    for (OP *op = BB_first_op(bb); op; op = OP_next(op)) {
+      pc[section] += Maximum_Asm_Words(op, Local_Branch_Target(op)) * INST_BYTES;
+      opaque[section] += OP_code(op) == TOP_asm;
+    }
+  }
+
+  INT32 *extra_bytes[2] = {hot_bytes, cold_bytes};
+  OP_MAP expansions = NULL;
+  for (BB *bb = first; bb; bb = BB_next(bb)) {
+    const INT section = in_cold_section(bb) ? 1 : 0;
+    INT64 pos = BB_MAP64_Get(positions, bb);
+    INT32 num_opaque = BB_MAP32_Get(opaque_counts, bb);
+    for (OP *op = BB_first_op(bb); op; op = OP_next(op)) {
+      TN *target = Local_Branch_Target(op);
+      const INT max_words = Maximum_Asm_Words(op, target);
+      if (target) {
+        BB *dest = Get_Label_BB(TN_label(target));
+        const INT extra = dest && in_cold_section(bb) == in_cold_section(dest) &&
+                          num_opaque == BB_MAP32_Get(opaque_counts, dest)
+            ? Branch_Extra_Words(OP_cond(op), max_words,
+                                  BB_MAP64_Get(positions, dest) - pos, TN_offset(target))
+            : max_words - 1;
+        if (extra) {
+          if (!expansions) expansions = OP_MAP32_Create();
+          OP_MAP32_Set(expansions, op, extra);
+          *extra_bytes[section] += extra * INST_BYTES;
+        }
+      }
+      pos += max_words * INST_BYTES;
+      num_opaque += OP_code(op) == TOP_asm;
+    }
+  }
+  BB_MAP_Delete(opaque_counts);
+  BB_MAP_Delete(positions);
+  return expansions;
+}
+
+// Print the inverted branch over a local jump. The far form uses the
+// compiler-reserved t6 and pairs the low relocation with the AUIPC label.
+INT CGEMIT_Print_Expanded_Branch(OP *op, const char *opnd[], INT extra_words, FILE *file)
+{
+  const BOOL conditional = OP_cond(op);
+  const INT target_idx = OP_find_opnd_use(op, OU_target);
+  const char *target = opnd[target_idx];
+  if (conditional) {
+    const TOP inverse = CGTARG_Invert(OP_code(op));
+    Is_True(inverse != TOP_UNDEFINED, ("RV64 conditional branch has no inverse"));
+    const char *operands[] = {opnd[0], opnd[1], "1f"};
+    TI_ASM_Print_Inst(inverse, NULL, operands, file);
+    fputs("\n\t", file);
+  }
+  INT length;
+  if (conditional && extra_words == 1) {
+    const char *result[] = {"zero"};
+    const char *operands[] = {target};
+    length = TI_ASM_Print_Inst(TOP_jal, result, operands, file);
+  } else {
+    Is_True(!ABI_PROPERTY_Is_allocatable(ISA_REGISTER_CLASS_integer, 31),
+            ("RV64 far jump requires allocator-reserved t6"));
+    fprintf(file, "2:\n\tauipc t6,%%pcrel_hi(%s)\n", target);
+    length = fprintf(file, "\tjalr zero,%%pcrel_lo(2b)(t6)");
+  }
+  return conditional ? fprintf(file, "\n1:") : length;
 }
 
 // RISC-V has no IRIX call-event records.

@@ -223,6 +223,11 @@ static BOOL is_strcmp_expand = FALSE;
 #define Set_BB_cold	Set_BB_local_flag1
 #define Reset_BB_cold	Reset_BB_local_flag1
 
+#if defined(CGTARG_HAS_ASM_BRANCH_RELAXATION)
+// Expose the section selected by the common emitter to the target plan.
+static BOOL Asm_BB_In_Cold_Section(BB *bb) { return BB_cold(bb); }
+#endif
+
 extern const char __Release_ID[];
 #ifdef KEY
 extern BOOL profile_arcs;
@@ -298,6 +303,21 @@ static LABEL_IDX Last_Label = LABEL_IDX_ZERO;
 static INT32 Offset_From_Last_Label = 0;
 
 static LABEL_IDX Initial_Pu_Label;
+
+#if defined(CGTARG_HAS_ASM_BRANCH_RELAXATION)
+// Extra assembly words for the active PU. Other output uses native OP sizes.
+static OP_MAP asm_branch_extra_words;
+#endif
+
+// Fetch the additional words selected for this OP in the active PU.
+static INT Asm_Branch_Extra_Words(const OP *op)
+{
+#if defined(CGTARG_HAS_ASM_BRANCH_RELAXATION)
+  if (asm_branch_extra_words != NULL)
+    return OP_MAP32_Get(asm_branch_extra_words, op);
+#endif
+  return 0;
+}
 
 /* NOTE: PCs are actually a bundle address and slot number pair. The 
  * slot number is in the low bits. 
@@ -1798,7 +1818,7 @@ static void print_prefetch_info(
  *
  * r_assemble_list
  *
- * Emit a pseudo-assembly listing for the given OP.
+ * Emit an assembly listing for the given OP, including any planned expansion.
  *
  * ====================================================================
  */
@@ -1961,6 +1981,10 @@ static void r_assemble_list (
   lc = CGEMIT_Print_Inst( op, result, opnd, Asm_File );
 #elif defined(TARG_IA64)
   lc = CGEMIT_Print_Inst( op, result, opnd, Asm_File );
+#elif defined(CGTARG_HAS_ASM_BRANCH_RELAXATION)
+  const INT extra_words = Asm_Branch_Extra_Words(op);
+  lc = extra_words ? CGEMIT_Print_Expanded_Branch(op, opnd, extra_words, Asm_File)
+                   : TI_ASM_Print_Inst(OP_code(op), result, opnd, Asm_File);
 #else
   lc = TI_ASM_Print_Inst( OP_code(op), result, opnd, Asm_File );
 #endif
@@ -2724,7 +2748,8 @@ tn_registers_identical (TN *tn1, TN *tn2)
 }
 #endif // TARG_X8664
 
-/* Write out the 'op' into the object file and/or into the assembly file.
+/* Write out the OP into the object and/or assembly file. Advance the PC by
+ * the emitted instruction words, including any planned assembly expansion.
  */
 static INT
 r_assemble_op(OP *op, BB *bb, ISA_BUNDLE *bundle, INT slot)
@@ -3002,7 +3027,8 @@ r_assemble_op(OP *op, BB *bb, ISA_BUNDLE *bundle, INT slot)
 #else
     r_assemble_list ( op, bb );
 #endif // TARG_SL
-    if (!Object_Code) words = ISA_PACK_Inst_Words(OP_code(op));
+    if (!Object_Code)
+      words = ISA_PACK_Inst_Words(OP_code(op)) + Asm_Branch_Extra_Words(op);
   }
 #ifdef TARG_X8664
   if (BB_entry(bb) && CG_emit_unwind_info && Frame_Len == 0) {
@@ -5491,6 +5517,8 @@ Create_Stub_BB (LONGB_INFO *longb, INT *stub_loc, BOOL fwd_branch)
   return stub_bb;
 }
 
+// Recompute the active PU's local label offsets using each OP's emitted
+// width. The caller supplies the matching hot and cold end positions.
 static void
 Recompute_Label_Offset(INT32 pcs[2])
 {
@@ -5531,7 +5559,7 @@ Recompute_Label_Offset(INT32 pcs[2])
 	lab = Get_OP_Tag(op);
       	Set_Label_Offset(lab, cur_pc);
       }
-      INT num_inst_words = OP_Real_Inst_Words (op);
+      INT num_inst_words = OP_Real_Inst_Words(op) + Asm_Branch_Extra_Words(op);
       cur_pc = PC_Incr_N(cur_pc, num_inst_words);
 #if defined(TARG_SL)
       if (trace_pc) {
@@ -6312,7 +6340,9 @@ static void Pad_BB_With_Noops(BB *bb, INT num)
  *
  * R_Resolve_Branches
  *
- * Assign addresses to all local labels. Fixup long branches.
+ * Assign addresses to local labels and select legal branch encodings.
+ * Assembly targets with an expansion plan supply their extra words before
+ * shared label accounting. Other output uses the common stub mechanism.
  *
  * ====================================================================
  */
@@ -6368,6 +6398,20 @@ R_Resolve_Branches (ST *pu_st)
     curpcs[isect] = curpc;
   }
 
+#if defined(CGTARG_HAS_ASM_BRANCH_RELAXATION)
+  if (Assembly && !Object_Code) {
+    INT32 hot_bytes = 0;
+    INT32 cold_bytes = 0;
+    asm_branch_extra_words = CGEMIT_Plan_Asm_Branches(REGION_First_BB,
+                                                     Asm_BB_In_Cold_Section,
+                                                     &hot_bytes, &cold_bytes);
+    curpcs[IHOT] += hot_bytes;
+    curpcs[ICOLD] += cold_bytes;
+  }
+  const BOOL use_stubs = !Assembly || Object_Code;
+#else
+  const BOOL use_stubs = TRUE;
+#endif
   Recompute_Label_Offset(curpcs);
 
   hot_size = curpcs[IHOT] - text_PC;
@@ -6375,9 +6419,9 @@ R_Resolve_Branches (ST *pu_st)
 
   // if large text size or has branch predicts (which are limited in size),
   // then check for long branches.
-  if (hot_size >= MIN_BRANCH_DISP || cold_size >= MIN_BRANCH_DISP
-    || CGTARG_Has_Branch_Predict()) 
-  {
+  if (use_stubs &&
+      (hot_size >= MIN_BRANCH_DISP || cold_size >= MIN_BRANCH_DISP ||
+       CGTARG_Has_Branch_Predict())) {
     Fixup_Long_Branches (&hot_size, &cold_size);
   }
 
@@ -8862,7 +8906,7 @@ Setup_Text_Section_For_PU (ST *pu)
 /* ====================================================================
  * EMT_Emit_PU
  *
- * Assemble a program unit.
+ * Assemble a program unit and release its optional branch expansion plan.
  * ====================================================================
 */
 void
@@ -9315,6 +9359,12 @@ EMT_Emit_PU ( ST *pu, DST_IDX pu_dst, WN *rwn )
 		Offset_From_Last_Label);
   }
   Finalize_Unwind_Info();
+#if defined(CGTARG_HAS_ASM_BRANCH_RELAXATION)
+  if (asm_branch_extra_words != NULL) {
+    OP_MAP_Delete(asm_branch_extra_words);
+    asm_branch_extra_words = NULL;
+  }
+#endif
 }
 
 

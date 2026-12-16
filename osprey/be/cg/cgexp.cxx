@@ -88,6 +88,8 @@
 #include "cgexp.h"
 #include "cgexp_internals.h"
 #include "w2op.h"
+#include "cg_atomic.h"
+#include "wn.h"
 
 BOOL Trace_Exp = FALSE;	/* General code expansion trace */
 
@@ -652,5 +654,75 @@ Exp_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant, O
 		  	}
 		}
 	}
+  }
+}
+
+// Validate the source order independently of the target instruction mapping.
+// Callers limiting their native path to constants receive a clean diagnostic
+// for a dynamic operand.
+bool CG_Read_Atomic_Order(const WN *node, INT index, CG_ATOMIC_ORDER &order,
+                         CG_ATOMIC_ORDER_USE use)
+{
+  if (index < 0 || index >= WN_kid_count(node)) {
+    ErrMsg(EC_Misc_User_Abort, "atomic operation has no memory-order operand");
+    return false;
+  }
+  const WN *value = WN_kid(node, index);
+  if (WN_operator(value) == OPR_PARM)
+    value = WN_kid0(value);
+  if (WN_operator(value) != OPR_INTCONST) {
+    ErrMsg(EC_Misc_User_Abort, "native atomic expansion requires a constant memory order");
+    return false;
+  }
+  const INT64 number = WN_const_val(value);
+  const bool valid = number >= CG_ATOMIC_RELAXED && number <= CG_ATOMIC_SEQ_CST &&
+      (use == CG_ATOMIC_ORDER_GENERAL || number != CG_ATOMIC_ACQ_REL) &&
+      ((use != CG_ATOMIC_ORDER_LOAD && use != CG_ATOMIC_ORDER_FAILURE) ||
+       number != CG_ATOMIC_RELEASE) &&
+      (use != CG_ATOMIC_ORDER_STORE ||
+       (number != CG_ATOMIC_CONSUME && number != CG_ATOMIC_ACQUIRE));
+  if (!valid) {
+    const char *message = "atomic operation has an invalid memory order";
+    switch (use) {
+      case CG_ATOMIC_ORDER_LOAD: message = "atomic load has an invalid memory order"; break;
+      case CG_ATOMIC_ORDER_STORE: message = "atomic store has an invalid memory order"; break;
+      case CG_ATOMIC_ORDER_FAILURE: message = "compare-exchange has an invalid failure memory order"; break;
+      case CG_ATOMIC_ORDER_GENERAL: break;
+    }
+    ErrMsg(EC_Misc_User_Abort, message);
+    return false;
+  }
+  order = static_cast<CG_ATOMIC_ORDER>(number);
+  return true;
+}
+
+// Select an order that preserves the requirements of both outcomes.
+CG_ATOMIC_ORDER CG_Atomic_CAS_Order(CG_ATOMIC_ORDER success, CG_ATOMIC_ORDER failure)
+{
+  if (success == CG_ATOMIC_SEQ_CST || failure == CG_ATOMIC_SEQ_CST)
+    return CG_ATOMIC_SEQ_CST;
+  if (CG_Atomic_Has_Acquire(failure) && !CG_Atomic_Has_Acquire(success))
+    return CG_Atomic_Has_Release(success) ? CG_ATOMIC_ACQ_REL : CG_ATOMIC_ACQUIRE;
+  return success;
+}
+
+// Reuse the ordinary arithmetic expansion for the post-update result.
+// The observed old value is supplied by the atomic OP, with no second load.
+void CG_Expand_Atomic_New_Value(ATOMIC_RMW_OPERATOR operation, TYPE_ID type,
+                                TN *result, TN *old, TN *operand, OPS *ops)
+{
+  switch (operation) {
+    case ATOMIC_RMW_ADD: Expand_Add(result, old, operand, type, ops); break;
+    case ATOMIC_RMW_SUBTRACT: Expand_Sub(result, old, operand, type, ops); break;
+    case ATOMIC_RMW_AND: Expand_Binary_And(result, old, operand, type, ops); break;
+    case ATOMIC_RMW_OR: Expand_Binary_Or(result, old, operand, type, ops); break;
+    case ATOMIC_RMW_XOR: Expand_Binary_Xor(result, old, operand, type, ops); break;
+    case ATOMIC_RMW_NAND: {
+      TN *both = Build_TN_Of_Mtype(type);
+      Expand_Binary_And(both, old, operand, type, ops);
+      Expand_Binary_Complement(result, both, type, ops);
+      break;
+    }
+    case ATOMIC_RMW_EXCHANGE: Expand_Copy(result, operand, type, ops); break;
   }
 }

@@ -41,7 +41,7 @@ int main(int argc, char **argv)
     assert(ISA_REGISTER_CLASS_INFO_Bit_Size(registers) == 64);
     for (int reg = 0; reg < 32; ++reg) {
         int saved = reg == 8 || reg == 9 || (reg >= 18 && reg <= 27);
-        assert(ABI_PROPERTY_Is_allocatable(gpr, reg) == (reg >= 5));
+        assert(ABI_PROPERTY_Is_allocatable(gpr, reg) == (reg >= 5 && reg < 31));
         assert(ABI_PROPERTY_Is_callee(gpr, reg) == saved);
         assert(ABI_PROPERTY_Is_caller(gpr, reg) == (reg == 1 || (reg >= 5 && !saved)));
         assert(ABI_PROPERTY_Is_func_arg(gpr, reg) == (reg >= 10 && reg <= 17));
@@ -54,6 +54,7 @@ int main(int argc, char **argv)
     assert(ABI_PROPERTY_Is_thread_ptr(gpr, 4));
     assert(ABI_PROPERTY_Is_frame_ptr(gpr, 8));
     assert(strcmp(ABI_PROPERTY_Reg_Name(gpr, 10), "a0") == 0);
+    assert(strcmp(ABI_PROPERTY_Reg_Name(gpr, 31), "t6") == 0);
     const ISA_REGISTER_CLASS fpr = ISA_REGISTER_CLASS_float;
     const ISA_REGISTER_CLASS_INFO *float_registers = ISA_REGISTER_CLASS_Info(fpr);
     assert(ISA_REGISTER_CLASS_INFO_Last_Reg(float_registers) == (float_enabled ? 31 : 0));
@@ -105,7 +106,11 @@ int main(int argc, char **argv)
     }
     for (int index = 0; index < TOP_count; ++index) {
         TOP top = (TOP)index;
-        assert(ISA_SUBSET_Member(ISA_SUBSET_rv64gcv, top));
+        /* Optional extensions can own TOPs outside the RV64GCV subset. */
+        int available = 0;
+        for (int extension = ISA_SUBSET_MIN; extension <= ISA_SUBSET_MAX; ++extension)
+            available |= ISA_SUBSET_Member((ISA_SUBSET)extension, top);
+        assert(available);
         assert(TSI_Id(top) != 0);
         if (!TOP_is_dummy(top) && !TOP_is_simulated(top)) {
             assert(ISA_PRINT_Info(top) != NULL);

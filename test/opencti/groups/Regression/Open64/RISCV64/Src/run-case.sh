@@ -22,6 +22,7 @@ case "${1##*/}" in
     asm-div64.case|qemu-div64.case|asm-udiv64.case|qemu-udiv64.case|\
     asm-rem64.case|qemu-rem64.case|asm-urem64.case|qemu-urem64.case)
         exec ./scalar-leaf-check.sh "$1" ;;
+    asm-unaligned-load.case|asm-unaligned-store.case|\
     asm-offset-load.case|asm-offset-store.case|qemu-offset-load.case|qemu-offset-store.case)
         exec ./memory-offset-check.sh "$1" ;;
     asm-large-constant.case|qemu-large-constant.case|asm-stack-spill.case|qemu-stack-spill.case)

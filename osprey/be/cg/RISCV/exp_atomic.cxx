@@ -12,41 +12,10 @@
 #include "tag.h"
 #include "label_util.h"
 #include "targ_isa_subset.h"
-#include "atomic_rmw.h"
+#include "cg_atomic.h"
 #include "wn.h"
 
 namespace {
-
-enum MEMORY_ORDER { RELAXED, CONSUME, ACQUIRE, RELEASE, ACQ_REL, SEQ_CST };
-
-// Diagnose orders that cannot be selected without runtime dispatch.
-bool Read_Order(const WN *node, INT index, MEMORY_ORDER &order)
-{
-  const WN *value = WN_kid(node, index);
-  if (WN_operator(value) == OPR_PARM)
-    value = WN_kid0(value);
-  if (WN_operator(value) != OPR_INTCONST) {
-    ErrMsg(EC_Misc_User_Abort, "RV64 atomic accesses currently require a constant memory order");
-    return false;
-  }
-  const INT64 number = WN_const_val(value);
-  if (number < RELAXED || number > SEQ_CST) {
-    ErrMsg(EC_Misc_User_Abort, "RV64 atomic access has an invalid memory order");
-    return false;
-  }
-  order = static_cast<MEMORY_ORDER>(number);
-  return true;
-}
-
-bool Has_Acquire(MEMORY_ORDER order)
-{
-  return order == CONSUME || order == ACQUIRE || order == ACQ_REL || order == SEQ_CST;
-}
-
-bool Has_Release(MEMORY_ORDER order)
-{
-  return order == RELEASE || order == ACQ_REL || order == SEQ_CST;
-}
 
 // Read the source storage type, before the register-width promotion of a PARM.
 TYPE_ID Memory_Type(const WN *node, INT index)
@@ -84,57 +53,48 @@ void Store(TYPE_ID type, TN *value, TN *base, OPS *ops, bool atomic)
 }
 
 // Use the same A6S access mappings for both the value and by-address forms.
-bool Ordered_Load(TN *result, TYPE_ID type, TN *base, MEMORY_ORDER order, OPS *ops)
+void Ordered_Load(TN *result, TYPE_ID type, TN *base, CG_ATOMIC_ORDER order, OPS *ops)
 {
-  if (order == RELEASE || order == ACQ_REL) {
-    ErrMsg(EC_Misc_User_Abort, "RV64 atomic load has an invalid memory order");
-    return false;
-  }
-  if (order == SEQ_CST)
+  if (order == CG_ATOMIC_SEQ_CST)
     Build_OP(TOP_fence_rw_rw, ops);
   Load(result, type, base, ops, true);
-  if (Has_Acquire(order))
+  if (CG_Atomic_Has_Acquire(order))
     Build_OP(TOP_fence_r_rw, ops);
-  return true;
 }
 
-void Ordered_Store(TYPE_ID type, TN *value, TN *base, MEMORY_ORDER order, OPS *ops)
+void Ordered_Store(TYPE_ID type, TN *value, TN *base, CG_ATOMIC_ORDER order, OPS *ops)
 {
-  if (order == CONSUME || order == ACQUIRE || order == ACQ_REL) {
-    ErrMsg(EC_Misc_User_Abort, "RV64 atomic store has an invalid memory order");
-    return;
-  }
-  if (Has_Release(order))
+  if (CG_Atomic_Has_Release(order))
     Build_OP(TOP_fence_rw_w, ops);
   Store(type, value, base, ops, true);
-  if (order == SEQ_CST)
+  if (order == CG_ATOMIC_SEQ_CST)
     Build_OP(TOP_fence_rw_rw, ops);
 }
 
-void Thread_Fence(MEMORY_ORDER order, OPS *ops)
+void Thread_Fence(CG_ATOMIC_ORDER order, OPS *ops)
 {
   switch (order) {
-    case RELAXED: return;
-    case CONSUME:
-    case ACQUIRE: Build_OP(TOP_fence_r_rw, ops); return;
-    case RELEASE: Build_OP(TOP_fence_rw_w, ops); return;
-    case ACQ_REL: Build_OP(TOP_fence_tso, ops); return;
-    case SEQ_CST: Build_OP(TOP_fence_rw_rw, ops); return;
+    case CG_ATOMIC_RELAXED: return;
+    case CG_ATOMIC_CONSUME:
+    case CG_ATOMIC_ACQUIRE: Build_OP(TOP_fence_r_rw, ops); return;
+    case CG_ATOMIC_RELEASE: Build_OP(TOP_fence_rw_w, ops); return;
+    case CG_ATOMIC_ACQ_REL: Build_OP(TOP_fence_tso, ops); return;
+    case CG_ATOMIC_SEQ_CST: Build_OP(TOP_fence_rw_rw, ops); return;
   }
 }
 
-TOP Reservation_Load(bool word, MEMORY_ORDER order)
+TOP Reservation_Load(bool word, CG_ATOMIC_ORDER order)
 {
-  if (order == SEQ_CST)
+  if (order == CG_ATOMIC_SEQ_CST)
     return word ? TOP_lr_w_aqrl : TOP_lr_d_aqrl;
-  if (Has_Acquire(order))
+  if (CG_Atomic_Has_Acquire(order))
     return word ? TOP_lr_w_aq : TOP_lr_d_aq;
   return word ? TOP_lr_w : TOP_lr_d;
 }
 
-TOP Reservation_Store(bool word, MEMORY_ORDER order)
+TOP Reservation_Store(bool word, CG_ATOMIC_ORDER order)
 {
-  if (Has_Release(order))
+  if (CG_Atomic_Has_Release(order))
     return word ? TOP_sc_w_rl : TOP_sc_d_rl;
   return word ? TOP_sc_w : TOP_sc_d;
 }
@@ -201,18 +161,12 @@ TN *Normalize_Value(TN *value, TYPE_ID type, OPS *ops)
 TN *Compare_Exchange(const WN *call, TN *const *operands, TYPE_ID type,
                      bool ordered, bool boolean, OPS *ops)
 {
-  MEMORY_ORDER success = SEQ_CST;
-  MEMORY_ORDER failure = SEQ_CST;
-  if (ordered && (!Read_Order(call, 3, success) || !Read_Order(call, 4, failure)))
+  CG_ATOMIC_ORDER success = CG_ATOMIC_SEQ_CST;
+  CG_ATOMIC_ORDER failure = CG_ATOMIC_SEQ_CST;
+  if (ordered && (!CG_Read_Atomic_Order(call, 3, success) ||
+                  !CG_Read_Atomic_Order(call, 4, failure, CG_ATOMIC_ORDER_FAILURE)))
     return NULL;
-  if (failure == RELEASE || failure == ACQ_REL) {
-    ErrMsg(EC_Misc_User_Abort, "RV64 compare-exchange has an invalid failure memory order");
-    return NULL;
-  }
-  const MEMORY_ORDER combined =
-      success == SEQ_CST || failure == SEQ_CST ? SEQ_CST :
-      Has_Acquire(failure) && !Has_Acquire(success) ?
-          (Has_Release(success) ? ACQ_REL : ACQUIRE) : success;
+  const CG_ATOMIC_ORDER combined = CG_Atomic_CAS_Order(success, failure);
   const INT width = MTYPE_byte_size(type);
   const TYPE_ID promoted = Mtype_comparison(type);
   TN *old = Build_TN_Of_Mtype(width == 8 ? MTYPE_I8 : MTYPE_I4);
@@ -242,9 +196,9 @@ TN *Compare_Exchange(const WN *call, TN *const *operands, TYPE_ID type,
 
 // Native AMOs use the acquire and release bits selected by A6S. Subtract
 // reuses add with an already negated operand. NAND is selected separately.
-TOP Select_AMO(ATOMIC_RMW_OPERATOR operation, bool word, MEMORY_ORDER order)
+TOP Select_AMO(ATOMIC_RMW_OPERATOR operation, bool word, CG_ATOMIC_ORDER order)
 {
-  const unsigned index = (Has_Acquire(order) ? 1 : 0) | (Has_Release(order) ? 2 : 0);
+  const unsigned index = (CG_Atomic_Has_Acquire(order) ? 1 : 0) | (CG_Atomic_Has_Release(order) ? 2 : 0);
 #define RV64_SELECT_AMO(mnemonic) do { \
     static const TOP variants[2][4] = { \
       {TOP_##mnemonic##_d, TOP_##mnemonic##_d_aq, TOP_##mnemonic##_d_rl, TOP_##mnemonic##_d_aqrl}, \
@@ -265,32 +219,11 @@ TOP Select_AMO(ATOMIC_RMW_OPERATOR operation, bool word, MEMORY_ORDER order)
   return TOP_UNDEFINED;
 }
 
-// Compute the optional new result from the value observed by the atomic
-// update. The caller normalizes the value before crossing the WHIRL boundary.
-void Compute_New_Value(ATOMIC_RMW_OPERATOR operation, TYPE_ID type,
-                       TN *result, TN *old, TN *operand, OPS *ops)
-{
-  switch (operation) {
-    case ATOMIC_RMW_ADD: Expand_Add(result, old, operand, type, ops); break;
-    case ATOMIC_RMW_SUBTRACT: Expand_Sub(result, old, operand, type, ops); break;
-    case ATOMIC_RMW_AND: Expand_Binary_And(result, old, operand, type, ops); break;
-    case ATOMIC_RMW_OR: Expand_Binary_Or(result, old, operand, type, ops); break;
-    case ATOMIC_RMW_XOR: Expand_Binary_Xor(result, old, operand, type, ops); break;
-    case ATOMIC_RMW_NAND: {
-      TN *both = Build_TN_Of_Mtype(type);
-      Expand_Binary_And(both, old, operand, type, ops);
-      Build_OP(TOP_xori, result, both, Gen_Literal_TN(-1, 4), ops);
-      break;
-    }
-    case ATOMIC_RMW_EXCHANGE: Expand_Copy(result, operand, type, ops); break;
-  }
-}
-
 // Select a masked word AMO for lane-independent bitwise operations and one
 // allocated reservation pseudo for the other narrow updates. Return the
 // old or new value without a second access to the atomic object.
 TN *Read_Modify_Write(const ATOMIC_RMW_FORM &form, TYPE_ID type, TN *base,
-                      TN *value, MEMORY_ORDER order, OPS *ops)
+                      TN *value, CG_ATOMIC_ORDER order, OPS *ops)
 {
   const TYPE_ID promoted = Mtype_comparison(type);
   value = RV64_Integral_Operand(value, promoted, ops);
@@ -331,7 +264,7 @@ TN *Read_Modify_Write(const ATOMIC_RMW_FORM &form, TYPE_ID type, TN *base,
   if (!form.return_new)
     return observed;
   TN *result = Build_TN_Of_Mtype(promoted);
-  Compute_New_Value(form.operation, promoted, result, observed, value, ops);
+  CG_Expand_Atomic_New_Value(form.operation, promoted, result, observed, value, ops);
   return form.width < 4 ? Normalize_Value(result, type, ops) : result;
 }
 
@@ -343,12 +276,12 @@ void Exp_Intrinsic_Op(INTRINSIC id, TN *result, TN *base, TN *, TYPE_ID,
 {
   if (id == INTRN_ATOM_LOAD_N) {
     const TYPE_ID type = Memory_Type(expr, 0);
-    MEMORY_ORDER order;
+    CG_ATOMIC_ORDER order;
     if (!ISA_SUBSET_Member(ISA_SUBSET_Value, TOP_lr_w))
       ErrMsg(EC_Misc_User_Abort, "RV64 atomic accesses require the A extension");
     else if (type == MTYPE_UNKNOWN)
       ErrMsg(EC_Misc_User_Abort, "RV64 atomic load requires an aligned integer object");
-    else if (Read_Order(expr, 1, order))
+    else if (CG_Read_Atomic_Order(expr, 1, order, CG_ATOMIC_ORDER_LOAD))
       Ordered_Load(result, type, base, order, ops);
     return;
   }
@@ -367,15 +300,15 @@ TN *Exp_Intrinsic_Call(INTRINSIC id, TN *base, TN *value, TN *, OPS *ops,
     return NULL;
   }
   if (id == INTRN_SYNCHRONIZE) {
-    Thread_Fence(SEQ_CST, ops);
+    Thread_Fence(CG_ATOMIC_SEQ_CST, ops);
     return NULL;
   }
-  MEMORY_ORDER order;
+  CG_ATOMIC_ORDER order;
   if (id == INTRN_ATOM_THREAD_FENCE || id == INTRN_ATOM_SIGNAL_FENCE) {
-    if (Read_Order(call, 0, order)) {
+    if (CG_Read_Atomic_Order(call, 0, order)) {
       if (id == INTRN_ATOM_THREAD_FENCE)
         Thread_Fence(order, ops);
-      else if (order != RELAXED)
+      else if (order != CG_ATOMIC_RELAXED)
         Build_OP(TOP_fwd_bar, ops);
     }
     return NULL;
@@ -398,13 +331,13 @@ TN *Exp_Intrinsic_Call(INTRINSIC id, TN *base, TN *value, TN *, OPS *ops,
   ATOMIC_RMW_FORM form;
   if ((count == 2 || count == 3) && ATOMIC_Decode_RMW(id, form) &&
       form.width == storage_width) {
-    order = form.operation == ATOMIC_RMW_EXCHANGE ? ACQUIRE : SEQ_CST;
-    if (count == 3 && !Read_Order(call, 2, order))
+    order = form.operation == ATOMIC_RMW_EXCHANGE ? CG_ATOMIC_ACQUIRE : CG_ATOMIC_SEQ_CST;
+    if (count == 3 && !CG_Read_Atomic_Order(call, 2, order))
       return NULL;
     return Read_Modify_Write(form, type, base, value, order, ops);
   }
   if (count == 4 && ATOMIC_Address_Exchange_Width(id) == storage_width) {
-    if (Read_Order(call, 3, order)) {
+    if (CG_Read_Atomic_Order(call, 3, order)) {
       const ATOMIC_RMW_FORM exchange = {ATOMIC_RMW_EXCHANGE, storage_width, false};
       TN *input = Build_TN_Of_Mtype(Mtype_comparison(type));
       Load(input, type, value, ops, false);
@@ -418,11 +351,10 @@ TN *Exp_Intrinsic_Call(INTRINSIC id, TN *base, TN *value, TN *, OPS *ops,
     case INTRN_ATOM_LOAD_N:
     case INTRN_ATOM_LOAD: {
       const bool by_address = id == INTRN_ATOM_LOAD;
-      if (!Read_Order(call, by_address ? 2 : 1, order))
+      if (!CG_Read_Atomic_Order(call, by_address ? 2 : 1, order, CG_ATOMIC_ORDER_LOAD))
         return NULL;
       TN *result = Build_TN_Of_Mtype(Mtype_comparison(type));
-      if (!Ordered_Load(result, type, base, order, ops))
-        return NULL;
+      Ordered_Load(result, type, base, order, ops);
       if (!by_address)
         return result;
       Store(type, result, value, ops, false);
@@ -432,7 +364,7 @@ TN *Exp_Intrinsic_Call(INTRINSIC id, TN *base, TN *value, TN *, OPS *ops,
     case INTRN_ATOM_STORE_2:
     case INTRN_ATOM_STORE_4:
     case INTRN_ATOM_STORE_8:
-      if (Read_Order(call, 2, order)) {
+      if (CG_Read_Atomic_Order(call, 2, order, CG_ATOMIC_ORDER_STORE)) {
         TN *input = Build_TN_Of_Mtype(Mtype_comparison(type));
         Load(input, type, value, ops, false);
         Ordered_Store(type, input, base, order, ops);
@@ -442,7 +374,7 @@ TN *Exp_Intrinsic_Call(INTRINSIC id, TN *base, TN *value, TN *, OPS *ops,
     case INTRN_ATOM_STORE_N_2:
     case INTRN_ATOM_STORE_N_4:
     case INTRN_ATOM_STORE_N_8:
-      if (Read_Order(call, 2, order))
+      if (CG_Read_Atomic_Order(call, 2, order, CG_ATOMIC_ORDER_STORE))
         Ordered_Store(type, value, base, order, ops);
       return NULL;
     default:
@@ -481,7 +413,7 @@ void RV64_Expand_Reservation(const OP *op, OPS *ops, INT pc)
   TN *desired = OP_opnd(op, cas ? 2 : 1);
   const INT num_inputs = 2 + (cas ? 1 : 0) + (masked ? 1 : 0);
   TN *mask = masked ? OP_opnd(op, num_inputs - 1) : NULL;
-  const MEMORY_ORDER order = static_cast<MEMORY_ORDER>(TN_value(OP_opnd(op, num_inputs)));
+  const CG_ATOMIC_ORDER order = static_cast<CG_ATOMIC_ORDER>(TN_value(OP_opnd(op, num_inputs)));
 
   FmtAssert(TN_register(old) != TN_register(scratch), ("RV64 reservation results overlap"));
   for (INT i = 0; i < num_inputs; ++i) {

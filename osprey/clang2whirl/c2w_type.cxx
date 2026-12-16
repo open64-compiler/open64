@@ -352,12 +352,14 @@ WhirlTypeBuilder::ConvertEnumType(const EnumType *type) {
   //return llvm::Type::getInt32Ty(_builder->Context());
 }
 
+// Describe the synthesized C++ global initializer with its two fixed int formals.
 TY_IDX
 WhirlTypeBuilder::EmitGlobalInitializerType() {
   TY_IDX ty_idx;
   TY &func = New_TY(ty_idx);
   TY_Init(func, 0, KIND_FUNCTION, MTYPE_UNKNOWN, 0);
   Set_TY_align(ty_idx, 1);
+  Set_TY_has_prototype(ty_idx);
   // void return type
   TYLIST tylist_idx;
   TY_IDX rty = MTYPE_To_TY(MTYPE_V);

@@ -292,7 +292,8 @@ WhirlDeclBuilder::ConvertName(const GlobalDecl gd, const ThunkInfo &ti) {
 }
 
 // Materialize a constant initializer as WHIRL INITVs, preserving the object
-// representation for RV64 binary16 globals admitted as U2 storage.
+// representation for RV64 binary16 globals admitted as U2 storage. Packed
+// bitfields may share a byte already represented by the last INITV.
 INITV_IDX
 WhirlDeclBuilder::ConvertAPValue(QualType type, const APValue *value, INT repeat) {
   INITV_IDX inv = INITV_IDX_ZERO;
@@ -539,7 +540,7 @@ WhirlDeclBuilder::ConvertAPValue(QualType type, const APValue *value, INT repeat
              it != cxx_decl->bases_end(); ++it) {
           FLD_HANDLE fld(fld_iter);
           // add pad if needed
-          if (FLD_ofst(fld) - emitted > 0) {
+          if (FLD_ofst(fld) > emitted) {
             INITV_IDX pad_inv = New_INITV();
             INITV_Init_Pad(pad_inv, FLD_ofst(fld) - emitted);
             if (last_inv != INITV_IDX_ZERO)
@@ -569,8 +570,9 @@ WhirlDeclBuilder::ConvertAPValue(QualType type, const APValue *value, INT repeat
       for (RecordDecl::field_iterator it = decl->field_begin();
            it != decl->field_end(); ++it) {
         FLD_HANDLE fld(fld_iter);
-        // add pad if needed
-        if (FLD_ofst(fld) - emitted > 0) {
+        // Bitfields can start in the previous field's final byte. Let
+        // AddBitfieldInitvForTree merge it with the preceding INITV.
+        if (FLD_ofst(fld) > emitted) {
           INITV_IDX pad_inv = New_INITV();
           INITV_Init_Pad(pad_inv, FLD_ofst(fld) - emitted);
           if (last_inv != INITV_IDX_ZERO)

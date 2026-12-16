@@ -7,13 +7,38 @@ export LC_ALL=C
 case_name=${1##*/}
 read -r mode access < "$1"
 case "$mode:$access" in
-    assembly:load|assembly:store|qemu:load|qemu:store) ;;
+    assembly:load|assembly:store|qemu:load|qemu:store|unaligned:load|unaligned:store) ;;
     *) printf 'Unrecognized memory offset case: %s\n' "$case_name" >&2; exit 1 ;;
 esac
 . ./rv64-harness.sh
 require_rv64_compiler
 LD_LIBRARY_PATH="$phase_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export LD_LIBRARY_PATH
+
+# The mapped fixture deliberately promises only byte alignment at offset 1.
+# Exercise the same load/store hooks and check that they use eight byte ops.
+if [ "$mode" = unaligned ]; then
+    stem="offset-$access"
+    source="rv64-unaligned-$access.c"
+    test_root=$PWD
+    mkdir "$case_name.artifacts"
+    cd "$case_name.artifacts"
+    cp "$test_root/$source" "$source"
+    run_stage writer.log "$bin_dir/riscv64_whirl_fixture" "--$stem" 8 1 "$PWD/$source" "$stem.B.pending"
+    mv "$stem.B.pending" "$stem.B"
+    run_stage compile.log "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" "$stem.B" -o "$stem.s"
+    inspect_rv64_whirl "$stem" inspector.log
+    if [ "$access" = load ]; then
+        grep -Eq 'U8U8ILOAD 1 ' "$stem.T"
+        opcode=lbu
+    else
+        grep -Eq 'U8ISTORE 1 ' "$stem.T"
+        opcode=sb
+    fi
+    awk -v opcode="$opcode" '$1 == opcode { count++ } END { exit count != 8 }' "$stem.s"
+    printf 'PASS %s\n' "$case_name"
+    exit 0
+fi
 
 # Build, inspect and test one naturally aligned slot of the matrix.
 check_access()

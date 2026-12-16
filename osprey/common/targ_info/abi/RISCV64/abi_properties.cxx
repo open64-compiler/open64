@@ -24,9 +24,9 @@ int main()
   for (int hard_float = 0; hard_float <= 1; ++hard_float) {
     Begin_ABI(hard_float ? "lp64d" : "lp64");
     const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
-    // x0 through x4 have dedicated roles. x8 can be allocated when no frame
-    // pointer is required; the backend must reserve it when a frame uses it.
-    Reg_Property_Range(allocatable, gpr, 5, 31);
+    // x0 through x4 have dedicated roles. Late assembly branch expansion
+    // uses x31 (t6) across a taken edge. x8 is available without a frame pointer.
+    Reg_Property_Range(allocatable, gpr, 5, 30);
     Reg_Property(callee, gpr, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, -1);
     Reg_Property(caller, gpr, 1, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17,
                  28, 29, 30, 31, -1);

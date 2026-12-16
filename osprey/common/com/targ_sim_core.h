@@ -186,6 +186,8 @@ typedef struct {
 	INT32 start_offset;
 	INT32 size;
 	PREG_NUM vararg_reg;
+        INT32 aggregate_skip; /* Padding before this register piece. */
+        BOOL separate_home;  /* Register home outside the ordinary save area. */
 } PLOC;
 
 #define PLOC_reg(p)		(p.reg)
@@ -195,6 +197,8 @@ typedef struct {
 #define PLOC_on_stack(p)	(p.reg == 0)
 #define PLOC_total_size(p)	(p.start_offset+p.size)
 #define PLOC_size(p)		(p.size)
+#define PLOC_aggregate_skip(p)  (p.aggregate_skip)
+#define PLOC_separate_home(p)   (p.separate_home)
 #define PLOC_is_empty(p)	(PLOC_size(p) == 0)
 #define PLOC_is_nonempty(p)	(PLOC_size(p) != 0)
 

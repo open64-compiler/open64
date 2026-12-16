@@ -97,15 +97,15 @@ scalar check to its stable case ID.
 | `lp64-interop-hidden-*.case` | Each direction returns a three-word aggregate through a caller-provided address. The probe checks both adjacent guard words. |
 | `asm-indirect-call.case` and `qemu-indirect-call.case` | Check reserved gp/tp, typed ICALL, the relocation-free register call and return, pointer preservation across argument setup, and matched frame saves and restores. QEMU selects two compiled callees, checks wraparound and stack alignment, and verifies that the caller returns with its stack and saved register restored. |
 | `asm-pcrel-data.case` and `qemu-pcrel-data.case` | Check compiler emission of one initialized data word, HI20 references to its symbol, LO12_I references to their AUIPC labels, and the linked instruction pairs on both sides of the symbol. QEMU verifies that both compiled loads return the full 64-bit word before and after it changes. |
-| `asm-branch-near.case`, `asm-branch-far.case`, and `asm-branch-jal-limit.case` | Inspect the final aligned B-type displacement (4092), the first farther target (4096), and the final aligned JAL displacement (1048572). Verify the inverted comparison, local skip, and unlinked JAL where needed. |
-| `asm-branch-out-of-range.case` | Require the CG diagnostic at the first unsupported aligned JAL displacement (1048576) and check that no assembly was published. |
-| `qemu-branch-near.case`, `qemu-branch-far.case`, and `qemu-branch-jal-limit.case` | Execute both branch outcomes for each admitted span, including equality and full-width unsigned results from the unrolled fallthrough. |
+| `asm-branch-near.case`, `asm-branch-far.case`, and `asm-branch-jal-limit.case` | Check a direct conditional at 4,092 bytes and the inverted condition with `jal` at 4,096 and 1,048,568 bytes, measured from the transfer instruction. |
+| `asm-branch-out-of-range.case` | At 1,048,584 bytes, verify the inverted condition over a PC-relative `auipc`/`jalr` pair and inspect the paired relocations. |
+| `qemu-branch-near.case`, `qemu-branch-far.case`, `qemu-branch-jal-limit.case`, and `qemu-branch-out-of-range.case` | Execute both branch outcomes for each span, including equality and full-width unsigned results from the unrolled fallthrough. |
 | `reject-fp-return.case`, `reject-fp-expression.case` | Require the floating-point diagnostic for a function signature and for an intermediate expression in an integer function. |
 | `reject-atomic-rmw.case`, `reject-atomic-fence.case` | Reject the legacy sync read-modify-write and the C/C++ atomic fence before lowering. |
 | `reject-variadic.case`, `reject-variadic-call.case`, `reject-aggregate.case` | Diagnose a variadic definition, a call to a variadic declaration, and a by-value aggregate argument. |
 | `reject-inline-asm.case` | Diagnose the mapped inline assembly statement before lowering. |
 | `reject-object.case`, `reject-backend-object.case`, `reject-debug.case` | Require distinct errors from the driver object path, the direct backend object path, and CG debug output. Also check that `-g0` still emits assembly. |
-| `reject-unaligned-load.case`, `reject-unaligned-store.case` | Require an alignment diagnostic for a 64-bit access one byte past an aligned base after shared lowering. |
+| `asm-unaligned-load.case`, `asm-unaligned-store.case` | Require eight byte accesses for a 64-bit access one byte past an aligned base after shared lowering. |
 | `reject-pcrel-anchor.case`, `reject-pcrel-range.case` | Require GNU ld to reject a misplaced low-relocation anchor and a target beyond medany reach. |
 | `reject-elf-abi.case` | Run the valid freestanding leaf, then require the ELF check to reject a copy that claims the floating-point ABI before running QEMU. |
 

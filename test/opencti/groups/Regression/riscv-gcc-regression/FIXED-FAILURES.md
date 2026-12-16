@@ -147,6 +147,31 @@ recorded assembly checks. Fixtures named Ztso use the saved RV64GC profile.
 The replay leaves full DejaGnu evaluation, upstream inline-atomic flags,
 Ztso-specific instruction selection, and interrupt runtime outside its scope.
 
+## Shared CG atomic, call ABI, and alignment follow-up at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| All 47 recovered atomic recipes compiled. Memory-order policy and post-update arithmetic were still implemented inside RV64 instruction selection. | The initial recovery put order decoding, compare-exchange order combination, and arithmetic for the returned new value next to the RV64 fences and reservation loops. | Move the order rules and new-value computation from the observed operand into common CG. Reuse ordinary arithmetic expansion and the existing typed WHIRL failure writeback. RV64 selects its fences, AMOs, and allocated reservation sequences. |
+| `popcount-run-1.c`, `misalign-1.c`, and `shorten-memrefs-8.c` hit the misaligned-access rejection. A reduced packed scalar store also selected a wide access at an odd byte offset. | The shared indirect-store path omitted the displacement when deriving alignment. RV64's existing misaligned hooks rejected accesses that reached them. | Include the scalar displacement in shared alignment selection. Use the RV64 hooks to combine or split exact-width byte accesses with the shared address and arithmetic expansion. |
+| `losum-overflow.c` appeared to exhaust assembler storage while compiling adjacent packed bit-field initializers. | Subtracting the number of previously emitted bytes from an earlier field's byte offset underflowed. The mapper emitted a 4 GiB zero-fill directive. | Compare the byte positions before subtracting and reuse the existing shared-byte bit-field initializer path. The resulting 18-byte data section matches LLVM byte for byte. |
+| `pr96759.c` and `pr96759.C` rejected an LP64D mixed integer and double result. The synthesized C++ initializer additionally appeared unprototyped. | ABI admission covered integer aggregate results, and the mapper omitted the prototype flag on the fixed initializer signature. | Describe the natural eight-byte slots in the existing `RETURN_INFO` contract and let shared lowering place them in `a0` and `fa0`. Set the prototype flag on the existing C++ signature. Resolve a direct zero-argument call's aggregate result through the same ABI classification. |
+| `call-with-empty-struct-int.C` and the saved `pr113087-{1,2}.c` projections rejected nested integer-only records. | Admission looked for top-level XLEN fields and overlooked small records that fit the existing integer transport slots. | Walk the field types recursively and use the existing shared integer aggregate moves for one or two XLEN slots. |
+| `call-with-empty-struct-float.C` rejected a record whose sole real field is at byte offset four. A probe with eight preceding FP arguments exposed a write outside the callee frame. | The argument classifier and shared aggregate walk could describe a register and width but had no way to express leading object padding. Independent FP register homes counted against the size of the integer argument stream. | Return the exact real-field location through `PLOC` and use it in both shared MLOAD walks. The RV64 LP64D classifier falls back to integer transport when FP slots are exhausted. Use the shared fixed-temporary segment for independent FP homes in ordinary nonvariadic procedures. |
+
+The pinned RV64GC/LP64D compile-only replay passed 47 of 47 atomic, 4 of 4
+unaligned-access, and 6 of 14 call-ABI projections. The eight failing ABI
+projections were `flattened-struct-abi-{1,2}.c`, `mode-switch-ice-1.c`,
+`pr116720.c`, `pr98777.c`, `rvv/autovec/bug-8.c`, `zcmp_push_fpr.c`,
+and `zero-extend-4.c`. Their upstream fixtures require a different target
+profile or optimization level, or skip `-O0`. The replay uses the historical
+case commands and assembly checks.
+
+Five OpenCTI atomic QEMU controls and two mapped unaligned assembly checks
+passed. Separate QEMU checks passed for C11 failure writeback and RMW,
+packed scalar loads and stores, mixed LP64D returns in both directions,
+both original C++ empty-record fixtures with their constructors, and
+Open64/LLVM single-real record calls including FP-register exhaustion.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |
@@ -175,9 +200,35 @@ The original object has ten verified section-based HI20/LO12 pairs.
 The reduced object has two constant-pool pairs and retains the literal
 suffix addend. Its QEMU check also validates the named-static address.
 The counted QEMU harness verified all 100 comparisons in the original
-object. Its direct execution still exits with status 10 because the
-frontend emits a bare return when `main` falls through. That result
-remains an independent runtime blocker.
+object. At that revision, direct execution exited with status 10 because
+the frontend emitted a bare return when `main` fell through.
+
+## RV64 string comparisons at -O0
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| After the shared-layout relocation fix, the unmodified `strcmp-run.c` finished its comparisons but exited with status 10 under QEMU. | The shared Clang mapper emitted a valueless WHIRL return at the end of `main`. The previously computed value was left in the ABI return register. | Honor Clang's implicit-return-zero flag and emit a typed WHIRL return of zero on fallthrough. Explicit returns use the existing path. The unmodified fixture passes OpenCTI and exits 0 under QEMU. |
+| `strncmp-run.c` was killed or timed out at `-O0` when shared CG emitted the assembly. | Shared long-branch fixup repeatedly inserted stubs that left the original branch out of range. The generic stub search uses a 16 KiB placement window while the RV64 conditional branch displacement is about 4 KiB. | Keep shared CFG, allocation and label layout. For RV64 assembly output, let the LLVM integrated assembler relax symbolic branches once their offsets are known. It expanded all four long branches into an inverted condition and `jal`. SimpLight and MIPS use the default shared stub path. The unmodified fixture passes OpenCTI and exits 0 under QEMU. |
+
+All ten string comparison fixtures passed the saved GCC regression
+compile-only profiles at `-O0` in OpenCTI. Both runtime fixtures used
+RV64GCV/LP64D under QEMU at VLEN 128 with LLVM-built freestanding
+comparison routines. These results cover the saved `-O0` projection.
+GCC's `-O3 -minline-strcmp` assembly directives are outside that projection.
+
+## RV64 local branch and jump reach at -O0
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Large RV64 procedures could fail to link when a local branch or jump spanned more than the `jal` range. | Conditional relaxation in the assembler could invert the condition over a `jal`, but the resulting jump still had a signed 21-bit displacement. An unconditional `jal` had the same range limit. | Choose a direct conditional, an inverted condition over `jal`, or an inverted condition over `auipc`/`jalr` using GCC's three forms as a reference. An unconditional far jump uses the PC-relative pair directly. Shared CG retains BB and label layout. RV64 reserves `t6` for the late pair and keeps the return address intact. |
+
+All eight enrolled branch checks passed in OpenCTI. They cover the
+4,092-byte direct conditional, the 4,096-byte inverted branch and `jal`,
+a 1,048,568-byte `jal`, and a 1,048,584-byte `auipc`/`jalr` transfer.
+The four QEMU cases each check both outcomes and equality. The ten saved
+string-comparison compile checks and both original QEMU fixtures pass.
+[OpenCTI branch cases](../../../README.md)
+[GCC far-branch reference](https://gcc.gnu.org/pipermail/gcc-cvs/2023-October/390861.html)
 
 ## Index status
 

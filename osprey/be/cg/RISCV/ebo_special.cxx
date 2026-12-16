@@ -21,3 +21,9 @@ BOOL Fold_Constant_Expression(OP *, TN **, EBO_TN_INFO **) { return FALSE; }
 BOOL Constant_Operand0(OP *, TN **, EBO_TN_INFO **) { return FALSE; }
 BOOL Constant_Operand1(OP *, TN **, EBO_TN_INFO **) { return FALSE; }
 BOOL Special_Sequence(OP *, TN **, EBO_TN_INFO **) { return FALSE; }
+
+#ifdef KEY
+// RV64 cache-prefetch hints do not distinguish L1 and L2, so leave the OP
+// and the EBO tables untouched when the shared hook asks to combine them.
+BOOL Combine_L1_L2_Prefetches(OP *, TN **, EBO_TN_INFO **) { return FALSE; }
+#endif
