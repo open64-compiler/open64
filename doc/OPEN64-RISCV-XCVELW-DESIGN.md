@@ -1,6 +1,6 @@
-# Proposed XCVelw support for Open64 on RV32I/ILP32
+# XCVelw support for Open64 on RV32I/ILP32
 
-Status is design review. The first checkpoint covers the scalar
+The initial implementation covers the scalar
 `__builtin_riscv_cv_elw_elw` at `-O0` under
 `-march=rv32i_xcvelw -mabi=ilp32`. It reuses the merged RV32 pipeline.
 Fixed-size vectors, RVV, and CORE-V packed SIMD remain deferred.
@@ -42,7 +42,7 @@ Fixed-size vectors, RVV, and CORE-V packed SIMD remain deferred.
 | GCC device ordering probe | GCC keeps the event read between two volatile stores at `-O2`. It eliminates the overwritten, nonvolatile store to a separate `restrict` object. The event read is therefore insufficient as a general compiler memory barrier. |
 | Feature and toolchain probes | GCC and Clang both define `__riscv_xcvelw` as `1000000` for the selected RV32 profile. The pinned GCC rejects the builtin under base RV32I and also under the RV64 XCVelw probe when undeclared builtins are errors. Standalone Clang 23.1.7 accepts RV32 XCVelw but reports the builtin as unknown. Its assembler encodes signed limits and zero correctly, including `0005b50b` for `cv.elw a0,0(a1)`. |
 
-## Implementation proposal
+## Implementation
 
 ```text
 Open64 driver and clang2whirl
@@ -56,14 +56,16 @@ Open64 driver and clang2whirl
 | Area | Files and ownership |
 | --- | --- |
 | Driver and target tuple | Extend the existing scalar profile pattern in `osprey/driver/{OPTIONS,opt_actions.c,opt_actions.h,phases.c}`, `osprey/common/com/RISCV64/config_targ.{h,cxx}`, and `osprey/be/be/RISCV64/driver_targ.cxx`. Admit one RV32I/ILP32 XCVelw subset and forward `+xcvelw`. Reuse the ILP32 GPR bank and mapped ELF32 format. The phase configuration supplies the subset when reading WHIRL. |
-| Frontend and WHIRL | Add a feature-scoped declaration matching GCC in `osprey/clang2whirl/cc1_main.cxx` and use the existing typed intrinsic-call builder in `c2w_builtin.cxx` with normal source conversions. Append an effectful `IRETURN_U4` CG intrinsic in `osprey/common/com/intrn_entry.def` and update the existing checksum in `osprey/jfe/Makefile.gbase`. Use `NOT_PURE` and `SIDEEFFECTS`, following the existing cache intrinsic pattern. Keep it outside the pure ALU/MAC descriptors. Preserve the read of the pointer's referent using the existing dereferenced-parameter and alias contracts, with conservative alias treatment wherever precise alias information is unavailable. The result-discard form still emits the call and needs no WHIRL return-preg consumer. No WHIRL opcode or persisted layout change is needed. |
+| Frontend and WHIRL | Add a feature-scoped declaration matching GCC in `osprey/clang2whirl/cc1_main.cxx` and use the existing typed intrinsic-call builder in `c2w_builtin.cxx` with normal source conversions. The AST consumer checks that the builtin is called directly, so its private declaration cannot become an external function pointer. Append an effectful `IRETURN_U4` CG intrinsic in `osprey/common/com/intrn_entry.def` and update the existing checksum in `osprey/jfe/Makefile.gbase`. Use `NOT_PURE` and `SIDEEFFECTS`, following the existing cache intrinsic pattern. Keep it outside the pure ALU/MAC descriptors. Mark the address parameter as dereferenced and retain conservative alias treatment when precise alias information is unavailable. The result-discard form still emits the call and needs no WHIRL return-preg consumer. |
 | Target tables | In `osprey/common/targ_info/isa/RISCV64`, describe a single I-format operation with a 32-bit result, base GPR, and signed 12-bit offset. Reuse the load operand, pack, and print patterns. Define the generated `load`, `side_effects`, `memtrap`, and `unsafe` properties. Extend the existing processor descriptions in `osprey/common/targ_info/proc/RISCV64` with a conservative scheduling entry, without assuming a fixed device response time. |
 | Target expansion | Dispatch through the existing `Exp_Intrinsic_Call` in `osprey/be/cg/RISCV/exp_atomic.cxx` before its A-extension gate. Put the event-load implementation with the target memory intrinsics in `exp_loadstore.cxx` and declare it in `expand_riscv.h`. Evaluate the address once in shared expansion, issue `cv.elw` with displacement zero, and mark the OP volatile. Use a normal result TN even when the result is unused. There is no tied destination requirement. A feature mismatch in mapped input must diagnose before appending an OP. Preserve the pointer and volatile dependency information for existing shared CG consumers. |
 | SimpLight counterparts | `osprey/be/be/SL/driver_targ.cxx` uses the same `TI_Initialize` boundary. `osprey/be/cg/SL/expand.cxx` uses `Exp_SL_Intrinsic_Call` to select target intrinsics and has a separate volatile OP example. The SL generated properties classify memory and effectful operations. The external Event Unit wait is specific to XCVelw. |
 
 Using displacement zero at this checkpoint matches GCC and avoids
 introducing address folding. Out-of-range offsets and global relocations
-stay with the common address and layout paths. If we later fold a
+stay with the common address and layout paths. The variable-address check
+uses a byte index. The existing RV32I multiply diagnostic still applies if
+address calculation lowers a scaled variable index to `MPY`. If we later fold a
 displacement, the owning CG pass must preserve pointer evaluation,
 relocations, and the signed immediate range.
 
@@ -72,8 +74,8 @@ relocations, and the signed immediate range.
 1. Enroll the original GCC `cv-elw-elw-compile-1.c` and focused C/C++
    probes in OpenCTI. Check the correct profile and ISA macro, source
    conversions, return and discard, two calls to the same address,
-   conditional execution, and diagnostics for a missing extension or
-   incompatible ABI.
+   conditional execution, and diagnostics for a missing extension,
+   incompatible ABI, incompatible pointer qualifiers, or a function-value use.
 2. Retain a source-interleaved `ir_b2a -st -src` trace for the used
    and discarded forms. Check that the memory-referencing parameter,
    effectful intrinsic, and resulting volatile load OP are visible,

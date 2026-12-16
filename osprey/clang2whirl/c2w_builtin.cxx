@@ -261,6 +261,8 @@ WhirlExprBuilder::GenerateCall(const char* fname, TY_IDX rtype, INT parm_cnt, co
   return Result::nwNode(ret, rtype);
 }
 
+// Convert arguments once, then append a typed call or expression. A used
+// call result is captured with the existing return-preg sequence.
 Result
 WhirlExprBuilder::GenerateIntrinsic(const CallExpr *expr, TY_IDX rtype, INTRINSIC iopc, BOOL is_op, BOOL retv) {
   WN* kids[MAX_PARM_CNT];
@@ -282,6 +284,9 @@ WhirlExprBuilder::GenerateIntrinsic(const CallExpr *expr, TY_IDX rtype, INTRINSI
 
     kids[i] = WGEN_CreateParm(Mtype_comparison(TY_mtype(kid_ty)),
                               kid_wn, kid_ty);
+    // Preserve the memory reference independently of the pointer's C type.
+    if (iopc == INTRN_RISCV_CV_ELW)
+      WN_Set_Parm_Dereference(kids[i]);
   }
   // fix param 1 for BI__atomic_test_and_set
   if (iopc == INTRN_LOCK_TEST_AND_SET_I1) {
@@ -1132,6 +1137,7 @@ WhirlExprBuilder::Convert_CORE_V_Builtin(const CallExpr *expr,
     {#suffix, INTRN_RISCV_CV_##id, #isa, form},
 #include "RISCV64/corev_builtins.def"
 #undef CORE_V_BUILTIN
+    {"elw_elw", INTRN_RISCV_CV_ELW, "xcvelw", Unary},
   };
   llvm::StringRef suffix = decl->getName();
   if (!suffix.consume_front("__open64_corev_") &&
@@ -1150,6 +1156,14 @@ WhirlExprBuilder::Convert_CORE_V_Builtin(const CallExpr *expr,
           "builtin '%0' requires the RV32 %1 extension");
       diagnostics.Report(expr->getExprLoc(), error) << name << builtin.feature;
       return Result::nwNode(WN_Intconst(TY_mtype(type), 0), type);
+    }
+    if (builtin.intrinsic == INTRN_RISCV_CV_ELW &&
+        (expr->getNumArgs() != 1 || !expr->getArg(0)->getType()->isPointerType() ||
+         TY_mtype(type) != MTYPE_U4)) {
+      const unsigned error = diagnostics.getCustomDiagID(DiagnosticsEngine::Error,
+          "builtin '%0' requires one pointer argument and an unsigned int result");
+      diagnostics.Report(expr->getExprLoc(), error) << name;
+      return Result::nwNode(WN_Intconst(MTYPE_U4, 0), MTYPE_To_TY(MTYPE_U4));
     }
     if (needs_shift && expr->getNumArgs() > shift_index) {
       const Expr *shift_expr = expr->getArg(shift_index);

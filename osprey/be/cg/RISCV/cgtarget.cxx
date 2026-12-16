@@ -125,8 +125,8 @@ BOOL CGTARG_Is_OP_Check_Load(OP *)
   return FALSE;
 }
 
-// Return the scalar memory width for dependence analysis. The initial RVV
-// block keeps its VL-sized accesses outside fixed-width dependence queries.
+// Return the scalar memory width, including event loads, for dependence
+// analysis. RVV VL-sized accesses are outside fixed-width dependence queries.
 UINT32 CGTARG_Mem_Ref_Bytes(const OP *op)
 {
   const TOP top = OP_code(op);
@@ -143,6 +143,7 @@ UINT32 CGTARG_Mem_Ref_Bytes(const OP *op)
     case TOP_lw:
     case TOP_lw_pcrel:
     case TOP_lwu:
+    case TOP_cv_elw:
     case TOP_sw: return 4;
     case TOP_ld:
     case TOP_ld_pcrel:

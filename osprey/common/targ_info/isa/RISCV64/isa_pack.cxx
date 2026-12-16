@@ -51,7 +51,7 @@ int main()
   Instruction_Pack_Group(format, RV64_I(RV64_PACK) RV64_LOAD(RV64_PACK)
                          RV64_FP_LOAD(RV64_PACK) RV64_JR(RV64_PACK)
                          RV64_CALL_INDIRECT(RV64_PACK) RV64_PCREL_LO(RV64_PACK)
-                         RV32_PCREL_LOAD(RV64_PACK) TOP_UNDEFINED);
+                         RV32_PCREL_LOAD(RV64_PACK) XCVELW_OPS(CORE_V_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("return");
   Operand(0, 0, 15, 5);

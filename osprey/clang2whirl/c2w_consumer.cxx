@@ -45,6 +45,41 @@
 namespace wgen {
 
 #ifdef TARG_RISCV64
+// The frontend alias has a prototype for Sema but no linkable function.
+// Diagnose function-value uses while keeping direct builtin calls legal.
+class RV32_EVENT_LOAD_CHECKER : public RecursiveASTVisitor<RV32_EVENT_LOAD_CHECKER> {
+  DiagnosticsEngine &_diags;
+
+  static bool Is_event_load(const FunctionDecl *decl) {
+    return decl && decl->getIdentifier() &&
+           (decl->getName() == "__open64_corev_elw_elw" ||
+            decl->getName() == "__builtin_riscv_cv_elw_elw");
+  }
+
+public:
+  explicit RV32_EVENT_LOAD_CHECKER(DiagnosticsEngine &diags) : _diags(diags) {}
+
+  bool shouldVisitTemplateInstantiations() const { return true; }
+
+  bool TraverseCallExpr(CallExpr *expr) {
+    if (!Is_event_load(expr->getDirectCallee()))
+      return RecursiveASTVisitor<RV32_EVENT_LOAD_CHECKER>::TraverseCallExpr(expr);
+    // The direct callee is legal. Its arguments can still take function addresses.
+    for (Expr *arg : expr->arguments()) {
+      if (!TraverseStmt(arg)) return false;
+    }
+    return true;
+  }
+
+  bool VisitDeclRefExpr(DeclRefExpr *expr) {
+    if (!Is_event_load(dyn_cast<FunctionDecl>(expr->getDecl()))) return true;
+    const unsigned id = _diags.getCustomDiagID(DiagnosticsEngine::Error,
+        "builtin '__builtin_riscv_cv_elw_elw' must be directly called");
+    _diags.Report(expr->getExprLoc(), id);
+    return false;
+  }
+};
+
 // Admit two-byte binary16 globals and the supported register-only signatures
 // before WHIRL construction. LP64 and LP64D use different ABI carriers.
 class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
@@ -809,14 +844,20 @@ WhirlGenConsumer::Initialize(ASTContext &Context) {
   Builder.Initialize(InFile.c_str(), _pending_output->TmpName.c_str());
 }
 
-// Skip emission after errors. Validate RVV and binary16 uses on RV64 before
-// lowering declarations into WHIRL.
+// Skip emission after errors. Validate RV64 types and XCVelw callee uses
+// before lowering declarations into WHIRL.
 bool
 WhirlGenConsumer::HandleTopLevelDecl(DeclGroupRef D) {
   TRACE_FUNC();
   if (!_pending_output || Builder.DiagEngine().hasErrorOccurred())
     return true;
 #ifdef TARG_RISCV64
+  if (Builder.Context()->getTargetInfo().hasFeature("xcvelw")) {
+    RV32_EVENT_LOAD_CHECKER checker(Builder.DiagEngine());
+    for (Decl *decl : D) {
+      if (!checker.TraverseDecl(decl)) return true;
+    }
+  }
 #if LLVM_VERSION_MAJOR >= 19
   if (Has_RV64_RVV(*Builder.Context())) {
     RV64_RVV_CHECKER checker(Builder.DiagEngine());
@@ -852,7 +893,7 @@ WhirlGenConsumer::HandleInterestingDecl(DeclGroupRef D) {
   TRACE_FUNC();
 }
 
-// Validate late RV64 instantiations, then publish the successfully lowered
+// Validate late target-specific instantiations, then publish the successfully lowered
 // WHIRL image. The consumer discards staging output on failure.
 void
 WhirlGenConsumer::HandleTranslationUnit(ASTContext &Ctx) {
@@ -864,6 +905,13 @@ WhirlGenConsumer::HandleTranslationUnit(ASTContext &Ctx) {
     Builder.Abort();
     return;
   }
+#ifdef TARG_RISCV64
+  if (Ctx.getTargetInfo().hasFeature("xcvelw") &&
+      !RV32_EVENT_LOAD_CHECKER(diags).TraverseDecl(Ctx.getTranslationUnitDecl())) {
+    Builder.Abort();
+    return;
+  }
+#endif
 #if defined(TARG_RISCV64) && LLVM_VERSION_MAJOR >= 19
   if (Has_RV64_RVV(Ctx) &&
       !RV64_RVV_CHECKER(diags).TraverseDecl(Ctx.getTranslationUnitDecl())) {

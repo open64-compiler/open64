@@ -15,7 +15,8 @@ typedef enum {
   TARGET_ISA_UNDEF, TARGET_ISA_rv64im, TARGET_ISA_rv64ima, TARGET_ISA_rv64gc, TARGET_ISA_rv64gcv,
   TARGET_ISA_rv64imafdc, TARGET_ISA_rv64gzk,
   TARGET_ISA_rv64gc_zicbom, TARGET_ISA_rv64gc_zicbop, TARGET_ISA_rv64gc_zicboz,
-  TARGET_ISA_rv64gc_zbb, TARGET_ISA_rv32i, TARGET_ISA_rv32i_xcvalu, TARGET_ISA_rv32i_xcvmac
+  TARGET_ISA_rv64gc_zbb, TARGET_ISA_rv32i, TARGET_ISA_rv32i_xcvalu,
+  TARGET_ISA_rv32i_xcvmac, TARGET_ISA_rv32i_xcvelw
 } TARGET_ISA;
 typedef enum { TARGET_UNDEF, TARGET_generic } TARGET_PROCESSOR;
 
@@ -28,7 +29,7 @@ extern TARGET_PROCESSOR Target;
 static inline BOOL RISCV_Is_RV32_ISA(INT isa)
 {
   return isa == TARGET_ISA_rv32i || isa == TARGET_ISA_rv32i_xcvalu ||
-         isa == TARGET_ISA_rv32i_xcvmac;
+         isa == TARGET_ISA_rv32i_xcvmac || isa == TARGET_ISA_rv32i_xcvelw;
 }
 
 // F/D register availability follows the selected ISA, independently of the ABI.

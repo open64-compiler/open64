@@ -1,4 +1,4 @@
-// Describe scalar XCValu and XCVmac instruction encodings for the RISC-V
+// Describe scalar XCValu, XCVmac, and XCVelw encodings for the RISC-V
 // table generators. See doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 // Fixed fields follow the OpenHW CV32E40P instruction set manual.
 #ifndef OPEN64_RISCV_COREV_OPS_H
@@ -45,6 +45,8 @@
 #define XCVALU_OPS(X) XCVALU_UNARY(X) XCVALU_BINARY(X) XCVALU_CLIP_IMMEDIATE(X) \
   XCVALU_NORMALIZE_IMMEDIATE(X) XCVALU_NORMALIZE_REGISTER(X)
 #define XCVMAC_OPS(X) XCVMAC_REGISTER(X) XCVMAC_MULTIPLY_IMMEDIATE(X) XCVMAC_ACCUMULATE_IMMEDIATE(X)
+
+#define XCVELW_OPS(X) X(elw, 0x0000300bu)
 
 #define CORE_V_TOP(name, bits) TOP_cv_##name,
 #define CORE_V_ISA(name, bits) "cv_" #name,
