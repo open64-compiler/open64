@@ -268,15 +268,23 @@ void CGTARG_Init_Asm_Constraints()
   asm_operand_count = 0;
 }
 
-// Interpret GCC's escaped percent once the common emitter has substituted
-// operands. The assembler expands instruction aliases and immediates.
+// After shared operand substitution, diagnose unresolved references before
+// unescaping literal percent signs. The caller supplies the source line.
 void CGTARG_Postprocess_Asm_String(char *text)
 {
   char *out = text;
   for (const char *scan = text; *scan; ++scan) {
+    if (*scan == '%') {
+      const unsigned char next = scan[1];
+      if (next == '%') {
+        ++scan;
+      } else if (isdigit(next) ||
+                 (isalpha(next) && isdigit(static_cast<unsigned char>(scan[2])))) {
+        ErrMsg(EC_Misc_User_Abort, "invalid 'asm': invalid operand reference");
+        return;
+      }
+    }
     *out++ = *scan;
-    if (scan[0] == '%' && scan[1] == '%')
-      ++scan;
   }
   *out = '\0';
 }

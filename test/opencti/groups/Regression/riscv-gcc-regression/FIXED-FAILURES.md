@@ -244,6 +244,19 @@ assembler and diagnosed 2048 outside the signed 12-bit range. Nearby
 checks passed for generated target tables, complex globals, unaligned
 loads and stores, both binary16 ABIs, and atomic execution.
 
+### RV64 asm operand diagnostic at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `pr106544.c` compiled even though the extended asm template uses an invalid `%A0` operand modifier. | The shared formatter validated operand index zero but left the RV64 modifier unresolved. The assembler ignored it as part of a comment. | Keep shared operand substitution and use the existing RV64 postprocessing hook to reject unresolved references at the asm source line. The hook still unescapes `%%A0` as literal comment text. SimpLight reaches the same hook and has no target postprocessing for this syntax. |
+
+The RV64GC/LP64D `-O0` replay of the original `pr106544.c` reports
+`invalid 'asm': invalid operand reference` at line 5 and exits with
+status 2. The OpenCTI expected-error case checks the diagnostic and
+confirms the invalid asm line is absent from the assembly prefix.
+The scalar QEMU check passes with ordinary operands and an escaped
+`%%A0` in the same template.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |

@@ -25,6 +25,7 @@ done
 for form in 'fcvt.l.d.*rtz' 'fcvt.l.d.*dyn' 'fcvt.l.d.*rup' 'fcvt.l.s.*rdn' 'feq.d' 'flt.d'; do
     grep -Eq "$form" "$stem.s"
 done
+grep -Eq '^[[:space:]]*# %A0[[:space:]]*$' "$stem.s"
 
 run_stage assemble.log "${cross}as" -march=rv64gc -mabi=lp64d -mno-relax -o "$stem.o" "$stem.s"
 run_stage assemble-start.log "${cross}as" -march=rv64gc -mabi=lp64d -mno-relax \

@@ -12,7 +12,7 @@ unsigned short swap16(unsigned short x) { return __builtin_bswap16(x); }
 unsigned long asm_large_immediate(void)
 {
     unsigned long value;
-    __asm__("li %0, %1" : "=r"(value) : "i"(0xff00ff00ff001f01UL));
+    __asm__("li %0, %1\n# %%A0" : "=r"(value) : "i"(0xff00ff00ff001f01UL));
     return value;
 }
 
