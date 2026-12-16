@@ -25,6 +25,8 @@ case "${1##*/}" in
     asm-unaligned-load.case|asm-unaligned-store.case|\
     asm-offset-load.case|asm-offset-store.case|qemu-offset-load.case|qemu-offset-store.case)
         exec ./memory-offset-check.sh "$1" ;;
+    asm-complex-globals.case|qemu-complex-globals.case) exec sh ./complex-globals-check.sh "$1" ;;
+    qemu-scalar-semantics.case) exec sh ./scalar-semantics-check.sh "$1" ;;
     asm-large-constant.case|qemu-large-constant.case|asm-stack-spill.case|qemu-stack-spill.case)
         exec ./stack-constant-check.sh "$1" ;;
     asm-scalar-call.case|qemu-scalar-call.case) exec ./scalar-call-check.sh "$1" ;;

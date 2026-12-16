@@ -75,10 +75,11 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_fcvt_d_wu: return "fcvt.d.wu";
     case TOP_fcvt_d_l: return "fcvt.d.l";
     case TOP_fcvt_d_lu: return "fcvt.d.lu";
-    case TOP_fcvt_w_s: return "fcvt.w.s";
-    case TOP_fcvt_wu_s: return "fcvt.wu.s";
-    case TOP_fcvt_l_s: return "fcvt.l.s";
-    case TOP_fcvt_lu_s: return "fcvt.lu.s";
+#define RV64_FP_INT_ASM_NAME(unused, op, dst, src, bits) \
+    case TOP_fcvt_##op: case TOP_fcvt_##op##_rne: case TOP_fcvt_##op##_rdn: \
+    case TOP_fcvt_##op##_rup: case TOP_fcvt_##op##_dyn: return "fcvt." #dst "." #src;
+    RV64_FP_INT_MODES(RV64_FP_INT_ASM_NAME, unused)
+#undef RV64_FP_INT_ASM_NAME
     case TOP_fcvt_d_s: return "fcvt.d.s";
     case TOP_fcvt_s_d: return "fcvt.s.d";
     case TOP_vsetvli_e32m1:
@@ -129,6 +130,18 @@ int main()
   Result(0);
   Operand(0);
   Instruction_Print_Group(truncate, RV64_FP_TRUNC_INT(RV64_TOP) TOP_UNDEFINED);
+
+#define RV64_PRINT_FP_INT_MODE(kind, form, mode) \
+  ISA_PRINT_TYPE kind = ISA_Print_Type_Create("floating-point conversion " mode, "%s %s,%s," mode); \
+  Name(); \
+  Result(0); \
+  Operand(0); \
+  Instruction_Print_Group(kind, form TOP_UNDEFINED);
+  RV64_PRINT_FP_INT_MODE(round_nearest, RV64_FP_INT_MODES(RV64_FP_INT_RNE, RV64_TOP), "rne")
+  RV64_PRINT_FP_INT_MODE(round_down, RV64_FP_INT_MODES(RV64_FP_INT_RDN, RV64_TOP), "rdn")
+  RV64_PRINT_FP_INT_MODE(round_up, RV64_FP_INT_MODES(RV64_FP_INT_RUP, RV64_TOP), "rup")
+  RV64_PRINT_FP_INT_MODE(round_dynamic, RV64_FP_DYNAMIC_INT(RV64_TOP), "dyn")
+#undef RV64_PRINT_FP_INT_MODE
 
   ISA_PRINT_TYPE load = ISA_Print_Type_Create("load", "%s %s,%s(%s)");
   Name();

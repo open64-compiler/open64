@@ -53,6 +53,7 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   bool _allow_abi;
   bool _allow_half_store = false;
   bool _variadic_scalar_body = false;
+  const FunctionDecl *_half_result_function = nullptr;
 
   // Stop at the first binary16 use outside the supported storage and ABI paths.
   bool Reject(SourceLocation location) {
@@ -71,6 +72,31 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   {
     const auto *complex = type->getAs<ComplexType>();
     return complex && complex->getElementType()->isFloat16Type();
+  }
+
+  // A record can use binary16 object storage without having a by-value ABI
+  // representation. Find half fields before admitting an aggregate boundary.
+  bool
+  Has_half_fields(QualType type) const
+  {
+    type = _context.getBaseElementType(type);
+    const auto *record = type->getAs<RecordType>();
+    if (!record)
+      return false;
+    const RecordDecl *definition = record->getDecl()->getDefinition();
+    if (!definition)
+      return false;
+    for (const FieldDecl *field : definition->fields()) {
+      QualType member = _context.getBaseElementType(field->getType());
+      if (member->isFloat16Type() || Is_complex_binary16(member) || Has_half_fields(member))
+        return true;
+    }
+    if (const auto *cxx = dyn_cast<CXXRecordDecl>(definition)) {
+      for (const CXXBaseSpecifier &base : cxx->bases())
+        if (Has_half_fields(base.getType()))
+          return true;
+    }
+    return false;
   }
 
   // Report the unsupported complex operation before constructing WHIRL.
@@ -113,9 +139,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
       if (type->isFloat16Type() || type->isSpecificBuiltinType(BuiltinType::Float) ||
           type->isSpecificBuiltinType(BuiltinType::Double)) {
         ++fp_count;
-      } else if (type->isSpecificBuiltinType(BuiltinType::UInt) ||
-                 (type->isIntegerType() && _context.getTypeSize(type) == 64) ||
-                 (proto->isVariadic() && Is_linear_arg(type))) {
+      } else if ((type->isIntegerType() && _context.getTypeSize(type) <= 64) ||
+                 type->isPointerType()) {
         ++int_count;
       } else {
         return false;
@@ -325,13 +350,19 @@ public:
 
   // Check binary16 ABI boundaries separately from ordinary half storage.
   // A fixed-prototype C function's result type does not govern its locals.
+  // Validate each return of a half-result function at the ABI boundary.
   // Reject complex-half signatures before generic aggregate ABI handling.
   bool TraverseFunctionDecl(FunctionDecl *decl) {
     if (Is_complex_binary16(decl->getReturnType()))
       return Reject_complex(decl->getLocation(), true);
-    for (const ParmVarDecl *parm : decl->parameters())
+    if (Has_half_fields(decl->getReturnType()))
+      return Reject(decl->getLocation());
+    for (const ParmVarDecl *parm : decl->parameters()) {
       if (Is_complex_binary16(parm->getType()))
         return Reject_complex(parm->getLocation(), true);
+      if (Has_half_fields(parm->getType()))
+        return Reject(parm->getLocation());
+    }
     if (Is_binary16_comparison(decl))
       return true;
     if (decl->isVariadic() && Is_abi_function(decl)) {
@@ -357,12 +388,14 @@ public:
       return Reject(decl->getLocation());
     if (!decl->doesThisDeclarationHaveABody())
       return true;
-    auto *body = dyn_cast<CompoundStmt>(decl->getBody());
-    if (!body || body->size() != 1)
-      return Reject(decl->getLocation());
-    auto *ret = dyn_cast<ReturnStmt>(*body->body_begin());
-    return (ret && Is_abi_return(decl, ret->getRetValue())) ||
-           Reject((*body->body_begin())->getBeginLoc());
+    const bool previous_store = _allow_half_store;
+    const FunctionDecl *previous_function = _half_result_function;
+    _allow_half_store = !decl->getASTContext().getLangOpts().CPlusPlus;
+    _half_result_function = decl;
+    const bool valid = TraverseStmt(decl->getBody());
+    _half_result_function = previous_function;
+    _allow_half_store = previous_store;
+    return valid;
   }
 
   // Pass a pointer to binary16 storage as an ordinary address. Individual
@@ -376,9 +409,8 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseParmVarDecl(decl);
   }
 
-  // Validate scalar storage and named complex-half components. A by-value
-  // parameter follows its ABI carrier path. A pointer formal supplies an
-  // ordinary address for an indexed or dereferenced halfword.
+  // Validate scalar storage, record fields, and named complex-half
+  // components. A by-value parameter follows its ABI carrier path.
   bool
   Check_half_storage_ref(Expr *expr)
   {
@@ -399,6 +431,13 @@ public:
                isa<DeclRefExpr>(base->IgnoreParens()) && Check_half_storage_ref(base);
       }
       return false;
+    }
+    if (auto *member = dyn_cast<MemberExpr>(operand)) {
+      const auto *field = dyn_cast<FieldDecl>(member->getMemberDecl());
+      if (!field || field->isBitField())
+        return false;
+      Expr *base = member->getBase();
+      return member->isArrow() ? TraverseStmt(base) : Check_half_storage_ref(base);
     }
     auto *element = dyn_cast<ArraySubscriptExpr>(operand);
     if (!element) return false;
@@ -451,6 +490,11 @@ public:
   bool
   TraverseCallExpr(CallExpr *expr)
   {
+    if (Has_half_fields(expr->getType()))
+      return Reject(expr->getExprLoc());
+    for (const Expr *arg : expr->arguments())
+      if (Has_half_fields(arg->getType()))
+        return Reject(arg->getExprLoc());
     if (const FunctionDecl *callee = expr->getDirectCallee()) {
       if (_allow_abi && callee->isVariadic() && !callee->getBuiltinID()) {
         for (const Expr *arg : expr->arguments()) {
@@ -509,14 +553,17 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVAArgExpr(expr);
   }
 
-  // In a validated variadic half function, ordinary return lowering selects
-  // the named return carrier after reading the payload.
+  // Check each half return expression before ordinary return lowering
+  // reads the payload and selects the named return carrier.
   bool
   TraverseReturnStmt(ReturnStmt *stmt)
   {
     if (_variadic_scalar_body && stmt->getRetValue() &&
         stmt->getRetValue()->getType()->isFloat16Type())
       return Check_half_argument(stmt->getRetValue()) || Reject(stmt->getReturnLoc());
+    if (_half_result_function)
+      return Is_abi_return(_half_result_function, stmt->getRetValue()) ||
+             Reject(stmt->getReturnLoc());
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseReturnStmt(stmt);
   }
 
@@ -605,6 +652,15 @@ public:
       }
     }
     return true;
+  }
+
+  // Plain half fields use the ordinary record layout with two-byte storage.
+  // Leave C++ field initializer expressions on the regular admission path.
+  bool TraverseFieldDecl(FieldDecl *decl) {
+    if (_allow_abi && decl->getType()->isFloat16Type() &&
+        !decl->isBitField() && !decl->hasInClassInitializer())
+      return true;
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseFieldDecl(decl);
   }
 
   // Scalar aliases do not create storage or require binary16 code generation.

@@ -102,22 +102,34 @@
   X(flt_s, 0xa0001053) \
   X(fle_s, 0xa0000053) \
   X(feq_d, 0xa2002053) X(flt_d, 0xa2001053) X(fle_d, 0xa2000053)
-// Conversion encodings carry their rounding mode. C truncation uses RTZ.
+// Bits 14:12 select the rounding mode for each FP-to-integer operation.
+#define RV64_FP_INT_MODES(F, X) \
+  F(X, w_s, w, s, 0xc0000053) F(X, wu_s, wu, s, 0xc0100053) \
+  F(X, l_s, l, s, 0xc0200053) F(X, lu_s, lu, s, 0xc0300053) \
+  F(X, w_d, w, d, 0xc2000053) F(X, wu_d, wu, d, 0xc2100053) \
+  F(X, l_d, l, d, 0xc2200053) F(X, lu_d, lu, d, 0xc2300053)
+#define RV64_FP_INT_RNE(X, op, dst, src, bits) X(fcvt_##op##_rne, bits)
+#define RV64_FP_INT_RTZ(X, op, dst, src, bits) X(fcvt_##op, bits | 0x1000)
+#define RV64_FP_INT_RDN(X, op, dst, src, bits) X(fcvt_##op##_rdn, bits | 0x2000)
+#define RV64_FP_INT_RUP(X, op, dst, src, bits) X(fcvt_##op##_rup, bits | 0x3000)
+#define RV64_FP_INT_DYN(X, op, dst, src, bits) X(fcvt_##op##_dyn, bits | 0x7000)
+#define RV64_FP_TRUNC_INT(X) RV64_FP_INT_MODES(RV64_FP_INT_RTZ, X)
+#define RV64_FP_DYNAMIC_INT(X) RV64_FP_INT_MODES(RV64_FP_INT_DYN, X)
+#define RV64_FP_TO_INT(X) RV64_FP_TRUNC_INT(X) RV64_FP_DYNAMIC_INT(X) \
+  RV64_FP_INT_MODES(RV64_FP_INT_RNE, X) RV64_FP_INT_MODES(RV64_FP_INT_RDN, X) \
+  RV64_FP_INT_MODES(RV64_FP_INT_RUP, X)
 #define RV64_FP_FROM_INT(X) \
   X(fcvt_s_w, 0xd0007053) X(fcvt_s_wu, 0xd0107053) \
   X(fcvt_s_l, 0xd0207053) X(fcvt_s_lu, 0xd0307053) \
   X(fcvt_d_w, 0xd2000053) X(fcvt_d_wu, 0xd2100053) \
   X(fcvt_d_l, 0xd2207053) X(fcvt_d_lu, 0xd2307053)
-#define RV64_FP_TRUNC_INT(X) \
-  X(fcvt_w_s, 0xc0001053) X(fcvt_wu_s, 0xc0101053) \
-  X(fcvt_l_s, 0xc0201053) X(fcvt_lu_s, 0xc0301053)
 #define RV64_FP_CONVERT(X) X(fcvt_d_s, 0x42000053) X(fcvt_s_d, 0x40107053)
 // Integer-to-FP bit copies do not round or set FP flags.
 #define RV64_FP_MOVE_FROM_INT(X) X(fmv_w_x, 0xf0000053) X(fmv_d_x, 0xf2000053)
 #define RV64_FP_MOVE_TO_INT(X) X(fmv_x_w, 0xe0000053) X(fmv_x_d, 0xe2000053)
 #define RV64_FP_MOVES(X) RV64_FP_MOVE_FROM_INT(X) RV64_FP_MOVE_TO_INT(X)
 #define RV64_FP_NEGATE(X) X(fsgnjn_s, 0x20001053) X(fsgnjn_d, 0x22001053)
-#define RV64_FP_CONVERSIONS(X) RV64_FP_FROM_INT(X) RV64_FP_TRUNC_INT(X) RV64_FP_CONVERT(X)
+#define RV64_FP_CONVERSIONS(X) RV64_FP_FROM_INT(X) RV64_FP_TO_INT(X) RV64_FP_CONVERT(X)
 // F/D memory uses the same offset encodings as the integer forms.
 #define RV64_FP_LOAD(X) X(flw, 0x00002007) X(fld, 0x00003007)
 #define RV64_FP_STORE(X) X(fsw, 0x00002027) X(fsd, 0x00003027)

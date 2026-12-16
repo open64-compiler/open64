@@ -103,9 +103,10 @@ scalar check to its stable case ID.
 | `reject-fp-return.case`, `reject-fp-expression.case` | Require the floating-point diagnostic for a function signature and for an intermediate expression in an integer function. |
 | `reject-atomic-rmw.case`, `reject-atomic-fence.case` | Reject the legacy sync read-modify-write and the C/C++ atomic fence before lowering. |
 | `reject-variadic.case`, `reject-variadic-call.case`, `reject-aggregate.case` | Diagnose a variadic definition, a call to a variadic declaration, and a by-value aggregate argument. |
-| `reject-inline-asm.case` | Diagnose the mapped inline assembly statement before lowering. |
 | `reject-object.case`, `reject-backend-object.case`, `reject-debug.case` | Require distinct errors from the driver object path, the direct backend object path, and CG debug output. Also check that `-g0` still emits assembly. |
 | `asm-unaligned-load.case`, `asm-unaligned-store.case` | Require eight byte accesses for a 64-bit access one byte past an aligned base after shared lowering. |
+| `asm-complex-globals.case`, `qemu-complex-globals.case` | Check C4/C8 global component bits and symbol sizes at `-O0`, including read-only C8 data and LP64D accessor returns. |
+| `qemu-scalar-semantics.case` | Verify RV64 float-to-integer rounding modes, quiet FP comparisons and exception flags, a 16-bit byte swap, and scalar inline assembly through mapped WHIRL and QEMU. |
 | `reject-pcrel-anchor.case`, `reject-pcrel-range.case` | Require GNU ld to reject a misplaced low-relocation anchor and a target beyond medany reach. |
 | `reject-elf-abi.case` | Run the valid freestanding leaf, then require the ELF check to reject a copy that claims the floating-point ABI before running QEMU. |
 

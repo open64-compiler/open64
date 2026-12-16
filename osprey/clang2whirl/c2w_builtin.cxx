@@ -355,6 +355,16 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
   TY_IDX ty = _builder->TB().ConvertType(expr->getType());
   TYPE_ID ret_mtype = TY_mtype(ty);
 
+#ifdef TARG_RISCV64
+  if (builtin_id == Builtin::BI__builtin_lrint || builtin_id == Builtin::BI__builtin_lrintf) {
+    WN *value = ConvertToNode(expr->getArg(0));
+    // Unlike a source cast, lrint uses the current FP rounding direction.
+    WN *rounded = WN_Create(OPR_CVT, ret_mtype, WN_rtype(value), 1);
+    WN_kid0(rounded) = value;
+    return Result::nwNode(rounded, ty);
+  }
+#endif
+
   // look up the table at first
   INTRINSIC iopc = BuiltinTable[builtin_id];
   if (iopc != INTRINSIC_NONE) {
@@ -1103,14 +1113,24 @@ WhirlExprBuilder::ConvertTargetBuiltinExpr(const CallExpr *expr, const FunctionD
 }
 
 #ifdef TARG_RISCV64
-// Map cache operations to effectful WHIRL calls. The historical integer
+// Map scalar rounding to WHIRL conversions and cache operations to
+// effectful WHIRL calls. The historical integer
 // prefetch spelling treats its argument as an address and returns zero in
 // Open64. The architectural instruction has no result.
 Result
-WhirlExprBuilder::Convert_RV64_Cache_Builtin(const CallExpr *expr,
+WhirlExprBuilder::Convert_RV64_Compatibility_Builtin(const CallExpr *expr,
                                            const FunctionDecl *decl, BOOL retv)
 {
   const llvm::StringRef name = decl->getName();
+  const bool ceil = name == "__builtin_lceil" || name == "__builtin_lceilf";
+  if (ceil || name == "__builtin_lfloor" || name == "__builtin_lfloorf") {
+    const TY_IDX type = _builder->TB().ConvertType(expr->getType());
+    WN *value = ConvertToNode(expr->getArg(0));
+    WN *rounded = WN_Create(ceil ? OPR_CEIL : OPR_FLOOR,
+                            TY_mtype(type), WN_rtype(value), 1);
+    WN_kid0(rounded) = value;
+    return Result::nwNode(rounded, type);
+  }
   INTRINSIC intrinsic = INTRINSIC_NONE;
   if (name == "__builtin_riscv_zicbom_cbo_clean")
     intrinsic = INTRN_RISCV_CBO_CLEAN;

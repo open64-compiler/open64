@@ -793,6 +793,7 @@ Convert_float_to_tcon(TY_IDX ty_idx, const llvm::APFloat init) {
   return createTconFromValue(ty_idx, convertToLongDouble(init));
 }
 
+// Intern the two evaluated components in the TCON format for their precision.
 TCON_IDX
 Convert_complex_float_to_tcon(TY_IDX ty_idx, const llvm::APFloat real, const llvm::APFloat imag) {
   Is_True(ty_idx != (TY_IDX)0, ("invalid ty idx"));
@@ -808,7 +809,7 @@ Convert_complex_float_to_tcon(TY_IDX ty_idx, const llvm::APFloat real, const llv
     Is_True(&real.getSemantics() == &llvm::APFloat::IEEEdouble() &&
             &imag.getSemantics() == &llvm::APFloat::IEEEdouble(),
            ("not IEEE double"));
-    tcon = Host_To_Targ_Complex(MTYPE_C8, real.convertToDouble(), real.convertToDouble());
+    tcon = Host_To_Targ_Complex(MTYPE_C8, real.convertToDouble(), imag.convertToDouble());
     break;
   case 24:
   case 32:

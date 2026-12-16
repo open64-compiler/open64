@@ -250,11 +250,10 @@ Add_RV64_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihi
   }
 }
 
-// Supply typed declarations for the legacy CMO spellings. Clang's ordinary
-// Sema checks the arguments. The mapper consumes calls to these reserved
-// names as WHIRL intrinsics, with no external definitions.
+// Declare GCC's scalar rounding and enabled cache builtin spellings for Sema.
+// The WHIRL mapper consumes the reserved names without external definitions.
 static void
-Add_RV64_Cache_Builtins(CompilerInstance &clang)
+Add_RV64_Compatibility_Builtins(CompilerInstance &clang)
 {
   const auto &features = clang.getTargetOpts().FeaturesAsWritten;
   auto enabled = [&](llvm::StringRef name) {
@@ -265,7 +264,11 @@ Add_RV64_Cache_Builtins(CompilerInstance &clang)
     }
     return false;
   };
-  std::string declarations;
+  std::string declarations =
+      "long __builtin_lceil(double);\n"
+      "long __builtin_lceilf(float);\n"
+      "long __builtin_lfloor(double);\n"
+      "long __builtin_lfloorf(float);\n";
   if (enabled("zicbom"))
     declarations +=
         "void __builtin_riscv_zicbom_cbo_clean(const volatile void *);\n"
@@ -275,9 +278,7 @@ Add_RV64_Cache_Builtins(CompilerInstance &clang)
     declarations += "void __builtin_riscv_zicboz_cbo_zero(volatile void *);\n";
   if (enabled("zicbop"))
     declarations += "int __builtin_riscv_zicbop_cbo_prefetchi(unsigned long);\n";
-  if (declarations.empty())
-    return;
-  const char *header = "/__open64_riscv_cache_builtins.h";
+  const char *header = "/__open64_riscv_compat_builtins.h";
   auto &opts = clang.getPreprocessorOpts();
   if (clang.getLangOpts().CPlusPlus)
     declarations = "extern \"C\" {\n" + declarations + "}\n";
@@ -401,7 +402,7 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
     if (zihintntl || !isa_spec.empty()) {
       Add_RV64_Version_Macros(*Clang, isa_spec, zihintntl);
     }
-    Add_RV64_Cache_Builtins(*Clang);
+    Add_RV64_Compatibility_Builtins(*Clang);
     auto &model = Clang->getTargetOpts().CodeModel;
     if (Clang->getLangOpts().PICLevel != 0 && (model == "default" || model == "small")) {
       // GCC reports its position-independent code model as medany.

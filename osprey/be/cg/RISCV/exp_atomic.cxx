@@ -270,10 +270,25 @@ TN *Read_Modify_Write(const ATOMIC_RMW_FORM &form, TYPE_ID type, TN *base,
 
 } // namespace
 
-// Select RV64 intrinsic operations using their typed WHIRL operands.
-void Exp_Intrinsic_Op(INTRINSIC id, TN *result, TN *base, TN *, TYPE_ID,
+// Select RV64 intrinsic operations after shared expansion evaluates their operands.
+void Exp_Intrinsic_Op(INTRINSIC id, TN *result, TN *base, TN *second, TYPE_ID type,
                       OPS *ops, const WN *expr)
 {
+  if (RV64_Expand_Quiet_Comparison(id, result, base, second, type, ops))
+    return;
+  if (id == INTRN_BSWAP16) {
+    TN *low = Build_TN_Of_Mtype(MTYPE_U4);
+    TN *high = Build_TN_Of_Mtype(MTYPE_U4);
+    TN *upper = Build_TN_Of_Mtype(MTYPE_U4);
+    TN *byte_mask = Gen_Literal_TN(255, 4);
+    TN *eight = Gen_Literal_TN(8, 4);
+    Expand_Binary_And(low, base, byte_mask, MTYPE_U4, ops);
+    Expand_Shift(upper, low, eight, MTYPE_U4, shift_left, ops);
+    Expand_Shift(high, base, eight, MTYPE_U4, shift_lright, ops);
+    Expand_Binary_And(high, high, byte_mask, MTYPE_U4, ops);
+    Expand_Binary_Or(result, upper, high, MTYPE_U4, ops);
+    return;
+  }
   if (id == INTRN_ATOM_LOAD_N) {
     const TYPE_ID type = Memory_Type(expr, 0);
     CG_ATOMIC_ORDER order;

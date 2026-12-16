@@ -152,18 +152,24 @@ static inline BOOL RV64_Integer_Aggregate_Fields(TY_IDX type)
 }
 
 // Return the number of XLEN storage slots supported by the integer ABI.
-// One- and two-word records use the existing shared aggregate transport.
+// One- and two-slot records use the shared aggregate transport, which can
+// copy a final byte, halfword, or word without touching neighboring data.
 // The established three-word return case retains its stricter field contract.
 static inline INT RV64_LP64_Integer_Struct_Words(TY_IDX type)
 {
+    const UINT64 size = TY_size(type);
     if (TY_kind(type) != KIND_STRUCT || TY_mtype(type) != MTYPE_M ||
         TY_is_union(type) || TY_is_volatile(type) || TY_align(type) > 8 ||
-        TY_size(type) == 0 || TY_size(type) > 24 || TY_size(type) % 8 != 0) {
+        size == 0 || size > 24) {
         return 0;
     }
-    if (TY_size(type) <= 16)
-        return RV64_Integer_Aggregate_Fields(type) ? TY_size(type) / 8 : 0;
-    if (TY_align(type) != 8)
+    if (size <= 16) {
+        const UINT64 tail = size % 8;
+        if (tail != 0 && tail != 1 && tail != 2 && tail != 4)
+            return 0;
+        return RV64_Integer_Aggregate_Fields(type) ? (size + 7) / 8 : 0;
+    }
+    if (size != 24 || TY_align(type) != 8)
         return 0;
     INT words = 0;
     for (FLD_HANDLE field = TY_fld(type); !field.Is_Null(); field = FLD_next(field)) {

@@ -192,7 +192,7 @@ static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
     return location;
 }
 
-static INT aggregate_words_remaining;
+static INT aggregate_bytes_remaining;
 static BOOL first_aggregate_word;
 static TYPE_ID aggregate_real;
 static UINT64 aggregate_real_offset;
@@ -202,19 +202,20 @@ static void Setup_Struct_Parameter_Locations(TY_IDX type)
 {
     aggregate_real_offset = 0;
     aggregate_real = RV64_LP64D_Real_Record_Argument(type, aggregate_real_offset);
-    aggregate_words_remaining = aggregate_real == MTYPE_UNKNOWN
+    const INT words = aggregate_real == MTYPE_UNKNOWN
         ? RV64_LP64_Integer_Struct_Words(type) : (TY_size(type) + 7) / 8;
-    FmtAssert(aggregate_words_remaining > 0 && aggregate_words_remaining <= 2,
+    FmtAssert(words > 0 && words <= 2,
               ("RV64 LP64 requires a supported integer aggregate argument"));
+    aggregate_bytes_remaining = TY_size(type);
     first_aggregate_word = TRUE;
 }
 
-// Walk exact floating fields or eight-byte integer slots. Integer slots
-// continue on the stack after the register bank is exhausted.
+// Walk exact floating fields or integer slots, including a short final
+// piece. Integer slots continue on the stack after the bank is exhausted.
 static PLOC Get_Struct_Parameter_Location(PLOC previous)
 {
     PLOC location = {};
-    if (aggregate_words_remaining == 0) {
+    if (aggregate_bytes_remaining == 0) {
         return location;
     }
     if (first_aggregate_word) {
@@ -223,7 +224,7 @@ static PLOC Get_Struct_Parameter_Location(PLOC previous)
         if (aggregate_real != MTYPE_UNKNOWN && Is_Fp_Output_Preg(PLOC_reg(previous))) {
             PLOC_size(location) = MTYPE_byte_size(aggregate_real);
             PLOC_aggregate_skip(location) = aggregate_real_offset;
-            aggregate_words_remaining = 0;
+            aggregate_bytes_remaining = 0;
             return location;
         }
     } else {
@@ -232,8 +233,8 @@ static PLOC Get_Struct_Parameter_Location(PLOC previous)
             PLOC_reg(location) = PLOC_reg(previous) + 1;
         }
     }
-    PLOC_size(location) = 8;
-    --aggregate_words_remaining;
+    PLOC_size(location) = MIN(aggregate_bytes_remaining, 8);
+    aggregate_bytes_remaining -= PLOC_size(location);
     return location;
 }
 

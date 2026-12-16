@@ -172,6 +172,78 @@ packed scalar loads and stores, mixed LP64D returns in both directions,
 both original C++ empty-record fixtures with their constructors, and
 Open64/LLVM single-real record calls including FP-register exhaustion.
 
+## RV64 P0 complex global constants and profile qualification
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The saved `rvv/autovec/bug-3.c` projection and a scalar RV64GC/LP64D control hit `Invalid machine type C4 in RV64 Targ_Emit_Const` at `-O0`. | Shared layout and initializer traversal produced a valid complex TCON. The RV64 assembly constant hook accepted scalar components but lacked C4 and C8 cases. | Use the existing TCON extractors and scalar directive emission for the real and imaginary component of each repetition. Shared CG still calculates the section offsets and initializer sizes. SimpLight emits the same component order in its `Targ_Emit_Const` hook. |
+| A C8 initializer with real value −3 and imaginary value 4 held `(-3,-3)` in mapped WHIRL. A subnormal imaginary component was also replaced. | The common Clang mapper passed the evaluated real component twice to the C8 TCON constructor. | Pass the evaluated imaginary component independently. The source-interleaved WHIRL now retains both components. This common frontend change applies before target CG, including SimpLight when using the mapper. |
+| `predef-6.c` reported medlow under the saved recipe while the original source expects PIC to select medany. | The saved compile-only recipe omitted the fixture's `-fpic` directive. | Both compilers accept the fixture with `-fpic` restored. Record it as a recipe correction. |
+| `target-attr-bad-{04,08,09,10}.c` appeared as four raw compile failures. | These intentionally invalid sources expect rejection. The frozen GCC image warns that the target attribute is unsupported. | The declared RV64GC/LP64 profile produces four Open64 errors at the intended declarations for a non-string or duplicate attribute field. Score these as expected diagnostics. |
+| Fourteen vector and cryptography records remained raw failures after the scalar repair. | The saved commands project tests for vector ABI, big-endian RVV, Zvfh and Zve profiles, RV32 crypto, or individual RV64 crypto extensions onto a broader RV64 screen. | Preserve the raw results. Assign eight vector records to P3, three crypto cases to RV32, and three to their RV64 extension lane. The two RVV overload tests completed with frontend diagnostics on replay. Their original timeouts remain in the historical snapshot. |
+
+The exact saved projection of `rvv/autovec/bug-3.c` passed the OpenCTI
+compile-only replay. Its original RVV `-O2` assembly expectations are a
+separate test. The other 19 saved compile-only checks and the corrected
+profiles are recorded independently. The C4/C8 OpenCTI assembly and QEMU
+checks passed. Four symbols totaling 96 initialized bytes match the
+frozen GCC reference, including signed zeros, subnormals, repeated
+components, and a scalar in read-only storage. Shared layout places the
+const-qualified C8 array in `.data` and GCC places it in `.rodata`. The
+scalar read-only control lands in `.rodata` with both compilers.
+
+## RV64 P1 scalar half fields and partial aggregate ABI
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `_Float16-nanboxing.c` rejected a union member. A function loading a half field after another statement also failed admission. | The mapper rejected all half field declarations and limited half-return bodies to one return statement. The ordinary member lvalue-to-rvalue path could use the ABI carrier instead of the two-byte memory type. | Admit ordinary half field storage and validate each return through the existing scalar ABI checks. Use the shared member layout and two-byte load, then apply the existing LP64 or LP64D return carrier. Keep by-value records containing half fields behind the ABI guard. |
+| The saved `mode-switch-ice-1.c` projection rejected a twelve-byte integer-only record. | RV64 aggregate admission required a multiple of eight bytes even though shared WHIRL lowering can transport an exact final byte, halfword, or word. | Classify the short final piece through `PLOC` and use the existing `RETURN_INFO` register slots. Shared formal, actual, and return lowering use the correct-width load or store. SimpLight and MIPS provide the equivalent aggregate-slot hooks. |
+
+Both lead fixtures now compile in the saved OpenCTI projection. Their
+original `-O` and `-O2` options and assembly expectations are separate
+from the `-O0` controls. The six OpenCTI half tests passed, including
+`float16-basic.c` on LP64 and LP64D, two half-field QEMU checks, and two
+rejection checks. The twelve-byte record passed the independent
+Open64/GCC checks in both directions on both ABIs. The caller guard
+checks confirm the final word does not overwrite adjacent fields.
+
+The 474 original binary16 rows were qualified from the frozen inputs.
+The 466 rows under RVV carry vector-related directives. Six root-level
+cases select Zfa with additional half extensions. One case uses an
+`-Ofast` atomic half increment. The remaining root-level case is
+`_Float16-nanboxing.c`. Seven other historical call-ABI failures still
+have RV32, skip, or other optimization requirements.
+
+## RV64 P2 scalar operations and compatibility at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Scalar FP-to-integer operations rejected double precision or rounding beyond truncation. | The RV64 conversion hook had only single-precision truncation encodings. Source-language casts also used the general conversion operator. | Emit explicit WHIRL truncation for C and C++ casts. Use the existing target expansion hooks and generated F/D word and XLEN conversions for truncation, nearest, up, down, and dynamic rounding. Preserve the floating-point rounding and exception dependence in the target data. SimpLight and MIPS use the same rounding expansion interface. |
+| `__builtin_lrint`, `__builtin_lceil`, and `__builtin_lfloor` lacked scalar lowering. | The Clang mapper lacked the conversion mapping and typed declarations for the GCC ceil and floor builtin names. | Map `lrint` to the dynamic conversion and admit the long-result ceil and floor spellings through the existing compatibility path. Use the existing WHIRL operations and emit no external builtin call. |
+| `fle.c`, `flt.c`, and their scalar variants failed at the FP intrinsic. | RV64 recognized ordinary relational OPs but lacked the ISO quiet comparison intrinsic cases. Native FLT and FLE signal on a quiet NaN. | Detect NaNs with FEQ, mask unordered operands before the native relation, and preserve signaling-NaN invalid while leaving quiet-NaN exceptions clear. Reuse shared intrinsic IDs and expansion dispatch. |
+| A scalar 16-bit byte swap failed in intrinsic expansion. | RV64 lacked a selector for the existing `BSWAP16` intrinsic. | Swap and mask the two bytes with existing integer expansion primitives. The RV64GC path needs no Zbb extension. SimpLight has the same shift and bitwise hooks. |
+| `li.c` rejected ordinary inline assembly. A tied output with a separate input selected the wrong value, and explicit register clobbers were not carried into CG. | The RV64 guard admitted only empty compiler barriers. The mapper did not preserve source operand numbering when synthesizing a read-write input, and shared temporary renaming could split a matching input and output before allocation. | Route through shared `Handle_ASM`, register allocation and template substitution. Use target hooks for register/immediate TNs and canonical clobber registers. Preserve source indices and matching temporaries in shared CG, including localization, renaming, and spilling. The assembler expands `li` and diagnoses an out-of-range immediate on an actual `addi`. SimpLight provides the same operand-selection and matching-constraint hook. |
+| Twenty atomic input fixtures passed a pointer to an integer parameter. | Their GCC acceptance relied on a pointer-to-integer warning policy. The default Clang policy reports an error. | Preserve strict checking. Two representative word and subword cases compile through CG when the conversion is explicitly demoted to a warning in the mapper. Keep them outside the typed atomic regression gate. |
+| `pr114639-1.c` and `pr114639-2.c` rejected an implicit parameter declaration in the saved screen. | The replay used a newer C dialect. In the declared GNU89 dialect, the next requirement is GCC's ABI-capturing `__builtin_apply`. | Record the GNU89 frontend probes and leave `__builtin_apply` in the later GNU compatibility work. The original fixtures request `-O3`, and two sibling cases also require RV32. |
+
+The frozen compile-only replay passed 80 of the 168 original P2 records.
+The other 88 comprise 53 GNU builtin names, 20 ill-typed atomic inputs,
+10 language and diagnostic profiles, four other intrinsics, and one
+RV32 RVV inline-asm case. None timed out. The 13 comparison and 23
+conversion projections all compiled. The original DejaGnu FP flag and
+instruction-count oracles, Zfa and Zbb selections, RVV and LTO profiles,
+and optimized-only checks are recorded separately from the RV64
+`-O0` scalar semantic gate.
+
+The OpenCTI scalar QEMU test passed with a nondefault runtime rounding
+mode, both NaN classes, signed zero, and byte-swap and asm controls.
+The tied `+r` result and the independent input use distinct registers.
+The original `li.c` also ran successfully under QEMU with freestanding
+entry and abort stubs. The separate invalid `addi` control reached the
+assembler and diagnosed 2048 outside the signed 12-bit range. Nearby
+checks passed for generated target tables, complex globals, unaligned
+loads and stores, both binary16 ABIs, and atomic execution.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |
