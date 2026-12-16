@@ -13,7 +13,8 @@ extern "C" {
 typedef enum { ABI_UNDEF, ABI_lp64, ABI_lp64d } TARGET_ABI;
 typedef enum {
   TARGET_ISA_UNDEF, TARGET_ISA_rv64im, TARGET_ISA_rv64ima, TARGET_ISA_rv64gc, TARGET_ISA_rv64gcv,
-  TARGET_ISA_rv64imafdc, TARGET_ISA_rv64gzk
+  TARGET_ISA_rv64imafdc, TARGET_ISA_rv64gzk,
+  TARGET_ISA_rv64gc_zicbom, TARGET_ISA_rv64gc_zicbop, TARGET_ISA_rv64gc_zicboz
 } TARGET_ISA;
 typedef enum { TARGET_UNDEF, TARGET_generic } TARGET_PROCESSOR;
 
@@ -26,7 +27,9 @@ extern TARGET_PROCESSOR Target;
 static inline BOOL RV64_Has_FD(INT isa)
 {
   return isa == TARGET_ISA_rv64imafdc || isa == TARGET_ISA_rv64gc ||
-         isa == TARGET_ISA_rv64gcv || isa == TARGET_ISA_rv64gzk;
+         isa == TARGET_ISA_rv64gcv || isa == TARGET_ISA_rv64gzk ||
+         isa == TARGET_ISA_rv64gc_zicbom || isa == TARGET_ISA_rv64gc_zicbop ||
+         isa == TARGET_ISA_rv64gc_zicboz;
 }
 #endif
 

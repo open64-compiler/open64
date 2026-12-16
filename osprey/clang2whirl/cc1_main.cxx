@@ -42,6 +42,7 @@
 #include "clang/FrontendTool/Utils.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/Config/llvm-config.h"
+#include "llvm/Support/MemoryBuffer.h"
 
 #ifndef CLANG_2_WHIRL
 #include "llvm/LinkAllPasses.h"
@@ -248,11 +249,46 @@ Add_RV64_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihi
     macros.insert(macros.begin(), std::make_pair("__riscv_zihintntl=1000000", false));
   }
 }
+
+// Supply typed declarations for the legacy CMO spellings. Clang's ordinary
+// Sema checks the arguments. The mapper consumes calls to these reserved
+// names as WHIRL intrinsics, with no external definitions.
+static void
+Add_RV64_Cache_Builtins(CompilerInstance &clang)
+{
+  const auto &features = clang.getTargetOpts().FeaturesAsWritten;
+  auto enabled = [&](llvm::StringRef name) {
+    for (auto feature = features.rbegin(); feature != features.rend(); ++feature) {
+      llvm::StringRef flag(*feature);
+      if (flag.size() > 1 && flag.drop_front() == name)
+        return flag.front() == '+';
+    }
+    return false;
+  };
+  std::string declarations;
+  if (enabled("zicbom"))
+    declarations +=
+        "void __builtin_riscv_zicbom_cbo_clean(const volatile void *);\n"
+        "void __builtin_riscv_zicbom_cbo_flush(const volatile void *);\n"
+        "void __builtin_riscv_zicbom_cbo_inval(const volatile void *);\n";
+  if (enabled("zicboz"))
+    declarations += "void __builtin_riscv_zicboz_cbo_zero(volatile void *);\n";
+  if (enabled("zicbop"))
+    declarations += "int __builtin_riscv_zicbop_cbo_prefetchi(unsigned long);\n";
+  if (declarations.empty())
+    return;
+  const char *header = "/__open64_riscv_cache_builtins.h";
+  auto &opts = clang.getPreprocessorOpts();
+  if (clang.getLangOpts().CPlusPlus)
+    declarations = "extern \"C\" {\n" + declarations + "}\n";
+  opts.addRemappedFile(header, llvm::MemoryBuffer::getMemBufferCopy(declarations, header).release());
+  opts.Includes.insert(opts.Includes.begin(), header);
+}
 #endif
 
 // Parse Clang cc1 arguments and run the frontend. RV64 first translates
 // frontend-owned GCC options and supplies compatible builtin defaults,
-// including the RV64 scalar alignment predefine.
+// including scalar alignment and declarations for the enabled CMO extensions.
 int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   ensureSufficientStack();
   
@@ -365,6 +401,7 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
     if (zihintntl || !isa_spec.empty()) {
       Add_RV64_Version_Macros(*Clang, isa_spec, zihintntl);
     }
+    Add_RV64_Cache_Builtins(*Clang);
     auto &model = Clang->getTargetOpts().CodeModel;
     if (Clang->getLangOpts().PICLevel != 0 && (model == "default" || model == "small")) {
       // GCC reports its position-independent code model as medany.

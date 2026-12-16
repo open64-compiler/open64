@@ -14,6 +14,7 @@
 #include "op_map.h"
 #include "stblock.h"
 #include "targ_isa_lits.h"
+#include "targ_isa_subset.h"
 #include "tn.h"
 #include "tag.h"
 #include "bb.h"
@@ -291,4 +292,49 @@ void Expand_Lda_Label(TN *, TN *, OPS *)
 }
 
 // The generic RV64 model offers no nonfaulting prefetch instruction.
-void Exp_Prefetch(TOP, TN *, TN *, VARIANT, OPS *) {}
+// Select the access direction from the shared WHIRL prefetch flags. Use
+// the encoded displacement only if the low five bits are zero. Otherwise
+// form the address in a register and use a zero displacement.
+void Exp_Prefetch(TOP, TN *base, TN *offset, VARIANT variant, OPS *ops)
+{
+  const TOP top = PF_GET_READ(V_pf_flags(variant)) ? TOP_prefetch_r : TOP_prefetch_w;
+  if (!ISA_SUBSET_Member(ISA_SUBSET_Value, top))
+    return;
+  if (!TN_has_value(offset) || !ISA_LC_Value_In_Class(TN_value(offset), LC_simm12) ||
+      (TN_value(offset) & 31) != 0) {
+    TN *address = Build_TN_Of_Mtype(MTYPE_U8);
+    Expand_Add(address, base, offset, MTYPE_U8, ops);
+    base = address;
+    offset = Gen_Literal_TN(0, 4);
+  }
+  Build_OP(top, RV64_Integral_Operand(base, MTYPE_U8, ops), offset, ops);
+}
+
+// Translate the typed address consumed by a shared intrinsic call. Cache
+// block effects remain on the machine operation through scheduling.
+BOOL RV64_Expand_Cache_Intrinsic(INTRINSIC id, TN *address, OPS *ops)
+{
+  TOP top;
+  switch (id) {
+    case INTRN_RISCV_CBO_CLEAN: top = TOP_cbo_clean; break;
+    case INTRN_RISCV_CBO_FLUSH: top = TOP_cbo_flush; break;
+    case INTRN_RISCV_CBO_INVAL: top = TOP_cbo_inval; break;
+    case INTRN_RISCV_CBO_ZERO: top = TOP_cbo_zero; break;
+    case INTRN_RISCV_PREFETCH_I: top = TOP_prefetch_i; break;
+    default: return FALSE;
+  }
+  if (!ISA_SUBSET_Member(ISA_SUBSET_Value, top)) {
+    ErrMsg(EC_Misc_User_Abort, "RV64 cache management intrinsic requires its ISA extension");
+    return TRUE;
+  }
+  if (address == NULL) {
+    ErrMsg(EC_Misc_User_Abort, "RV64 cache management intrinsic requires an address");
+    return TRUE;
+  }
+  TN *base = RV64_Integral_Operand(address, MTYPE_U8, ops);
+  if (top == TOP_prefetch_i)
+    Build_OP(top, base, Gen_Literal_TN(0, 4), ops);
+  else
+    Build_OP(top, base, ops);
+  return TRUE;
+}

@@ -62,6 +62,15 @@ int main()
   Operand(1, 0, 15, 5);
   Instruction_Pack_Group(format, RV64_ATOMIC(RV64_PACK) RV64_SC(RV64_PACK) TOP_UNDEFINED);
 
+  format = ISA_Pack_Type_Create("cache block management");
+  Operand(0, 0, 15, 5);
+  Instruction_Pack_Group(format, RV64_CACHE_BLOCK(RV64_PACK) TOP_UNDEFINED);
+
+  format = ISA_Pack_Type_Create("cache block prefetch");
+  Operand(0, 0, 15, 5);
+  Operand(1, 5, 25, 7);
+  Instruction_Pack_Group(format, RV64_ZICBOP(RV64_PACK) TOP_UNDEFINED);
+
   format = ISA_Pack_Type_Create("load reserved");
   Result(0, 7, 5);
   Operand(0, 0, 15, 5);

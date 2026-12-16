@@ -38,6 +38,13 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_fence_r_rw: return "fence r,rw";
     case TOP_fence_rw_w: return "fence rw,w";
     case TOP_fence_tso: return "fence.tso";
+    case TOP_cbo_inval: return "cbo.inval";
+    case TOP_cbo_clean: return "cbo.clean";
+    case TOP_cbo_flush: return "cbo.flush";
+    case TOP_cbo_zero: return "cbo.zero";
+    case TOP_prefetch_i: return "prefetch.i";
+    case TOP_prefetch_r: return "prefetch.r";
+    case TOP_prefetch_w: return "prefetch.w";
     case TOP_fadd_s: return "fadd.s";
     case TOP_fadd_d: return "fadd.d";
     case TOP_fsub_s: return "fsub.s";
@@ -247,6 +254,17 @@ int main()
   Operand(1);
   Operand(0);
   Instruction_Print_Group(pcrel_load, TOP_ld_pcrel, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE cache_block = ISA_Print_Type_Create("cache block management", "%s (%s)");
+  Name();
+  Operand(0);
+  Instruction_Print_Group(cache_block, RV64_CACHE_BLOCK(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE prefetch = ISA_Print_Type_Create("cache block prefetch", "%s %s(%s)");
+  Name();
+  Operand(1);
+  Operand(0);
+  Instruction_Print_Group(prefetch, RV64_ZICBOP(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE fixed = ISA_Print_Type_Create("fixed", "%s");
   Name();

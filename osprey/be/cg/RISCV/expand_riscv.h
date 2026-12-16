@@ -25,6 +25,10 @@ extern void RV64_Expand_Allocated_Immediate(TN *result, INT64 value, OPS *ops);
 // before the emitter assigns branch and label addresses.
 extern void RV64_Legalize_Frame_Addresses();
 
+// Expand a cache intrinsic from its shared, already-evaluated address.
+// Return false for another intrinsic. A recognized operation checks the ISA.
+extern BOOL RV64_Expand_Cache_Intrinsic(INTRINSIC id, TN *address, OPS *ops);
+
 // Count the real instructions in a late atomic pseudo.
 extern INT RV64_Reservation_Instruction_Count(const OP *op);
 

@@ -257,6 +257,13 @@ int main()
   Operand(1, gpr, storeval);
   Operand(2, simm12, offset);
 
+  Instruction_Group("cache block management", RV64_CACHE_BLOCK(RV64_TOP) TOP_UNDEFINED);
+  Operand(0, gpr, base);
+
+  Instruction_Group("cache block prefetch", RV64_ZICBOP(RV64_TOP) TOP_UNDEFINED);
+  Operand(0, gpr, base);
+  Operand(1, simm12, offset);
+
   Instruction_Group("fixed and dummy", RV64_FIXED(RV64_TOP) RV64_FENCE(RV64_TOP)
                     RV64_DUMMY_OPS(RV64_TOP) RV64_FIXED_SIMULATED_OPS(RV64_TOP) TOP_UNDEFINED);
   ISA_Operands_End();

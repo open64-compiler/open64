@@ -154,9 +154,19 @@
 #define RV64_CALL_INDIRECT(X) X(jalr_call, 0x00000067)
 #define RV64_RETURN(X) X(ret, 0x00000067)
 #define RV64_LINK_TRANSFERS(X) RV64_CALL_DIRECT(X) RV64_CALL_INDIRECT(X) RV64_RETURN(X)
+// Cache block operations use rs1, with rd fixed at zero. Prefetch offsets
+// encode their upper seven bits and require the low five bits to be zero.
+#define RV64_ZICBOM(X) \
+  X(cbo_inval, 0x0000200f) X(cbo_clean, 0x0010200f) X(cbo_flush, 0x0020200f)
+#define RV64_ZICBOZ(X) X(cbo_zero, 0x0040200f)
+#define RV64_ZICBOP(X) \
+  X(prefetch_i, 0x00006013) X(prefetch_r, 0x00106013) X(prefetch_w, 0x00306013)
+#define RV64_CACHE_BLOCK(X) RV64_ZICBOM(X) RV64_ZICBOZ(X)
+
 #define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_LR(X) RV64_SC(X) \
   RV64_FENCE(X) RV64_ATOMIC_PSEUDOS(X) RV64_FP(X) RV64_VECTOR(X) RV64_FP_MEMORY(X) RV64_FP_COMPARE(X) \
-  RV64_FP_CONVERSIONS(X) RV64_FP_MOVES(X) RV64_FP_NEGATE(X) RV64_LINK_TRANSFERS(X)
+  RV64_FP_CONVERSIONS(X) RV64_FP_MOVES(X) RV64_FP_NEGATE(X) RV64_LINK_TRANSFERS(X) \
+  RV64_CACHE_BLOCK(X) RV64_ZICBOP(X)
 #define RV64_TOP(name, bits) TOP_##name,
 
 #endif

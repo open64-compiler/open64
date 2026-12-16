@@ -147,6 +147,22 @@ recorded assembly checks. Fixtures named Ztso use the saved RV64GC profile.
 The replay leaves full DejaGnu evaluation, upstream inline-atomic flags,
 Ztso-specific instruction selection, and interrupt runtime outside its scope.
 
+## RV64 cache management at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The three cache-management recipes selected the required ISA and LP64, and the frontend invocation omitted the extension. | The driver recognized the scalar base profile separately from its few optional features. The generated backend profiles had no subsets for Zicbom, Zicbop, or Zicboz. | Forward the Clang feature, the backend ISA, and the independent ABI through the existing driver dispatch. Initialize the matching generated ISA subset with the shared RV64GC scalar register banks. |
+| `cmo-zicbom-1.c` and `cmo-zicboz-1.c` rejected the CBO calls as undeclared builtins, including in isolated frontend probes with the features enabled. | The Clang mapper had no declarations or WHIRL mapping for these source spellings. RV64 lacked the target OPs for the cache block effects. | Add feature-scoped typed declarations and append effectful intrinsic calls. Reuse shared address expansion, allocation, and instruction emission. The generated RV64 OPs carry the cache block effect through scheduling. |
+| `cmo-zicbop-1.c` rejected the historical `prefetchi` spelling. Ordinary `__builtin_prefetch` lacked direction and target selection. | The mapper discarded the read/write hint. The RV64 target disabled software prefetch and had no instruction-prefetch intrinsic. The legacy GCC spelling has an integer result even though the architectural hint has no result. | Use the shared `PREFETCH` node and target prefetch hook for read and write hints. Map the historical integer argument to the instruction-prefetch address and define its compatibility return value as zero. LLVM's prefetch lowering and the integrated assembler provided the instruction-selection and encoding references. |
+
+The original LP64 `-O0` fixtures pass all three OpenCTI checks with Open64
+and GCC 13.3.0. The assembly and ELF checks count three each of
+`cbo.clean`, `cbo.flush`, and `cbo.inval`, one `prefetch.i` and four
+each of `prefetch.r` and `prefetch.w`, and three `cbo.zero`. The objects
+have no undefined builtin calls. The mapped WHIRL checks retain typed CBO
+calls and shared prefetch nodes with source lines. Separate checks verify
+frontend and backend diagnostics when the required extension is absent.
+
 ## Index status
 
 The five `_Float16-*.c` entries cover the historical RV64GC/LP64D

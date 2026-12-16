@@ -1445,11 +1445,19 @@ WhirlExprBuilder::EmitCallee(const Expr *expr) {
   }
 }
 
-// Build a call and, when requested, pair it with a read of the ABI result.
+// Map compiler-declared RV64 cache operations before ordinary call handling.
+// Pair ordinary calls with a read of the ABI result when requested.
 Result
 WhirlExprBuilder::ConvertCallExpr(const CallExpr *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
   const FunctionDecl *callee = expr->getDirectCallee();
+#ifdef TARG_RISCV64
+  if (callee && callee->getIdentifier()) {
+    Result builtin = Convert_RV64_Cache_Builtin(expr, callee, retv);
+    if (builtin.isNode())
+      return builtin;
+  }
+#endif
   WN *call_wn = NULL;
   WN *ld_wn = NULL;
   TY_IDX ret_ty_idx;

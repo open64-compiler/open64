@@ -771,8 +771,23 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
       WN *addr = ConvertToNode(expr->getArg(0));
       Is_True(addr && OPERATOR_is_expression(WN_operator(addr)),
               ("wrong prefetch address"));
-      // TODO: handle prefetch flags
-      WN *wn = WN_CreatePrefetch(0, 0, addr);
+      UINT32 flags = 0;
+#ifdef TARG_RISCV64
+      if (_builder->Context()->getTargetInfo().hasFeature("zicbop")) {
+        Expr::EvalResult intent;
+        if (expr->getNumArgs() > 1 &&
+            expr->getArg(1)->EvaluateAsInt(intent, *_builder->Context()) &&
+            !intent.Val.getInt().isZero()) {
+          PF_SET_WRITE(flags);
+        }
+        // The RV64 hint has no locality field. Use the shared L1 and
+        // confidence flags to select the explicit address and access kind.
+        PF_SET_STRIDE_1L(flags, 1);
+        PF_SET_CONFIDENCE(flags, 3);
+        PF_SET_KEEP_ANYWAY(flags);
+      }
+#endif
+      WN *wn = WN_CreatePrefetch(0, flags, addr);
       WN_Set_Linenum(wn, GetSrcPos());
       return Result::nwNode(wn, 0);
     }
@@ -1086,6 +1101,40 @@ WhirlExprBuilder::ConvertTargetBuiltinExpr(const CallExpr *expr, const FunctionD
   // TODO: target builtin expr
   return Result::nwNone();
 }
+
+#ifdef TARG_RISCV64
+// Map cache operations to effectful WHIRL calls. The historical integer
+// prefetch spelling treats its argument as an address and returns zero in
+// Open64. The architectural instruction has no result.
+Result
+WhirlExprBuilder::Convert_RV64_Cache_Builtin(const CallExpr *expr,
+                                           const FunctionDecl *decl, BOOL retv)
+{
+  const llvm::StringRef name = decl->getName();
+  INTRINSIC intrinsic = INTRINSIC_NONE;
+  if (name == "__builtin_riscv_zicbom_cbo_clean")
+    intrinsic = INTRN_RISCV_CBO_CLEAN;
+  else if (name == "__builtin_riscv_zicbom_cbo_flush")
+    intrinsic = INTRN_RISCV_CBO_FLUSH;
+  else if (name == "__builtin_riscv_zicbom_cbo_inval")
+    intrinsic = INTRN_RISCV_CBO_INVAL;
+  else if (name == "__builtin_riscv_zicboz_cbo_zero")
+    intrinsic = INTRN_RISCV_CBO_ZERO;
+  else if (name == "__builtin_riscv_zicbop_cbo_prefetchi")
+    intrinsic = INTRN_RISCV_PREFETCH_I;
+  else
+    return Result::nwNone();
+
+  Result call = GenerateIntrinsic(expr, MTYPE_To_TY(MTYPE_V), intrinsic, FALSE, FALSE);
+  if (intrinsic != INTRN_RISCV_PREFETCH_I || !retv)
+    return call;
+
+  WN *block = WN_CreateBlock();
+  WN_INSERT_BlockLast(block, call.Node());
+  return Result::nwNode(WGEN_CreateComma(MTYPE_I4, block, WN_Intconst(MTYPE_I4, 0)),
+                        MTYPE_To_TY(MTYPE_I4));
+}
+#endif
 
 // Capture the arguments before dereferencing them. The value-returning CAS
 // implements a strong comparison, so equality with the saved expected value

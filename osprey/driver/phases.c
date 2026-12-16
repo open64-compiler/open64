@@ -933,7 +933,9 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, "-target-feature");
         add_string(args, "+a");
       }
-      const boolean has_c = isa == ISA_RV64IMAFDC || isa == ISA_RV64GC || isa == ISA_RV64GCV;
+      const char *cache_feature = RISCV_Cache_Feature();
+      const boolean has_c = isa == ISA_RV64IMAFDC || isa == ISA_RV64GC ||
+                            isa == ISA_RV64GCV || cache_feature != NULL;
       if (has_c || isa == ISA_RV64GZK) {
         add_string(args, "-target-feature");
         add_string(args, "+f");
@@ -943,6 +945,10 @@ add_file_args_first (string_list_t *args, phases_t index)
       if (has_c) {
         add_string(args, "-target-feature");
         add_string(args, "+c");
+      }
+      if (cache_feature != NULL) {
+        add_string(args, "-target-feature");
+        add_string(args, (char *)cache_feature);
       }
       if (isa == ISA_RV64IMAFDC) {
         // Match the exact extension set before forwarding user macro options.
