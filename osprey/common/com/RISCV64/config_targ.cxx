@@ -58,6 +58,8 @@ const char *Isa_Name(TARGET_ISA isa)
 {
   switch (isa) {
     case TARGET_ISA_rv32i: return "rv32i";
+    case TARGET_ISA_rv32i_xcvalu: return "rv32i_xcvalu";
+    case TARGET_ISA_rv32i_xcvmac: return "rv32i_xcvmac";
     case TARGET_ISA_rv64im: return "rv64im";
     case TARGET_ISA_rv64ima: return "rv64ima";
     case TARGET_ISA_rv64imafdc: return "rv64imafdc";
@@ -87,7 +89,7 @@ void Preconfigure_Target(void)
 // Determine the default ABI for callers that select only an ISA.
 static TARGET_ABI Default_ABI(INT isa)
 {
-  if (isa == TARGET_ISA_rv32i) return ABI_ilp32;
+  if (RISCV_Is_RV32_ISA(isa)) return ABI_ilp32;
   return RV64_Has_FD(isa) ? ABI_lp64d : ABI_lp64;
 }
 
@@ -98,7 +100,7 @@ static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
   const bool has_fd = RV64_Has_FD(isa);
   const bool supported = abi == Default_ABI(isa) ||
                          (has_fd && isa != TARGET_ISA_rv64gcv && abi == ABI_lp64);
-  const bool rv32 = isa == TARGET_ISA_rv32i;
+  const bool rv32 = RISCV_Is_RV32_ISA(isa);
   if (is_64bit == rv32 || !supported ||
       (!rv32 && isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima && !has_fd) ||
       (Target_ABI != ABI_UNDEF && Target_ABI != abi) ||
@@ -134,6 +136,10 @@ void Configure_Target(void)
   TARGET_ISA isa = TARGET_ISA_rv64im;
   if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i") == 0) {
     isa = TARGET_ISA_rv32i;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i_xcvalu") == 0) {
+    isa = TARGET_ISA_rv32i_xcvalu;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i_xcvmac") == 0) {
+    isa = TARGET_ISA_rv32i_xcvmac;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64ima") == 0) {
     isa = TARGET_ISA_rv64ima;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64imafdc") == 0) {
@@ -170,7 +176,7 @@ void Configure_Target(void)
   }
   if (Processor_Name != NULL && strcmp(Processor_Name, "generic") != 0)
     ErrMsg(EC_Inv_TARG, "processor", Processor_Name);
-  if (!Select_Target_Profile(isa != TARGET_ISA_rv32i, isa, abi)) {
+  if (!Select_Target_Profile(!RISCV_Is_RV32_ISA(isa), isa, abi)) {
     ErrMsg(EC_Inv_TARG, "abi", Abi_Name(abi));
   }
 }

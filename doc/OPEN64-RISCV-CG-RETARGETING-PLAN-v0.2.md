@@ -491,6 +491,35 @@ aggregate passing, and exception handling remain future scalar gates.
 XCValu and XCVmac can proceed on this base. XCVelw has a separate memory
 and event contract. All vector implementation stays deferred.
 
+## Scalar CORE-V on RV32/ILP32
+
+The `rv32i_xcvalu` and `rv32i_xcvmac` profiles use the existing shared
+RV32/ILP32 backend. A single extension is selected per profile. The processor
+tuple selects a conservative scheduling table for that subset. The source
+interface follows the OpenHW builtin contract and GCC 14.3's observed
+types and instruction selection. Reserved spellings map to private
+frontend declarations to avoid conflicts with Clang's partial implementation.
+
+The mapper uses existing typed WHIRL intrinsic call and parameter nodes.
+It appends intrinsic IDs and retains the existing ELF32 image layout. The
+backend uses the phase-selected ISA to interpret the target intrinsics.
+Shared WHIRL-to-OP expansion evaluates arguments and retains constants
+through the existing target immediate hook. XCValu normalized add/subtract
+selects an immediate or register shift form. XCVmac normalized operations
+require a five-bit constant. A tied accumulator is an explicit input and
+result with one TN, so shared allocation and spilling preserve the read and
+write in the same register. The assembler prints that register once.
+
+The `-O0` gate checks the 21 original scalar XCValu and XCVmac fixtures
+against pinned GCC 14.3.0. Positive cases retain `ir_b2a -st -src`, allocation
+traces, assembly, and LLVM-assembled ELF32 objects. Diagnostic cases check
+the source line and error or warning category. The installed RV32 QEMU
+does not execute these CORE-V instructions. Native runtime verification
+remains pending. XCVelw and all vector work keep their separate scope.
+
+[OpenHW builtin contract](https://github.com/openhwfoundation/core-v-sw/blob/master/specifications/corev-builtin-spec.md)
+· [OpenHW instruction encodings](https://github.com/openhwfoundation/cv32e40p/blob/master/docs/source/instruction_set_extensions.rst)
+
 ## Next Steps After the First RVV Gate
 
 **Current priority decision.** Defer all new vector implementation,

@@ -6,6 +6,7 @@
 #include "targ_isa_registers.h"
 #include "isa_operands_gen.h"
 #include "rv64_ops.h"
+#include "corev_ops.h"
 
 // Describe explicit operands, including mixed register classes for FP
 // comparisons and dependencies on the fixed RVV predicate.
@@ -15,6 +16,9 @@ int main()
   const OPERAND_VALUE_TYPE gpr = ISA_Reg_Opnd_Type_Create(
     "gpr", ISA_REGISTER_CLASS_integer, ISA_REGISTER_SUBCLASS_UNDEFINED,
     64, SIGNED, INVALID);
+  const OPERAND_VALUE_TYPE gpr32 = ISA_Reg_Opnd_Type_Create(
+    "gpr32", ISA_REGISTER_CLASS_integer, ISA_REGISTER_SUBCLASS_UNDEFINED,
+    32, SIGNED, INVALID);
   const OPERAND_VALUE_TYPE fpr = ISA_Reg_Opnd_Type_Create(
     "fpr", ISA_REGISTER_CLASS_float, ISA_REGISTER_SUBCLASS_UNDEFINED,
     64, SIGNED, INVALID);
@@ -50,6 +54,45 @@ int main()
   Result(0, gpr);
   Operand(0, gpr, opnd1);
   Operand(1, gpr, opnd2);
+
+  Instruction_Group("CORE-V unary", XCVALU_UNARY(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+
+  Instruction_Group("CORE-V binary", XCVALU_BINARY(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+  Operand(1, gpr32, opnd2);
+
+  Instruction_Group("CORE-V clip immediate", XCVALU_CLIP_IMMEDIATE(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+  Operand(1, shamt5, opnd2);
+
+  Instruction_Group("CORE-V normalize and multiply immediate",
+                    XCVALU_NORMALIZE_IMMEDIATE(CORE_V_TOP)
+                    XCVMAC_MULTIPLY_IMMEDIATE(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+  Operand(1, gpr32, opnd2);
+  Operand(2, shamt5);
+
+  // The last operand is the read side of rd. Only the result encodes rd.
+  Instruction_Group("CORE-V read/write destination",
+                    XCVALU_NORMALIZE_REGISTER(CORE_V_TOP)
+                    XCVMAC_REGISTER(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+  Operand(1, gpr32, opnd2);
+  Operand(2, gpr32);
+
+  Instruction_Group("CORE-V accumulate and normalize",
+                    XCVMAC_ACCUMULATE_IMMEDIATE(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+  Operand(1, gpr32, opnd2);
+  Operand(2, shamt5);
+  Operand(3, gpr32);
 
   Instruction_Group("integer bit count", RV64_ZBB_CTZ(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);

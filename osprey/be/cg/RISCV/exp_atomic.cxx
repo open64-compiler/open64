@@ -312,11 +312,14 @@ void Exp_Intrinsic_Op(INTRINSIC id, TN *result, TN *base, TN *second, TYPE_ID ty
   ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support this intrinsic operation");
 }
 
-// Select cache and atomic calls from shared WHIRL-to-OP dispatch. The common
-// caller owns the operands and consumes the returned TN in the normal path.
+// Dispatch target intrinsic calls after shared WHIRL-to-OP evaluation.
+// The shared caller owns the operands and consumes the returned TN.
 TN *Exp_Intrinsic_Call(INTRINSIC id, TN *base, TN *value, TN *, OPS *ops,
                       LABEL_IDX *, OPS *, const WN *call, TN *const *operands)
 {
+  TN *corev_result = NULL;
+  if (RISCV_Expand_CORE_V(id, operands, WN_kid_count(call), corev_result, ops))
+    return corev_result;
   if (RV64_Expand_Cache_Intrinsic(id, base, ops))
     return NULL;
   if (!ISA_SUBSET_Member(ISA_SUBSET_Value, TOP_lr_w)) {

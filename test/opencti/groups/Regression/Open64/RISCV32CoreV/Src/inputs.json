@@ -1,0 +1,149 @@
+{
+  "cv-alu-compile.c": {
+    "options": [
+      "-march=rv32i_xcvalu",
+      "-mabi=ilp32"
+    ],
+    "sha256": "6df608abd7356bc4b7b485eb3a5cbda23b71c1a56a3360530544538f3b5a6348"
+  },
+  "cv-alu-fail-compile.c": {
+    "options": [
+      "-march=rv32i",
+      "-mabi=ilp32"
+    ],
+    "sha256": "bdd5b1244454d42503f04381fff69a062ec040d8dbfcfc28d51d5b0c58aea655"
+  },
+  "cv-mac-compile.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "04e008f4b01d5247316cd143be9861cfa9fdbaf5f7eb6ee9e58dfb9157d94bc7"
+  },
+  "cv-mac-fail-compile-mac.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "14fdc9652606d8f97b1531b4530972d17f74982e55c0e1204144e55a1cb8091a"
+  },
+  "cv-mac-fail-compile-machhsn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "a3f80c6f6c65f0c27c8be70e0de6c02c7676b0ac571538c1258269021b3c51e9"
+  },
+  "cv-mac-fail-compile-machhsrn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "06bd405ef836c814c641903127e9ad97959e9367778dd8655ef4df27337a96d5"
+  },
+  "cv-mac-fail-compile-machhun.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "e5c86d950d544f2fecf16d58ac87ccf57600e261a0f6b33d0ddb9a9d8c85f623"
+  },
+  "cv-mac-fail-compile-machhurn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "1310ec6f7827c575e106ef9b0c8147eb111e68d9d848e6a024afa3b3a15a498f"
+  },
+  "cv-mac-fail-compile-macsn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "352bd27a3ce57502213f44a507ee315bbbb3c00075a9aa440ad3c9a5464e92fb"
+  },
+  "cv-mac-fail-compile-macsrn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "f1ff378a63bd1b78edeedd7e6fa7d2c4cc39911e89701b75465bc0ea989b631b"
+  },
+  "cv-mac-fail-compile-macun.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "c5564941ceb44dce871c500ae2e27c3eb3ac9a6843f6078a3cde8bb7d6c27949"
+  },
+  "cv-mac-fail-compile-macurn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "ea85cd9fe6343295a7a53a0c7e395b84d3936d0dc270f6e58013c720953187ee"
+  },
+  "cv-mac-fail-compile-msu.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "20b8bcfd35840733bc5bed262350e7ceb4c7662c3d6f6074852e411362ddd765"
+  },
+  "cv-mac-fail-compile-mulhhsn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "200999c32e560a0aa46aab563f0e85029faea03a66e052180e474f518f9316d9"
+  },
+  "cv-mac-fail-compile-mulhhsrn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "d81381be2423310c27bf49757c0eb73f7390284f59259a9d78793383fa9b5296"
+  },
+  "cv-mac-fail-compile-mulhhun.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "130100a6c8017ee46f99a9708ef35ce2df3aa6c4667d4b41f5e16eb5ba02dfb1"
+  },
+  "cv-mac-fail-compile-mulhhurn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "0bc488153bd1ec150cee3b3608aeda148932d6b1b49c36b3f093c9fc65baa710"
+  },
+  "cv-mac-fail-compile-mulsn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "9ba51a1336380bf1a2863656ad4cea0e349b1672fa082c1ae1a923bbf57d1846"
+  },
+  "cv-mac-fail-compile-mulsrn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "71590da4d60f5c699bb8d9d4d99e5b79d4e3f6801b2cf9751c6383e9b127170e"
+  },
+  "cv-mac-fail-compile-mulun.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "e8834a0b6e18b58b55346499d68abff22d651fa45d63f4409565c8e6b6523cbe"
+  },
+  "cv-mac-fail-compile-mulurn.c": {
+    "options": [
+      "-march=rv32i_xcvmac",
+      "-mabi=ilp32"
+    ],
+    "sha256": "e9b2c743e21022fb746aeb38e0160c753380abe11e24fd082f083d655796dc50"
+  }
+}

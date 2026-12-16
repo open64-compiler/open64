@@ -4,11 +4,16 @@
 #include "topcode.h"
 #include "isa_print_gen.h"
 #include "rv64_ops.h"
+#include "corev_ops.h"
 
 // TOP identifiers use underscores where the assembler expects dots.
 static const char *RV64_Asm_Name(TOP top)
 {
   switch (top) {
+#define CORE_V_ASM(name, bits) case TOP_cv_##name: return "cv." #name;
+    XCVALU_OPS(CORE_V_ASM)
+    XCVMAC_OPS(CORE_V_ASM)
+#undef CORE_V_ASM
     case TOP_jal_call: return "jal";
     case TOP_auipc_pcrel: case TOP_auipc_got: return "auipc";
     case TOP_addi_pcrel: return "addi";
@@ -117,14 +122,28 @@ int main()
   Operand(1);
   Instruction_Print_Group(alu, RV64_R(RV64_TOP) RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
                           RV64_FP_NEGATE(RV64_TOP) RV64_I(RV64_TOP) TOP_vadd_vv,
-                          RV64_SHIFT6(RV64_TOP) RV64_SHIFT5(RV64_TOP) TOP_UNDEFINED);
+                          RV64_SHIFT6(RV64_TOP) RV64_SHIFT5(RV64_TOP)
+                          XCVALU_BINARY(CORE_V_TOP) XCVALU_CLIP_IMMEDIATE(CORE_V_TOP)
+                          XCVALU_NORMALIZE_REGISTER(CORE_V_TOP) XCVMAC_REGISTER(CORE_V_TOP)
+                          TOP_UNDEFINED);
 
   ISA_PRINT_TYPE unary = ISA_Print_Type_Create("unary register operation", "%s %s,%s");
   Name();
   Result(0);
   Operand(0);
   Instruction_Print_Group(unary, RV64_FP_FROM_INT(RV64_TOP) RV64_FP_CONVERT(RV64_TOP)
-                          RV64_FP_MOVES(RV64_TOP) RV64_ZBB_CTZ(RV64_TOP) TOP_UNDEFINED);
+                          RV64_FP_MOVES(RV64_TOP) RV64_ZBB_CTZ(RV64_TOP)
+                          XCVALU_UNARY(CORE_V_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE corev_normalize = ISA_Print_Type_Create("CORE-V normalize", "%s %s,%s,%s,%s");
+  Name();
+  Result(0);
+  Operand(0);
+  Operand(1);
+  Operand(2);
+  Instruction_Print_Group(corev_normalize, XCVALU_NORMALIZE_IMMEDIATE(CORE_V_TOP)
+                          XCVMAC_MULTIPLY_IMMEDIATE(CORE_V_TOP)
+                          XCVMAC_ACCUMULATE_IMMEDIATE(CORE_V_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE truncate = ISA_Print_Type_Create("floating-point truncation", "%s %s,%s,rtz");
   Name();

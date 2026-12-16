@@ -34,6 +34,7 @@
 
 // clang header files
 #include "clanginc.h"
+#include "clang_compat.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/TargetBuiltins.h"
 
@@ -1113,8 +1114,62 @@ WhirlExprBuilder::ConvertTargetBuiltinExpr(const CallExpr *expr, const FunctionD
 }
 
 #ifdef TARG_RISCV64
-// Map scalar rounding to WHIRL conversions and cache operations to
-// effectful WHIRL calls. The historical integer
+// Map scalar CORE-V calls to typed intrinsics after validating source
+// immediates. A diagnosed call has a dummy expression only while the
+// frontend collects further errors. The failed WHIRL image is discarded.
+Result
+WhirlExprBuilder::Convert_CORE_V_Builtin(const CallExpr *expr,
+                                         const FunctionDecl *decl, BOOL retv)
+{
+  enum { Unary, Binary, Clip, Normalize, Accumulate, MultiplyShift, AccumulateShift };
+  static const struct {
+    const char *name;
+    INTRINSIC intrinsic;
+    const char *feature;
+    int form;
+  } builtins[] = {
+#define CORE_V_BUILTIN(isa, id, suffix, result, params, kind, form, top, alternate) \
+    {#suffix, INTRN_RISCV_CV_##id, #isa, form},
+#include "RISCV64/corev_builtins.def"
+#undef CORE_V_BUILTIN
+  };
+  llvm::StringRef suffix = decl->getName();
+  if (!suffix.consume_front("__open64_corev_") &&
+      !suffix.consume_front("__builtin_riscv_cv_")) {
+    return Result::nwNone();
+  }
+  for (const auto &builtin : builtins) {
+    if (suffix != builtin.name) continue;
+    const std::string name = "__builtin_riscv_cv_" + suffix.str();
+    DiagnosticsEngine &diagnostics = _builder->DiagEngine();
+    const TY_IDX type = _builder->TB().ConvertType(expr->getType());
+    const bool needs_shift = builtin.form == MultiplyShift || builtin.form == AccumulateShift;
+    const unsigned shift_index = builtin.form == AccumulateShift ? 3 : 2;
+    if (!Is_Target_32bit() || !_builder->Context()->getTargetInfo().hasFeature(builtin.feature)) {
+      const unsigned error = diagnostics.getCustomDiagID(DiagnosticsEngine::Error,
+          "builtin '%0' requires the RV32 %1 extension");
+      diagnostics.Report(expr->getExprLoc(), error) << name << builtin.feature;
+      return Result::nwNode(WN_Intconst(TY_mtype(type), 0), type);
+    }
+    if (needs_shift && expr->getNumArgs() > shift_index) {
+      const Expr *shift_expr = expr->getArg(shift_index);
+      llvm::APSInt shift;
+      if (!evaluateAsInt(shift_expr, shift, _builder->Context()) || shift.getLimitedValue() > 31) {
+        const unsigned error = diagnostics.getCustomDiagID(DiagnosticsEngine::Error,
+            "invalid argument to built-in function '%0': shift must be a constant from 0 to 31");
+        diagnostics.Report(shift_expr->getExprLoc(), error) << name;
+        return Result::nwNode(WN_Intconst(TY_mtype(type), 0), type);
+      }
+    }
+    return GenerateIntrinsic(expr, retv ? type : MTYPE_To_TY(MTYPE_V),
+                             builtin.intrinsic, FALSE, retv);
+  }
+  return Result::nwNone();
+}
+
+// Map scalar CORE-V calls to typed WHIRL intrinsics, scalar rounding to
+// WHIRL conversions, and cache operations to effectful WHIRL calls.
+// The historical integer
 // prefetch spelling treats its argument as an address and returns zero in
 // Open64. The architectural instruction has no result.
 Result
@@ -1122,6 +1177,8 @@ WhirlExprBuilder::Convert_RV64_Compatibility_Builtin(const CallExpr *expr,
                                            const FunctionDecl *decl, BOOL retv)
 {
   const llvm::StringRef name = decl->getName();
+  Result corev = Convert_CORE_V_Builtin(expr, decl, retv);
+  if (corev.isNode()) return corev;
   const bool ceil = name == "__builtin_lceil" || name == "__builtin_lceilf";
   if (ceil || name == "__builtin_lfloor" || name == "__builtin_lfloorf") {
     const TY_IDX type = _builder->TB().ConvertType(expr->getType());

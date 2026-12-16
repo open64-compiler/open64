@@ -28,8 +28,8 @@ void Config_Target_From_ELF(Elf64_Word flags, BOOL *is_64bit, INT *isa)
 Elf32_Word Config_ELF_From_Target(BOOL is_64bit, BOOL old_abi, INT isa)
 {
   if (!is_64bit) {
-    FmtAssert(!old_abi && isa == TARGET_ISA_rv32i && Target_ABI == ABI_ilp32,
-              ("ELF32 RISC-V WHIRL requires RV32I/ILP32"));
+    FmtAssert(!old_abi && RISCV_Is_RV32_ISA(isa) && Target_ABI == ABI_ilp32,
+              ("ELF32 RISC-V WHIRL requires an RV32 ILP32 profile"));
     return RV64_WHIRL_FLAGS;
   }
   FmtAssert(!old_abi && (isa == TARGET_ISA_rv64im || isa == TARGET_ISA_rv64ima ||

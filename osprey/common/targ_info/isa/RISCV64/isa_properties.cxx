@@ -4,6 +4,7 @@
 #include "topcode.h"
 #include "isa_properties_gen.h"
 #include "rv64_ops.h"
+#include "corev_ops.h"
 
 // Generate the RV64 register, memory, and floating-environment properties.
 int main()
@@ -24,6 +25,9 @@ int main()
   Instruction_Group(ISA_Property_Create("jump"), TOP_jal, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("ijump"), TOP_jalr, TOP_ret, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("iadd"), TOP_add, TOP_addw, TOP_addi, TOP_addiw, TOP_addi_pcrel, TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("same_res"), XCVALU_NORMALIZE_REGISTER(CORE_V_TOP)
+                    XCVMAC_REGISTER(CORE_V_TOP) XCVMAC_ACCUMULATE_IMMEDIATE(CORE_V_TOP)
+                    TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("isub"), TOP_sub, TOP_subw, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("imul"), TOP_mul, TOP_mulh, TOP_mulhsu, TOP_mulhu, TOP_mulw, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("idiv"), TOP_div, TOP_divu, TOP_divw, TOP_divuw,
