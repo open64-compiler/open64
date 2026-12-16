@@ -2508,9 +2508,8 @@ Assign_Registers_For_OP (OP *op, INT opnum, TN **spill_tn, BB *bb)
       } 
 
 #ifdef KEY
-      // Always free the result register, even for ASM OPs.  For ASM
-      // early_clobber result, free it after all ASM input operands are
-      // allocated.  Bug 13348.
+      // Defer early-clobber results until input registers are assigned.
+      // Keep ASM result reclamation from bug 13348.
       bool ok_to_free_result = TRUE;
       // Don't free result if result is a read-modifiy-write.
       ok_to_free_result = ok_to_free_result && !OP_cond_def(op);
@@ -2543,8 +2542,8 @@ Assign_Registers_For_OP (OP *op, INT opnum, TN **spill_tn, BB *bb)
         free_result_reg[resnum] = result_reg;
         free_result_cl [resnum] = result_cl;
 #ifdef KEY
-	free_result_is_early_clobber[resnum] =
-	  (asm_info && ASM_OP_result_clobber(asm_info)[resnum]) ? TRUE : FALSE;
+        free_result_is_early_clobber[resnum] = OP_uniq_res(op) ||
+          (asm_info && ASM_OP_result_clobber(asm_info)[resnum]);
 #endif
       }
       if (OP_uniq_res(op)) uniq_result = TRUE;
@@ -2573,8 +2572,8 @@ Assign_Registers_For_OP (OP *op, INT opnum, TN **spill_tn, BB *bb)
   for (resnum = 0; resnum < nresults; resnum++) {
     if (free_result[resnum]) {
 #ifdef KEY
-	// Free early_clobber result only after all ASM input operands are
-	// allocated.
+        // Keep unique results and early-clobber ASM outputs allocated
+        // until all inputs have registers.
 	if (free_result_is_early_clobber[resnum])
 	  continue;
 #endif
@@ -2801,7 +2800,7 @@ Assign_Registers_For_OP (OP *op, INT opnum, TN **spill_tn, BB *bb)
     }
   }
 #ifdef KEY
-  // Free early_clobber ASM results.
+  // Free unique results and early-clobber ASM outputs after input assignment.
   for (resnum = 0; resnum < nresults; resnum++) {
     if (free_result[resnum] &&
 	free_result_is_early_clobber[resnum]) {

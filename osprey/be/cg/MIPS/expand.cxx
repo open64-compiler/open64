@@ -2596,7 +2596,7 @@ Generate_Temp_Apply_Arg ( )
 }
 
 void
-Exp_Intrinsic_Op (INTRINSIC id, TN *result, TN *op0, TN *op1, TYPE_ID mtype, OPS *ops)
+Exp_Intrinsic_Op (INTRINSIC id, TN *result, TN *op0, TN *op1, TYPE_ID mtype, OPS *ops, const WN *)
 {
   FmtAssert(FALSE, ("Exp_Intrinsic_Op NYI"));
   return; // if you can
@@ -2694,7 +2694,7 @@ Intrinsic_Returns_New_Value (INTRINSIC id)
 // Otherwise only ops is filled in.
 TN *
 Exp_Intrinsic_Call (INTRINSIC id, TN *op0, TN *op1, TN *op2, OPS *ops,
-	LABEL_IDX *label, OPS *loop_ops)
+        LABEL_IDX *label, OPS *loop_ops, const WN *, TN *const *)
 {
   switch (id) {
   case INTRN_APPLY_ARGS: 

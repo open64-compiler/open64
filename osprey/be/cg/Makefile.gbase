@@ -354,7 +354,7 @@ BE_CG_TARG_CXX_SRCS =	\
 ifeq ($(BUILD_TARGET), RISCV64)
   # RV64 has no predicate manager or target-specific SWP rewrites.
   BE_CG_TARG_CXX_SRCS := $(filter-out pqs.cxx cg_swp_target.cxx,$(BE_CG_TARG_CXX_SRCS))
-  BE_CG_TARG_CXX_SRCS += exp_fp.cxx
+  BE_CG_TARG_CXX_SRCS += exp_fp.cxx exp_atomic.cxx
 endif
 ifeq ($(OLIVE_AUTO_CG), TRUE)
   BE_CG_TARG_CXX_SRCS += olive_gen_expr.cxx

@@ -3983,7 +3983,7 @@ Handle_INTRINSIC_OP (WN *expr, TN *result)
   Exp_Intrinsic_Op (id, result, kid0, kid1, kid2, mtype, &New_OPs);
 #else
   const TYPE_ID mtype = WN_rtype( WN_kid0(expr) );
-  Exp_Intrinsic_Op (id, result, kid0, kid1, mtype, &New_OPs);
+  Exp_Intrinsic_Op (id, result, kid0, kid1, mtype, &New_OPs, expr);
 #endif
 
   return result;
@@ -7562,7 +7562,7 @@ Handle_INTRINSIC_CALL (WN *intrncall)
 {
   enum {max_intrinsic_opnds = 8};
   TN *result;
-  TN *opnd_tn[max_intrinsic_opnds];
+  TN *opnd_tn[max_intrinsic_opnds] = {};
   INT i;
   LABEL_IDX label = LABEL_IDX_ZERO;
   OPS loop_ops;
@@ -7611,10 +7611,6 @@ Handle_INTRINSIC_CALL (WN *intrncall)
   }
 #endif
 
-#ifdef KEY
-  opnd_tn[0] = opnd_tn[1] = opnd_tn[2] = NULL;
-#endif
-
 #if defined(TARG_SL)
   if ((id >= INTRN_SL_INTRN_BGN) && (id <= INTRN_SL_INTRN_END) || 
   	(id >= INTRN_C3_INTRINSIC_BEGIN && id <= INTRN_C3_INTRINSIC_END)) {
@@ -7637,7 +7633,7 @@ Handle_INTRINSIC_CALL (WN *intrncall)
   OPS_Init(&loop_ops);
   current_srcpos = WN_Get_Linenum (intrncall);
   result = Exp_Intrinsic_Call (id, 
-	opnd_tn[0], opnd_tn[1], opnd_tn[2], &New_OPs, &label, &loop_ops);
+        opnd_tn[0], opnd_tn[1], opnd_tn[2], &New_OPs, &label, &loop_ops, intrncall, opnd_tn);
 
 #ifdef KEY
   last_op_from_intrn_call = OPS_last(&New_OPs);

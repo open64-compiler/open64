@@ -470,30 +470,26 @@ void Exp_Deposit_Bits(TYPE_ID rtype, TYPE_ID, UINT offset, UINT size,
   Expand_Convert_Length(result, merged, Gen_Literal_TN(MTYPE_bit_size(rtype), 4), rtype, TRUE, ops);
 }
 
-// Frame markers are replaced before layout. Give them a unit cost during
-// allocation and scheduling, while the empty asm has no machine words.
+// Account for late reservations and frame markers while laying out the
+// procedure. Empty compiler barriers have no machine words.
 INT Simulated_Op_Real_Ops(const OP *op)
 {
-  return OP_code(op) == TOP_spadjust || OP_code(op) == TOP_frame_addr ? 1 : 0;
+  const TOP top = OP_code(op);
+  if (TOP_is_atomic_reservation(top))
+    return RV64_Reservation_Instruction_Count(op);
+  return top == TOP_spadjust || top == TOP_frame_addr ? 1 : 0;
 }
 INT Simulated_Op_Real_Inst_Words(const OP *op)
 {
   return Simulated_Op_Real_Ops(op);
 }
-void Exp_Simulated_Op(const OP *op, OPS *, INT)
+void Exp_Simulated_Op(const OP *op, OPS *ops, INT pc)
 {
+  if (TOP_is_atomic_reservation(OP_code(op))) {
+    RV64_Expand_Reservation(op, ops, pc);
+    return;
+  }
   FmtAssert(FALSE, ("unexpected RV64 simulated OP at emission: %s", TOP_Name(OP_code(op))));
-}
-
-void Exp_Intrinsic_Op(INTRINSIC, TN *, TN *, TN *, TYPE_ID, OPS *)
-{
-  ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support this intrinsic operation");
-}
-
-TN *Exp_Intrinsic_Call(INTRINSIC, TN *, TN *, TN *, OPS *, LABEL_IDX *, OPS *)
-{
-  ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support this intrinsic call");
-  return NULL;
 }
 
 // Keep WHIRL literals explicit until an instruction selects its encoding.

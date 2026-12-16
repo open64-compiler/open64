@@ -3474,7 +3474,7 @@ Intrinsic_Returns_New_Value (INTRINSIC id)
 // Otherwise only ops is filled in.
 TN *
 Exp_Intrinsic_Call (INTRINSIC id, TN *op0, TN *op1, TN *op2, OPS *ops, 
-	LABEL_IDX *label, OPS *loop_ops)
+        LABEL_IDX *label, OPS *loop_ops, const WN *, TN *const *)
 {
   TN *result;
   TN *ar_ccv;

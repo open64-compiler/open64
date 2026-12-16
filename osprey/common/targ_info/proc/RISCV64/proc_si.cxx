@@ -27,6 +27,33 @@ int main()
   Any_Result_Available_Time(1);
   Resource_Requirement(issue, 0);
 
+  // Schedule each late reservation as a unit. The last instruction is
+  // the tagged continuation, and retries stay inside the same pseudo.
+  Instruction_Group("native compare-exchange", TOP_cmpxchg_rmw_w, TOP_cmpxchg_rmw_d, TOP_UNDEFINED);
+  Any_Operand_Access_Time(0);
+  Any_Result_Available_Time(5);
+  for (int cycle = 0; cycle < 5; ++cycle)
+    Resource_Requirement(issue, cycle);
+
+  Instruction_Group("word and doubleword NAND", TOP_atomic_nand_w, TOP_atomic_nand_d, TOP_UNDEFINED);
+  Any_Operand_Access_Time(0);
+  Any_Result_Available_Time(5);
+  for (int cycle = 0; cycle < 5; ++cycle)
+    Resource_Requirement(issue, cycle);
+
+  // The longest masked arithmetic window is NAND, with two update OPs.
+  Instruction_Group("masked read-modify-write", TOP_atomic_masked_rmw_w, TOP_UNDEFINED);
+  Any_Operand_Access_Time(0);
+  Any_Result_Available_Time(8);
+  for (int cycle = 0; cycle < 8; ++cycle)
+    Resource_Requirement(issue, cycle);
+
+  Instruction_Group("masked compare-exchange", TOP_cmpxchg_masked_w, TOP_UNDEFINED);
+  Any_Operand_Access_Time(0);
+  Any_Result_Available_Time(9);
+  for (int cycle = 0; cycle < 9; ++cycle)
+    Resource_Requirement(issue, cycle);
+
   Machine_Done();
   Targ_SI_Done("targ_si");
   return 0;

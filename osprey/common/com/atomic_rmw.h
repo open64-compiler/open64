@@ -64,6 +64,25 @@ inline int ATOMIC_Ordered_CAS_Width(INTRINSIC intrinsic, int count)
   }
 }
 
+// Recognize the three-operand legacy value or Boolean CAS. The modern
+// ordered CAS has five operands and writes back through expected in WHIRL.
+inline int ATOMIC_Legacy_CAS_Width(INTRINSIC intrinsic, int count, bool &boolean)
+{
+  if (count != 3)
+    return 0;
+  switch (intrinsic) {
+    case INTRN_COMPARE_AND_SWAP_I1: boolean = false; return 1;
+    case INTRN_COMPARE_AND_SWAP_I2: boolean = false; return 2;
+    case INTRN_COMPARE_AND_SWAP_I4: boolean = false; return 4;
+    case INTRN_COMPARE_AND_SWAP_I8: boolean = false; return 8;
+    case INTRN_BOOL_COMPARE_AND_SWAP_I1: boolean = true; return 1;
+    case INTRN_BOOL_COMPARE_AND_SWAP_I2: boolean = true; return 2;
+    case INTRN_BOOL_COMPARE_AND_SWAP_I4: boolean = true; return 4;
+    case INTRN_BOOL_COMPARE_AND_SWAP_I8: boolean = true; return 8;
+    default: return 0;
+  }
+}
+
 // Return the width encoded in an existing GNU exchange-to-address intrinsic.
 inline int ATOMIC_Address_Exchange_Width(INTRINSIC intrinsic)
 {

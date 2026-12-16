@@ -58,6 +58,12 @@
 
 #define RV64_FIXED_SIMULATED_OPS(X) X(intrncall, 0) X(asm, 0)
 #define RV64_SIMULATED_OPS(X) RV64_FIXED_SIMULATED_OPS(X) X(spadjust, 0) X(frame_addr, 0)
+// Late reservation sequences require the A extension and are kept intact
+// during shared allocation and scheduling.
+#define RV64_ATOMIC_PSEUDOS(X) \
+  X(cmpxchg_rmw_w, 0) X(cmpxchg_rmw_d, 0) X(cmpxchg_masked_w, 0) \
+  X(atomic_masked_rmw_w, 0) X(atomic_nand_w, 0) X(atomic_nand_d, 0)
+
 // Native RMW functions and the four architectural aq/rl combinations.
 #define RV64_RMW_FUNCTIONS(ADAPT, X) \
   ADAPT(X, amoadd, 0x00000000) ADAPT(X, amoswap, 0x08000000) \
@@ -149,7 +155,7 @@
 #define RV64_RETURN(X) X(ret, 0x00000067)
 #define RV64_LINK_TRANSFERS(X) RV64_CALL_DIRECT(X) RV64_CALL_INDIRECT(X) RV64_RETURN(X)
 #define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_LR(X) RV64_SC(X) \
-  RV64_FENCE(X) RV64_FP(X) RV64_VECTOR(X) RV64_FP_MEMORY(X) RV64_FP_COMPARE(X) \
+  RV64_FENCE(X) RV64_ATOMIC_PSEUDOS(X) RV64_FP(X) RV64_VECTOR(X) RV64_FP_MEMORY(X) RV64_FP_COMPARE(X) \
   RV64_FP_CONVERSIONS(X) RV64_FP_MOVES(X) RV64_FP_NEGATE(X) RV64_LINK_TRANSFERS(X)
 #define RV64_TOP(name, bits) TOP_##name,
 
