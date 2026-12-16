@@ -4,6 +4,7 @@
 #include "topcode.h"
 #include "isa_pack_gen.h"
 #include "rv64_ops.h"
+#include "corev_ops.h"
 
 #define RV64_PACK(name, bits) TOP_##name, static_cast<unsigned long long>(bits),
 
@@ -18,13 +19,30 @@ int main()
   Operand(0, 0, 15, 5);
   Operand(1, 0, 20, 5);
   Instruction_Pack_Group(format, RV64_R(RV64_PACK) RV64_FP(RV64_PACK)
-                         RV64_FP_COMPARE(RV64_PACK) RV64_FP_NEGATE(RV64_PACK) TOP_UNDEFINED);
+                         RV64_FP_COMPARE(RV64_PACK) RV64_FP_NEGATE(RV64_PACK)
+                         XCVALU_BINARY(CORE_V_PACK) XCVALU_NORMALIZE_REGISTER(CORE_V_PACK)
+                         XCVMAC_REGISTER(CORE_V_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("unary register operation");
   Result(0, 7, 5);
   Operand(0, 0, 15, 5);
   Instruction_Pack_Group(format, RV64_FP_CONVERSIONS(RV64_PACK) RV64_FP_MOVES(RV64_PACK)
-                         RV64_ZBB_CTZ(RV64_PACK) TOP_UNDEFINED);
+                         RV64_ZBB_CTZ(RV64_PACK) XCVALU_UNARY(CORE_V_PACK) TOP_UNDEFINED);
+
+  format = ISA_Pack_Type_Create("CORE-V clip immediate");
+  Result(0, 7, 5);
+  Operand(0, 0, 15, 5);
+  Operand(1, 0, 20, 5);
+  Instruction_Pack_Group(format, XCVALU_CLIP_IMMEDIATE(CORE_V_PACK) TOP_UNDEFINED);
+
+  format = ISA_Pack_Type_Create("CORE-V normalize immediate");
+  Result(0, 7, 5);
+  Operand(0, 0, 15, 5);
+  Operand(1, 0, 20, 5);
+  Operand(2, 0, 25, 5);
+  Instruction_Pack_Group(format, XCVALU_NORMALIZE_IMMEDIATE(CORE_V_PACK)
+                         XCVMAC_MULTIPLY_IMMEDIATE(CORE_V_PACK)
+                         XCVMAC_ACCUMULATE_IMMEDIATE(CORE_V_PACK) TOP_UNDEFINED);
 
   format = ISA_Pack_Type_Create("immediate ALU, load and register jump");
   Result(0, 7, 5);

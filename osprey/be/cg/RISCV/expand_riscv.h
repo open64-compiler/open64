@@ -29,6 +29,11 @@ extern void RV64_Legalize_Frame_Addresses();
 // Return false for another intrinsic. A recognized operation checks the ISA.
 extern BOOL RV64_Expand_Cache_Intrinsic(INTRINSIC id, TN *address, OPS *ops);
 
+// Expand a scalar CORE-V intrinsic from the shared call's evaluated
+// operands. Leave result untouched for an intrinsic owned by another hook.
+extern BOOL RISCV_Expand_CORE_V(INTRINSIC id, TN *const *args, INT count,
+                                TN *&result, OPS *ops);
+
 // Expand a quiet comparison intrinsic with already-evaluated FP operands.
 // Return false for another intrinsic or an unsupported precision.
 extern BOOL RV64_Expand_Quiet_Comparison(INTRINSIC id, TN *result, TN *left,

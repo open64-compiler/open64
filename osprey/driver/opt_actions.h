@@ -110,6 +110,8 @@ typedef enum {
   ISA_RV64GC_ZICBOZ = 29,
   ISA_RV64GC_ZBB = 30,
   ISA_RV32I      = 31,
+  ISA_RV32I_XCVALU = 32,
+  ISA_RV32I_XCVMAC = 33,
 #ifdef TARG_LOONGSON /* add support for 2e,2f and 3 decoding*/
   ISA_LOONGSON2e =14,
   ISA_LOONGSON2f =15,
@@ -164,6 +166,8 @@ extern void Set_RISCV_Scalar_Alignment(boolean strict);
 extern const char *RISCV_Scalar_Alignment_Flag(void);
 extern char *RISCV_ABI_Option(void);
 extern boolean RISCV_Has_Zihintntl(void);
+extern boolean RISCV_Is_RV32(void);
+extern const char *RISCV_CoreV_Feature(void);
 extern const char *RISCV_GC_Extension_Feature(void);
 #endif
 

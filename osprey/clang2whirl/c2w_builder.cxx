@@ -330,7 +330,14 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
 
 #ifdef TARG_RISCV64
   if (!TARGET_64BIT) {
-    ISA_Name = "rv32i";
+    const auto &target = Context()->getTargetInfo();
+    if (target.hasFeature("xcvalu")) {
+      ISA_Name = "rv32i_xcvalu";
+    } else if (target.hasFeature("xcvmac")) {
+      ISA_Name = "rv32i_xcvmac";
+    } else {
+      ISA_Name = "rv32i";
+    }
     ABI_Name = "ilp32";
   } else {
     ISA_Name = "rv64gc";
