@@ -163,6 +163,22 @@ have no undefined builtin calls. The mapped WHIRL checks retain typed CBO
 calls and shared prefetch nodes with source lines. Separate checks verify
 frontend and backend diagnostics when the required extension is absent.
 
+## RV64 constant-pool relocations at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The saved RV64GCV/LP64D `strcmp-run.c` compile stopped in assembly emission with `relocation requires a named symbol`. A reduced literal address could instead leave an undefined `redef_B` reference in the ELF object. | Shared layout had already allocated the TCON-backed `CLASS_CONST` string data. RV64's relocation hook always requested an individual symbol name, which constants do not have. | Follow SimpLight's use of the shared base-symbol relocation path for the affected constant symbols. Shared emission supplies the allocated section symbol and adds the constant's displacement to the high relocation. The low relocation keeps referring to the AUIPC anchor. |
+
+The unchanged `strcmp-run.c` and the reduced `literal-address.c`
+passed the OpenCTI compile checks at `-O0` on RV64GCV/LP64D.
+The original object has ten verified section-based HI20/LO12 pairs.
+The reduced object has two constant-pool pairs and retains the literal
+suffix addend. Its QEMU check also validates the named-static address.
+The counted QEMU harness verified all 100 comparisons in the original
+object. Its direct execution still exits with status 10 because the
+frontend emits a bare return when `main` falls through. That result
+remains an independent runtime blocker.
+
 ## Index status
 
 The five `_Float16-*.c` entries cover the historical RV64GC/LP64D

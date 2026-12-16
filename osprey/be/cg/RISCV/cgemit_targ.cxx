@@ -74,10 +74,12 @@ void CGEMIT_Weak_Alias(ST *sym, ST *strong)
   CGEMIT_Alias(sym, strong);
 }
 
-// RISC-V relocations retain the individual symbol identity.
-BOOL CGEMIT_Use_Base_ST_For_Reloc(INT, ST *)
+// Constants have storage but no assembler symbol of their own. Ask shared
+// emission to use the allocated section symbol and include the constant's
+// offset in the high relocation addend.
+BOOL CGEMIT_Use_Base_ST_For_Reloc(INT reloc, ST *symbol)
 {
-  return FALSE;
+  return reloc == TN_RELOC_RV64_NAMED_SYMBOL && ST_class(symbol) == CLASS_CONST;
 }
 
 // Shared CG appends the addend. The ISA print template owns the enclosing
