@@ -378,6 +378,23 @@ and 12 warning sites by source location and diagnostic category.
 Seven RV32I and three RV64 OpenCTI controls also passed. Packed SIMD
 and XCVelw remain deferred.
 
+Post-merge replay on RISC-V revision `6ccd2efce209` (PR #302) passed
+all 21 scalar CORE-V OpenCTI cases at `-O0` against GCC 14.3.0. Four
+compiled with 108 matching instruction and immediate observations.
+Seventeen produced their expected rejections. The comparison matched 52
+error sites and 12 warning sites. The merge and the compiler's tested
+source commit have identical Git trees, and the replay verified the
+compiler and reference tool digests before running. Both positive mapped
+WHIRL fixtures reopened with byte-identical `ir_b2a -st -src` output.
+The local QEMU probe still returned 132 (`SIGILL`) for `cv.sle`.
+The earlier RV32I and RV64 control results are reported above.
+
+### XCVelw design review
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `cv-elw-elw-compile-1.c` requests XCVelw, and the merged Open64 driver rejects that profile. Clang 23.1.7 accepts the feature but reports the GCC builtin as unknown. | The scalar ALU/MAC profiles and their pure intrinsic descriptors do not model an event-producing memory read that remains observable when its result is discarded. | Proposal for review. Add one RV32I/ILP32 profile and an effectful typed intrinsic through shared CG. Lower to `cv.elw` using shared address expansion and preserve the memory operation through allocation and emission. See [XCVelw design](../../../../../doc/OPEN64-RISCV-XCVELW-DESIGN.md). |
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |
