@@ -105,7 +105,7 @@ scalar check to its stable case ID.
 | `reject-variadic.case`, `reject-variadic-call.case`, `reject-aggregate.case` | Diagnose a variadic definition, a call to a variadic declaration, and a by-value aggregate argument. |
 | `reject-inline-asm.case` | Diagnose the mapped inline assembly statement before lowering. |
 | `reject-object.case`, `reject-backend-object.case`, `reject-debug.case` | Require distinct errors from the driver object path, the direct backend object path, and CG debug output. Also check that `-g0` still emits assembly. |
-| `reject-unaligned-load.case`, `reject-unaligned-store.case` | Require an alignment diagnostic for a 64-bit access one byte past an aligned base after shared lowering. |
+| `asm-unaligned-load.case`, `asm-unaligned-store.case` | Require eight byte accesses for a 64-bit access one byte past an aligned base after shared lowering. |
 | `reject-pcrel-anchor.case`, `reject-pcrel-range.case` | Require GNU ld to reject a misplaced low-relocation anchor and a target beyond medany reach. |
 | `reject-elf-abi.case` | Run the valid freestanding leaf, then require the ELF check to reject a copy that claims the floating-point ABI before running QEMU. |
 

@@ -20,7 +20,7 @@ SIM SIM_Info[] = {
         0, 0, 0, 0
     },
     {
-        SIM_LINEAR_VARARGS,
+        SIM_LINEAR_VARARGS | SIM_AGGREGATE_FIELD_OFFSETS | SIM_SEPARATE_REGISTER_HOMES,
         {First_Int_Preg_Param_Offset, Last_Int_Preg_Param_Offset, 1},
         {RV64_FIRST_FP_PARAM_PREG, RV64_LAST_FP_PARAM_PREG, 1}, {1, 0, 1},
         {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1},
@@ -80,14 +80,23 @@ static BOOL Is_RV64_Scalar(TY_IDX type)
 }
 
 // Return a real scalar in fa0 under LP64D and a0 under LP64.
-// Integer aggregates use a0/a1 by word or a hidden address.
+// Integer aggregates use a0/a1 by word or a hidden address. A supported
+// naturally split LP64D aggregate uses a0 and fa0 in memory-slot order.
 RETURN_INFO Get_Return_Info(TY_IDX type, Mtype_Return_Level)
 {
     RETURN_INFO info = RETURN_INFO();
     for (int reg = 0; reg < MAX_NUMBER_OF_REGISTERS_FOR_RETURN; ++reg) {
         info.mtype[reg] = MTYPE_V;
     }
-    if (TY_mtype(type) == MTYPE_M) {
+    const INT fp_slot = RV64_LP64D_Mixed_Return_FP_Slot(type);
+    if (fp_slot >= 0) {
+        const INT int_slot = 1 - fp_slot;
+        info.count = 2;
+        info.mtype[fp_slot] = MTYPE_F8;
+        info.preg[fp_slot] = First_Float_Preg_Return_Offset;
+        info.mtype[int_slot] = MTYPE_U8;
+        info.preg[int_slot] = First_Int_Preg_Return_Offset;
+    } else if (TY_mtype(type) == MTYPE_M) {
         const INT words = RV64_LP64_Integer_Struct_Words(type);
         FmtAssert(words != 0, ("RV64 LP64 requires a supported integer aggregate return"));
         info.return_via_first_arg = words > 2;
@@ -146,23 +155,31 @@ static PLOC Setup_Parameter_Locations(TY_IDX type)
 // Named LP64D reals use fa0-fa7 independently of the integer slots.
 // Complex formals use a pair in the same bank. Shared complex lowering
 // splits the incoming pseudo into its real and imaginary components.
-// The variadic tail uses only the integer register and stack sequence.
+// A single-real record uses one FP slot when available and follows the
+// integer convention on exhaustion. The variadic tail uses the integer
+// register and stack sequence.
 static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
 {
     PLOC location = {};
     const bool named = next_argument++ <= Last_Fixed_Param;
     const bool complex_formal = RV64_LP64D_Complex_Formal(TY_mtype(type));
-    if (named && (RV64_LP64D_Real(TY_mtype(type)) || complex_formal)) {
+    UINT64 offset = 0;
+    const TYPE_ID real = RV64_LP64D_Real_Record_Argument(type, offset);
+    const bool fp_record = real != MTYPE_UNKNOWN;
+    if (named && (RV64_LP64D_Real(TY_mtype(type)) || complex_formal ||
+                  (fp_record && next_float_param < MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS))) {
         const INT slots = complex_formal ? 2 : 1;
         FmtAssert(next_float_param + slots <= MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS,
                   ("RV64 LP64D requires floating-point argument registers"));
         PLOC_reg(location) = First_Float_Preg_Param_Offset + next_float_param;
         PLOC_offset(location) = 8 * next_float_param;
         PLOC_size(location) = TY_size(type);
+        PLOC_separate_home(location) = TRUE;
         next_float_param += slots;
         return location;
     }
-    const INT words = RV64_LP64_Integer_Struct_Words(type);
+    const INT words = fp_record ? (TY_size(type) + 7) / 8 :
+                                  RV64_LP64_Integer_Struct_Words(type);
     FmtAssert(Is_RV64_Scalar(type) || words == 1 || words == 2,
               ("RV64 LP64 requires a supported integer argument"));
     ++Current_Param_Num;
@@ -177,17 +194,23 @@ static PLOC Get_Parameter_Location(TY_IDX type, BOOL)
 
 static INT aggregate_words_remaining;
 static BOOL first_aggregate_word;
+static TYPE_ID aggregate_real;
+static UINT64 aggregate_real_offset;
 
-// Begin an independent chunk walk over the structure's allocated slots.
+// Begin an independent object-piece walk over the aggregate's allocated slots.
 static void Setup_Struct_Parameter_Locations(TY_IDX type)
 {
-    aggregate_words_remaining = RV64_LP64_Integer_Struct_Words(type);
+    aggregate_real_offset = 0;
+    aggregate_real = RV64_LP64D_Real_Record_Argument(type, aggregate_real_offset);
+    aggregate_words_remaining = aggregate_real == MTYPE_UNKNOWN
+        ? RV64_LP64_Integer_Struct_Words(type) : (TY_size(type) + 7) / 8;
     FmtAssert(aggregate_words_remaining > 0 && aggregate_words_remaining <= 2,
               ("RV64 LP64 requires a supported integer aggregate argument"));
     first_aggregate_word = TRUE;
 }
 
-// Walk one eight-byte chunk, using the stack once the register slots end.
+// Walk exact floating fields or eight-byte integer slots. Integer slots
+// continue on the stack after the register bank is exhausted.
 static PLOC Get_Struct_Parameter_Location(PLOC previous)
 {
     PLOC location = {};
@@ -197,6 +220,12 @@ static PLOC Get_Struct_Parameter_Location(PLOC previous)
     if (first_aggregate_word) {
         location = previous;
         first_aggregate_word = FALSE;
+        if (aggregate_real != MTYPE_UNKNOWN && Is_Fp_Output_Preg(PLOC_reg(previous))) {
+            PLOC_size(location) = MTYPE_byte_size(aggregate_real);
+            PLOC_aggregate_skip(location) = aggregate_real_offset;
+            aggregate_words_remaining = 0;
+            return location;
+        }
     } else {
         PLOC_offset(location) = PLOC_offset(previous) + 8;
         if (PLOC_reg(previous) != 0 && PLOC_reg(previous) < Last_Int_Preg_Param_Offset) {

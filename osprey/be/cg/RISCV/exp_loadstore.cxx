@@ -119,26 +119,31 @@ static void Resolve_Symbol_Address(ST *symbol, INT64 offset, TN *&base, TN *&dis
   }
 }
 
-// Select an aligned scalar load for a symbol in shared layout.
+// Use shared layout for both natural and split symbol-relative accesses.
 void Exp_Load(TYPE_ID result_type, TYPE_ID storage_type, TN *result, ST *symbol,
               INT64 offset, OPS *ops, VARIANT variant)
 {
-  FmtAssert(V_align_all(variant) == 0, ("RV64 scalar load requires an aligned access"));
   TN *base;
   TN *disp;
   Resolve_Symbol_Address(symbol, offset, base, disp, ops);
-  Build_OP(Load_TOP(result_type, storage_type, result), result, base, disp, ops);
+  const OPCODE opcode = OPCODE_make_op(OPR_ILOAD, result_type, storage_type);
+  if (V_align_all(variant))
+    Expand_Misaligned_Load(opcode, result, base, disp, variant, ops);
+  else
+    Expand_Load(opcode, result, base, disp, variant, ops);
 }
 
-// Select an aligned scalar store for a symbol in shared layout.
+// Use the same shared symbol layout for naturally aligned and split stores.
 void Exp_Store(TYPE_ID storage_type, TN *value, ST *symbol, INT64 offset,
                OPS *ops, VARIANT variant)
 {
-  FmtAssert(V_align_all(variant) == 0, ("RV64 scalar store requires an aligned access"));
   TN *base;
   TN *disp;
   Resolve_Symbol_Address(symbol, offset, base, disp, ops);
-  Build_OP(Store_TOP(storage_type, value), value, base, disp, ops);
+  if (V_align_all(variant))
+    Expand_Misaligned_Store(storage_type, value, base, disp, variant, ops);
+  else
+    Expand_Store(storage_type, value, base, disp, variant, ops);
 }
 
 // Materialize the address selected by shared layout. Stack offsets remain
@@ -260,14 +265,101 @@ void Expand_Store(TYPE_ID type, TN *value, TN *base, TN *disp, VARIANT, OPS *ops
   Build_OP(Store_TOP(type, value), value, base, disp, ops);
 }
 
-void Expand_Misaligned_Load(OPCODE, TN *, TN *, TN *, VARIANT, OPS *)
+// Only scalar register values can be composed by these target hooks.
+static bool Can_Split_Scalar(TYPE_ID type)
 {
-  ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support unaligned loads");
+  return MTYPE_byte_size(type) > 0 && MTYPE_byte_size(type) <= 8 &&
+         (MTYPE_is_integral(type) || type == MTYPE_A8 ||
+          type == MTYPE_F4 || type == MTYPE_F8);
 }
 
-void Expand_Misaligned_Store(TYPE_ID, TN *, TN *, TN *, VARIANT, OPS *)
+// Keep all byte displacements inside the native immediate field, computing
+// a new base once when the last byte would cross the range boundary.
+static INT Resolve_Byte_Sequence(TN *&base, TN *disp, INT bytes, OPS *ops)
 {
-  ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support unaligned stores");
+  if (TN_has_value(disp) && ISA_LC_Value_In_Class(TN_value(disp), LC_simm12) &&
+      ISA_LC_Value_In_Class(TN_value(disp) + bytes - 1, LC_simm12))
+    return TN_value(disp);
+  TN *address = Build_TN_Of_Mtype(Pointer_Mtype);
+  Expand_Add(address, base, disp, Pointer_Mtype, ops);
+  base = address;
+  return 0;
+}
+
+// Assemble exactly the WHIRL object's bytes in target order. Convert to
+// the signed or floating register representation only after the last load.
+void Expand_Misaligned_Load(OPCODE opcode, TN *result, TN *base, TN *disp,
+                            VARIANT variant, OPS *ops)
+{
+  const TYPE_ID type = OPCODE_desc(opcode);
+  if (!Can_Split_Scalar(type)) {
+    ErrMsg(EC_Misc_User_Abort, "RV64 unaligned load requires a scalar of at most eight bytes");
+    return;
+  }
+  const INT bytes = MTYPE_byte_size(type);
+  const INT start = Resolve_Byte_Sequence(base, disp, bytes, ops);
+  TN *value = Zero_TN;
+  for (INT i = 0; i < bytes; ++i) {
+    TN *part = Build_TN_Of_Mtype(MTYPE_U8);
+    Build_OP(TOP_lbu, part, base, Gen_Literal_TN(start + i, 4), ops);
+    if (V_volatile(variant)) Set_OP_volatile(OPS_last(ops));
+    const INT significance = Target_Byte_Sex == BIG_ENDIAN ? bytes - 1 - i : i;
+    if (significance != 0) {
+      TN *shifted = Build_TN_Of_Mtype(MTYPE_U8);
+      Expand_Shift(shifted, part, Gen_Literal_TN(8 * significance, 4),
+                   MTYPE_U8, shift_left, ops);
+      part = shifted;
+    }
+    if (i == 0) {
+      value = part;
+    } else {
+      TN *joined = Build_TN_Of_Mtype(MTYPE_U8);
+      Expand_Binary_Or(joined, value, part, MTYPE_U8, ops);
+      value = joined;
+    }
+  }
+
+  if (TN_is_float(result)) {
+    Build_OP(type == MTYPE_F4 ? TOP_fmv_w_x : TOP_fmv_d_x, result, value, ops);
+  } else {
+    // LW sign-extends word carriers, including U4 held in a 32-bit TN.
+    const TYPE_ID result_type = OPCODE_rtype(opcode);
+    const bool sign = MTYPE_is_signed(type) ||
+                      (bytes == 4 && MTYPE_byte_size(result_type) == 4);
+    Expand_Convert_Length(result, value, Gen_Literal_TN(bytes * 8, 4),
+                          result_type, sign, ops);
+  }
+}
+
+// Split the scalar bit pattern into byte stores. This never touches padding
+// outside the object and does not use a read-modify-write on neighboring bytes.
+void Expand_Misaligned_Store(TYPE_ID type, TN *value, TN *base, TN *disp,
+                             VARIANT variant, OPS *ops)
+{
+  if (!Can_Split_Scalar(type)) {
+    ErrMsg(EC_Misc_User_Abort, "RV64 unaligned store requires a scalar of at most eight bytes");
+    return;
+  }
+  if (TN_is_float(value)) {
+    TN *bits = Build_TN_Of_Mtype(MTYPE_U8);
+    Build_OP(type == MTYPE_F4 ? TOP_fmv_x_w : TOP_fmv_x_d, bits, value, ops);
+    value = bits;
+  } else {
+    value = RV64_Integral_Operand(value, MTYPE_U8, ops);
+  }
+  const INT bytes = MTYPE_byte_size(type);
+  const INT start = Resolve_Byte_Sequence(base, disp, bytes, ops);
+  for (INT i = 0; i < bytes; ++i) {
+    TN *part = value;
+    const INT significance = Target_Byte_Sex == BIG_ENDIAN ? bytes - 1 - i : i;
+    if (significance != 0) {
+      part = Build_TN_Of_Mtype(MTYPE_U8);
+      Expand_Shift(part, value, Gen_Literal_TN(8 * significance, 4),
+                   MTYPE_U8, shift_lright, ops);
+    }
+    Build_OP(TOP_sb, part, base, Gen_Literal_TN(start + i, 4), ops);
+    if (V_volatile(variant)) Set_OP_volatile(OPS_last(ops));
+  }
 }
 
 void Expand_Lda(TN *result, TN *symbol, OPS *ops)

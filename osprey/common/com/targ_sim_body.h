@@ -161,6 +161,10 @@ typedef struct subprogram_interface {
 
 // The integer register save slots extend the incoming stack argument stream.
 #define SIM_LINEAR_VARARGS 0x4000
+// The target describes padding before individual aggregate register pieces.
+#define SIM_AGGREGATE_FIELD_OFFSETS 0x8000
+// Independent register banks can allocate through separate callee-owned homes.
+#define SIM_SEPARATE_REGISTER_HOMES 0x10000
 
 // gcc and edg have different restrictions on how to do a forward decl
 // of an initialized object.
@@ -234,7 +238,10 @@ Setup_Output_Parameter_Locations (TY_IDX pu_type)
 extern PLOC
 Get_Input_Parameter_Location (TY_IDX ty)
 {
-  return Get_Parameter_Location (ty, FALSE);
+  PLOC location = Get_Parameter_Location(ty, FALSE);
+  if (!(SIM_INFO.flags & SIM_SEPARATE_REGISTER_HOMES))
+    PLOC_separate_home(location) = FALSE;
+  return location;
 }
 
 extern PLOC
@@ -297,13 +304,16 @@ Setup_Struct_Output_Parameter_Locations (TY_IDX struct_ty)
 extern PLOC
 Get_Struct_Input_Parameter_Location (PLOC prev)
 {
-  return Get_Struct_Parameter_Location (prev);
+  PLOC piece = Get_Struct_Parameter_Location(prev);
+  if (!(SIM_INFO.flags & SIM_AGGREGATE_FIELD_OFFSETS))
+    PLOC_aggregate_skip(piece) = 0;
+  return piece;
 }
 
 extern PLOC
 Get_Struct_Output_Parameter_Location (PLOC prev)
 {
-  return Get_Struct_Parameter_Location (prev);
+  return Get_Struct_Input_Parameter_Location(prev);
 }
 
 

@@ -39,15 +39,6 @@ case "$mode" in
     inline-asm)
         diagnostic='RV64 CG does not support inline assembly'
         marker='ASM_STMT .*nop' ;;
-    unaligned-load|unaligned-store)
-        diagnostic='RV64 CG requires a naturally aligned scalar memory access'
-        source="rv64-$mode.c"
-        fixture="--offset-${mode#unaligned-}"
-        case "$mode" in
-            unaligned-load) marker='U8U8ILOAD 1 ' ;;
-            unaligned-store) marker='U8ISTORE 1 ' ;;
-        esac
-        ;;
     object|backend-object|debug)
         fixture=
         source=rv64-leaf.c
@@ -56,7 +47,6 @@ case "$mode" in
 esac
 cp "$test_root/$source" "$source"
 case "$mode" in
-    unaligned-*) set -- "$fixture" 8 1 ;;
     object|backend-object|debug) set -- ;;
     *) set -- "$fixture" ;;
 esac
@@ -104,15 +94,10 @@ case "$mode" in
             "$phase_dir/be" -O0 -S -tr11 -tt14:0xffffffff ${arch:+"-TARG:isa=$arch"} \
             -fs,reject.trace.s -ft,reject.admission.t -fB,reject.B "$source"
         grep -Fq 'Driver dump after IR_READ' reject.admission.t
-        case "$mode" in
-            unaligned-*) grep -Fq 'driver, after lowering' reject.admission.t ;;
-            *)
-                if grep -Fq 'driver, after lowering' reject.admission.t; then
-                    printf 'Unexpected lowering before rejection of %s\n' "$case_name" >&2
-                    exit 1
-                fi
-                ;;
-        esac
+        if grep -Fq 'driver, after lowering' reject.admission.t; then
+            printf 'Unexpected lowering before rejection of %s\n' "$case_name" >&2
+            exit 1
+        fi
         ;;
 esac
 inspect_rv64_whirl reject inspector.log

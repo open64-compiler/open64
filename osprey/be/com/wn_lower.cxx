@@ -10312,7 +10312,8 @@ static void lower_complex_actual (WN *block, WN *val, PLOC ploc,
  * void lower_mload_actual
  *
  * Perform lowering (see WN_Lower description) for structure actuals
- * the structure will be copied to [ regs ] and [ stack ]
+ * Copy pieces to registers or the stack. A target can specify padding
+ * before a register piece in the source object.
  *
  *
  * ==================================================================== */
@@ -10384,6 +10385,7 @@ static void lower_mload_actual (WN *block, WN *mload, PLOC ploc,
 
   while (PLOC_is_nonempty(ploc))
   {
+    mloadOffset += PLOC_aggregate_skip(ploc);
     if (PLOC_on_stack(ploc) || on_stack)
     {
       PREG_NUM	dstPreg;
@@ -10546,7 +10548,8 @@ static void lower_mload_actual (WN *block, WN *mload, PLOC ploc,
  * static void lower_mload_formal
  *
  * Perform lowering (see WN_Lower description) for structure formals
- * registers will be copied to [ stack ]
+ * Copy incoming register pieces to their stack homes, including any
+ * target-specified padding before a register piece in the destination.
  *
  * ==================================================================== */
 
@@ -10579,6 +10582,7 @@ static void lower_mload_formal(WN *block, WN *mload, PLOC ploc,
 
   while (PLOC_is_nonempty(ploc))
   {
+    offset += PLOC_aggregate_skip(ploc);
     if (PLOC_on_stack(ploc))
     {
      /*

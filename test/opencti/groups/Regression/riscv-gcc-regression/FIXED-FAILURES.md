@@ -147,6 +147,31 @@ recorded assembly checks. Fixtures named Ztso use the saved RV64GC profile.
 The replay leaves full DejaGnu evaluation, upstream inline-atomic flags,
 Ztso-specific instruction selection, and interrupt runtime outside its scope.
 
+## Shared CG atomic, call ABI, and alignment follow-up at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| All 47 recovered atomic recipes compiled. Memory-order policy and post-update arithmetic were still implemented inside RV64 instruction selection. | The initial recovery put order decoding, compare-exchange order combination, and arithmetic for the returned new value next to the RV64 fences and reservation loops. | Move the order rules and new-value computation from the observed operand into common CG. Reuse ordinary arithmetic expansion and the existing typed WHIRL failure writeback. RV64 selects its fences, AMOs, and allocated reservation sequences. |
+| `popcount-run-1.c`, `misalign-1.c`, and `shorten-memrefs-8.c` hit the misaligned-access rejection. A reduced packed scalar store also selected a wide access at an odd byte offset. | The shared indirect-store path omitted the displacement when deriving alignment. RV64's existing misaligned hooks rejected accesses that reached them. | Include the scalar displacement in shared alignment selection. Use the RV64 hooks to combine or split exact-width byte accesses with the shared address and arithmetic expansion. |
+| `losum-overflow.c` appeared to exhaust assembler storage while compiling adjacent packed bit-field initializers. | Subtracting the number of previously emitted bytes from an earlier field's byte offset underflowed. The mapper emitted a 4 GiB zero-fill directive. | Compare the byte positions before subtracting and reuse the existing shared-byte bit-field initializer path. The resulting 18-byte data section matches LLVM byte for byte. |
+| `pr96759.c` and `pr96759.C` rejected an LP64D mixed integer and double result. The synthesized C++ initializer additionally appeared unprototyped. | ABI admission covered integer aggregate results, and the mapper omitted the prototype flag on the fixed initializer signature. | Describe the natural eight-byte slots in the existing `RETURN_INFO` contract and let shared lowering place them in `a0` and `fa0`. Set the prototype flag on the existing C++ signature. Resolve a direct zero-argument call's aggregate result through the same ABI classification. |
+| `call-with-empty-struct-int.C` and the saved `pr113087-{1,2}.c` projections rejected nested integer-only records. | Admission looked for top-level XLEN fields and overlooked small records that fit the existing integer transport slots. | Walk the field types recursively and use the existing shared integer aggregate moves for one or two XLEN slots. |
+| `call-with-empty-struct-float.C` rejected a record whose sole real field is at byte offset four. A probe with eight preceding FP arguments exposed a write outside the callee frame. | The argument classifier and shared aggregate walk could describe a register and width but had no way to express leading object padding. Independent FP register homes counted against the size of the integer argument stream. | Return the exact real-field location through `PLOC` and use it in both shared MLOAD walks. The RV64 LP64D classifier falls back to integer transport when FP slots are exhausted. Use the shared fixed-temporary segment for independent FP homes in ordinary nonvariadic procedures. |
+
+The pinned RV64GC/LP64D compile-only replay passed 47 of 47 atomic, 4 of 4
+unaligned-access, and 6 of 14 call-ABI projections. The eight failing ABI
+projections were `flattened-struct-abi-{1,2}.c`, `mode-switch-ice-1.c`,
+`pr116720.c`, `pr98777.c`, `rvv/autovec/bug-8.c`, `zcmp_push_fpr.c`,
+and `zero-extend-4.c`. Their upstream fixtures require a different target
+profile or optimization level, or skip `-O0`. The replay uses the historical
+case commands and assembly checks.
+
+Five OpenCTI atomic QEMU controls and two mapped unaligned assembly checks
+passed. Separate QEMU checks passed for C11 failure writeback and RMW,
+packed scalar loads and stores, mixed LP64D returns in both directions,
+both original C++ empty-record fixtures with their constructors, and
+Open64/LLVM single-real record calls including FP-register exhaustion.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |

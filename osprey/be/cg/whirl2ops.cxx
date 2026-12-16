@@ -1765,7 +1765,8 @@ Handle_Call_Site (WN *call, OPERATOR call_opr)
 
 
 /*
- * Determine the Exp_OP variant for a memory operation.
+ * Determine the Exp_OP variant for a memory operation. For scalar indirect
+ * accesses, the guaranteed alignment includes the load or store displacement.
  */
 VARIANT Memop_Variant(WN *memop)
 {
@@ -1816,10 +1817,9 @@ VARIANT Memop_Variant(WN *memop)
 	if (TY_kind(ty) == KIND_POINTER) ty = TY_pointed(ty);
 	ty_align = TY_align(ty);
 	offset = WN_load_offset(memop);
-	if (offset) {
-	  INT offset_align = offset % required_alignment;
-	  if (offset_align) ty_align = MIN(ty_align, offset_align);
-	}
+        const INT residue = offset % required_alignment;
+        if (residue)
+          ty_align = MIN(ty_align, 1 << (ffs(residue) - 1));
       }
       break;
     case OPR_ISTORE:
@@ -1829,6 +1829,13 @@ VARIANT Memop_Variant(WN *memop)
 	if (TY_kind(ty) == KIND_POINTER) ty = TY_pointed(ty);
 	ty_align = TY_align(ty);
 	offset = WN_store_offset(memop);
+        const TYPE_ID type = WN_desc(memop);
+        if (!MTYPE_is_vector(type) &&
+            (MTYPE_is_integral(type) || MTYPE_is_float(type) || type == MTYPE_A8)) {
+          const INT residue = offset % required_alignment;
+          if (residue)
+            ty_align = MIN(ty_align, 1 << (ffs(residue) - 1));
+        }
       }
       break;
     default:
