@@ -848,6 +848,7 @@ Get_Local_TN_For_Global (TN *global_tn, TN_MAP spill_tns, BB *bb, BOOL reuse)
  * but by putting them adjacent to the first use/last def,
  * we help lra by having smaller live ranges (also helps lra to remove copies).
  * Also rename global TN's so they are local to bb.
+ * Preserve a shared input and output TN for matching asm constraints.
  */
 static void
 Insert_Spills_Of_Globals (void)
@@ -922,13 +923,17 @@ Insert_Spills_Of_Globals (void)
            * unless it repeats the last def
            * (assumption: only repeat last def is in same_res OP;
            * if not then still correct just larger live range).
-           * cond_def also requires reusing the tn.
+           * Conditional definitions and tied inline asm operands also
+           * require reusing the TN so the instruction has one register.
            * Then the live-range (def->use) is smaller than
            * if we reused the local tn throughout the block.
            * We then only spill the last local tn.
            */
-          tninfo = Get_Local_TN_For_Global (tn, spill_tns, bb, 
-                                            OP_same_res(op) || OP_cond_def(op) /*reuse*/);
+          const SPILL_TN_INFO *previous = OP_code(op) == TOP_asm
+              ? (SPILL_TN_INFO *) TN_MAP_Get(spill_tns, tn) : NULL;
+          const BOOL reuse = OP_same_res(op) || OP_cond_def(op) ||
+                             (previous && OP_Refs_TN(op, previous->local_tn));
+          tninfo = Get_Local_TN_For_Global (tn, spill_tns, bb, reuse);
           /* replace global tn with new local tn */
           Set_OP_result(op, resnum, tninfo->local_tn);
 

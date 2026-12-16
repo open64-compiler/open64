@@ -2,6 +2,7 @@
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include "defs.h"
+#include "annotations.h"
 #include "cgtarget.h"
 #include "cg_dep_graph.h"
 #include "targ_isa_lits.h"
@@ -9,6 +10,8 @@
 #include "cgexp.h"
 #include "erglob.h"
 #include "expand_riscv.h"
+#include "wn.h"
+#include <ctype.h>
 
 UINT32 CGTARG_branch_taken_penalty;
 BOOL CGTARG_branch_taken_penalty_overridden = FALSE;
@@ -256,13 +259,26 @@ void CGTARG_Handle_Errata_Hazard(OP *, INT, INT)
   FmtAssert(FALSE, ("generic RV64 model has no target errata hazard"));
 }
 
-void CGTARG_Init_Asm_Constraints() {}
+static TN *asm_operand_tns[2 * ASM_OP_size];
+static INT asm_operand_count;
 
-// The shared emitter reaches this callback for the admitted empty template.
-// Its compiler barrier is carried by the ASM OP, so it emits no instruction.
+// Reset matching-constraint state for the next shared ASM statement.
+void CGTARG_Init_Asm_Constraints()
+{
+  asm_operand_count = 0;
+}
+
+// Interpret GCC's escaped percent once the common emitter has substituted
+// operands. The assembler expands instruction aliases and immediates.
 void CGTARG_Postprocess_Asm_String(char *text)
 {
-  FmtAssert(text[0] == '\0', ("RV64 expected an empty inline assembly template"));
+  char *out = text;
+  for (const char *scan = text; *scan; ++scan) {
+    *out++ = *scan;
+    if (scan[0] == '%' && scan[1] == '%')
+      ++scan;
+  }
+  *out = '\0';
 }
 
 // Shared emission calls this target fixup after allocation and frame layout,
@@ -272,9 +288,35 @@ void Hardware_Workarounds()
   RV64_Legalize_Frame_Addresses();
 }
 
-TN *CGTARG_TN_For_Asm_Operand(const char *, const WN *, TN *,
-                             ISA_REGISTER_SUBCLASS *, const WN *, TY_IDX)
+// Return the register or literal TN consumed by shared ASM expansion.
+// Matching inputs reuse the already selected output TN.
+TN *CGTARG_TN_For_Asm_Operand(const char *constraint, const WN *value, TN *preferred,
+                             ISA_REGISTER_SUBCLASS *subclass, const WN *, TY_IDX type)
 {
-  ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support inline assembly");
-  return NULL;
+  while (*constraint == '=' || *constraint == '&' || *constraint == '%')
+    ++constraint;
+
+  *subclass = ISA_REGISTER_SUBCLASS_UNDEFINED;
+  TN *operand = NULL;
+  if (*constraint == 'r' && constraint[1] == '\0') {
+    const TYPE_ID mtype = value ? WN_rtype(value) : type;
+    if (MTYPE_is_integral(mtype) || mtype == MTYPE_A8)
+      operand = preferred ? preferred : Build_TN_Of_Mtype(mtype);
+  } else if ((*constraint == 'i' || *constraint == 'n') && constraint[1] == '\0') {
+    if (value && WN_operator(value) == OPR_INTCONST)
+      operand = Gen_Literal_TN(WN_const_val(value), MTYPE_byte_size(WN_rtype(value)));
+  } else if (isdigit(static_cast<unsigned char>(*constraint))) {
+    char *end = NULL;
+    const long index = strtol(constraint, &end, 10);
+    if (*end == '\0' && index >= 0 && index < asm_operand_count)
+      operand = asm_operand_tns[index];
+  }
+
+  if (!operand) {
+    ErrMsg(EC_Misc_User_Abort, "unsupported RV64 inline assembly operand constraint or value");
+    operand = Build_TN_Of_Mtype(MTYPE_I8);
+  }
+  FmtAssert(asm_operand_count < 2 * ASM_OP_size, ("too many RV64 ASM operands"));
+  asm_operand_tns[asm_operand_count++] = operand;
+  return operand;
 }

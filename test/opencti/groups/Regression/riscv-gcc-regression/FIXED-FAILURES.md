@@ -214,6 +214,36 @@ cases select Zfa with additional half extensions. One case uses an
 `_Float16-nanboxing.c`. Seven other historical call-ABI failures still
 have RV32, skip, or other optimization requirements.
 
+## RV64 P2 scalar operations and compatibility at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Scalar FP-to-integer operations rejected double precision or rounding beyond truncation. | The RV64 conversion hook had only single-precision truncation encodings. Source-language casts also used the general conversion operator. | Emit explicit WHIRL truncation for C and C++ casts. Use the existing target expansion hooks and generated F/D word and XLEN conversions for truncation, nearest, up, down, and dynamic rounding. Preserve the floating-point rounding and exception dependence in the target data. SimpLight and MIPS use the same rounding expansion interface. |
+| `__builtin_lrint`, `__builtin_lceil`, and `__builtin_lfloor` lacked scalar lowering. | The Clang mapper lacked the conversion mapping and typed declarations for the GCC ceil and floor builtin names. | Map `lrint` to the dynamic conversion and admit the long-result ceil and floor spellings through the existing compatibility path. Use the existing WHIRL operations and emit no external builtin call. |
+| `fle.c`, `flt.c`, and their scalar variants failed at the FP intrinsic. | RV64 recognized ordinary relational OPs but lacked the ISO quiet comparison intrinsic cases. Native FLT and FLE signal on a quiet NaN. | Detect NaNs with FEQ, mask unordered operands before the native relation, and preserve signaling-NaN invalid while leaving quiet-NaN exceptions clear. Reuse shared intrinsic IDs and expansion dispatch. |
+| A scalar 16-bit byte swap failed in intrinsic expansion. | RV64 lacked a selector for the existing `BSWAP16` intrinsic. | Swap and mask the two bytes with existing integer expansion primitives. The RV64GC path needs no Zbb extension. SimpLight has the same shift and bitwise hooks. |
+| `li.c` rejected ordinary inline assembly. A tied output with a separate input selected the wrong value, and explicit register clobbers were not carried into CG. | The RV64 guard admitted only empty compiler barriers. The mapper did not preserve source operand numbering when synthesizing a read-write input, and shared temporary renaming could split a matching input and output before allocation. | Route through shared `Handle_ASM`, register allocation and template substitution. Use target hooks for register/immediate TNs and canonical clobber registers. Preserve source indices and matching temporaries in shared CG, including localization, renaming, and spilling. The assembler expands `li` and diagnoses an out-of-range immediate on an actual `addi`. SimpLight provides the same operand-selection and matching-constraint hook. |
+| Twenty atomic input fixtures passed a pointer to an integer parameter. | Their GCC acceptance relied on a pointer-to-integer warning policy. The default Clang policy reports an error. | Preserve strict checking. Two representative word and subword cases compile through CG when the conversion is explicitly demoted to a warning in the mapper. Keep them outside the typed atomic regression gate. |
+| `pr114639-1.c` and `pr114639-2.c` rejected an implicit parameter declaration in the saved screen. | The replay used a newer C dialect. In the declared GNU89 dialect, the next requirement is GCC's ABI-capturing `__builtin_apply`. | Record the GNU89 frontend probes and leave `__builtin_apply` in the later GNU compatibility work. The original fixtures request `-O3`, and two sibling cases also require RV32. |
+
+The frozen compile-only replay passed 80 of the 168 original P2 records.
+The other 88 comprise 53 GNU builtin names, 20 ill-typed atomic inputs,
+10 language and diagnostic profiles, four other intrinsics, and one
+RV32 RVV inline-asm case. None timed out. The 13 comparison and 23
+conversion projections all compiled. The original DejaGnu FP flag and
+instruction-count oracles, Zfa and Zbb selections, RVV and LTO profiles,
+and optimized-only checks are recorded separately from the RV64
+`-O0` scalar semantic gate.
+
+The OpenCTI scalar QEMU test passed with a nondefault runtime rounding
+mode, both NaN classes, signed zero, and byte-swap and asm controls.
+The tied `+r` result and the independent input use distinct registers.
+The original `li.c` also ran successfully under QEMU with freestanding
+entry and abort stubs. The separate invalid `addi` control reached the
+assembler and diagnosed 2048 outside the signed 12-bit range. Nearby
+checks passed for generated target tables, complex globals, unaligned
+loads and stores, both binary16 ABIs, and atomic execution.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |

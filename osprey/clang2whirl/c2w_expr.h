@@ -230,7 +230,7 @@ private:
   Result ConvertSubstNonTypeTemplateParmExpr(const clang::SubstNonTypeTemplateParmExpr *expr);
   
 #ifdef TARG_RISCV64
-  Result Convert_RV64_Cache_Builtin(const clang::CallExpr *expr,
+  Result Convert_RV64_Compatibility_Builtin(const clang::CallExpr *expr,
                                     const clang::FunctionDecl *decl, BOOL retv);
 #endif
   Result ConvertTargetBuiltinExpr(const clang::CallExpr *expr, const clang::FunctionDecl *decl, unsigned builtin_id);

@@ -29,6 +29,11 @@ extern void RV64_Legalize_Frame_Addresses();
 // Return false for another intrinsic. A recognized operation checks the ISA.
 extern BOOL RV64_Expand_Cache_Intrinsic(INTRINSIC id, TN *address, OPS *ops);
 
+// Expand a quiet comparison intrinsic with already-evaluated FP operands.
+// Return false for another intrinsic or an unsupported precision.
+extern BOOL RV64_Expand_Quiet_Comparison(INTRINSIC id, TN *result, TN *left,
+                                         TN *right, TYPE_ID real, OPS *ops);
+
 // Count the real instructions in a late atomic pseudo.
 extern INT RV64_Reservation_Instruction_Count(const OP *op);
 

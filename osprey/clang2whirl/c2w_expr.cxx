@@ -1453,7 +1453,7 @@ WhirlExprBuilder::ConvertCallExpr(const CallExpr *expr, Result dest, BOOL retv) 
   const FunctionDecl *callee = expr->getDirectCallee();
 #ifdef TARG_RISCV64
   if (callee && callee->getIdentifier()) {
-    Result builtin = Convert_RV64_Cache_Builtin(expr, callee, retv);
+    Result builtin = Convert_RV64_Compatibility_Builtin(expr, callee, retv);
     if (builtin.isNode())
       return builtin;
   }
@@ -4151,6 +4151,13 @@ WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
   case CK_FloatingToIntegral:
   case CK_FloatingCast:
     from_wn = ConvertToNode(sub);
+    if (kind == CK_FloatingToIntegral && MTYPE_is_float(WN_rtype(from_wn)) &&
+        !MTYPE_is_vector(WN_rtype(from_wn)) && MTYPE_is_integral(TY_mtype(to_ty))) {
+      // C and C++ casts discard the fractional part in every rounding mode.
+      const TYPE_ID integer = TY_mtype(to_ty);
+      WN *truncated = WN_Trunc(WN_rtype(from_wn), Mtype_comparison(integer), from_wn);
+      return Result::nwNode(WN_Int_Type_Conversion(truncated, integer), to_ty);
+    }
     to_wn = WN_Type_Conversion(from_wn, TY_mtype(to_ty));
     if (WN_operator(to_wn) == OPR_INTCONST) {
       WN_set_rtype(to_wn, Mtype_comparison(TY_mtype(to_ty)));

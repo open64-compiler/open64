@@ -43,6 +43,7 @@ using namespace clang;
 #include "open64inc.h"
 #ifdef TARG_RISCV64
 #include "clang/Basic/TargetInfo.h"
+#include "targ_sim.h"
 #endif
 
 std::set<ST_IDX> eh_cleanup_set; // set of ST_IDX for EH cleanups
@@ -386,6 +387,22 @@ Append_label(LABEL_IDX label_idx, SRCPOS spos) {
 }
 
 #ifdef TARG_RISCV64
+// Translate a Clang-validated register alias to the existing dedicated WHIRL
+// pseudo-register space. The shared ASM expander consumes this IDNAME.
+static WN *
+Create_RV64_Asm_Clobber(const TargetInfo &target, llvm::StringRef name)
+{
+  const llvm::StringRef canonical = target.getNormalizedGCCRegisterName(name, true);
+  unsigned index;
+  if (canonical.size() < 2 || canonical.drop_front().getAsInteger(10, index) || index >= 32)
+    return NULL;
+  if (canonical.front() == 'x')
+    return WN_CreateIdname(Int_Preg_Min_Offset + index, Int_Preg);
+  if (canonical.front() == 'f')
+    return WN_CreateIdname(Float_Preg_Min_Offset + index, Float_Preg);
+  return NULL;
+}
+
 // Check the RV64 operands before constructing an asm block. Return false
 // after a source diagnostic when the shared mapper cannot carry the constraints.
 static bool
@@ -437,8 +454,9 @@ Check_RV64_Asm(const GCCAsmStmt *stmt, ASTContext &context, DiagnosticsEngine &d
 }
 #endif
 
-// Encode GNU asm in the existing WHIRL form. RV64 retains named register
-// clobbers as pragmas until its code generator has a register-clobber map.
+// Encode GNU asm in existing WHIRL form and preserve source operand
+// positions, including outputs with a synthesized matching input.
+// RV64 clobbers use dedicated PREGs for the allocator's ABI handling.
 WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
   TRACE_FUNC();
   SRCPOS spos = SetSrcPos(getLocation(stmt));
@@ -493,8 +511,7 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
   for (i = 0; i < stmt->getNumClobbers(); ++i) {
     std::string str = llvm::StringRef(stmt->getClobber(i)).str();
 #ifdef TARG_RISCV64
-    // The shared decoder uses the x86 register table. Keep the original
-    // Clang-validated RISC-V register names in the mapped clobber pragmas.
+    // Decode register names using the RISC-V target below.
     const INT reg = str == "memory" ? ASM_CLOBBER_MEMORY :
                     str == "cc" ? ASM_CLOBBER_CC : ASM_CLOBBER_REG;
 #else
@@ -515,7 +532,15 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
 
       WN *pragma = NULL;
       WN *idname = NULL;
-#ifndef TARG_RISCV64
+#ifdef TARG_RISCV64
+      idname = Create_RV64_Asm_Clobber(_builder->Context()->getTargetInfo(), str);
+      if (!idname) {
+        DiagnosticsEngine &diags = _builder->DiagEngine();
+        const unsigned id = diags.getCustomDiagID(DiagnosticsEngine::Error,
+            "unsupported RISC-V assembly clobber '%0'");
+        diags.Report(stmt->getAsmLoc(), id) << str;
+      }
+#else
       idname = CreateIdnameFromReg(reg);
 #endif
       if (idname) {
@@ -565,7 +590,6 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
     ++param_index;
   }
   // handle constraint list
-  param_index = 0;
   INT nonmem_opnd_index = 0;
   static PREG_NUM asm_neg_preg = -2;
   WN *constraint_block = WN_CreateBlock();
@@ -594,9 +618,8 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
         WN *wn = out.GetRValue();
         Is_True(wn && OPERATOR_is_expression(WN_operator(wn)),
                 ("bad expr"));
-        WN_kid(asm_wn, input_index) = WN_CreateAsm_Input(input_cons, param_index, wn);
+        WN_kid(asm_wn, input_index) = WN_CreateAsm_Input(input_cons, i, wn);
         ++input_index;
-        ++param_index;
       }
       ++ nonmem_opnd_index;
       // create asm constraint for ouput
@@ -608,7 +631,7 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
                                    ST_st_idx(preg_st),
                                    ST_st_idx(cons_st),
                                    asm_neg_preg,
-                                   param_index);
+                                   i);
       WN_INSERT_BlockLast(constraint_block, pragma);
       WN_Set_Linenum(pragma, spos);
       --asm_neg_preg;

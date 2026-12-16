@@ -75,7 +75,7 @@ int main()
   Result(0, gpr);
   Operand(0, fpr, opnd1);
 
-  Instruction_Group("truncate floating-point to integer", RV64_FP_TRUNC_INT(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("floating-point to integer", RV64_FP_TO_INT(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, fpr, opnd1);
 

@@ -36,9 +36,6 @@ case "$mode" in
     aggregate)
         diagnostic='RV64 CG does not support aggregate or wide calling conventions'
         marker='Variable of type Payload .*KIND_STRUCT' ;;
-    inline-asm)
-        diagnostic='RV64 CG does not support inline assembly'
-        marker='ASM_STMT .*nop' ;;
     object|backend-object|debug)
         fixture=
         source=rv64-leaf.c

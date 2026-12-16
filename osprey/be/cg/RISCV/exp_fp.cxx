@@ -7,6 +7,7 @@
 #include "cgexp.h"
 #include "cgexp_internals.h"
 #include "op.h"
+#include "expand_riscv.h"
 
 // Expand a Boolean comparison through the same F/D selector used by
 // conditional branches. The relation controls operand reversal and NaNs.
@@ -65,28 +66,101 @@ void Expand_Int_To_Float(TN *r, TN *input, TYPE_ID integer, TYPE_ID real, OPS *o
   }
 }
 
-void Expand_Float_To_Int_Trunc(TN *r, TN *input, TYPE_ID integer, TYPE_ID real, OPS *ops)
+namespace {
+
+enum FP_INT_ROUNDING {
+  FP_INT_TRUNCATE, FP_INT_NEAREST, FP_INT_FLOOR, FP_INT_CEIL, FP_INT_DYNAMIC
+};
+
+// Select the word or XLEN conversion with the mode encoded in the TOP.
+// Dynamic mode reads frm. All modes accrue the instruction's exception flags.
+void Expand_Float_To_Int(TN *result, TN *input, TYPE_ID integer, TYPE_ID real,
+                         FP_INT_ROUNDING rounding, OPS *ops)
 {
-  if (real != MTYPE_F4) {
-    ErrMsg(EC_Misc_User_Abort, "RV64 shared CG supports truncation from single precision");
+  if (real != MTYPE_F4 && real != MTYPE_F8) {
+    ErrMsg(EC_Misc_User_Abort, "RV64 floating conversion requires single or double precision");
     return;
   }
-  const BOOL full = MTYPE_byte_size(integer) == 8;
-  const BOOL sign = MTYPE_is_signed(integer);
-  const TOP top = full ? (sign ? TOP_fcvt_l_s : TOP_fcvt_lu_s)
-                       : (sign ? TOP_fcvt_w_s : TOP_fcvt_wu_s);
-  Build_OP(top, r, input, ops);
+#define RV64_FP_INT_OPS(op) TOP_fcvt_##op, TOP_fcvt_##op##_rne, TOP_fcvt_##op##_rdn, \
+                            TOP_fcvt_##op##_rup, TOP_fcvt_##op##_dyn
+  static const TOP tops[2][4][5] = {
+    {{RV64_FP_INT_OPS(w_s)}, {RV64_FP_INT_OPS(wu_s)}, {RV64_FP_INT_OPS(l_s)}, {RV64_FP_INT_OPS(lu_s)}},
+    {{RV64_FP_INT_OPS(w_d)}, {RV64_FP_INT_OPS(wu_d)}, {RV64_FP_INT_OPS(l_d)}, {RV64_FP_INT_OPS(lu_d)}}
+  };
+#undef RV64_FP_INT_OPS
+  const INT slot = (MTYPE_byte_size(integer) == 8 ? 2 : 0) + !MTYPE_is_signed(integer);
+  Build_OP(tops[real == MTYPE_F8][slot][rounding], result, input, ops);
 }
 
-// The generated conversion TOPs encode truncation. Other rounding
-// modes need separate opcode records to preserve their effects.
-void Expand_Float_To_Int_Cvt(TN *, TN *, TYPE_ID, TYPE_ID, OPS *)
-{ ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support dynamic FP to integer rounding"); }
-void Expand_Float_To_Int_Round(TN *, TN *, TYPE_ID, TYPE_ID, OPS *)
-{ ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support rounding FP to nearest integer"); }
-void Expand_Float_To_Int_Ceil(TN *, TN *, TYPE_ID, TYPE_ID, OPS *)
-{ ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support FP to integer ceiling"); }
-void Expand_Float_To_Int_Floor(TN *, TN *, TYPE_ID, TYPE_ID, OPS *)
-{ ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support FP to integer floor"); }
+} // namespace
+
+void Expand_Float_To_Int_Trunc(TN *result, TN *input, TYPE_ID integer, TYPE_ID real, OPS *ops)
+{ Expand_Float_To_Int(result, input, integer, real, FP_INT_TRUNCATE, ops); }
+
+void Expand_Float_To_Int_Cvt(TN *result, TN *input, TYPE_ID integer, TYPE_ID real, OPS *ops)
+{ Expand_Float_To_Int(result, input, integer, real, FP_INT_DYNAMIC, ops); }
+
+void Expand_Float_To_Int_Round(TN *result, TN *input, TYPE_ID integer, TYPE_ID real, OPS *ops)
+{ Expand_Float_To_Int(result, input, integer, real, FP_INT_NEAREST, ops); }
+
+void Expand_Float_To_Int_Ceil(TN *result, TN *input, TYPE_ID integer, TYPE_ID real, OPS *ops)
+{ Expand_Float_To_Int(result, input, integer, real, FP_INT_CEIL, ops); }
+
+void Expand_Float_To_Int_Floor(TN *result, TN *input, TYPE_ID integer, TYPE_ID real, OPS *ops)
+{ Expand_Float_To_Int(result, input, integer, real, FP_INT_FLOOR, ops); }
+
+// Mask an unordered comparison's input to +0 before using a signaling
+// relation. FP register bit moves preserve all numeric inputs exactly.
+static TN *Quiet_Comparison_Operand(TN *value, TN *mask, TYPE_ID real, OPS *ops)
+{
+  TN *bits = Build_TN_Of_Mtype(MTYPE_U8);
+  TN *filtered = Build_TN_Of_Mtype(MTYPE_U8);
+  TN *input = Build_TN_Of_Mtype(real);
+  Build_OP(real == MTYPE_F4 ? TOP_fmv_x_w : TOP_fmv_x_d, bits, value, ops);
+  Expand_Binary_And(filtered, bits, mask, MTYPE_U8, ops);
+  Build_OP(real == MTYPE_F4 ? TOP_fmv_w_x : TOP_fmv_d_x, input, filtered, ops);
+  return input;
+}
+
+// FEQ on each operand recognizes NaNs without raising invalid for quiet
+// NaNs. Only numeric values reach FLT and FLE, and unordered results are
+// masked off. A signaling NaN still accrues the invalid flag through FEQ.
+BOOL RV64_Expand_Quiet_Comparison(INTRINSIC id, TN *result, TN *left,
+                                  TN *right, TYPE_ID real, OPS *ops)
+{
+  OPERATOR relation;
+  switch (id) {
+    case INTRN_ISLESS: relation = OPR_LT; break;
+    case INTRN_ISLESSEQUAL: relation = OPR_LE; break;
+    case INTRN_ISGREATER: relation = OPR_GT; break;
+    case INTRN_ISGREATEREQUAL: relation = OPR_GE; break;
+    case INTRN_ISLESSGREATER: relation = OPR_NE; break;
+    case INTRN_ISUNORDERED: relation = OPERATOR_UNKNOWN; break;
+    default: return FALSE;
+  }
+  if (real != MTYPE_F4 && real != MTYPE_F8)
+    return FALSE;
+
+  TN *left_number = Build_TN_Of_Mtype(MTYPE_U8);
+  TN *right_number = Build_TN_Of_Mtype(MTYPE_U8);
+  TN *ordered = Build_TN_Of_Mtype(MTYPE_U8);
+  Compare_Floating(OPR_EQ, left_number, left, left, real, ops);
+  Compare_Floating(OPR_EQ, right_number, right, right, real, ops);
+  Expand_Binary_And(ordered, left_number, right_number, MTYPE_U8, ops);
+  if (id == INTRN_ISUNORDERED) {
+    Expand_Binary_Xor(result, ordered, Gen_Literal_TN(1, 4), MTYPE_U4, ops);
+    return TRUE;
+  }
+
+  TN *mask = Build_TN_Of_Mtype(MTYPE_U8);
+  Expand_Sub(mask, Zero_TN, ordered, MTYPE_U8, ops);
+  TN *safe_left = Quiet_Comparison_Operand(left, mask, real, ops);
+  TN *safe_right = Quiet_Comparison_Operand(right, mask, real, ops);
+  TN *ordered_result = Build_TN_Of_Mtype(MTYPE_U4);
+  Compare_Floating(relation, ordered_result, safe_left, safe_right, real, ops);
+  Expand_Binary_And(result, ordered_result, ordered, MTYPE_U4, ops);
+  return TRUE;
+}
+
 void Expand_Sqrt(TN *, TN *, TYPE_ID, OPS *)
 { ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support square root"); }
