@@ -4,11 +4,12 @@
 #include <stddef.h>
 #include "isa_gen.h"
 #include "rv64_ops.h"
+#include "corev_ops.h"
 
 int main()
 {
 #define RV64_NAME(name, bits) #name,
-  ISA_Create("RISCV64", RV64_ALL_OPS(RV64_NAME) NULL);
+  ISA_Create("RISCV64", RV64_ALL_OPS(RV64_NAME) XCVALU_OPS(CORE_V_ISA) XCVMAC_OPS(CORE_V_ISA) NULL);
 #undef RV64_NAME
   return 0;
 }

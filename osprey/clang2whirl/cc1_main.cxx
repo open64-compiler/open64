@@ -250,10 +250,10 @@ Add_RV64_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihi
   }
 }
 
-// Declare GCC's scalar rounding and enabled cache builtin spellings for Sema.
+// Declare GCC's scalar rounding and enabled RISC-V builtin spellings for Sema.
 // The WHIRL mapper consumes the reserved names without external definitions.
 static void
-Add_RV64_Compatibility_Builtins(CompilerInstance &clang)
+Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
 {
   const auto &features = clang.getTargetOpts().FeaturesAsWritten;
   auto enabled = [&](llvm::StringRef name) {
@@ -264,20 +264,36 @@ Add_RV64_Compatibility_Builtins(CompilerInstance &clang)
     }
     return false;
   };
-  std::string declarations =
-      "long __builtin_lceil(double);\n"
-      "long __builtin_lceilf(float);\n"
-      "long __builtin_lfloor(double);\n"
-      "long __builtin_lfloorf(float);\n";
-  if (enabled("zicbom"))
-    declarations +=
-        "void __builtin_riscv_zicbom_cbo_clean(const volatile void *);\n"
-        "void __builtin_riscv_zicbom_cbo_flush(const volatile void *);\n"
-        "void __builtin_riscv_zicbom_cbo_inval(const volatile void *);\n";
-  if (enabled("zicboz"))
-    declarations += "void __builtin_riscv_zicboz_cbo_zero(volatile void *);\n";
-  if (enabled("zicbop"))
-    declarations += "int __builtin_riscv_zicbop_cbo_prefetchi(unsigned long);\n";
+  std::string declarations;
+  if (!rv32) {
+    declarations =
+        "long __builtin_lceil(double);\n"
+        "long __builtin_lceilf(float);\n"
+        "long __builtin_lfloor(double);\n"
+        "long __builtin_lfloorf(float);\n";
+    if (enabled("zicbom"))
+      declarations +=
+          "void __builtin_riscv_zicbom_cbo_clean(const volatile void *);\n"
+          "void __builtin_riscv_zicbom_cbo_flush(const volatile void *);\n"
+          "void __builtin_riscv_zicbom_cbo_inval(const volatile void *);\n";
+    if (enabled("zicboz"))
+      declarations += "void __builtin_riscv_zicboz_cbo_zero(volatile void *);\n";
+    if (enabled("zicbop"))
+      declarations += "int __builtin_riscv_zicbop_cbo_prefetchi(unsigned long);\n";
+  }
+  if (rv32) {
+    // Clang provides part of XCValu with different prototypes. Use private
+    // names so Sema type-checks both families using the same GCC-compatible
+    // types. A missing ISA feature leaves the private name undeclared.
+    const bool xcvalu = enabled("xcvalu");
+    const bool xcvmac = enabled("xcvmac");
+#define CORE_V_BUILTIN(isa, id, suffix, result, params, kind, form, top, alternate) \
+    declarations += "#define __builtin_riscv_cv_" #suffix " __open64_corev_" #suffix "\n"; \
+    if (isa) declarations += #result " __open64_corev_" #suffix #params ";\n";
+#include "RISCV64/corev_builtins.def"
+#undef CORE_V_BUILTIN
+  }
+  if (declarations.empty()) return;
   const char *header = "/__open64_riscv_compat_builtins.h";
   auto &opts = clang.getPreprocessorOpts();
   if (clang.getLangOpts().CPlusPlus)
@@ -287,9 +303,8 @@ Add_RV64_Compatibility_Builtins(CompilerInstance &clang)
 }
 #endif
 
-// Parse Clang cc1 arguments and run the frontend. RV64 first translates
-// frontend-owned GCC options and supplies compatible builtin defaults,
-// including scalar alignment and declarations for the enabled CMO extensions.
+// Parse Clang cc1 arguments and run the frontend. RISC-V supplies
+// frontend-owned GCC option defaults and declares enabled compatibility builtins.
 int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   ensureSufficientStack();
   
@@ -402,12 +417,14 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
     if (zihintntl || !isa_spec.empty()) {
       Add_RV64_Version_Macros(*Clang, isa_spec, zihintntl);
     }
-    Add_RV64_Compatibility_Builtins(*Clang);
+    Add_RISCV_Compatibility_Builtins(*Clang, false);
     auto &model = Clang->getTargetOpts().CodeModel;
     if (Clang->getLangOpts().PICLevel != 0 && (model == "default" || model == "small")) {
       // GCC reports its position-independent code model as medany.
       model = "medium";
     }
+  } else if (Success && triple.getArch() == llvm::Triple::riscv32) {
+    Add_RISCV_Compatibility_Builtins(*Clang, true);
   }
 #endif
   // Infer the builtin include path if unspecified.

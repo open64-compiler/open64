@@ -923,17 +923,23 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, "-emit-llvm");
       add_string(args, "-triple");
 #ifdef TARG_RISCV64
-      add_string(args, isa == ISA_RV32I ? "riscv32-unknown-linux-gnu"
+      const boolean rv32 = RISCV_Is_RV32();
+      add_string(args, rv32 ? "riscv32-unknown-linux-gnu"
                                         : "riscv64-unknown-linux-gnu");
       add_string(args, "-target-abi");
       add_string(args, RISCV_ABI_Option());
-      if (isa != ISA_RV32I) {
+      if (!rv32) {
         add_string(args, "-target-feature");
         add_string(args, "+m");
       }
-      if (isa != ISA_RV32I && isa != ISA_RV64IM) {
+      if (!rv32 && isa != ISA_RV64IM) {
         add_string(args, "-target-feature");
         add_string(args, "+a");
+      }
+      const char *corev = RISCV_CoreV_Feature();
+      if (corev) {
+        add_string(args, "-target-feature");
+        add_string(args, (char *)corev);
       }
       const char *extension_feature = RISCV_GC_Extension_Feature();
       const boolean has_c = isa == ISA_RV64IMAFDC || isa == ISA_RV64GC ||
@@ -3854,7 +3860,7 @@ run_compiler (int argc, char *argv[])
     if (!xfa_flag && last_phase >= P_any_as) {
         for (i = 0; phase_order[i] != P_NONE; ++i) {
             if (phase_order[i] == P_be || phase_order[i] == P_ipl) {
-                error(isa == ISA_RV32I
+                error(RISCV_Is_RV32()
                       ? "RV32 driver does not produce object files from compiler input; use -S"
                       : "RV64 driver does not produce object files from compiler input; use -S");
                 return;

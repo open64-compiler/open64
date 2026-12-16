@@ -7,10 +7,10 @@
 #define OP_COPY_OPND 0
 #define OP_PREDICATE_OPND 0
 
-// RV64IM instructions allow a destination distinct from their inputs.
-inline BOOL OP_same_res(OP *)
+// CORE-V read/write destinations stay tied when shared allocation spills.
+inline BOOL OP_same_res(OP *op)
 {
-  return FALSE;
+  return TOP_is_same_res(OP_code(op));
 }
 
 // There are no predicate registers to save.

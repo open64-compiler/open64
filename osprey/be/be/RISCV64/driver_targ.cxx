@@ -8,10 +8,11 @@
 // before the backend creates machine operations or loads CG. RV64IMAFDC
 // and RV64GZK share the scalar tables for implemented IMAFD operations.
 // CG uses the architectural profile to control compressed output.
+// The scalar CORE-V subsets each select their matching scheduling table.
 void Initialize_Targ_Info(void)
 {
   FmtAssert(Target == TARGET_generic &&
-            ((Target_ABI == ABI_ilp32 && Target_ISA == TARGET_ISA_rv32i) ||
+            ((Target_ABI == ABI_ilp32 && RISCV_Is_RV32_ISA(Target_ISA)) ||
              (Target_ABI == ABI_lp64d && RV64_Has_FD(Target_ISA)) ||
              (Target_ABI == ABI_lp64 &&
               (Target_ISA == TARGET_ISA_rv64im || Target_ISA == TARGET_ISA_rv64ima ||
@@ -20,6 +21,8 @@ void Initialize_Targ_Info(void)
   ISA_SUBSET subset = ISA_SUBSET_rv64im;
   switch (Target_ISA) {
     case TARGET_ISA_rv32i: subset = ISA_SUBSET_rv32i; break;
+    case TARGET_ISA_rv32i_xcvalu: subset = ISA_SUBSET_rv32i_xcvalu; break;
+    case TARGET_ISA_rv32i_xcvmac: subset = ISA_SUBSET_rv32i_xcvmac; break;
     case TARGET_ISA_rv64ima: subset = ISA_SUBSET_rv64ima; break;
     case TARGET_ISA_rv64imafdc:
     case TARGET_ISA_rv64gzk:
@@ -34,6 +37,9 @@ void Initialize_Targ_Info(void)
   ABI_PROPERTIES_ABI abi = ABI_PROPERTIES_ABI_lp64;
   if (Target_ABI == ABI_ilp32) abi = ABI_PROPERTIES_ABI_ilp32;
   if (Target_ABI == ABI_lp64d) abi = ABI_PROPERTIES_ABI_lp64d;
-  TI_Initialize(abi, subset, PROCESSOR_generic);
+  PROCESSOR processor = PROCESSOR_generic;
+  if (subset == ISA_SUBSET_rv32i_xcvalu) processor = PROCESSOR_generic_xcvalu;
+  if (subset == ISA_SUBSET_rv32i_xcvmac) processor = PROCESSOR_generic_xcvmac;
+  TI_Initialize(abi, subset, processor);
   Init_Targ_Sim();
 }

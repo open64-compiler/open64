@@ -527,4 +527,3 @@ void Exp_Simulated_Op(const OP *op, OPS *ops, INT pc)
 }
 
 // Keep WHIRL literals explicit until an instruction selects its encoding.
-BOOL Target_Has_Immediate_Operand(WN *, WN *) { return FALSE; }

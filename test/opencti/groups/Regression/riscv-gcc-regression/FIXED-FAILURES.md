@@ -359,6 +359,25 @@ and multi-register values, floating-point software helpers, and C++ exception
 handling need separate coverage. The scalar CORE-V extensions and all vector
 features retain their existing scope.
 
+### Scalar XCValu and XCVmac at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The original CORE-V ISA switches stopped before the RV32 backend. | Only the base RV32I/ILP32 tuple was selectable. The frontend and target tables had no path for the two extension profiles. | Admit the two independent profiles and forward the selected feature to Clang. Reuse the existing ELF32 mapped WHIRL and the generated ILP32 register, instruction, and scheduling tables through `TI_Initialize`. SimpLight uses the same initialization and generated-table interfaces. |
+| Some XCValu names were unknown, while redeclaring the recognized names conflicted with Clang's operand types. XCVmac names were also unknown. | Clang supplies only part of the XCValu builtin family and uses wider operands in some declarations. | Route the public spellings through private typed declarations with GCC-compatible ILP32 types. Use existing WHIRL intrinsic calls and typed `PARM` nodes. A disabled extension diagnoses its source calls. SimpLight provides the corresponding target intrinsic-mapping pattern. |
+| Valid normalized MAC calls reached CG but tripped its immediate check. | Shared expansion materialized the constant into a register before the target hook received it. | Use the existing target immediate query to retain the last constant operand for normalization and clipping. XCValu can use a register form. XCVmac requires a five-bit constant and diagnoses out-of-range or variable operands. SimpLight also implements the target immediate query. |
+| Normalized register ALU and accumulate instructions need their destination value as an input. | Encoding `rd` once does not by itself tell allocation that the old value is live. | Record the read side of `rd` on a tied result TN and use the generated same-result property for shared allocation and spilling. The assembly printer encodes the register once. SimpLight has the same result/operand property for its tied instructions. |
+| The encoding audit found four discrepancies in sign- and zero-extension encodings. | An older CV32E40P manual assigned different function bits to the extend operations. | Use the current OpenHW encodings and independently check all 49 generated instruction forms against LLVM's integrated assembler. |
+| Native execution of the extension instruction traps in the installed RV32 QEMU. | The local emulator has no CORE-V implementation for the tested opcode. | Retain the `SIGILL` probe separately from the compile, diagnostic, and encoding results. Continue native execution verification on a CORE-V-capable simulator or target. |
+
+All 21 original scalar fixtures passed OpenCTI against GCC 14.3.0 with
+their declared RV32/ILP32 profiles at `-O0`. Four compiled, with 108
+matching instruction and immediate observations across their outputs.
+Seventeen were expected rejections. The checks matched 52 error sites
+and 12 warning sites by source location and diagnostic category.
+Seven RV32I and three RV64 OpenCTI controls also passed. Packed SIMD
+and XCVelw remain deferred.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |

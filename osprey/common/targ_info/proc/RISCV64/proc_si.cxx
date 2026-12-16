@@ -5,6 +5,29 @@
 #include "targ_isa_subset.h"
 #include "si_gen.h"
 #include "rv64_ops.h"
+#include "corev_ops.h"
+
+// Describe a one-issue scheduling model for each scalar CORE-V subset.
+// Machine uses the subset to validate scheduling coverage.
+static void Describe_CORE_V_Machine(const char *name, ISA_SUBSET subset)
+{
+  Machine(name, subset);
+  RESOURCE issue = RESOURCE_Create("issue", 1);
+  Instruction_Group("base integer", RISCV_BASE_OPS(RV64_TOP) TOP_UNDEFINED);
+  Any_Operand_Access_Time(0);
+  Any_Result_Available_Time(1);
+  Resource_Requirement(issue, 0);
+
+  if (subset == ISA_SUBSET_rv32i_xcvalu) {
+    Instruction_Group("scalar XCValu", XCVALU_OPS(CORE_V_TOP) TOP_UNDEFINED);
+  } else {
+    Instruction_Group("scalar XCVmac", XCVMAC_OPS(CORE_V_TOP) TOP_UNDEFINED);
+  }
+  Any_Operand_Access_Time(0);
+  Any_Result_Available_Time(1);
+  Resource_Requirement(issue, 0);
+  Machine_Done();
+}
 
 int main()
 {
@@ -57,6 +80,8 @@ int main()
     Resource_Requirement(issue, cycle);
 
   Machine_Done();
+  Describe_CORE_V_Machine("generic_xcvalu", ISA_SUBSET_rv32i_xcvalu);
+  Describe_CORE_V_Machine("generic_xcvmac", ISA_SUBSET_rv32i_xcvmac);
   Targ_SI_Done("targ_si");
   return 0;
 }

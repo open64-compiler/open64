@@ -8624,6 +8624,13 @@ DEF_INTRN_ENTRY(INTRN_RISCV_PREFETCH_I, "RISCV_PREFETCH_I", BYVAL, NOT_PURE, SID
                 DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE,
                 IRETURN_V, NULL, NULL, NULL)
 
+// Append scalar CORE-V operations to preserve the existing intrinsic IDs.
+#define CORE_V_BUILTIN(isa, id, suffix, result, params, kind, form, top, alternate) \
+  DEF_INTRN_ENTRY(INTRN_RISCV_CV_##id, "RISCV_CV_" #id, BYVAL, PURE, NO_SIDEEFFECTS, \
+                  DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE, IRETURN_##kind, NULL, "RISCV_CV_" #id, NULL)
+#include "RISCV64/corev_builtins.def"
+#undef CORE_V_BUILTIN
+
 /* END of DEF_INTRN_ENTRY */
 
 #if defined (DEF_INTRN_ENTRY)

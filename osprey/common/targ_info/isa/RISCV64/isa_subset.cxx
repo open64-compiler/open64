@@ -4,6 +4,7 @@
 #include "topcode.h"
 #include "isa_subset_gen.h"
 #include "rv64_ops.h"
+#include "corev_ops.h"
 
 int main()
 {
@@ -18,6 +19,10 @@ int main()
   ISA_SUBSET zicbop = ISA_Subset_Create(rv64gc, "rv64gc_zicbop");
   ISA_SUBSET zicboz = ISA_Subset_Create(rv64gc, "rv64gc_zicboz");
   ISA_SUBSET zbb = ISA_Subset_Create(rv64gc, "rv64gc_zbb");
+  ISA_SUBSET xcvalu = ISA_Subset_Create(rv32i, "rv32i_xcvalu");
+  ISA_SUBSET xcvmac = ISA_Subset_Create(rv32i, "rv32i_xcvmac");
+  Instruction_Group(xcvalu, XCVALU_OPS(CORE_V_TOP) TOP_UNDEFINED);
+  Instruction_Group(xcvmac, XCVMAC_OPS(CORE_V_TOP) TOP_UNDEFINED);
   Instruction_Group(zbb, RV64_ZBB_CTZ(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(zicbom, RV64_ZICBOM(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(zicbop, RV64_ZICBOP(RV64_TOP) TOP_UNDEFINED);
