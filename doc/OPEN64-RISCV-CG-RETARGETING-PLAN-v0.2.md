@@ -475,6 +475,14 @@ variant remain later work.
 
 ## Next Steps After the First RVV Gate
 
+**Current priority decision.** Defer all new vector implementation,
+including fixed-size vectors, scalable RVV, shuffle, vector ABI variants,
+auto-vectorization, and CORE-V packed SIMD. The steps below describe the
+later RVV work. During the deferral, qualify CORE-V fixtures separately at
+their declared RV32/ILP32 profile using GCC as the external reference.
+Review the [fixed-size vector WHIRL and shared CG proposal](OPEN64-RISCV-FIXED-VECTOR-DESIGN.md)
+before starting vector implementation.
+
 1. Qualify the admitted cases on RVV 1.0 hardware. Run the same OpenCTI
    correctness oracles at the board's advertised VLEN. Collect the CPU
    and ISA identities, tool versions, ELF attributes, and failing seeds
