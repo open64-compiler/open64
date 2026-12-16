@@ -15,6 +15,7 @@ esac
 set --
 case "$stem" in
     qemu-scalar-operations-*) start=scalar-operations-start.s ;;
+    qemu-half-records-*) start=half-records-start.s ;;
     qemu-volatile-global-*)
         start=volatile-global-start.s
         case "$stem" in
@@ -75,6 +76,10 @@ case "$stem" in
         grep -Eq ':- sh .*volatile' "$stem.cg.t"
         grep -Eq ':- lhu .*volatile' "$stem.cg.t"
         # Keep the QEMU parity check independent of compiler runtime helpers.
+        set --
+        ;;
+    qemu-half-records-*)
+        # These field loads transport the payload without arithmetic.
         set --
         ;;
     *)

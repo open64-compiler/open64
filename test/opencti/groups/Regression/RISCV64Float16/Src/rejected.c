@@ -22,6 +22,8 @@ union half_bits {
     _Float16 value;
     unsigned short bits;
 };
+
+union half_bits return_aggregate(void);
 #elif defined(TEST_DYNAMIC)
 extern float initialize_half(void);
 _Float16 half_dynamic = initialize_half();

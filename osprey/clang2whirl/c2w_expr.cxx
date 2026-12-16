@@ -4964,7 +4964,9 @@ WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
     return r;
   }
 #ifdef TARG_RISCV64
-  if (expr->getType()->isFloat16Type() && (r.IsArray() || r.IsDeref())) {
+  // A half field carries the two-byte object representation until a call
+  // or return explicitly converts it to the ABI carrier.
+  if (expr->getType()->isFloat16Type() && (r.IsArray() || r.IsDeref() || r.FieldId() != 0)) {
     return r.ConvertToRValue(_builder->TB().ConvertType(expr->getType()));
   }
 #endif

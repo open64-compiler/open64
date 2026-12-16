@@ -26,6 +26,7 @@ case "$stem" in
     indexed-storage|qemu-indexed-storage) source=indexed-storage.c ;;
     qemu-indexed-storage-lp64) abi=lp64; source=indexed-storage.c ;;
     qemu-scalar-operations-*) abi=${stem##*-}; source=scalar-operations.c ;;
+    qemu-half-records-*) abi=${stem##*-}; source=half-records.c ;;
     qemu-volatile-global-*) abi=${stem##*-}; source=volatile-global.c ;;
     storage-cxx) language=c++ ;;
     dependent-initializer) source=dependent-initializer.C; language=c++ ;;
@@ -69,6 +70,15 @@ case "$stem" in
             { cat inspect.log >&2; exit 1; }
         grep -Eq 'U2STID.*observed_half.*,[Vv]>' "$stem.T"
         grep -Eq 'U(4|8)U2LDID.*observed_half.*,[Vv]>' "$stem.T"
+        sh ../expression-run.sh "$stem" "$abi"
+        ;;
+    qemu-half-records-*)
+        "$@" > frontend.log 2>&1 || { cat frontend.log >&2; exit 1; }
+        "$inspector" -st -src "$stem.B" "$stem.T" > inspect.log 2>&1 ||
+            { cat inspect.log >&2; exit 1; }
+        grep -Fq 'return input->half;' "$stem.T"
+        grep -Eq 'U(4|8)U2ILOAD.*<field_id:' "$stem.T"
+        grep -Eq 'U(4|8)U2LDID.*value.*<field_id:' "$stem.T"
         sh ../expression-run.sh "$stem" "$abi"
         ;;
     qemu-scalar-operations-*)

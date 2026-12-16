@@ -192,6 +192,28 @@ components, and a scalar in read-only storage. Shared layout places the
 const-qualified C8 array in `.data` and GCC places it in `.rodata`. The
 scalar read-only control lands in `.rodata` with both compilers.
 
+## RV64 P1 scalar half fields and partial aggregate ABI
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `_Float16-nanboxing.c` rejected a union member. A function loading a half field after another statement also failed admission. | The mapper rejected all half field declarations and limited half-return bodies to one return statement. The ordinary member lvalue-to-rvalue path could use the ABI carrier instead of the two-byte memory type. | Admit ordinary half field storage and validate each return through the existing scalar ABI checks. Use the shared member layout and two-byte load, then apply the existing LP64 or LP64D return carrier. Keep by-value records containing half fields behind the ABI guard. |
+| The saved `mode-switch-ice-1.c` projection rejected a twelve-byte integer-only record. | RV64 aggregate admission required a multiple of eight bytes even though shared WHIRL lowering can transport an exact final byte, halfword, or word. | Classify the short final piece through `PLOC` and use the existing `RETURN_INFO` register slots. Shared formal, actual, and return lowering use the correct-width load or store. SimpLight and MIPS provide the equivalent aggregate-slot hooks. |
+
+Both lead fixtures now compile in the saved OpenCTI projection. Their
+original `-O` and `-O2` options and assembly expectations are separate
+from the `-O0` controls. The six OpenCTI half tests passed, including
+`float16-basic.c` on LP64 and LP64D, two half-field QEMU checks, and two
+rejection checks. The twelve-byte record passed the independent
+Open64/GCC checks in both directions on both ABIs. The caller guard
+checks confirm the final word does not overwrite adjacent fields.
+
+The 474 original binary16 rows were qualified from the frozen inputs.
+The 466 rows under RVV carry vector-related directives. Six root-level
+cases select Zfa with additional half extensions. One case uses an
+`-Ofast` atomic half increment. The remaining root-level case is
+`_Float16-nanboxing.c`. Seven other historical call-ABI failures still
+have RV32, skip, or other optimization requirements.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |
