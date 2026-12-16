@@ -908,6 +908,46 @@ inline INT32 PC_Incr_N(INT32 pc, UINT32 incr)
   return pc;
 }
 
+// Use the same per-PU discriminator for a symbol's definition and any
+// relocations that refer to it. Nonlocal names retain the assembler suffix.
+static const char *
+Qualified_Symbol_Suffix(ST *st, char *buffer, size_t capacity)
+{
+#if defined(KEY) && !defined(TARG_NVISA) && !defined(TARG_LOONGSON)
+  if (!strncmp(ST_name(st), ".range_table.", strlen(".range_table.")))
+    return "";
+#endif
+  if (!ST_is_export_local(st) || ST_class(st) != CLASS_VAR || ST_is_thread_local(st))
+    return Symbol_Name_Suffix;
+  if (ST_level(st) == GLOBAL_SYMTAB) {
+#ifdef KEY
+    if (!Emit_Global_Data && ST_sclass(st) != SCLASS_PSTATIC)
+      return "";
+#endif
+    snprintf(buffer, capacity, "%s%d", Label_Name_Separator, ST_index(st));
+  } else {
+    snprintf(buffer, capacity, "%s%d%s%d", Label_Name_Separator,
+             ST_pu(Get_Current_PU_ST()), Label_Name_Separator, ST_index(st));
+  }
+  return buffer;
+}
+
+// Append the definition's spelling to a relocation argument buffer. The
+// target caller supplies a named symbol, irrespective of its section.
+void
+EMT_Append_Qualified_Name(vstring *buffer, ST *st)
+{
+  FmtAssert(ST_name(st) && *ST_name(st), ("relocation requires a named symbol"));
+  char suffix[96];
+#if defined(BUILD_OS_DARWIN)
+  *buffer = vstr_concat(*buffer, underscorify(ST_name(st)));
+#else
+  *buffer = vstr_concat(*buffer, ST_name(st));
+#endif
+  *buffer = vstr_concat(*buffer, Qualified_Symbol_Suffix(st, suffix, sizeof(suffix)));
+}
+
+// Write the qualified assembler name used by shared symbol definitions.
 void
 EMT_Write_Qualified_Name (FILE *f, ST *st)
 {
@@ -947,33 +987,8 @@ EMT_Write_Qualified_Name (FILE *f, ST *st)
 #else /* defined(BUILD_OS_DARWIN) */
 	fputs(ST_name(st), f);
 #endif /* defined(BUILD_OS_DARWIN) */
-#if defined(KEY) && !defined(TARG_NVISA) && !defined(TARG_LOONGSON)
-// This name is already unique, don't change it.
-	if (!strncmp (ST_name(st), ".range_table.", strlen(".range_table.")))
-		return;
-#endif // KEY
-	if ( ST_is_export_local(st) && 
-             ST_class(st) == CLASS_VAR &&
-             !ST_is_thread_local(st) ) {
-		// local var, but being written out.
-		// so add suffix to help .s file distinguish names.
-		// assume that statics in mult. pu's will 
-		// get moved to global symtab, so don't need pu-num
-                if (ST_level(st) == GLOBAL_SYMTAB) {
-#ifdef KEY
-                    // bug 14517, OSP 490
-                    if (Emit_Global_Data || ST_sclass(st) == SCLASS_PSTATIC)
-#endif
-                        fprintf (f, "%s%d", Label_Name_Separator, ST_index(st));
-                }
-		else
-		    fprintf (f, "%s%d%s%d", Label_Name_Separator, 
-			ST_pu(Get_Current_PU_ST()),
-			Label_Name_Separator, ST_index(st) );
-	}
-	else if (*Symbol_Name_Suffix != '\0') {
-		fputs(Symbol_Name_Suffix, f);
-	}
+    char suffix[96];
+    fputs(Qualified_Symbol_Suffix(st, suffix, sizeof(suffix)), f);
   } else {
 #ifdef TARG_LOONGSON
 	fprintf (f, "%s%s%s%lld", ST_name(ST_base(st)),Label_Name_Prefix, 

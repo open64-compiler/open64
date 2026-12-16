@@ -55,7 +55,8 @@ static TOP Store_TOP(TYPE_ID storage_type, const TN *value)
 }
 
 // Use the existing OP tag service to pair the high relocation with its
-// consumer. The GOT path materializes the symbol itself before adding offsets.
+// consumer. The high operand uses the shared assembler symbol spelling.
+// The GOT path materializes the symbol itself before adding offsets.
 static void Expand_Static_Address(TN *result, ST *symbol, INT64 offset, OPS *ops)
 {
   if (ST_is_thread_local(symbol)) {
@@ -68,7 +69,7 @@ static void Expand_Static_Address(TN *result, ST *symbol, INT64 offset, OPS *ops
   TN *high = Build_TN_Of_Mtype(Pointer_Mtype);
   const LABEL_IDX tag = Gen_Tag();
   Build_OP(got ? TOP_auipc_got : TOP_auipc_pcrel, high,
-           Gen_Symbol_TN(symbol, got ? 0 : offset, TN_RELOC_NONE), ops);
+           Gen_Symbol_TN(symbol, got ? 0 : offset, TN_RELOC_RV64_NAMED_SYMBOL), ops);
   Set_OP_Tag(OPS_last(ops), tag);
   TN *address = got && offset != 0 ? Build_TN_Of_Mtype(Pointer_Mtype) : result;
   Build_OP(got ? TOP_ld_pcrel : TOP_addi_pcrel, address, high, Gen_Tag_TN(tag), ops);

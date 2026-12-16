@@ -3,6 +3,10 @@
 #ifndef OPEN64_RISCV_EXPAND_INCLUDED
 #define OPEN64_RISCV_EXPAND_INCLUDED
 
+// The ISA print template supplies the relocation syntax. The emitter hook
+// supplies the shared assembler name for the symbol operand.
+enum { TN_RELOC_RV64_NAMED_SYMBOL = 0x60 };
+
 // Return an existing GPR TN or append its literal materialization to ops.
 extern TN *RV64_Integral_Operand(TN *operand, TYPE_ID type, OPS *ops);
 

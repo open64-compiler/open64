@@ -208,6 +208,24 @@ source digests match the retained campaign.
 | Four saved inputs with ordinary direct calls such as `external_value()` failed with `RV64 CG requires fixed, prototyped scalar calls`. | The RV64 admission check rejected an absent prototype even when the WHIRL call had no actuals and the return used an ordinary scalar or void ABI. | Admit direct calls with zero actuals, no declared formals, and a supported scalar or void result. Reuse the regular WHIRL call, ABI classification, and CG expansion. All four saved recipes compile. OpenCTI verifies the call and return under QEMU and checks that calls with an actual argument still receive the diagnostic on LP64 and LP64D. |
 | An integer cast to double failed with `RV64 shared CG supports integer conversion to single precision`. A reduced LP64 return also exposed an incorrect result register class at emission. | The conversion hook selected only single-precision instructions. A direct double return under LP64 supplies an integer ABI register, while the conversion writes an FP register. | Select `fcvt.d.w`, `fcvt.d.wu`, `fcvt.d.l`, or `fcvt.d.lu` by source width and signedness. Transfer the bits with `fmv.x.d` when the return uses an integer register. Both ABI checks match GCC under QEMU for signed and unsigned extrema, directed rounding around 2^53, and the inexact flag. The fixture also covers the existing single-precision path. Of 18 saved cases, 17 compile and `pr110989.c` reaches the separate dynamic floating-to-integer rounding diagnostic. |
 
+## RV64 scalar and complex binary16 frontend admission at -O0
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Scalar half literals and direct formal-pointer dereferences failed admission. Indirect loads then requested an F8 carrier. | The checker recognized indexed operands but omitted the equivalent dereference and the plain literal storage path. The generic indirect lvalue reader applied the ABI type to a memory object. | Admit these scalar forms and use exact U2 storage through the normal lvalue builder. LP64 and LP64D OpenCTI checks verify halfword access, signed zero, and NaN payload preservation. |
+| Constant block-scope half and complex-half objects were rejected. Their first assembly replay referenced undefined symbols. | The checker treated file scope as a prerequisite for the existing static initializer. The RV64 high relocation bypassed the qualified name used for procedure statics in shared emission. | Admit constant procedure statics through normal declaration and initializer lowering. Use the shared name qualifier through the RV64 relocation callback. Both ABI checks assemble, link, and run against GCC under QEMU. |
+| Uninitialized automatic complex half objects and access to the real or imaginary field of a named object were rejected. | Complex half already had an exact four-byte storage record, while the generic complex expression path expects a floating complex machine type. | Admit automatic pair storage without an initializer and use the ordinary record-field access path for the two halfwords. OpenCTI compares reads and writes of both components and verifies the untouched component under QEMU. |
+| Half-to-float and float/double-to-half casts were rejected. The LP64 half-to-float return then selected an invalid cross-bank move. | The mapper gate did not recognize numeric casts from half storage. A generic integer conversion would consume the bit encoding. After widening, the LP64 helper result and return destination both use GPRs. | Use the existing half conversion bridge with the original source precision and the shared copy hook for same-bank type assertions. GCC and Open64 match on both ABIs for negative zero, subnormal widening, rounding ties, and a double input that would misround through float. |
+| Complex half arithmetic and by-value functions reported the scalar half capability diagnostic. | The existing four-byte storage record supplies neither executable complex value lowering nor the required multi-component calling convention. | Diagnose these two boundaries separately. Four OpenCTI negative checks verify the diagnostics and absence of a published WHIRL image. |
+
+The eight focused checks and all 41 existing binary16 checks passed.
+The pinned 538-case GCC regression subset at `-O0` produced 58 compile
+passes, 470 remaining binary16 diagnostics, and 10 fixed-size vector
+diagnostics. The comparison starts at the saved `e38cde7` screen and
+includes intervening fixes. On the immediate local baseline, 7 of 30
+reduced sources per ABI published readable WHIRL. This checkpoint
+raises that count to 21 per ABI.
+
 ## Open frontend feature boundaries
 
 | Symptom | Root cause | Required support |

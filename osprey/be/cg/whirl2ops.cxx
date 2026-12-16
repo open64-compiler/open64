@@ -4900,7 +4900,8 @@ Handle_Fms_Operation(WN* expr,
 
 
 /* Expand a WHIRL expression into a sequence of OPs. Return the result
- * TN. The caller can specify a 'result' TN if already known.
+ * TN. The caller can specify a 'result' TN if already known. Type
+ * assertions use the physical banks of ABI-assigned TNs for bit copies.
  *
  * The 'parent' WHIRL node for the expression is passed for cases where
  * the context is needed for expansion. Currently, this is used for
@@ -5574,6 +5575,26 @@ Expand_Expr (WN *expr, WN *parent, TN *result)
   Last_Mem_OP = OPS_last(&New_OPs);
   if (num_opnds > 3) {
     ErrMsg (EC_Unimplemented, "Expand_Expr: cannot handle more than 3 opnds");
+  }
+  if (opr == OPR_TAS && top != TOP_UNDEFINED && num_opnds == 1 &&
+      TN_is_register(result) && TN_is_register(opnd_tn[0]) &&
+      !TN_is_float(result) && TN_register_class(result) == TN_register_class(opnd_tn[0])) {
+    // ABI lowering can place a semantic FP value in a GPR. When both
+    // values already use the same bank, a selected cross-bank move
+    // becomes an ordinary copy of the payload.
+    const ISA_OPERAND_INFO *info = ISA_OPERAND_Info(top);
+    const ISA_OPERAND_VALTYP *from = ISA_OPERAND_INFO_Operand(info, 0);
+    const ISA_OPERAND_VALTYP *to = ISA_OPERAND_INFO_Result(info, 0);
+    if (ISA_OPERAND_VALTYP_Is_Register(from) &&
+        ISA_OPERAND_VALTYP_Is_Register(to) &&
+        ISA_OPERAND_VALTYP_Register_Class(from) != ISA_OPERAND_VALTYP_Register_Class(to) &&
+        (ISA_OPERAND_VALTYP_Register_Class(from) == TN_register_class(result) ||
+         ISA_OPERAND_VALTYP_Register_Class(to) == TN_register_class(result))) {
+      Exp_COPY(result, opnd_tn[0], &New_OPs);
+      Reset_TN_is_fpu_int(result);
+      Set_OP_To_WN_Map(expr);
+      return result;
+    }
   }
   if (top != TOP_UNDEFINED) {
     // Build_OP uses OP_opnds to determine # operands, 

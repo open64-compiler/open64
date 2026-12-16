@@ -80,9 +80,13 @@ ST *Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_
 // untouched when the AST requires a conversion with a rounding step.
 bool C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value);
 
+// Recognize a binary16 floating literal with an optional unary sign.
+bool C2W_Is_Binary16_Literal(const clang::Expr *expr);
+
 #ifdef TARG_RISCV64
 // Append a binary16 runtime conversion to the current block. The supplied
-// half type describes the ABI carrier. The call owns the input expression.
+// half type describes the ABI carrier. Widening yields F4 and narrowing
+// uses the original F4 or F8 input. The call owns the input expression.
 WN *RV64_Emit_Binary16_Conversion(WN *argument, TY_IDX half_ty, bool widen, SRCPOS position);
 #endif
 
