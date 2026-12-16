@@ -118,12 +118,12 @@ int main()
                           RV64_FP_NEGATE(RV64_TOP) RV64_I(RV64_TOP) TOP_vadd_vv,
                           RV64_SHIFT6(RV64_TOP) RV64_SHIFT5(RV64_TOP) TOP_UNDEFINED);
 
-  ISA_PRINT_TYPE convert = ISA_Print_Type_Create("unary floating-point conversion or bit copy", "%s %s,%s");
+  ISA_PRINT_TYPE unary = ISA_Print_Type_Create("unary register operation", "%s %s,%s");
   Name();
   Result(0);
   Operand(0);
-  Instruction_Print_Group(convert, RV64_FP_FROM_INT(RV64_TOP) RV64_FP_CONVERT(RV64_TOP)
-                          RV64_FP_MOVES(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Print_Group(unary, RV64_FP_FROM_INT(RV64_TOP) RV64_FP_CONVERT(RV64_TOP)
+                          RV64_FP_MOVES(RV64_TOP) RV64_ZBB_CTZ(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE truncate = ISA_Print_Type_Create("floating-point truncation", "%s %s,%s,rtz");
   Name();

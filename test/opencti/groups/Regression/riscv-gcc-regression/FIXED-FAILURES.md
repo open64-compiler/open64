@@ -272,6 +272,18 @@ forwarded and freestanding headers, the saved vector ABI source reaches
 the scalable WHIRL admission diagnostic. Its specific unprototyped
 vector-call diagnostic requires an admitted vector representation.
 
+### RV64 Zbb count trailing zeros at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The saved `pr106888.c` reached WHIRL as `CTZ` and stopped in RV64 intrinsic expansion. The driver also rejected the fixture's declared `rv64gc_zbb` profile. | Clang had a mapping for the builtin, but the generated RV64 ISA had no Zbb subset and the target hook had no width-specific selection. | Pass Zbb through the ordinary driver target tuple and Clang feature arguments. Generate `ctzw` and `ctz` using the standard operand, packer, and printer tables. Select the appropriate instruction from the shared intrinsic operand type. |
+
+The original source assembles at `-O0` with one `ctzw` on RV64GC/Zbb
+and LP64. Its mask remains in the unoptimized result. The two OpenCTI
+ABI controls verify both widths in WHIRL and assembly and run the
+resulting ELF under QEMU. The selected input bits distinguish 31 for
+the word case from 40 for the XLEN case.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |

@@ -14,7 +14,8 @@ int main()
   ISA_Registers_Begin("RISCV64");
   const int integer_profiles = (1 << ISA_SUBSET_rv64im) | (1 << ISA_SUBSET_rv64ima);
   const int fd_profiles = (1 << ISA_SUBSET_rv64gc) | (1 << ISA_SUBSET_rv64gc_zicbom) |
-                          (1 << ISA_SUBSET_rv64gc_zicbop) | (1 << ISA_SUBSET_rv64gc_zicboz);
+                          (1 << ISA_SUBSET_rv64gc_zicbop) | (1 << ISA_SUBSET_rv64gc_zicboz) |
+                          (1 << ISA_SUBSET_rv64gc_zbb);
   const int vector_profile = 1 << ISA_SUBSET_rv64gcv;
   const ISA_REGISTER_CLASS gpr = ISA_Register_Class_Create("integer", 64, true, false);
   const ISA_REGISTER_CLASS fpr = ISA_Register_Class_Create("float", 64, true, false);
