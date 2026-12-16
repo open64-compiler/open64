@@ -26,3 +26,16 @@ void asm_clobber_registers(void)
 {
     __asm__ volatile("li ra, 0\nli s1, 0" : : : "ra", "s1");
 }
+
+float asm_float_add(float value, float addend)
+{
+    float sum;
+    __asm__("fadd.s %0, %1, %2" : "=&f"(sum) : "f"(value), "f"(addend));
+    return sum;
+}
+
+double asm_double_tied(double value, double addend)
+{
+    __asm__("fadd.d %0, %0, %1" : "+f"(value) : "f"(addend));
+    return value;
+}

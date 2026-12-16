@@ -284,6 +284,19 @@ ABI controls verify both widths in WHIRL and assembly and run the
 resulting ELF under QEMU. The selected input bits distinguish 31 for
 the word case from 40 for the XLEN case.
 
+### RV64 floating-point inline asm and frontend diagnostics at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The RV64 projection of `spill-12.c` rejected a floating-point asm output and could print a corrupt constraint spelling. | The mapper accepted integer register constraints only. Clang 23 returns a temporary string for the constraint, while validation kept a non-owning view into it. The RV64 asm TN hook also had no F4/F8 register case. | Keep the constraint spelling alive and admit scalar `f` operands. Select an FP TN in the existing target asm operand hook, following SimpLight. Shared WHIRL mapping, tying, allocation and assembly substitution handle the rest. |
+| The compile screen treated three RV64 crypto operand tests and a malformed vector calling-convention attribute as failures. | The screen counted rejection as failure without checking the intended semantic diagnostic. | OpenCTI checked required constant arguments, both immediate-range endpoints, and the invalid vector attribute under the corresponding Clang frontend profiles. These checks stop at the diagnostic boundary. |
+| The GNU89 fixtures appeared to fail on implicit `int`. | The compile-only projection omitted the C dialect option. | Verify an implicit-`int` K&R control under explicit `-std=gnu89` through assembly and check its modern-dialect rejection. With GNU89, `pr114639-1.c` proceeds to the unsupported `__builtin_apply` extension. |
+
+The scalar QEMU control passes with a single-precision early-clobber
+output and a double-precision tied output. The original `spill-12.c`
+assembles when projected to RV64GCV/LP64D at `-O0`. Its GCC test
+oracle requires RV32GCV/ILP32, save/restore helpers, and `-O3`.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |
