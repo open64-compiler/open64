@@ -64,7 +64,7 @@
 //			   int max_regnum,
 //			   const char *def_name_format,
 //			   const char **names,
-//			   int isa_mask )
+//                           int isa_mask, int bit_size = 0 )
 //	Describe the registers of a class. <rclass> specifies the register
 //	class. <min_regnum> specifies the lowest numbered register.
 //	<max_regnum> specifies the highest numbered register.
@@ -74,7 +74,8 @@
 //	which specifies reg names -- if an index is NULL, the name
 //	is generated using <def_name_format>. <names> itself may be
 //	NULL if <def_name_format> is valid for all registes.
-//	<isa_mask> indicates which ISA levels this description is valid 
+//      A nonzero bit_size overrides the class width for this register set.
+//      <isa_mask> indicates which ISA levels this description is valid
 //	for. ISA_Register_Set may be called multiple times for a given 
 //	register class if the register usage differs amoung the ISA levels.
 //
@@ -132,7 +133,7 @@ void ISA_Register_Set( ISA_REGISTER_CLASS rclass,
 		       int max_regnum,
 		       const char *def_name_format,
 		       const char **names,
-		       int isa_mask );
+                       int isa_mask, int bit_size = 0 );
 void ISA_Register_Subclass_Create( const char *name,
 				   ISA_REGISTER_CLASS rclass,
 				   int count,

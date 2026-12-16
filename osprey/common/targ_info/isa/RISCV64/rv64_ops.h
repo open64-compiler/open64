@@ -7,22 +7,29 @@
 // The instruction forms admitted by the assembly-first RV64 port.
 // Each entry has its mnemonic and fixed instruction bits. Consumers supply
 // the variable fields from the format named by the containing list.
-#define RV64_R(X) \
+#define RISCV_BASE_R(X) \
   X(add, 0x00000033) X(sub, 0x40000033) X(sll, 0x00001033) \
   X(slt, 0x00002033) X(sltu, 0x00003033) X(xor, 0x00004033) \
   X(srl, 0x00005033) X(sra, 0x40005033) X(or, 0x00006033) \
-  X(and, 0x00007033) X(addw, 0x0000003b) X(subw, 0x4000003b) \
-  X(sllw, 0x0000103b) X(srlw, 0x0000503b) X(sraw, 0x4000503b) \
+  X(and, 0x00007033)
+
+#define RV64_WORD_R(X) \
+  X(addw, 0x0000003b) X(subw, 0x4000003b) \
+  X(sllw, 0x0000103b) X(srlw, 0x0000503b) X(sraw, 0x4000503b)
+
+#define RV64_M_R(X) \
   X(mul, 0x02000033) X(mulh, 0x02001033) X(mulhsu, 0x02002033) \
   X(mulhu, 0x02003033) X(div, 0x02004033) X(divu, 0x02005033) \
   X(rem, 0x02006033) X(remu, 0x02007033) X(mulw, 0x0200003b) \
   X(divw, 0x0200403b) X(divuw, 0x0200503b) X(remw, 0x0200603b) \
   X(remuw, 0x0200703b)
 
-#define RV64_I(X) \
+#define RV64_R(X) RISCV_BASE_R(X) RV64_WORD_R(X) RV64_M_R(X)
+#define RISCV_BASE_I(X) \
   X(addi, 0x00000013) X(slti, 0x00002013) X(sltiu, 0x00003013) \
-  X(xori, 0x00004013) X(ori, 0x00006013) X(andi, 0x00007013) \
-  X(addiw, 0x0000001b)
+  X(xori, 0x00004013) X(ori, 0x00006013) X(andi, 0x00007013)
+#define RV64_WORD_I(X) X(addiw, 0x0000001b)
+#define RV64_I(X) RISCV_BASE_I(X) RV64_WORD_I(X)
 
 #define RV64_SHIFT6(X) \
   X(slli, 0x00001013) X(srli, 0x00005013) X(srai, 0x40005013)
@@ -30,13 +37,16 @@
 #define RV64_SHIFT5(X) \
   X(slliw, 0x0000101b) X(srliw, 0x0000501b) X(sraiw, 0x4000501b)
 
-#define RV64_LOAD(X) \
-  X(lb, 0x00000003) X(lh, 0x00001003) X(lw, 0x00002003) \
-  X(ld, 0x00003003) X(lbu, 0x00004003) X(lhu, 0x00005003) \
-  X(lwu, 0x00006003)
+#define RISCV_SIGNED_LOAD(X) X(lb, 0x00000003) X(lh, 0x00001003) X(lw, 0x00002003)
+#define RISCV_NARROW_UNSIGNED_LOAD(X) X(lbu, 0x00004003) X(lhu, 0x00005003)
+#define RV64_DOUBLE_LOAD(X) X(ld, 0x00003003)
+#define RV64_UNSIGNED_WORD_LOAD(X) X(lwu, 0x00006003)
+#define RV64_LOAD(X) RISCV_SIGNED_LOAD(X) RV64_DOUBLE_LOAD(X) \
+  RISCV_NARROW_UNSIGNED_LOAD(X) RV64_UNSIGNED_WORD_LOAD(X)
 
-#define RV64_STORE(X) \
-  X(sb, 0x00000023) X(sh, 0x00001023) X(sw, 0x00002023) X(sd, 0x00003023)
+#define RISCV_BASE_STORE(X) X(sb, 0x00000023) X(sh, 0x00001023) X(sw, 0x00002023)
+#define RV64_DOUBLE_STORE(X) X(sd, 0x00003023)
+#define RV64_STORE(X) RISCV_BASE_STORE(X) RV64_DOUBLE_STORE(X)
 
 #define RV64_BRANCH(X) \
   X(beq, 0x00000063) X(bne, 0x00001063) X(blt, 0x00004063) \
@@ -137,9 +147,22 @@
 // Relocated forms of the same real instructions. The low operand names
 // the label on the AUIPC that owns the high relocation.
 #define RV64_PCREL_HI(X) X(auipc_pcrel, 0x00000017) X(auipc_got, 0x00000017)
-#define RV64_PCREL_LO(X) X(addi_pcrel, 0x00000013) X(ld_pcrel, 0x00003003)
+#define RISCV_PCREL_ADD(X) X(addi_pcrel, 0x00000013)
+#define RV64_PCREL_LOAD(X) X(ld_pcrel, 0x00003003)
+#define RV32_PCREL_LOAD(X) X(lw_pcrel, 0x00002003)
+#define RV64_PCREL_LO(X) RISCV_PCREL_ADD(X) RV64_PCREL_LOAD(X)
 #define RV64_IM_OPS(X) RV64_REAL_OPS(X) RV64_DUMMY_OPS(X) RV64_SIMULATED_OPS(X) \
   RV64_PCREL_HI(X) RV64_PCREL_LO(X)
+// Common base instructions are inherited by the RV64 subsets.
+#define RISCV_BASE_OPS(X) RISCV_BASE_R(X) RISCV_BASE_I(X) RV64_SHIFT6(X) \
+  RISCV_SIGNED_LOAD(X) RISCV_NARROW_UNSIGNED_LOAD(X) RISCV_BASE_STORE(X) \
+  RV64_BRANCH(X) RV64_U(X) RV64_J(X) RV64_JR(X) RV64_FIXED(X) \
+  RV64_DUMMY_OPS(X) RV64_SIMULATED_OPS(X) RV64_PCREL_HI(X) RISCV_PCREL_ADD(X) \
+  RV32_PCREL_LOAD(X) RV64_LINK_TRANSFERS(X)
+#define RV64_IM_EXTRA_OPS(X) RV64_WORD_R(X) RV64_M_R(X) RV64_WORD_I(X) \
+  RV64_SHIFT5(X) RV64_DOUBLE_LOAD(X) RV64_UNSIGNED_WORD_LOAD(X) \
+  RV64_DOUBLE_STORE(X) RV64_PCREL_LOAD(X)
+
 // Each RVV configuration fixes SEW, LMUL=1 and agnostic register policies.
 #define RV64_VSET(X) X(vsetvli_e32m1, 0x0d007057)
 #define RV64_VLOAD(X) X(vle32_v, 0x02006007)
@@ -180,7 +203,7 @@
 #define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_LR(X) RV64_SC(X) \
   RV64_FENCE(X) RV64_ATOMIC_PSEUDOS(X) RV64_FP(X) RV64_VECTOR(X) RV64_FP_MEMORY(X) RV64_FP_COMPARE(X) \
   RV64_FP_CONVERSIONS(X) RV64_FP_MOVES(X) RV64_FP_NEGATE(X) RV64_LINK_TRANSFERS(X) \
-  RV64_CACHE_BLOCK(X) RV64_ZICBOP(X) RV64_ZBB_CTZ(X)
+  RV64_CACHE_BLOCK(X) RV64_ZICBOP(X) RV64_ZBB_CTZ(X) RV32_PCREL_LOAD(X)
 #define RV64_TOP(name, bits) TOP_##name,
 
 #endif

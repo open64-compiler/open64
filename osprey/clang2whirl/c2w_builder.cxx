@@ -279,7 +279,7 @@ void
 WhirlBuilder::Initialize(const char *infile, const char *outfile) {
   TRACE_FUNC();
 #ifdef TARG_RISCV64
-  TARGET_64BIT = TRUE;
+  TARGET_64BIT = Context()->getTargetInfo().getABI() != "ilp32";
 #else
   // The default address space determines the ordinary source pointer ABI.
 #if LLVM_VERSION_MAJOR >= 23
@@ -329,11 +329,16 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
   Irb_File_Name = (char *) outfile;
 
 #ifdef TARG_RISCV64
-  ISA_Name = "rv64gc";
-  if (Context()->getTargetInfo().getABI() == "lp64") {
-    ABI_Name = "lp64";
+  if (!TARGET_64BIT) {
+    ISA_Name = "rv32i";
+    ABI_Name = "ilp32";
   } else {
-    ABI_Name = "lp64d";
+    ISA_Name = "rv64gc";
+    if (Context()->getTargetInfo().getABI() == "lp64") {
+      ABI_Name = "lp64";
+    } else {
+      ABI_Name = "lp64d";
+    }
   }
 #endif
 

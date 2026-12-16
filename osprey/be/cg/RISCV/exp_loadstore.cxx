@@ -31,7 +31,9 @@ static TOP Load_TOP(TYPE_ID result_type, TYPE_ID storage_type, const TN *result)
     case MTYPE_I2: return TOP_lh;
     case MTYPE_U2: return TOP_lhu;
     case MTYPE_I4: return TOP_lw;
-    case MTYPE_U4: return MTYPE_byte_size(result_type) == 8 ? TOP_lwu : TOP_lw;
+    case MTYPE_A4: return TOP_lw;
+    case MTYPE_U4: return Is_Target_64bit() && MTYPE_byte_size(result_type) == 8
+                              ? TOP_lwu : TOP_lw;
     case MTYPE_I8: case MTYPE_U8: case MTYPE_A8: return TOP_ld;
     case MTYPE_F4: return TN_is_float(result) ? TOP_flw : TOP_lw;
     case MTYPE_F8: return TN_is_float(result) ? TOP_fld : TOP_ld;
@@ -46,7 +48,7 @@ static TOP Store_TOP(TYPE_ID storage_type, const TN *value)
   switch (storage_type) {
     case MTYPE_I1: case MTYPE_U1: return TOP_sb;
     case MTYPE_I2: case MTYPE_U2: return TOP_sh;
-    case MTYPE_I4: case MTYPE_U4: return TOP_sw;
+    case MTYPE_I4: case MTYPE_U4: case MTYPE_A4: return TOP_sw;
     case MTYPE_I8: case MTYPE_U8: case MTYPE_A8: return TOP_sd;
     case MTYPE_F4: return TN_is_float(value) ? TOP_fsw : TOP_sw;
     case MTYPE_F8: return TN_is_float(value) ? TOP_fsd : TOP_sd;
@@ -57,7 +59,7 @@ static TOP Store_TOP(TYPE_ID storage_type, const TN *value)
 
 // Use the existing OP tag service to pair the high relocation with its
 // consumer. The high operand uses the shared assembler symbol spelling.
-// The GOT path materializes the symbol itself before adding offsets.
+// The GOT path loads a pointer of the selected ABI width before adding offsets.
 static void Expand_Static_Address(TN *result, ST *symbol, INT64 offset, OPS *ops)
 {
   if (ST_is_thread_local(symbol)) {
@@ -73,7 +75,8 @@ static void Expand_Static_Address(TN *result, ST *symbol, INT64 offset, OPS *ops
            Gen_Symbol_TN(symbol, got ? 0 : offset, TN_RELOC_RV64_NAMED_SYMBOL), ops);
   Set_OP_Tag(OPS_last(ops), tag);
   TN *address = got && offset != 0 ? Build_TN_Of_Mtype(Pointer_Mtype) : result;
-  Build_OP(got ? TOP_ld_pcrel : TOP_addi_pcrel, address, high, Gen_Tag_TN(tag), ops);
+  const TOP got_load = Is_Target_32bit() ? TOP_lw_pcrel : TOP_ld_pcrel;
+  Build_OP(got ? got_load : TOP_addi_pcrel, address, high, Gen_Tag_TN(tag), ops);
   if (address != result) {
     Expand_Add(result, address, Gen_Literal_TN(offset, 8), Pointer_Mtype, ops);
   }
@@ -300,21 +303,21 @@ void Expand_Misaligned_Load(OPCODE opcode, TN *result, TN *base, TN *disp,
   const INT start = Resolve_Byte_Sequence(base, disp, bytes, ops);
   TN *value = Zero_TN;
   for (INT i = 0; i < bytes; ++i) {
-    TN *part = Build_TN_Of_Mtype(MTYPE_U8);
+    TN *part = Build_TN_Of_Mtype(Pointer_Mtype);
     Build_OP(TOP_lbu, part, base, Gen_Literal_TN(start + i, 4), ops);
     if (V_volatile(variant)) Set_OP_volatile(OPS_last(ops));
     const INT significance = Target_Byte_Sex == BIG_ENDIAN ? bytes - 1 - i : i;
     if (significance != 0) {
-      TN *shifted = Build_TN_Of_Mtype(MTYPE_U8);
+      TN *shifted = Build_TN_Of_Mtype(Pointer_Mtype);
       Expand_Shift(shifted, part, Gen_Literal_TN(8 * significance, 4),
-                   MTYPE_U8, shift_left, ops);
+                   Pointer_Mtype, shift_left, ops);
       part = shifted;
     }
     if (i == 0) {
       value = part;
     } else {
-      TN *joined = Build_TN_Of_Mtype(MTYPE_U8);
-      Expand_Binary_Or(joined, value, part, MTYPE_U8, ops);
+      TN *joined = Build_TN_Of_Mtype(Pointer_Mtype);
+      Expand_Binary_Or(joined, value, part, Pointer_Mtype, ops);
       value = joined;
     }
   }
@@ -341,11 +344,11 @@ void Expand_Misaligned_Store(TYPE_ID type, TN *value, TN *base, TN *disp,
     return;
   }
   if (TN_is_float(value)) {
-    TN *bits = Build_TN_Of_Mtype(MTYPE_U8);
+    TN *bits = Build_TN_Of_Mtype(Pointer_Mtype);
     Build_OP(type == MTYPE_F4 ? TOP_fmv_x_w : TOP_fmv_x_d, bits, value, ops);
     value = bits;
   } else {
-    value = RV64_Integral_Operand(value, MTYPE_U8, ops);
+    value = RV64_Integral_Operand(value, Pointer_Mtype, ops);
   }
   const INT bytes = MTYPE_byte_size(type);
   const INT start = Resolve_Byte_Sequence(base, disp, bytes, ops);
@@ -353,9 +356,9 @@ void Expand_Misaligned_Store(TYPE_ID type, TN *value, TN *base, TN *disp,
     TN *part = value;
     const INT significance = Target_Byte_Sex == BIG_ENDIAN ? bytes - 1 - i : i;
     if (significance != 0) {
-      part = Build_TN_Of_Mtype(MTYPE_U8);
+      part = Build_TN_Of_Mtype(Pointer_Mtype);
       Expand_Shift(part, value, Gen_Literal_TN(8 * significance, 4),
-                   MTYPE_U8, shift_lright, ops);
+                   Pointer_Mtype, shift_lright, ops);
     }
     Build_OP(TOP_sb, part, base, Gen_Literal_TN(start + i, 4), ops);
     if (V_volatile(variant)) Set_OP_volatile(OPS_last(ops));

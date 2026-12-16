@@ -13,6 +13,7 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_auipc_pcrel: case TOP_auipc_got: return "auipc";
     case TOP_addi_pcrel: return "addi";
     case TOP_ld_pcrel: return "ld";
+    case TOP_lw_pcrel: return "lw";
     case TOP_jalr_call:
     case TOP_ret: return "jalr";
 #define RV64_AMO_ASM(op, width) \
@@ -266,7 +267,7 @@ int main()
   Result(0);
   Operand(1);
   Operand(0);
-  Instruction_Print_Group(pcrel_load, TOP_ld_pcrel, TOP_UNDEFINED);
+  Instruction_Print_Group(pcrel_load, TOP_ld_pcrel, TOP_lw_pcrel, TOP_UNDEFINED);
 
   ISA_PRINT_TYPE cache_block = ISA_Print_Type_Create("cache block management", "%s (%s)");
   Name();

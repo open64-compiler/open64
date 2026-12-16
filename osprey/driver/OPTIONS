@@ -1332,12 +1332,12 @@ I-u%s		;		Cc	ld	"-u %s"
 %%% gcc compiler options
 
 #ifdef TARG_RISCV64
--m32       Validate_RISCV_Option("-mabi","ilp32","lp64"); ALL NONE ""
-        "Reject 32-bit ABI selection for the native RISC-V target"
+-m32       Parse_RISCV_ABI("ilp32"); ALL NONE ""
+        "Select the 32-bit RISC-V ABI"
 -march=%s  Parse_RISCV_March(optargs); ALL NONE ""
-        "Select RV64IM, RV64IMA, RV64GC, RV64GC with Zihintntl, or RV64GCV"
+        "Select RV32I, RV64IM, RV64IMA, RV64GC, RV64GC with Zihintntl, or RV64GCV"
 -mabi=%s   Parse_RISCV_ABI(optargs); ALL NONE ""
-        "Select LP64 for RV64IM/A or LP64/LP64D for RV64GC, and LP64D for RV64GCV"
+        "Select ILP32 for RV32I, LP64 for RV64IM/A, LP64/LP64D for RV64GC, or LP64D for RV64GCV"
 -misa-spec=%s ; ALL anyfe "-misa-spec=%s"
         "Select RISC-V ISA version predefines for the frontend"
 -mcpu=%s   Validate_RISCV_Option("-mcpu",optargs,"generic"); ALL NONE ""

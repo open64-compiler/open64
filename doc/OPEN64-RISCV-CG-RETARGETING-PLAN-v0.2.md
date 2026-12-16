@@ -473,6 +473,24 @@ data or masks, other operations and predicate forms, general
 vectorization, scalable spilling, and the vector calling-convention
 variant remain later work.
 
+## RV32I/ILP32 scalar checkpoint
+
+The existing RISC-V driver selects `rv32i/ilp32` and invokes clang2whirl
+with the RV32 source ABI. The existing mapped WHIRL writer emits ELF32.
+The backend selects the generated ILP32/RV32I/generic tuple, then uses
+shared procedure initialization, expansion, CFG, allocation, stack layout,
+assembly emission and finalization. Four-byte address initializers retain
+the common storage and initializer traversal. PIC uses PC-relative GOT
+references, with four-byte GOT loads and no per-procedure GP setup.
+
+The freestanding `-O0` gate covers word-sized scalar integer and pointer
+operations, signed and unsigned branches, loops, direct and indirect
+calls, narrow scalar returns, arguments beyond the eight register slots,
+and GCC interoperability. Software arithmetic helpers, multi-register and
+aggregate passing, and exception handling remain future scalar gates.
+XCValu and XCVmac can proceed on this base. XCVelw has a separate memory
+and event contract. All vector implementation stays deferred.
+
 ## Next Steps After the First RVV Gate
 
 **Current priority decision.** Defer all new vector implementation,

@@ -1,4 +1,4 @@
-// Define the RV64 assembly conventions consumed by shared compiler code.
+// Define the RISC-V assembly conventions consumed by shared compiler code.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #ifndef RISCV64_CONFIG_ASM_INCLUDED
@@ -31,8 +31,9 @@
 #define AS_HALF_UNALIGNED AS_HALF
 #define AS_WORD_UNALIGNED AS_WORD
 #define AS_DWORD_UNALIGNED AS_DWORD
-#define AS_ADDRESS AS_DWORD
-#define AS_ADDRESS_UNALIGNED AS_DWORD
+// Shared symbol and label initializer emitters use the selected pointer width.
+#define AS_ADDRESS (Is_Target_32bit() ? AS_WORD : AS_DWORD)
+#define AS_ADDRESS_UNALIGNED AS_ADDRESS
 #define AS_ALIGN ".p2align"
 #define AS_COM ".comm"
 #define AS_ORIGIN ".org"

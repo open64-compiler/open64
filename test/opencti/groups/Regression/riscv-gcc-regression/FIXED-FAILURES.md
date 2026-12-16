@@ -337,6 +337,28 @@ encoding, and LLVM produced and disassembled the RV32 ELF object.
 [OpenHW extension definitions](https://github.com/openhwfoundation/cv32e40p/blob/master/docs/source/instruction_set_extensions.rst)
 · [GCC CORE-V builtins](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/CORE-V-Built-in-Functions.html)
 
+### RV32I/ILP32 shared scalar CG at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The driver rejected `-march=rv32i -mabi=ilp32`, so a simple C or C++ source could not reach shared CG. | Driver option parsing, Clang target selection, target configuration, and the RISC-V mapped ELF check assumed LP64 widths. | Forward the RV32I/ILP32 tuple. Use Clang's ILP32 type model and the existing ELF32 mapped WHIRL writer. The reader recognizes ILP32 from the ELF class and rejects mismatched ISA/ABI pairs before mapping sections. SimpLight supplies the pointer-model counterpart in `common/com/SL/config_targ.cxx` and uses the same mapped writer. |
+| Applying RV64 instruction and ABI defaults to ILP32 would allocate 64-bit GPRs, consume eight-byte argument slots, and select RV64-only word operations. | The generated register width was fixed for a register class, the register profile mask had eight bits, and several expansion hooks assumed XLEN=64. | Generate an RV32I base subset and a 32-bit register set with the shared generators. Initialize ILP32 through `TI_Initialize`, use four-byte ABI slots, and select native-width instructions in the RISC-V CG hooks. SimpLight uses the same ABI and subset generators, parameter-location APIs, and local allocation, with its own 32-bit expansion. |
+| A global pointer initializer occupied four bytes in shared layout but used an eight-byte assembler directive and an `R_RISCV_64` relocation. | The target's `AS_ADDRESS` was fixed to the LP64 directive while shared `Write_Symbol` advanced by ILP32 pointer width. | Make the target directive follow the selected pointer width. Shared `Write_Symbol` retains ownership of initializer traversal, layout, and addends. The OpenCTI case requires `R_RISCV_32` for the pointer. SimpLight selects its corresponding `AS_ADDRESS` during target configuration. |
+| RV32 PIC reached an assertion expanding a symbolic GP displacement in a non-leaf prologue. | The legacy shared entry sequence assumed that PIC required the procedure to initialize GP. RISC-V GOT references use PC-relative relocations. | Let the target decline the legacy GP prologue and retain the shared entry/exit, allocation, and frame path. The RV32 target loads the GOT entry with `lw` and pairs its low relocation with the high relocation. SimpLight retains the default GP setup in shared `calls.cxx`. |
+| GCC emits `__mulsi3` for a variable integer multiply on RV32I. Open64 cannot yet lower that source operation on the base ISA. | The M extension is unavailable and the RV32 path lacks software-helper lowering for multiplication, division, and remainder. | The compiler diagnoses the pending feature before emitting a procedure. An OpenCTI case checks the GCC helper reference and Open64's diagnostic independently. SimpLight's existing divide-to-intrinsic path in `be/com/wn_lower.cxx` provides a reference for future runtime-helper lowering. |
+
+All seven RV32 OpenCTI cases passed. The gate uses freestanding C and C++
+at `-O0` with exceptions disabled. The default C++ exception mode reached
+a separate `EH_Prune_Range_List` crash during bring-up. Four QEMU executions
+cover GCC alone, Open64 calling GCC, GCC calling Open64, and GCC calling
+PIC Open64 code. The C++ addition template exercises
+signed and unsigned values, formal, local and global storage, narrow returns,
+a ninth stack argument, an indirect call, and a void call. The existing
+RV64 scalar semantics and unaligned load/store checks also pass. Aggregate
+and multi-register values, floating-point software helpers, and C++ exception
+handling need separate coverage. The scalar CORE-V extensions and all vector
+features retain their existing scope.
+
 ## RV64 cache management at `-O0`
 
 | Symptom | Root cause | Resolution |

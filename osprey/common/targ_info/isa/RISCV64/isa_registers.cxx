@@ -1,4 +1,4 @@
-// Generate RV64 register files and the fixed vector predicate subclass.
+// Generate RISC-V register files and the fixed vector predicate subclass.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include <stddef.h>
@@ -12,6 +12,7 @@
 int main()
 {
   ISA_Registers_Begin("RISCV64");
+  const int ilp32_profile = 1 << ISA_SUBSET_rv32i;
   const int integer_profiles = (1 << ISA_SUBSET_rv64im) | (1 << ISA_SUBSET_rv64ima);
   const int fd_profiles = (1 << ISA_SUBSET_rv64gc) | (1 << ISA_SUBSET_rv64gc_zicbom) |
                           (1 << ISA_SUBSET_rv64gc_zicbop) | (1 << ISA_SUBSET_rv64gc_zicboz) |
@@ -21,9 +22,10 @@ int main()
   const ISA_REGISTER_CLASS fpr = ISA_Register_Class_Create("float", 64, true, false);
   const ISA_REGISTER_CLASS vr = ISA_Register_Class_Create("vector", 128, true, false);
   ISA_Register_Set(gpr, 0, 31, "x%d", NULL, integer_profiles | fd_profiles | vector_profile);
-  ISA_Register_Set(fpr, 0, 0, "f%d", NULL, integer_profiles);
+  ISA_Register_Set(gpr, 0, 31, "x%d", NULL, ilp32_profile, 32);
+  ISA_Register_Set(fpr, 0, 0, "f%d", NULL, integer_profiles | ilp32_profile);
   ISA_Register_Set(fpr, 0, 31, "f%d", NULL, fd_profiles | vector_profile);
-  ISA_Register_Set(vr, 0, 0, "v%d", NULL, integer_profiles | fd_profiles);
+  ISA_Register_Set(vr, 0, 0, "v%d", NULL, ilp32_profile | integer_profiles | fd_profiles);
   ISA_Register_Set(vr, 0, 31, "v%d", NULL, vector_profile);
   const int mask_reg[] = {0};
   ISA_Register_Subclass_Create("v0", vr, 1, mask_reg, NULL);

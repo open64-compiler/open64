@@ -923,12 +923,15 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, "-emit-llvm");
       add_string(args, "-triple");
 #ifdef TARG_RISCV64
-      add_string(args, "riscv64-unknown-linux-gnu");
+      add_string(args, isa == ISA_RV32I ? "riscv32-unknown-linux-gnu"
+                                        : "riscv64-unknown-linux-gnu");
       add_string(args, "-target-abi");
       add_string(args, RISCV_ABI_Option());
-      add_string(args, "-target-feature");
-      add_string(args, "+m");
-      if (isa != ISA_RV64IM) {
+      if (isa != ISA_RV32I) {
+        add_string(args, "-target-feature");
+        add_string(args, "+m");
+      }
+      if (isa != ISA_RV32I && isa != ISA_RV64IM) {
         add_string(args, "-target-feature");
         add_string(args, "+a");
       }
@@ -3833,7 +3836,7 @@ run_xfa(void)
 	run_phase(ldphase, ldpath, args);
 }
 
-/* Run the selected phase pipeline for one input. Reject unsupported RV64
+/* Run the selected phase pipeline for one input. Reject unsupported RISC-V
  * compiler output modes before checking or launching external tools. */
 void
 run_compiler (int argc, char *argv[])
@@ -3851,7 +3854,9 @@ run_compiler (int argc, char *argv[])
     if (!xfa_flag && last_phase >= P_any_as) {
         for (i = 0; phase_order[i] != P_NONE; ++i) {
             if (phase_order[i] == P_be || phase_order[i] == P_ipl) {
-                error("RV64 driver does not produce object files from compiler input; use -S");
+                error(isa == ISA_RV32I
+                      ? "RV32 driver does not produce object files from compiler input; use -S"
+                      : "RV64 driver does not produce object files from compiler input; use -S");
                 return;
             }
         }

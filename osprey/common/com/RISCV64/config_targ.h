@@ -1,4 +1,4 @@
-// Expose RV64 target and ABI configuration to the compiler phases.
+// Expose RISC-V target and ABI configuration to the compiler phases.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #ifndef config_targ_INCLUDED
@@ -10,12 +10,12 @@
 extern "C" {
 #endif
 
-typedef enum { ABI_UNDEF, ABI_lp64, ABI_lp64d } TARGET_ABI;
+typedef enum { ABI_UNDEF, ABI_lp64, ABI_lp64d, ABI_ilp32 } TARGET_ABI;
 typedef enum {
   TARGET_ISA_UNDEF, TARGET_ISA_rv64im, TARGET_ISA_rv64ima, TARGET_ISA_rv64gc, TARGET_ISA_rv64gcv,
   TARGET_ISA_rv64imafdc, TARGET_ISA_rv64gzk,
   TARGET_ISA_rv64gc_zicbom, TARGET_ISA_rv64gc_zicbop, TARGET_ISA_rv64gc_zicboz,
-  TARGET_ISA_rv64gc_zbb
+  TARGET_ISA_rv64gc_zbb, TARGET_ISA_rv32i
 } TARGET_ISA;
 typedef enum { TARGET_UNDEF, TARGET_generic } TARGET_PROCESSOR;
 
@@ -34,7 +34,7 @@ static inline BOOL RV64_Has_FD(INT isa)
 }
 #endif
 
-#define Is_Target_32bit() (FALSE)
+#define Is_Target_32bit() (Target_ABI == ABI_ilp32)
 #define Is_Target_64bit() (Target_ABI == ABI_lp64 || Target_ABI == ABI_lp64d)
 #define Is_Target_Anyx86() (FALSE)
 
