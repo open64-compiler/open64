@@ -8,7 +8,8 @@
 #include "corev_ops.h"
 
 // Describe a one-issue scheduling model for each scalar CORE-V subset.
-// Machine uses the subset to validate scheduling coverage.
+// Machine uses the subset to validate scheduling coverage. XCVelw has a
+// structural issue entry. The Event Unit controls its completion time.
 static void Describe_CORE_V_Machine(const char *name, ISA_SUBSET subset)
 {
   Machine(name, subset);
@@ -20,8 +21,10 @@ static void Describe_CORE_V_Machine(const char *name, ISA_SUBSET subset)
 
   if (subset == ISA_SUBSET_rv32i_xcvalu) {
     Instruction_Group("scalar XCValu", XCVALU_OPS(CORE_V_TOP) TOP_UNDEFINED);
-  } else {
+  } else if (subset == ISA_SUBSET_rv32i_xcvmac) {
     Instruction_Group("scalar XCVmac", XCVMAC_OPS(CORE_V_TOP) TOP_UNDEFINED);
+  } else {
+    Instruction_Group("scalar XCVelw", XCVELW_OPS(CORE_V_TOP) TOP_UNDEFINED);
   }
   Any_Operand_Access_Time(0);
   Any_Result_Available_Time(1);
@@ -82,6 +85,7 @@ int main()
   Machine_Done();
   Describe_CORE_V_Machine("generic_xcvalu", ISA_SUBSET_rv32i_xcvalu);
   Describe_CORE_V_Machine("generic_xcvmac", ISA_SUBSET_rv32i_xcvmac);
+  Describe_CORE_V_Machine("generic_xcvelw", ISA_SUBSET_rv32i_xcvelw);
   Targ_SI_Done("targ_si");
   return 0;
 }

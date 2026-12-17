@@ -151,6 +151,11 @@ int main()
   Operand(0, gpr, opnd1);
   Operand(1, shamt5, opnd2);
 
+  Instruction_Group("CORE-V event load", XCVELW_OPS(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, base);
+  Operand(1, simm12, offset);
+
   Instruction_Group("load", RV64_LOAD(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, gpr, base);

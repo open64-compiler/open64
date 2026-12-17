@@ -21,8 +21,10 @@ int main()
   ISA_SUBSET zbb = ISA_Subset_Create(rv64gc, "rv64gc_zbb");
   ISA_SUBSET xcvalu = ISA_Subset_Create(rv32i, "rv32i_xcvalu");
   ISA_SUBSET xcvmac = ISA_Subset_Create(rv32i, "rv32i_xcvmac");
+  ISA_SUBSET xcvelw = ISA_Subset_Create(rv32i, "rv32i_xcvelw");
   Instruction_Group(xcvalu, XCVALU_OPS(CORE_V_TOP) TOP_UNDEFINED);
   Instruction_Group(xcvmac, XCVMAC_OPS(CORE_V_TOP) TOP_UNDEFINED);
+  Instruction_Group(xcvelw, XCVELW_OPS(CORE_V_TOP) TOP_UNDEFINED);
   Instruction_Group(zbb, RV64_ZBB_CTZ(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(zicbom, RV64_ZICBOM(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(zicbop, RV64_ZICBOP(RV64_TOP) TOP_UNDEFINED);

@@ -317,6 +317,13 @@ void Exp_Intrinsic_Op(INTRINSIC id, TN *result, TN *base, TN *second, TYPE_ID ty
 TN *Exp_Intrinsic_Call(INTRINSIC id, TN *base, TN *value, TN *, OPS *ops,
                       LABEL_IDX *, OPS *, const WN *call, TN *const *operands)
 {
+  if (id == INTRN_RISCV_CV_ELW) {
+    if (WN_kid_count(call) != 1 || base == NULL) {
+      ErrMsg(EC_Misc_User_Abort, "event load requires one address operand");
+      return NULL;
+    }
+    return RISCV_Expand_Event_Load(base, ops);
+  }
   TN *corev_result = NULL;
   if (RISCV_Expand_CORE_V(id, operands, WN_kid_count(call), corev_result, ops))
     return corev_result;

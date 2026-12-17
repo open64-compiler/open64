@@ -60,6 +60,7 @@ const char *Isa_Name(TARGET_ISA isa)
     case TARGET_ISA_rv32i: return "rv32i";
     case TARGET_ISA_rv32i_xcvalu: return "rv32i_xcvalu";
     case TARGET_ISA_rv32i_xcvmac: return "rv32i_xcvmac";
+    case TARGET_ISA_rv32i_xcvelw: return "rv32i_xcvelw";
     case TARGET_ISA_rv64im: return "rv64im";
     case TARGET_ISA_rv64ima: return "rv64ima";
     case TARGET_ISA_rv64imafdc: return "rv64imafdc";
@@ -140,6 +141,8 @@ void Configure_Target(void)
     isa = TARGET_ISA_rv32i_xcvalu;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i_xcvmac") == 0) {
     isa = TARGET_ISA_rv32i_xcvmac;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i_xcvelw") == 0) {
+    isa = TARGET_ISA_rv32i_xcvelw;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64ima") == 0) {
     isa = TARGET_ISA_rv64ima;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64imafdc") == 0) {

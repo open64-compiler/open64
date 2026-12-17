@@ -292,6 +292,11 @@ Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
     if (isa) declarations += #result " __open64_corev_" #suffix #params ";\n";
 #include "RISCV64/corev_builtins.def"
 #undef CORE_V_BUILTIN
+    // Sema applies normal object-pointer conversions to the GCC prototype.
+    if (enabled("xcvelw"))
+      declarations +=
+          "#define __builtin_riscv_cv_elw_elw __open64_corev_elw_elw\n"
+          "unsigned int __open64_corev_elw_elw(void *);\n";
   }
   if (declarations.empty()) return;
   const char *header = "/__open64_riscv_compat_builtins.h";

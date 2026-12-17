@@ -145,5 +145,107 @@
       "-mabi=ilp32"
     ],
     "sha256": "e9b2c743e21022fb746aeb38e0160c753380abe11e24fd082f083d655796dc50"
+  },
+  "cv-elw-elw-compile-1": {
+    "options": [
+      "-march=rv32i_xcvelw",
+      "-mabi=ilp32"
+    ],
+    "sha256": "0fae44022913d7468096ea7b082c43f41f170f8990807e5dad8f984c967e4287",
+    "event_functions": {
+      "foo": 1
+    }
+  },
+  "cv-elw-effects": {
+    "options": [
+      "-march=rv32i_xcvelw",
+      "-mabi=ilp32"
+    ],
+    "sha256": "f221e50b0a5f258db4bc2a027b8d127c3b522a9b189afc6244cabbd91434fc40",
+    "local": true,
+    "event_functions": {
+      "return_word": 1,
+      "discard_word": 1,
+      "twice": 2,
+      "conditional": 1,
+      "lower_limit": 1,
+      "upper_limit": 1,
+      "below_limit": 1,
+      "above_limit": 1,
+      "indexed": 1,
+      "global_address": 1,
+      "address_once": 1,
+      "ordered": 1
+    }
+  },
+  "cv-elw-types": {
+    "options": [
+      "-march=rv32i_xcvelw",
+      "-mabi=ilp32"
+    ],
+    "sha256": "3f986fadd2b1a1674787b4354ea4f004ad976c1e30e46e4c513dd294615eda6a",
+    "extra_flags": [
+      "-fno-exceptions"
+    ],
+    "local": true,
+    "event_functions": {
+      "from_void": 1,
+      "from_signed": 1,
+      "from_wider": 1
+    }
+  },
+  "cv-elw-no-extension": {
+    "options": [
+      "-march=rv32i",
+      "-mabi=ilp32"
+    ],
+    "sha256": "80fe174f922ea1cba3f10f8138438eb7e99dc3c8741af70c0ad79fc9f2cb0156",
+    "extra_flags": [
+      "-Werror=implicit-function-declaration"
+    ],
+    "rejection": {
+      "gcc": "implicit declaration of function",
+      "open64": "unknown builtin|undeclared function"
+    },
+    "local": true
+  },
+  "cv-elw-wrong-abi": {
+    "options": [
+      "-march=rv32i_xcvelw",
+      "-mabi=lp64"
+    ],
+    "sha256": "80fe174f922ea1cba3f10f8138438eb7e99dc3c8741af70c0ad79fc9f2cb0156",
+    "rejection": {
+      "gcc": "ABI requires.*rv64",
+      "open64": "(?i)rv32.*ilp32|lp64.*rv64"
+    },
+    "local": true
+  },
+  "cv-elw-qualifier": {
+    "options": [
+      "-march=rv32i_xcvelw",
+      "-mabi=ilp32"
+    ],
+    "sha256": "b66524a62064caa7c5bb3bb3cc717b3f8c1be0aa6e64b95f05ff89fd13b30fd3",
+    "extra_flags": [
+      "-fno-exceptions"
+    ],
+    "rejection": {
+      "gcc": "invalid conversion.*const void",
+      "open64": "no matching function|discards qualifiers|would lose const"
+    },
+    "local": true
+  },
+  "cv-elw-no-function-address": {
+    "options": [
+      "-march=rv32i_xcvelw",
+      "-mabi=ilp32"
+    ],
+    "sha256": "09d9d7ce711b3fa5ef1018c42d4d2f9549b849d0b1868a8b7d398b888dfe8c37",
+    "local": true,
+    "rejection": {
+      "gcc": "must be directly called",
+      "open64": "must be directly called"
+    }
   }
 }

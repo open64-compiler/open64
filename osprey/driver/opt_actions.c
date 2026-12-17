@@ -482,7 +482,7 @@ RISCV_Has_Zihintntl(void)
 boolean
 RISCV_Is_RV32(void)
 {
-  return isa == ISA_RV32I || isa == ISA_RV32I_XCVALU || isa == ISA_RV32I_XCVMAC;
+  return isa == ISA_RV32I || RISCV_CoreV_Feature() != NULL;
 }
 
 /* Return the single selected CORE-V extension as a Clang feature. */
@@ -491,6 +491,7 @@ RISCV_CoreV_Feature(void)
 {
   if (isa == ISA_RV32I_XCVALU) return "+xcvalu";
   if (isa == ISA_RV32I_XCVMAC) return "+xcvmac";
+  if (isa == ISA_RV32I_XCVELW) return "+xcvelw";
   return NULL;
 }
 
@@ -547,6 +548,9 @@ Select_RISCV_ISA(const char *value, size_t length)
   } else if (length == sizeof("rv32i_xcvmac") - 1 &&
              strncmp(value, "rv32i_xcvmac", length) == 0) {
     toggle(&isa, ISA_RV32I_XCVMAC);
+  } else if (length == sizeof("rv32i_xcvelw") - 1 &&
+             strncmp(value, "rv32i_xcvelw", length) == 0) {
+    toggle(&isa, ISA_RV32I_XCVELW);
   } else if (length == sizeof("rv64im") - 1 && strncmp(value, "rv64im", length) == 0) {
     toggle(&isa, ISA_RV64IM);
   } else if (length == sizeof("rv64ima") - 1 && strncmp(value, "rv64ima", length) == 0) {
@@ -584,7 +588,7 @@ Parse_RISCV_March(const char *value)
     return;
   }
   if (value == NULL || !Select_RISCV_ISA(value, strlen(value))) {
-    error("unsupported RISC-V option -march=%s (supported: rv32i, rv32i_xcvalu, rv32i_xcvmac, rv64im, rv64ima, rv64imafdc, rv64gc, rv64gc_zihintntl, rv64gc_zicbom, rv64gc_zicbop, rv64gc_zicboz, rv64gc_zbb, rv64gcv, rv64gzk)",
+    error("unsupported RISC-V option -march=%s (supported: rv32i, rv32i_xcvalu, rv32i_xcvmac, rv32i_xcvelw, rv64im, rv64ima, rv64imafdc, rv64gc, rv64gc_zihintntl, rv64gc_zicbom, rv64gc_zicbop, rv64gc_zicboz, rv64gc_zbb, rv64gcv, rv64gzk)",
           value ? value : "");
   } else {
     riscv_zihintntl = FALSE;
@@ -625,7 +629,7 @@ Validate_RISCV_Targ_Token(const char *token)
 
   if (strncasecmp(token, "isa=", 4) == 0) {
     if (!Select_RISCV_ISA(token + 4, token_length - 4)) {
-      error("unsupported RISC-V -TARG option '%.*s' (supported: isa=rv32i, isa=rv32i_xcvalu, isa=rv32i_xcvmac, isa=rv64im, isa=rv64ima, isa=rv64imafdc, isa=rv64gc, isa=rv64gc_zicbom, isa=rv64gc_zicbop, isa=rv64gc_zicboz, isa=rv64gc_zbb, isa=rv64gcv, isa=rv64gzk)",
+      error("unsupported RISC-V -TARG option '%.*s' (supported: isa=rv32i, isa=rv32i_xcvalu, isa=rv32i_xcvmac, isa=rv32i_xcvelw, isa=rv64im, isa=rv64ima, isa=rv64imafdc, isa=rv64gc, isa=rv64gc_zicbom, isa=rv64gc_zicbop, isa=rv64gc_zicboz, isa=rv64gc_zbb, isa=rv64gcv, isa=rv64gzk)",
             (int)token_length, token);
     }
     return;

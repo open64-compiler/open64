@@ -8631,6 +8631,11 @@ DEF_INTRN_ENTRY(INTRN_RISCV_PREFETCH_I, "RISCV_PREFETCH_I", BYVAL, NOT_PURE, SID
 #include "RISCV64/corev_builtins.def"
 #undef CORE_V_BUILTIN
 
+// An event load performs an observable device read even without a result use.
+DEF_INTRN_ENTRY(INTRN_RISCV_CV_ELW, "RISCV_CV_ELW", BYVAL, NOT_PURE, SIDEEFFECTS,
+                DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE,
+                IRETURN_U4, NULL, "RISCV_CV_ELW", NULL)
+
 /* END of DEF_INTRN_ENTRY */
 
 #if defined (DEF_INTRN_ENTRY)

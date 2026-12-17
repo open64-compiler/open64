@@ -335,6 +335,8 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
       ISA_Name = "rv32i_xcvalu";
     } else if (target.hasFeature("xcvmac")) {
       ISA_Name = "rv32i_xcvmac";
+    } else if (target.hasFeature("xcvelw")) {
+      ISA_Name = "rv32i_xcvelw";
     } else {
       ISA_Name = "rv32i";
     }

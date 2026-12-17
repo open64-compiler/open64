@@ -29,6 +29,10 @@ extern void RV64_Legalize_Frame_Addresses();
 // Return false for another intrinsic. A recognized operation checks the ISA.
 extern BOOL RV64_Expand_Cache_Intrinsic(INTRINSIC id, TN *address, OPS *ops);
 
+// Append one volatile XCVelw load using a non-null evaluated address.
+// Return the result TN, or null after an ISA diagnostic with no emitted OP.
+extern TN *RISCV_Expand_Event_Load(TN *address, OPS *ops);
+
 // Expand a scalar CORE-V intrinsic from the shared call's evaluated
 // operands. Leave result untouched for an intrinsic owned by another hook.
 extern BOOL RISCV_Expand_CORE_V(INTRINSIC id, TN *const *args, INT count,

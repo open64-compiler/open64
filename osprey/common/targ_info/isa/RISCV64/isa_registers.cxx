@@ -13,7 +13,8 @@ int main()
 {
   ISA_Registers_Begin("RISCV64");
   const int ilp32_profile = (1 << ISA_SUBSET_rv32i) |
-      (1 << ISA_SUBSET_rv32i_xcvalu) | (1 << ISA_SUBSET_rv32i_xcvmac);
+      (1 << ISA_SUBSET_rv32i_xcvalu) | (1 << ISA_SUBSET_rv32i_xcvmac) |
+      (1 << ISA_SUBSET_rv32i_xcvelw);
   const int integer_profiles = (1 << ISA_SUBSET_rv64im) | (1 << ISA_SUBSET_rv64ima);
   const int fd_profiles = (1 << ISA_SUBSET_rv64gc) | (1 << ISA_SUBSET_rv64gc_zicbom) |
                           (1 << ISA_SUBSET_rv64gc_zicbop) | (1 << ISA_SUBSET_rv64gc_zicboz) |

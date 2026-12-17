@@ -433,3 +433,18 @@ BOOL RV64_Expand_Cache_Intrinsic(INTRINSIC id, TN *address, OPS *ops)
     Build_OP(top, base, ops);
   return TRUE;
 }
+
+// The caller owns the evaluated address. Issue one observable word read
+// and return its TN for shared result handling, including discarded calls.
+TN *RISCV_Expand_Event_Load(TN *address, OPS *ops)
+{
+  if (!ISA_SUBSET_Member(ISA_SUBSET_Value, TOP_cv_elw)) {
+    ErrMsg(EC_Misc_User_Abort, "event load requires the RV32 XCVelw extension");
+    return NULL;
+  }
+  TN *base = RV64_Integral_Operand(address, Pointer_Mtype, ops);
+  TN *result = Build_TN_Of_Mtype(MTYPE_U4);
+  Build_OP(TOP_cv_elw, result, base, Gen_Literal_TN(0, 4), ops);
+  Set_OP_volatile(OPS_last(ops));
+  return result;
+}

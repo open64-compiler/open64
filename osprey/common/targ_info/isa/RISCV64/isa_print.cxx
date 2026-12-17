@@ -13,6 +13,7 @@ static const char *RV64_Asm_Name(TOP top)
 #define CORE_V_ASM(name, bits) case TOP_cv_##name: return "cv." #name;
     XCVALU_OPS(CORE_V_ASM)
     XCVMAC_OPS(CORE_V_ASM)
+    XCVELW_OPS(CORE_V_ASM)
 #undef CORE_V_ASM
     case TOP_jal_call: return "jal";
     case TOP_auipc_pcrel: case TOP_auipc_got: return "auipc";
@@ -169,6 +170,7 @@ int main()
   Operand(1);
   Operand(0);
   Instruction_Print_Group(load, RV64_LOAD(RV64_TOP) RV64_FP_LOAD(RV64_TOP)
+                          XCVELW_OPS(CORE_V_TOP)
                           RV64_JR(RV64_TOP) RV64_CALL_INDIRECT(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE ret = ISA_Print_Type_Create("return", "%s zero,0(%s)");

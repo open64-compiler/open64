@@ -6,6 +6,6 @@
 
 int main()
 {
-  PROC_Create("RISCV64", "generic", "generic_xcvalu", "generic_xcvmac", NULL);
+  PROC_Create("RISCV64", "generic", "generic_xcvalu", "generic_xcvmac", "generic_xcvelw", NULL);
   return 0;
 }

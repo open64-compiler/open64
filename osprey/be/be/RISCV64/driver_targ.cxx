@@ -23,6 +23,7 @@ void Initialize_Targ_Info(void)
     case TARGET_ISA_rv32i: subset = ISA_SUBSET_rv32i; break;
     case TARGET_ISA_rv32i_xcvalu: subset = ISA_SUBSET_rv32i_xcvalu; break;
     case TARGET_ISA_rv32i_xcvmac: subset = ISA_SUBSET_rv32i_xcvmac; break;
+    case TARGET_ISA_rv32i_xcvelw: subset = ISA_SUBSET_rv32i_xcvelw; break;
     case TARGET_ISA_rv64ima: subset = ISA_SUBSET_rv64ima; break;
     case TARGET_ISA_rv64imafdc:
     case TARGET_ISA_rv64gzk:
@@ -40,6 +41,7 @@ void Initialize_Targ_Info(void)
   PROCESSOR processor = PROCESSOR_generic;
   if (subset == ISA_SUBSET_rv32i_xcvalu) processor = PROCESSOR_generic_xcvalu;
   if (subset == ISA_SUBSET_rv32i_xcvmac) processor = PROCESSOR_generic_xcvmac;
+  if (subset == ISA_SUBSET_rv32i_xcvelw) processor = PROCESSOR_generic_xcvelw;
   TI_Initialize(abi, subset, processor);
   Init_Targ_Sim();
 }
