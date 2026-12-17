@@ -155,25 +155,71 @@ case "$mode" in
         (cd open64-qemu && execute ../rv32-start.o ../rv32-index-scale.o ../gcc-index-driver.o)
         (cd gcc-qemu && execute ../rv32-start.o ../gcc-scales.o ../gcc-index-driver.o)
         ;;
-    non-power-of-two-scale)
-        cp ../rv32-index-unsupported.c .
-        run gcc-stride.log "$gcc" -march=rv32i -mabi=ilp32 -O0 -S \
-            rv32-index-unsupported.c -o gcc-stride.s
-        grep -Eq '[[:space:]]slli[[:space:]]' gcc-stride.s
-        diagnostic='RV32I CG does not yet lower multiply, divide or remainder to runtime calls'
-        reject "$diagnostic" open64-stride.log "$driver" -clang -march=rv32i -mabi=ilp32 \
-            -O0 -S -keep -fno-inline "-Yf,$frontend" "-Yb,$phase" \
-            "$PWD/rv32-index-unsupported.c" -o rejected.s
-        if [ -f rv32-index-unsupported.t ]; then mv rv32-index-unsupported.t rv32-index-unsupported.cg.t; fi
-        run stride-whirl.log "$inspector" -st -src rv32-index-unsupported.B rv32-index-unsupported.T
-        grep -Eq 'U4ARRAY[[:space:]]+1[[:space:]]+3' rv32-index-unsupported.T
-        mkdir divide
-        (
-            cd divide
-            reject "$diagnostic" open64-divide.log "$driver" -clang -march=rv32i -mabi=ilp32 \
-                -O0 -DCHECK_DIVIDE -S -fno-inline "-Yf,$frontend" "-Yb,$phase" \
-                ../rv32-index-unsupported.c -o rejected.s
-        )
+    non-power-of-two-scale|word-constant-products)
+        if [ "$mode" = non-power-of-two-scale ]; then
+            fixture=rv32-index-stride
+            symbol=select_triple
+            set --
+        else
+            fixture=rv32-word-products
+            symbol=product_three_left
+            set -- -DCHECK_WORD_PRODUCTS
+        fi
+        cp "../$fixture.cxx" ../rv32-constant-driver.c .
+        run gcc-fixture.log "$gxx" -march=rv32i -mabi=ilp32 -O0 -ffreestanding \
+            -fno-exceptions -fno-inline -fno-stack-protector -S "$fixture.cxx" -o gcc-fixture.s
+        run gcc-driver.log "$gcc" -march=rv32i -mabi=ilp32 -O0 -ffreestanding \
+            -fno-stack-protector "$@" -S rv32-constant-driver.c -o gcc-driver.s
+        assemble gcc-fixture.s
+        assemble gcc-driver.s
+        assemble rv32-start.s
+        mkdir gcc-qemu open64-default open64-no-simp
+        (cd gcc-qemu && execute ../rv32-start.o ../gcc-fixture.o ../gcc-driver.o)
+        for flavor in open64-default open64-no-simp; do
+            (
+                cd "$flavor"
+                cp "../$fixture.cxx" .
+                set --
+                if [ "$flavor" = open64-no-simp ]; then set -- -OPT:wn_simp=OFF; fi
+                compile_open64 "$fixture.cxx" "$@"
+                grep -Fq 'Register Assignment for BB' "$fixture.cg.t"
+                if [ "$mode" = non-power-of-two-scale ]; then
+                    grep -Eq 'U4ARRAY[[:space:]]+1[[:space:]]+3' "$fixture.T"
+                    grep -Fq 'U4MPY' "$fixture.cg.t"
+                fi
+                execute ../rv32-start.o "$fixture.o" ../gcc-driver.o
+            )
+        done
+        for object in gcc-fixture.o "open64-default/$fixture.o" "open64-no-simp/$fixture.o"; do
+            run "${object%.o}.disassembly.log" "$llvm/llvm-objdump" -dr "$object"
+            if grep -Eq '[[:space:]]mulw?[[:space:]]|__mulsi3' "${object%.o}.disassembly.log"; then
+                printf 'Unexpected native multiply or runtime helper in %s\n' "$object" >&2
+                exit 1
+            fi
+            # A local relocation anchor can split a function in disassembly.
+            awk -v symbol="$symbol" '
+                $0 ~ "^" symbol ":" { inside = 1 }
+                inside && $1 == ".type" { exit }
+                inside { print }
+            ' "${object%.o}.s" > "${object%.o}.times-three.log"
+            grep -Eq '[[:space:]]slli[[:space:]]+.*,[[:space:]]*1([[:space:]]|$)' "${object%.o}.times-three.log"
+            grep -Eq '[[:space:]]add[[:space:]]' "${object%.o}.times-three.log"
+            if [ "$mode" = word-constant-products ]; then
+                run "${object%.o}.volatile-zero.log" "$llvm/llvm-objdump" -d \
+                    --disassemble-symbols=product_volatile_zero "$object"
+                grep -Eq '[[:space:]]lw[[:space:]].*[,[:space:]](0x)?0\((a[0-7]|t[0-6])\)' \
+                    "${object%.o}.volatile-zero.log"
+            fi
+        done
+        if [ "$mode" = non-power-of-two-scale ]; then
+            mkdir divide
+            (
+                cd divide
+                reject 'RV32I CG does not yet lower multiply, divide or remainder to runtime calls' \
+                    open64-divide.log "$driver" -clang -march=rv32i -mabi=ilp32 \
+                    -O0 -S -fno-inline "-Yf,$frontend" "-Yb,$phase" ../../rv32-divide.c -o rejected.s
+            )
+        fi
         ;;
     gcc-reference|gcc-calls-open64|open64-calls-gcc|pic-gcc-calls-open64)
         assemble rv32-start.s

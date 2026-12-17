@@ -254,7 +254,7 @@ void Expand_Shift(TN *result, TN *value, TN *count, TYPE_ID type,
   }
 }
 
-// The first no-M lowering covers native RV32 integer and address products.
+// The no-M constant multiply path covers native RV32 integers and addresses.
 static BOOL RV32_Is_Word_Product(TYPE_ID type)
 {
   return Is_Target_32bit() && (type == MTYPE_I4 || type == MTYPE_U4 || type == MTYPE_A4);
@@ -272,9 +272,8 @@ BOOL Target_Has_Immediate_Operand(WN *parent, WN *expression)
   return RISCV_CORE_V_Has_Immediate_Operand(parent, expression);
 }
 
-// Define the result using native multiply where legal. On base RV32,
-// emit a word shift for a single-bit coefficient or diagnose before
-// appending an unsupported multiply OP.
+// Use the native multiply when legal, or shared word expansion for an
+// RV32 constant. Diagnose other products before emitting an illegal OP.
 void Expand_Multiply(TN *result, TN *lhs, TN *rhs, TYPE_ID type, OPS *ops)
 {
   const TOP multiply = Is_Target_32bit() || MTYPE_byte_size(type) == 8 ? TOP_mul : TOP_mulw;
@@ -285,7 +284,7 @@ void Expand_Multiply(TN *result, TN *lhs, TN *rhs, TYPE_ID type, OPS *ops)
       TN *source = right_is_constant ? lhs : rhs;
       // WHIRL/TN can present the unsigned top bit as a negative host value.
       if (TN_has_value(coefficient) &&
-          CG_Expand_Power_Of_Two_Multiply(result, source,
+          CG_Expand_Word_Constant_Multiply(result, RV64_Integral_Operand(source, type, ops),
               static_cast<UINT32>(TN_value(coefficient)), type, ops))
         return;
     }

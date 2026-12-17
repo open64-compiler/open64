@@ -422,7 +422,7 @@ before running. Vector work remains deferred.
 | Symptom | Root cause | Resolution |
 | --- | --- | --- |
 | An RV32I pointer expression such as `base + index` with a four-byte element stopped at the runtime-helper diagnostic. | The backend driver rejected every explicit `MPY` on base RV32I before instruction selection could inspect its factor. | Move the multiply legality check to the target's existing `Expand_Multiply` hook. Use a shared helper to emit the target shift for a single-bit coefficient. GCC 14.3.0 likewise emits a word shift on RV32I. SimpLight's constant multiplier also uses `Expand_Shift`, and x86-64 now uses the shared helper for its existing positive power-of-two case. |
-| A subscript represented as `ARRAY` could pass the early check and reach assembly emission with an unsupported `mulw` OP. | Shared array lowering creates the multiply after the driver checks the initial WHIRL. The old selector chose the RV64 word instruction based on width alone. | Keep shared array and address lowering, then check native multiply against the active ISA subset. RV32I selects shifts for scales 1, 2, 4 and 8. A three-byte element and a variable product still receive the unsupported-runtime-helper diagnostic. |
+| A subscript represented as `ARRAY` could pass the early check and reach assembly emission with an unsupported `mulw` OP. | Shared array lowering creates the multiply after the driver checks the initial WHIRL. The old selector chose the RV64 word instruction based on width alone. | Keep shared array and address lowering, then check native multiply against the active ISA subset. The power-of-two batch selected shifts for scales 1, 2, 4 and 8. The constant-word follow-up below covers three-byte elements. |
 | A left literal could lose its value before selection, and a constant subscript could leave two literal operands when the WHIRL simplifier was disabled. | Shared expansion normally retains the right literal. Its generic multiply path expects at most one constant TN. The RV32 top bit can arrive in a sign-extended host value. | Retain the left literal through the existing target hook when the right operand is nonliteral. Normalize the coefficient to its RV32 bit pattern before testing for a single set bit. OpenCTI checks shift 31, source-level scaling with simplification disabled, and signed and unsigned indices. A raw mapped-WHIRL replay separately verifies a literal on the left. |
 | XCVelw could use a variable byte address but rejected a variable word index. | The word index requires the same base-ISA address scaling as an ordinary load, before XCVelw consumes the address. | Reuse the same shared path and verify `slli` by 2 before `cv.elw` in the Open64 and GCC outputs. A freshly assembled `cv.elw` probe on the PR #304 replay exited with `SIGILL` (132) under QEMU 7.2.22. OpenCTI covers the instruction and encoding. Event Unit execution remains pending on a compatible simulator or target. |
 
@@ -445,6 +445,28 @@ probe. All 16 OpenCTI WHIRL artifacts reopened with byte-identical
 `ir_b2a -st -src` output. The merge has the same Git tree as the tested
 implementation, and the replay verified the retained compiler-phase
 and reference-tool digests before running. Vector work remains deferred.
+
+### RV32I/ILP32 constant word products at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| An array of three-byte elements or a pointer advanced by a variable index stopped at the RV32I runtime-helper diagnostic. A fixed subscript could fail when WHIRL simplification was disabled. | Direct subscripts reached shared lowering as `ARRAY` and became a multiply by three. Pointer arithmetic already contained the equivalent multiply. The no-M selector only accepted single-bit factors. | Extend shared CG to emit shift and add for factor three, as GCC 14.3.0 does. SimpLight and MIPS also use the target shift and add hooks for this sequence. Reuse the evaluated index TN and ordinary address lowering. |
+| Sparse and dense constants, signed negative factors, and a volatile input multiplied by zero could reach the same diagnostic. | The selector recognized only powers of two. The volatile operand still had to be evaluated before the result could become zero. | Legalize the low word with shared shifts, adds, subtracts and copies, including a bounded signed-digit sequence for dense factors. Compute coefficient digits in unsigned host arithmetic and discard carry above bit 31. Preserve the original operand until its last use. Verify a volatile load in emitted code and replay a mapped literal on the left. |
+
+On the same 26 focused inputs used for the pre-change GCC comparison,
+Open64 compiled 22, including 18 that previously failed. Two variable
+word products still require runtime-call lowering and two wide products
+still stop at the RV32 multi-register ABI guard. The independent divide
+diagnostic also passed.
+
+OpenCTI passed 41 scalar checks at `-O0` with 10 RV32I, 28 scalar
+CORE-V, and 3 RV64 passes. All 13 OpenCTI QEMU runs passed, including
+GCC and both Open64 simplifier settings for the stride and word-product
+fixtures. The separate literal-left run passed. An additional QEMU
+comparison against independently calculated results passed 4,336
+products per compiler. A fresh XCVelw probe still raised `SIGILL`
+(exit 132) under QEMU 7.2.22. The seven OpenCTI XCVelw checks cover
+assembly, encoding, and expected diagnostics. Vector work remains deferred.
 
 ## RV64 cache management at `-O0`
 
