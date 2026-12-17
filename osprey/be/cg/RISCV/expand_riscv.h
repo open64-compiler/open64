@@ -33,6 +33,9 @@ extern BOOL RV64_Expand_Cache_Intrinsic(INTRINSIC id, TN *address, OPS *ops);
 // Return the result TN, or null after an ISA diagnostic with no emitted OP.
 extern TN *RISCV_Expand_Event_Load(TN *address, OPS *ops);
 
+// Tell the RISC-V immediate hook which CORE-V call operands need literals.
+extern BOOL RISCV_CORE_V_Has_Immediate_Operand(WN *parent, WN *expression);
+
 // Expand a scalar CORE-V intrinsic from the shared call's evaluated
 // operands. Leave result untouched for an intrinsic owned by another hook.
 extern BOOL RISCV_Expand_CORE_V(INTRINSIC id, TN *const *args, INT count,

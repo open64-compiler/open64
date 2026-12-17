@@ -127,6 +127,54 @@ case "$mode" in
             rv32-multiply.log "$driver" -clang -march=rv32i -mabi=ilp32 -O0 -S -fno-inline \
             "-Yf,$frontend" "-Yb,$phase" rv32-multiply.c -o rejected.s
         ;;
+    power-of-two-scales)
+        cp ../rv32-index-scale.cxx ../rv32-index-driver.c .
+        compile_open64 rv32-index-scale.cxx -OPT:wn_simp=OFF
+        run gcc-scales.log "$gxx" -march=rv32i -mabi=ilp32 -O0 -ffreestanding \
+            -fno-exceptions -fno-inline -fno-stack-protector -S rv32-index-scale.cxx -o gcc-scales.s
+        run gcc-driver.log "$gcc" -march=rv32i -mabi=ilp32 -O0 -ffreestanding \
+            -fno-stack-protector -S rv32-index-driver.c -o gcc-index-driver.s
+        assemble gcc-scales.s
+        assemble gcc-index-driver.s
+        assemble rv32-start.s
+        grep -Fq 'U4ARRAY' rv32-index-scale.T
+        grep -Fq 'U4MPY' rv32-index-scale.T
+        grep -Fq 'Register Assignment for BB' rv32-index-scale.cg.t
+        for stem in rv32-index-scale gcc-scales; do
+            run "$stem.disassembly.log" "$llvm/llvm-objdump" -dr "$stem.o"
+            for shift in 1 2 3 31; do
+                grep -Eq "[[:space:]]slli[[:space:]]+.*,[[:space:]]*(0x$(printf '%x' "$shift")|$shift)$" \
+                    "$stem.disassembly.log"
+            done
+            if grep -Eq '[[:space:]]mulw?[[:space:]]|__mulsi3' "$stem.disassembly.log"; then
+                printf 'Unexpected native multiply or helper in %s\n' "$stem" >&2
+                exit 1
+            fi
+        done
+        mkdir open64-qemu gcc-qemu
+        (cd open64-qemu && execute ../rv32-start.o ../rv32-index-scale.o ../gcc-index-driver.o)
+        (cd gcc-qemu && execute ../rv32-start.o ../gcc-scales.o ../gcc-index-driver.o)
+        ;;
+    non-power-of-two-scale)
+        cp ../rv32-index-unsupported.c .
+        run gcc-stride.log "$gcc" -march=rv32i -mabi=ilp32 -O0 -S \
+            rv32-index-unsupported.c -o gcc-stride.s
+        grep -Eq '[[:space:]]slli[[:space:]]' gcc-stride.s
+        diagnostic='RV32I CG does not yet lower multiply, divide or remainder to runtime calls'
+        reject "$diagnostic" open64-stride.log "$driver" -clang -march=rv32i -mabi=ilp32 \
+            -O0 -S -keep -fno-inline "-Yf,$frontend" "-Yb,$phase" \
+            "$PWD/rv32-index-unsupported.c" -o rejected.s
+        if [ -f rv32-index-unsupported.t ]; then mv rv32-index-unsupported.t rv32-index-unsupported.cg.t; fi
+        run stride-whirl.log "$inspector" -st -src rv32-index-unsupported.B rv32-index-unsupported.T
+        grep -Eq 'U4ARRAY[[:space:]]+1[[:space:]]+3' rv32-index-unsupported.T
+        mkdir divide
+        (
+            cd divide
+            reject "$diagnostic" open64-divide.log "$driver" -clang -march=rv32i -mabi=ilp32 \
+                -O0 -DCHECK_DIVIDE -S -fno-inline "-Yf,$frontend" "-Yb,$phase" \
+                ../rv32-index-unsupported.c -o rejected.s
+        )
+        ;;
     gcc-reference|gcc-calls-open64|open64-calls-gcc|pic-gcc-calls-open64)
         assemble rv32-start.s
         if [ "$mode" = gcc-calls-open64 ]; then

@@ -2230,18 +2230,8 @@ Expand_Multiply (TN *result, TN *src1, TN *src2, TYPE_ID mtype, OPS *ops)
 
   if( TN_has_value(src2) ){
     INT64 val = TN_value( src2 );
-    if( val > 0 &&
-	( val & ( val - 1 ) ) == 0 ){
-      int amt = 0;
-      while( val != 1 ){
-	amt++;
-	val >>= 1;
-      }
-      TN* shift_tn = Gen_Literal_TN( amt, 4 );
-      Expand_Shift( result, src1, shift_tn, mtype, shift_left, ops );
-
+    if (val > 0 && CG_Expand_Power_Of_Two_Multiply(result, src1, val, mtype, ops)) {
       return;
-
     } else if (CGEXP_cvrt_int_mult_to_add_shift &&
 	       Can_Do_Fast_Multiply (mtype, val)) {
       if (Expand_Constant_Multiply (result, src1, val, mtype, ops)) {

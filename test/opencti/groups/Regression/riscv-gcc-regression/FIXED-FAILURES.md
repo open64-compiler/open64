@@ -403,9 +403,9 @@ Three compiled and matched 17 event-load instructions. Four produced
 their expected diagnostics. The 21 existing XCValu/XCVmac checks, seven
 RV32I controls, and three RV64 controls passed, including five base-ISA
 QEMU runs. Three XCVelw and three existing ELF32 WHIRL fixtures reopened
-with byte-identical `ir_b2a -st -src` output. The variable address fixture
-uses a byte index. A scaled word index can still reach the separate RV32I
-multiply diagnostic. Vector work remains deferred.
+with byte-identical `ir_b2a -st -src` output. The first variable-address
+fixture used a byte index. The scaled word case is covered below.
+Vector work remains deferred.
 [XCVelw design and implementation](../../../../../doc/OPEN64-RISCV-XCVELW-DESIGN.md)
 
 Post-merge OpenCTI replay on RISC-V revision `8bd839a6cab6` (PR #303)
@@ -416,6 +416,23 @@ with four successful compiles matching 108 instructions and 17 expected
 rejections. The merge and the tested implementation commit have identical
 source trees. The replay verified the compiler and reference-tool digests
 before running. Vector work remains deferred.
+
+### RV32I/ILP32 power-of-two index scaling at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| An RV32I pointer expression such as `base + index` with a four-byte element stopped at the runtime-helper diagnostic. | The backend driver rejected every explicit `MPY` on base RV32I before instruction selection could inspect its factor. | Move the multiply legality check to the target's existing `Expand_Multiply` hook. Use a shared helper to emit the target shift for a single-bit coefficient. GCC 14.3.0 likewise emits a word shift on RV32I. SimpLight's constant multiplier also uses `Expand_Shift`, and x86-64 now uses the shared helper for its existing positive power-of-two case. |
+| A subscript represented as `ARRAY` could pass the early check and reach assembly emission with an unsupported `mulw` OP. | Shared array lowering creates the multiply after the driver checks the initial WHIRL. The old selector chose the RV64 word instruction based on width alone. | Keep shared array and address lowering, then check native multiply against the active ISA subset. RV32I selects shifts for scales 1, 2, 4 and 8. A three-byte element and a variable product still receive the unsupported-runtime-helper diagnostic. |
+| A left literal could lose its value before selection, and a constant subscript could leave two literal operands when the WHIRL simplifier was disabled. | Shared expansion normally retains the right literal. Its generic multiply path expects at most one constant TN. The RV32 top bit can arrive in a sign-extended host value. | Retain the left literal through the existing target hook when the right operand is nonliteral. Normalize the coefficient to its RV32 bit pattern before testing for a single set bit. OpenCTI checks shift 31, source-level scaling with simplification disabled, and signed and unsigned indices. A raw mapped-WHIRL replay separately verifies a literal on the left. |
+| XCVelw could use a variable byte address but rejected a variable word index. | The word index requires the same base-ISA address scaling as an ordinary load, before XCVelw consumes the address. | Reuse the same shared path and verify `slli` by 2 before `cv.elw` in the Open64 and GCC outputs. The installed QEMU still exits with `SIGILL` (132) on `cv.elw`. Event Unit execution remains pending on a compatible simulator or target. |
+
+OpenCTI passed all 9 RV32I checks, 28 scalar CORE-V checks, and 3 RV64
+controls. The seven XCVelw checks are included and match 18 event loads
+across the three successful compiles. The new RV32I fixture passed QEMU
+twice using the same GCC-built driver, once with the Open64-generated
+functions and once with the GCC 14.3.0 reference. Five existing base-ISA
+QEMU checks and the separate raw mapped-WHIRL QEMU probe also passed.
+Vector work remains deferred.
 
 ## RV64 cache management at `-O0`
 
