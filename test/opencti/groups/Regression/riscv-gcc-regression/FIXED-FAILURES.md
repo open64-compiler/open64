@@ -396,7 +396,7 @@ The earlier RV32I and RV64 control results are reported above.
 | `cv-elw-elw-compile-1.c` stopped at the driver ISA check. Standalone Clang 23.1.7 accepted the target feature and diagnosed the GCC builtin as unknown. | The driver and generated target tables lacked an XCVelw subset, and the mapper had no declaration or address contract for the builtin. | Admit `rv32i_xcvelw` with ILP32 through the normal tuple and forward `+xcvelw`. Match GCC 14.3.0's `unsigned int (void *)` prototype and diagnose taking its address, a missing extension, and incompatible source types or ABI. |
 | An event read must execute even if its value is discarded. Consecutive event reads and memory accesses to the addressed device must keep their effects. | The existing CORE-V ALU/MAC descriptors are pure register operations. A plain load would miss the Event Unit behavior. | Append a typed, effectful WHIRL intrinsic with one dereferenced address parameter. Use shared address evaluation and mandatory allocation. The target emits one four-byte `cv.elw` OP with the volatile and side-effect flags. OpenCTI checks discard, repeat, conditional execution, single address evaluation, and ordering around volatile stores. |
 | The XCVelw instruction's signed offset and extension ownership need to survive WHIRL replay without changing the ILP32 format. | The extension needs an I-format load entry and a subset, while ELF32 WHIRL already uses the surrounding phase's configured ISA. | Reuse the generated load format and existing mapped ELF32. Emit `cv.elw rd,0(rs1)` from the full computed address, as GCC does at `-O0`. LLVM verifies the fixed bits and signed immediate limits. Standalone CG diagnoses the intrinsic when the same mapped input is compiled as base RV32I. |
-| The actual XCVelw instruction traps in local QEMU. | The installed RV32 QEMU lacks a working `cv.elw` implementation. | The test program exits with status 132 (`SIGILL`). Keep assembly and ELF32 verification separate from the pending Event Unit runtime check. |
+| The actual XCVelw instruction traps in local QEMU. | The installed QEMU 7.2.22 cannot execute the probed `cv.elw` opcode. | The post-merge probe again exited with status 132 (`SIGILL`). OpenCTI verifies assembly and ELF32 objects. The Event Unit wait and wake-up still require a compatible cluster target or simulator. |
 
 All seven XCVelw OpenCTI cases passed against GCC 14.3.0 at `-O0`.
 Three compiled and matched 17 event-load instructions. Four produced
@@ -407,6 +407,15 @@ with byte-identical `ir_b2a -st -src` output. The variable address fixture
 uses a byte index. A scaled word index can still reach the separate RV32I
 multiply diagnostic. Vector work remains deferred.
 [XCVelw design and implementation](../../../../../doc/OPEN64-RISCV-XCVELW-DESIGN.md)
+
+Post-merge OpenCTI replay on RISC-V revision `8bd839a6cab6` (PR #303)
+passed all 28 scalar CORE-V cases at `-O0` against GCC 14.3.0.
+XCVelw passed 7 of 7, with three successful compiles matching 17 event
+loads and four expected rejections. XCValu and XCVmac passed 21 of 21,
+with four successful compiles matching 108 instructions and 17 expected
+rejections. The merge and the tested implementation commit have identical
+source trees. The replay verified the compiler and reference-tool digests
+before running. Vector work remains deferred.
 
 ## RV64 cache management at `-O0`
 
