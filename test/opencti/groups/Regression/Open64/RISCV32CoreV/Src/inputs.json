@@ -161,7 +161,7 @@
       "-march=rv32i_xcvelw",
       "-mabi=ilp32"
     ],
-    "sha256": "f221e50b0a5f258db4bc2a027b8d127c3b522a9b189afc6244cabbd91434fc40",
+    "sha256": "dcbede1cad39277279b912e3bc6319481f4a5460b179509959d7115252576d54",
     "local": true,
     "event_functions": {
       "return_word": 1,
@@ -175,7 +175,8 @@
       "indexed": 1,
       "global_address": 1,
       "address_once": 1,
-      "ordered": 1
+      "ordered": 1,
+      "word_indexed": 1
     }
   },
   "cv-elw-types": {

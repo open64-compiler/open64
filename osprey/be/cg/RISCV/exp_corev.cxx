@@ -73,9 +73,8 @@ TN *Build_Tied_Destination(TN *initial, TYPE_ID type, OPS *ops)
 
 } // namespace
 
-// Retain shift and clip literals through shared Expand_Expr. All other
-// operands use normal constant materialization.
-BOOL Target_Has_Immediate_Operand(WN *parent, WN *expression)
+// Identify CORE-V shift and clip literals for the target immediate hook.
+BOOL RISCV_CORE_V_Has_Immediate_Operand(WN *parent, WN *expression)
 {
   if (WN_operator(parent) != OPR_INTRINSIC_CALL) return FALSE;
   const CORE_V_OPERATION *operation = Find_CORE_V_Operation(WN_intrinsic(parent));

@@ -171,6 +171,11 @@ extern BOOL Expand_Special_And_Immed(TN *dest, TN *src1, INT64 imm, OPS *ops);
 /* enumerate the different kinds of shifts */
 typedef enum {shift_left, shift_aright, shift_lright} SHIFT_DIRECTION;
 extern void Expand_Shift (TN *result, TN *src1, TN *src2, TYPE_ID mtype, SHIFT_DIRECTION kind, OPS *ops);
+
+// Emit one shift for a single-bit integer factor within the result width.
+// Leave the caller's result and OP list untouched if the factor is ineligible.
+extern BOOL CG_Expand_Power_Of_Two_Multiply(TN *result, TN *source, UINT64 factor,
+                                           TYPE_ID mtype, OPS *ops);
 #ifdef TARG_X8664
 extern void Expand_Rrotate (TN *result, TN *src1, TN *src2, TYPE_ID rtype, TYPE_ID desc, OPS *ops);
 extern void Expand_Left_Rotate (TN *result, TN *src1, TN *src2, TYPE_ID rtype, TYPE_ID desc, OPS *ops);

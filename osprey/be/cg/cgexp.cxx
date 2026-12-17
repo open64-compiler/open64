@@ -102,6 +102,25 @@ static BOOL Separate_FP_Expansion = FALSE;
 // fp ops go thru different path from int ops
 static BOOL Separate_FP_Expansion = TRUE;
 #endif
+
+// The caller supplies an evaluated source and the factor's value in the
+// product type. Use the target shift hook to write the caller's result TN.
+BOOL
+CG_Expand_Power_Of_Two_Multiply(TN *result, TN *source, UINT64 factor,
+                               TYPE_ID mtype, OPS *ops)
+{
+  if (!MTYPE_is_integral(mtype) || factor == 0 || (factor & (factor - 1)) != 0)
+    return FALSE;
+
+  INT count = 0;
+  for (; factor > 1; factor >>= 1)
+    ++count;
+  if (count >= MTYPE_bit_size(mtype))
+    return FALSE;
+
+  Expand_Shift(result, source, Gen_Literal_TN(count, 4), mtype, shift_left, ops);
+  return TRUE;
+}
 
 /* ====================================================================
  *

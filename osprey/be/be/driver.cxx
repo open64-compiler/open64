@@ -2231,6 +2231,7 @@ RV64_Prototype_Rejection(TY_IDX type, const WN *call)
 // Shared lowering decomposes LP64D single-precision complex expressions.
 // Inline assembly statements use the common operand and clobber lowering.
 // CG validates each atomic intrinsic's operands, ordering and lowering scope.
+// The RISC-V multiply expander validates products after array lowering.
 static const char *
 RV64_Node_Rejection(const WN *wn)
 {
@@ -2240,7 +2241,6 @@ RV64_Node_Rejection(const WN *wn)
         return "RV64 CG does not support inline assembly";
       }
       return RV64_Prototype_Rejection(ST_pu_type(WN_st(wn)), NULL);
-    case OPR_MPY:
     case OPR_DIV:
     case OPR_REM:
     case OPR_MOD:

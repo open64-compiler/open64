@@ -20,6 +20,7 @@ u32 upper_limit(u32 *p) { return event_load(p + 511); }
 u32 below_limit(u32 *p) { return event_load(p - 513); }
 u32 above_limit(u32 *p) { return event_load(p + 512); }
 u32 indexed(unsigned char *p, int byte_offset) { return event_load(p + byte_offset); }
+u32 word_indexed(u32 *p, int index) { return event_load(p + index); }
 u32 global_address(void) { return event_load(event_words + 8); }
 u32 address_once(void) { return event_load(next_event_address()); }
 

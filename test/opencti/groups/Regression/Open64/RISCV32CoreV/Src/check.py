@@ -57,6 +57,8 @@ def verify_event_loads(assembly, functions):
             assert re.search(r"(?m)^\s*b(?:eq|ne|lt|ge)\w*\s+", body[1][:events[0]])
         if function == "address_once":
             assert len(re.findall(r"(?m)^\s*(?:call|jal)\s+[^\n]*next_event_address", body[1])) == 1
+        if function == "word_indexed":
+            assert re.search(r"(?m)^\s*slli\s+[^\n]*,\s*2\b", body[1][:events[0]])
         if function == "ordered":
             stores = list(re.finditer(r"(?m)^\s*sw\s+[^\n]*,\s*0\((?!sp\)|s0\)|x2\)|x8\))\w+\)", body[1]))
             assert len(stores) == 2 and stores[0].start() < events[0] < stores[1].start()

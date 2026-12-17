@@ -9,12 +9,14 @@
 #include "cgexp_internals.h"
 #include "op.h"
 #include "targ_isa_lits.h"
+#include "targ_isa_subset.h"
 #include "tn.h"
 #include "tracing.h"
 #include "fp_opcode.h"
 #include "expand_riscv.h"
 #include "targ_const.h"
 #include "targ_const_private.h"
+#include "wn.h"
 
 extern BOOL Trace_Exp;
 BOOL Reuse_Temp_TNs = FALSE;
@@ -252,9 +254,45 @@ void Expand_Shift(TN *result, TN *value, TN *count, TYPE_ID type,
   }
 }
 
+// The first no-M lowering covers native RV32 integer and address products.
+static BOOL RV32_Is_Word_Product(TYPE_ID type)
+{
+  return Is_Target_32bit() && (type == MTYPE_I4 || type == MTYPE_U4 || type == MTYPE_A4);
+}
+
+// Shared CG already retains the right literal. Keep a left literal when
+// the right operand is not a literal, so CG never receives two immediates.
+// Scalar CORE-V intrinsics keep their own operand rules.
+BOOL Target_Has_Immediate_Operand(WN *parent, WN *expression)
+{
+  if (WN_operator(parent) == OPR_MPY && RV32_Is_Word_Product(WN_rtype(parent)) &&
+      !ISA_SUBSET_Member(ISA_SUBSET_Value, TOP_mul) && WN_kid0(parent) == expression &&
+      WN_operator(WN_kid1(parent)) != OPR_INTCONST)
+    return TRUE;
+  return RISCV_CORE_V_Has_Immediate_Operand(parent, expression);
+}
+
+// Define the result using native multiply where legal. On base RV32,
+// emit a word shift for a single-bit coefficient or diagnose before
+// appending an unsupported multiply OP.
 void Expand_Multiply(TN *result, TN *lhs, TN *rhs, TYPE_ID type, OPS *ops)
 {
-  Build_OP(MTYPE_byte_size(type) == 8 ? TOP_mul : TOP_mulw, result,
+  const TOP multiply = Is_Target_32bit() || MTYPE_byte_size(type) == 8 ? TOP_mul : TOP_mulw;
+  if (!ISA_SUBSET_Member(ISA_SUBSET_Value, multiply)) {
+    if (RV32_Is_Word_Product(type)) {
+      const BOOL right_is_constant = TN_has_value(rhs);
+      TN *coefficient = right_is_constant ? rhs : lhs;
+      TN *source = right_is_constant ? lhs : rhs;
+      // WHIRL/TN can present the unsigned top bit as a negative host value.
+      if (TN_has_value(coefficient) &&
+          CG_Expand_Power_Of_Two_Multiply(result, source,
+              static_cast<UINT32>(TN_value(coefficient)), type, ops))
+        return;
+    }
+    ErrMsg(EC_Misc_User_Abort, "RV32I CG does not yet lower multiply, divide or remainder to runtime calls");
+    return;
+  }
+  Build_OP(multiply, result,
            RV64_Integral_Operand(lhs, type, ops), RV64_Integral_Operand(rhs, type, ops), ops);
 }
 
