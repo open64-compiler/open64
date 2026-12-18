@@ -455,10 +455,10 @@ and reference-tool digests before running. Vector work remains deferred.
 | The XCVelw event-load probe on the PR #305 merge exited 132 (`SIGILL`). | The installed RV32 QEMU 7.2.22 cannot execute the probed `cv.elw` instruction. | All seven XCVelw cases pass the assembly, ELF encoding, and expected-diagnostic checks. Event Unit execution remains pending on a capable target or simulator. |
 
 On the same 26 focused inputs used for the pre-change GCC comparison,
-Open64 compiled 22, including 18 that previously failed. Two variable
-word products still require runtime-call lowering and two wide products
-still stop at the RV32 multi-register ABI guard. The independent divide
-diagnostic also passed.
+Open64 compiled 22, including 18 that previously failed. At this
+checkpoint, two variable word products required runtime-call lowering
+and two wide products stopped at the RV32 multi-register ABI guard.
+The independent divide diagnostic also passed.
 
 OpenCTI passed 41 scalar checks at `-O0` with 10 RV32I, 28 scalar
 CORE-V, and 3 RV64 passes. All 13 OpenCTI QEMU runs passed, including
@@ -481,6 +481,41 @@ matched 18 event-load instructions and the standalone opcode probe
 again exited 132. The merged and tested implementation trees are
 identical. Compiler-phase and reference-tool digests and the staged
 test inputs were checked before replay. Vector work remains deferred.
+
+### RV32I/ILP32 variable word products at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Signed and unsigned variable word multiplication reached the RV32I runtime-helper diagnostic. GCC 14.3.0 and Clang 23.1.7 emit calls to `__mulsi3`. | Base RV32I lacks native multiply. Constant legalization cannot implement two variable operands, and the shared lowering had no target query requesting a runtime call for this expression. | Add the backend target hook for runtime multiply selection. Use a canonical word prototype and the existing `PURE_CALL_OP` lowering before CG. Shared call lowering assigns the arguments, captures the result, and exposes the call to frame sizing and register allocation. SimpLight retains its existing native multiply path and provides the reference for arithmetic runtime calls through shared lowering. |
+| The pinned LLVM SDK resolved an RV32 compiler-rt archive pathname but the archive was absent. | The installed SDK did not contain the required RV32 builtins library. | Build LLVM's unmodified RV32 `mulsi3.S` and `int_mul_impl.inc` from revision `6532c21545b7` with the LLVM assembler and archiver. Link the resulting ILP32 archive at the target program boundary. The OpenCTI builder script can reproduce it, and the tests accept its path via `OPEN64_RV32_COMPILER_RT`. |
+
+The 26 focused GCC/Open64 probes now pass 24 inputs, including the two
+previously rejected variable word products. The two wide products still
+stop at the separate RV32 calling-convention guard. The independent
+wide-product and division expected-diagnostic checks pass.
+
+OpenCTI passed 42 scalar checks at `-O0` (11 RV32I, 28 scalar CORE-V,
+3 RV64). All 16 OpenCTI QEMU runs passed. The new variable-product
+fixture passed with GCC and with both Open64 simplifier settings,
+checking signed and unsigned inputs, nested products, results live over
+calls, single operand evaluation, short-circuit behavior, global
+storage, and a variable address. The call wrapper verifies 16-byte
+stack alignment and exercises caller-saved register clobbers. Both
+compilers link the pinned LLVM runtime archive.
+
+An archived x86-64 backend with the same shared change and default
+target hook passed signed and unsigned variable multiplication with
+identical native instructions. The RISC-V backend shared-library
+dependency list is unchanged and has no unresolved `__mulsi3` symbol.
+
+The standalone literal-left and both 4,336-product constant QEMU
+controls also passed. The 26 retained mapped WHIRL artifacts reopened
+with identical `ir_b2a -st -src` output, including a before/after
+checkpoint of the shared CG lowering showing the original multiply,
+typed call and captured result. XCVelw again passed its seven OpenCTI
+checks with 18 matching event-load instructions. Its standalone opcode
+probe exited 132 (`SIGILL`) under local QEMU 7.2.22. Event Unit runtime
+verification remains pending. Vector work remains deferred.
 
 ## RV64 cache management at `-O0`
 
