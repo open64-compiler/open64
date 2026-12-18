@@ -244,7 +244,55 @@ assembler and diagnosed 2048 outside the signed 12-bit range. Nearby
 checks passed for generated target tables, complex globals, unaligned
 loads and stores, both binary16 ABIs, and atomic execution.
 
-### RV64 asm operand diagnostic at `-O0`
+#### RV64 scalar GCC rounding builtin spellings at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Twelve saved scalar projections failed on `__builtin_iceil[f]` or `__builtin_llceil[f]`. | Clang did not recognize the GCC-specific builtin spellings. The existing RV64 compatibility declarations and mapper recognized only the `long` ceil spellings. | Supply typed F4/F8 to I4/I8 builtin declarations and map the calls to the existing `OPR_CEIL`. Shared CG selects the existing `Expand_Float_To_Int_Ceil` hook. All twelve original source projections compile, retain the expected WHIRL conversion, and emit the RV64 `fcvt.w/l.s/d` instruction with RUP. |
+| Twelve saved scalar projections failed on `__builtin_ifloor[f]` or `__builtin_llfloor[f]`. | The same compatibility-name admission gap affected floor, including the signed 32-bit and 64-bit destinations. | Map through typed `OPR_FLOOR` and existing `Expand_Float_To_Int_Floor`. All twelve source projections compile with the expected WHIRL and RDN instruction form. |
+| Six saved scalar projections failed on `__builtin_irint[f]`. | The Clang frontend did not declare these GNU int-result spellings. Their rounding direction is the current FP mode. | Map the typed call to `OPR_CVT`, reusing the existing `lrint` conversion contract and `Expand_Float_To_Int_Cvt` target hook. All six source projections compile with the expected WHIRL and DYN instruction form. |
+
+The 30 byte-pinned sources from the PR #305 merge comparison all fail
+with unknown-builtin diagnostics before producing mapped WHIRL when
+replayed under identical RV64GC/LP64D `-O0` options with the original mapper.
+The repaired mapper compiles all 30 under these same scalar options.
+The original sources request RVV optimization (generally `-O3`); their
+vector assembly, optimizer and original execution directives remain deferred.
+This result qualifies their scalar source operations and does not mark
+the RVV DejaGnu oracles as passing.
+
+The existing shared path is
+`be/be/driver.cxx` -> `CG_Generate_Code` ->
+`Convert_WHIRL_To_OPs` -> `Expand_Expr` ->
+`Exp_OP`/conversion dispatch in `be/cg/cgexp.cxx` ->
+`Expand_Float_To_Int_{Ceil,Floor,Cvt}`. SimpLight
+(`be/cg/SL/expand.cxx`), MIPS, x86-64 and RISC-V already provide those
+target hooks. The two frontend changes preserve the existing compatibility
+entry points and make no change to target CG, WHIRL encoding or optimization
+rules. The new GNU spellings are source-compatibility names only; no GNU
+implementation code or new compiler-library dependency is introduced.
+
+OpenCTI unit `Regression/Open64/RISCV64ScalarRounding` verifies the 30
+scalar projections and two freestanding QEMU controls on LP64 and LP64D.
+All 32 checks pass: the pinned inputs compile through the normal driver,
+produce source-interleaved `ir_b2a -st -src` output, include register
+assignment evidence and assemble to ELF64. Both ABI runtime controls
+exercise all ten new spellings, input precision, integer width, negative
+and positive fractional values, ties, exact values, 64-bit results beyond
+the word range, and all five RISC-V rounding modes. The GCC 14.3.0 LP64D
+reference executable independently passes the same finite-result oracle;
+its own math library is used only for that independent reference.
+The existing long-result scalar semantics QEMU control also passes.
+The `iround` ties-away variants, half conversions, RV32 and vector
+profiles retain their own later qualification.
+
+[OpenCTI scalar rounding group](../Open64/RISCV64ScalarRounding/README.md).
+The exact source, dependency and packet digests, before diagnostics,
+candidate mapped WHIRL and phase traces, GCC and Open64 assembly/ELF
+objects, per-case OpenCTI verdicts and QEMU receipts are retained at
+`artifacts/review/riscv/shared-cg/rv64-scalar-rounding-builtins-o0/sha256-773120314fdd94a331eab51f98e8f43aac83a0955246900b453ac328c5f11503`.
+
+## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |
 | --- | --- | --- |

@@ -267,10 +267,20 @@ Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
   std::string declarations;
   if (!rv32) {
     declarations =
+        "int __builtin_iceil(double);\n"
+        "int __builtin_iceilf(float);\n"
         "long __builtin_lceil(double);\n"
         "long __builtin_lceilf(float);\n"
+        "long long __builtin_llceil(double);\n"
+        "long long __builtin_llceilf(float);\n"
+        "int __builtin_ifloor(double);\n"
+        "int __builtin_ifloorf(float);\n"
         "long __builtin_lfloor(double);\n"
-        "long __builtin_lfloorf(float);\n";
+        "long __builtin_lfloorf(float);\n"
+        "long long __builtin_llfloor(double);\n"
+        "long long __builtin_llfloorf(float);\n"
+        "int __builtin_irint(double);\n"
+        "int __builtin_irintf(float);\n";
     if (enabled("zicbom"))
       declarations +=
           "void __builtin_riscv_zicbom_cbo_clean(const volatile void *);\n"
