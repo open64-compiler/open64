@@ -64,14 +64,36 @@ def verify_event_loads(assembly, functions):
             assert len(stores) == 2 and stores[0].start() < events[0] < stores[1].start()
 
 
-def match_diagnostics(source, stderr, expectations, clang):
-    """Compare each compiler's wording at the directive's source line."""
+def match_diagnostics(source, stderr, expectations, clang, conversion_destination=None):
+    """Match source-line diagnostics, including exact constant-conversion values.
+
+    Clang and GCC spell conversion warnings differently. The pinned source
+    supplies the original and converted values and types. A fixture may
+    document a different Clang destination type when the builtin declaration
+    differs from the GCC diagnostic.
+    """
+    stderr = stderr.replace("‘", "'").replace("’", "'")
     for line, level, expected in expectations:
         variants = [expected]
         if clang and expected == "implicit declaration of function":
             variants.append(r"unknown builtin|undeclared function")
         if clang and expected == "overflow in conversion":
             variants.append(r"implicit conversion.*changes value")
+        if clang and level == "warning":
+            conversion = re.fullmatch(
+                r"(?:unsigned conversion|overflow in conversion) from '([^']+)' to '([^']+)' "
+                r"changes value from '(-?\d+)' to '(-?\d+)'",
+                expected.replace(r"\'", "'"),
+            )
+            if conversion:
+                source_type, destination, original, converted = conversion.groups()
+                # GCC spells this type long long int in its diagnostic.
+                if source_type == "long long int":
+                    source_type = "long long"
+                destination = conversion_destination or destination
+                message = (f"implicit conversion from '{source_type}' to '{destination}' "
+                           f"changes value from {original} to {converted}")
+                variants = [r"^" + re.escape(message) + r"(?=\s*(?:\[|$))"]
         expression = rf"^.*{re.escape(source)}:{line}:(?:\d+:)?\s*{level}:\s*(.*)$"
         messages = re.findall(expression, stderr, re.MULTILINE)
         if not any(re.search(pattern, message) for pattern in variants for message in messages):
@@ -111,7 +133,8 @@ def main():
     ])
     for result, compiler in ((gcc, "gcc"), (candidate, "open64")):
         assert (result.returncode != 0) == expects_errors, (compiler, result.stderr)
-        match_diagnostics(name, result.stderr, expectations, compiler == "open64")
+        match_diagnostics(name, result.stderr, expectations, compiler == "open64",
+                          spec.get("clang_conversion_destination"))
         if driver_diagnostics:
             assert re.search(driver_diagnostics[compiler], result.stderr), result.stderr
     if expects_errors:
