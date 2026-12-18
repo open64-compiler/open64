@@ -422,5 +422,52 @@
     "abi": "lp64d",
     "runtime": "ties-away",
     "precision": "f64"
+  },
+  "qemu-wn-simp-off-f64-lp64d": {
+    "abi": "lp64d",
+    "runtime": "ties-away",
+    "precision": "f64",
+    "options": [
+      "-OPT:wn_simp=off"
+    ],
+    "folded": false
+  },
+  "qemu-wn-simp-off-f32-lp64d": {
+    "abi": "lp64d",
+    "runtime": "ties-away",
+    "precision": "f32",
+    "options": [
+      "-OPT:wn_simplify=off"
+    ],
+    "folded": false
+  },
+  "qemu-wn-simp-off-f64-lp64": {
+    "abi": "lp64",
+    "runtime": "ties-away",
+    "precision": "f64",
+    "options": [
+      "-OPT:wn_simp=on",
+      "-OPT:wn_simplify=off"
+    ],
+    "folded": false
+  },
+  "qemu-wn-simp-off-f32-lp64": {
+    "abi": "lp64",
+    "runtime": "ties-away",
+    "precision": "f32",
+    "options": [
+      "-OPT:unroll_level=1:wn_simp=on:wn_simplify=0"
+    ],
+    "folded": false
+  },
+  "qemu-wn-simp-restore-f64-lp64d": {
+    "abi": "lp64d",
+    "runtime": "ties-away",
+    "precision": "f64",
+    "options": [
+      "-OPT:wn_simp=off",
+      "-OPT:wn_simplify=on"
+    ],
+    "folded": true
   }
 }

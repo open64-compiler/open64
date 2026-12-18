@@ -27,4 +27,14 @@ freestanding GCC references compiled under `-fno-math-errno -frounding-math`.
 
 The actual Open64-produced executables are freestanding. The GCC hosted
 reference for the initial LP64D case is the only runtime check that uses
-reference-toolchain libm. The four ties-away references are freestanding.
+reference-toolchain libm. All ties-away references are freestanding.
+
+Five additional scalar QEMU checks exercise the construction-time WHIRL
+simplifier. The four `qemu-wn-simp-off-*` cases use the same iround sources,
+cover both precisions and ABIs, and check abbreviated, full, repeated and
+colon-separated options. The `qemu-wn-simp-restore-*` case reenables the
+simplifier after disabling it. Each check verifies the ordered option groups
+on both phase commands and the five literal returns in the mapped WHIRL.
+With simplification off all nine operations reach native RMM conversion.
+With the default or restored setting only the four dynamic operations do.
+The same driver checks the integer results under all five rounding modes.

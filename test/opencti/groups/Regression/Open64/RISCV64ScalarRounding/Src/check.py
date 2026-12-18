@@ -54,7 +54,7 @@ def assemble(folder, label, abi):
 def compile_open64(folder, source, abi, extra_flags=()):
     """Follow the normal driver through mapped WHIRL and allocated CG.
 
-    Focused controls may supply preprocessor flags for their scalar type.
+    Controls may supply scalar type definitions and Open64 option groups.
     """
     run(folder, "open64", [
         os.environ["OPEN64_RV64_DRIVER"], "-clang", "-show", *flags(abi), *extra_flags,
@@ -144,20 +144,45 @@ def check_runtime(folder, spec, source_dir):
         run(folder, "qemu-gcc-reference", [qemu, "gcc-reference.elf"])
 
 
+def check_simplification(folder, options, folded, whirl, intrinsic):
+    """Check driver phase ordering and each constant result in mapped WHIRL."""
+    commands = [line.split() for line in (folder / "open64.stderr").read_text().splitlines()]
+    for phase in ("/mapclang", "/be"):
+        command, = [args for args in commands if args and args[0].endswith(phase)]
+        observed = [arg for arg in command if arg.startswith("-OPT:")]
+        assert observed == options, (phase, observed, options)
+    constants = {"below": 0, "above": 1, "negative_below": 0,
+                 "negative_above": -1, "tie": -3}
+    for suffix, result in constants.items():
+        name = "round_constant_" + suffix
+        body = re.search(rf"FUNC_ENTRY [^\n]*,{name}>.*?I4RETURN_VAL", whirl, re.S)
+        assert body, name
+        if folded:
+            assert intrinsic not in body[0] and f"I4INTCONST {result} (" in body[0], name
+        else:
+            assert intrinsic in body[0] and "I4INTCONST" not in body[0], name
+
+
 def check_ties_away(folder, spec, source_dir):
-    """Compare fixed ties-away rounding and accrued flags with GCC under QEMU."""
+    """Check constant and dynamic rounding through WHIRL, CG and QEMU against GCC."""
     abi = spec["abi"]
     single = spec["precision"] == "f32"
     define = ["-DTEST_F32=1"] if single else []
     for name in ("iround-leaves.c", "iround-driver.c"):
         shutil.copyfile(source_dir / name, folder / name)
     source = folder / "iround-leaves.c"
-    asm, whirl = compile_open64(folder, source, abi, define)
+    options = spec.get("options", [])
+    folded = spec.get("folded", True)
+    asm, whirl = compile_open64(folder, source, abi, define + options)
     form = r"fcvt\.w\." + ("s" if single else "d")
     expected = "I4F4NINT" if single else "I4F8IDNINT"
-    assert whirl.count(expected) >= 4
+    check_simplification(folder, options, folded, whirl, expected)
+    # Four dynamic operands always reach CG. Disabling simplification adds
+    # the five literal calls to the same native rounding path.
+    conversions = 4 if folded else 9
+    assert whirl.count(expected) == conversions
     pattern = rf"(?m)^\s*{form}\s+[^#\n]*,\s*rmm\b"
-    assert len(re.findall(pattern, asm)) >= 4
+    assert len(re.findall(pattern, asm)) == conversions
     gcc = os.environ["OPEN64_RV64_GCC14"]
     # GCC selects its native RMM form with the no-math-errno contract.
     # The independent reference and Open64 executable use no target libm.

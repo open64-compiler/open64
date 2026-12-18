@@ -63,6 +63,9 @@
 #include "llvm/Support/raw_ostream.h"
 #include <cstdio>
 
+#include "defs.h"
+#include "flags.h"
+
 #ifdef TARG_RISCV64
 #include "clang/Basic/TargetOptions.h"
 #include "clang/Lex/PreprocessorOptions.h"
@@ -320,11 +323,78 @@ Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
 }
 #endif
 
-// Parse Clang cc1 arguments and run the frontend. RISC-V supplies
-// frontend-owned GCC option defaults and declares enabled compatibility builtins.
+// Apply only the construction-time switch. Keep the original value and
+// occurrence order so the shared OPT parser owns Boolean and override rules.
+static void
+Process_whirl_options(llvm::StringRef members)
+{
+  while (!members.empty()) {
+    auto part = members.split(':');
+    members = part.second;
+    std::string name = part.first.split('=').first.lower();
+    if (name.size() >= sizeof("wn_simp") - 1 &&
+        llvm::StringRef("wn_simplify").take_front(name.size()) == name) {
+      std::string option = "OPT:" + part.first.str();
+      Process_Command_Line_Group(&option[0], Common_Option_Groups);
+    }
+  }
+}
+
+// Clang sees -OPT: as a joined -O argument. Use its cc1 option boundaries
+// to distinguish real groups from values such as an output path after -o.
+// Borrow the original strings and leave all Clang diagnostics to cc1.
+static ArrayRef<const char *>
+Separate_whirl_options(ArrayRef<const char *> args,
+                       llvm::SmallVectorImpl<const char *> &remaining)
+{
+  if (!llvm::any_of(args, [](const char *arg) {
+        return llvm::StringRef(arg).take_front(5) == "-OPT:";
+      }))
+    return args;
+
+  unsigned missing_index, missing_count;
+#if LLVM_VERSION_MAJOR >= 23
+  namespace opts = clang::options;
+  const OptTable &table = clang::getDriverOptTable();
+#else
+  namespace opts = clang::driver::options;
+#if LLVM_VERSION_MAJOR >= 11
+  const OptTable &table = clang::driver::getDriverOptTable();
+#else
+  std::unique_ptr<OptTable> owner(clang::driver::createDriverOptTable());
+  const OptTable &table = *owner;
+#endif
+#endif
+#if LLVM_VERSION_MAJOR >= 18
+  auto parsed = table.ParseArgs(args, missing_index, missing_count,
+                                llvm::opt::Visibility(opts::CC1Option));
+#else
+  auto parsed = table.ParseArgs(args, missing_index, missing_count, opts::CC1Option);
+#endif
+  unsigned begin = 0;
+  for (const auto *arg : parsed) {
+    unsigned index = arg->getIndex();
+    llvm::StringRef option(args[index]);
+    if (option == "--")
+      break;
+    if (arg->getOption().matches(opts::OPT_O) && option.consume_front("-OPT:")) {
+      remaining.append(args.begin() + begin, args.begin() + index);
+      Process_whirl_options(option);
+      begin = index + 1;
+    }
+  }
+  remaining.append(args.begin() + begin, args.end());
+  return remaining;
+}
+
+// Separate Open64 options before Clang validates cc1 arguments, then run
+// the frontend with the selected WHIRL construction policy on all targets.
 int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   ensureSufficientStack();
-  
+
+  llvm::SmallVector<const char *, 32> remaining;
+  Argv = Separate_whirl_options(Argv, remaining);
+
   std::unique_ptr<CompilerInstance> Clang(new CompilerInstance());
   IntrusiveRefCntPtr<DiagnosticIDs> DiagID(new DiagnosticIDs());
 

@@ -368,6 +368,8 @@ add_implied_string (string_list_t *list, int iflag, int flag, phases_t phase)
 	}
 }
 
+/* Copy applicable options in order. Both WHIRL producers consume OPT
+ * groups, while the separate GNU parser only accepts its own switches. */
 static void
 copy_phase_options (string_list_t *phase_list, phases_t phase)
 {
@@ -384,24 +386,18 @@ copy_phase_options (string_list_t *phase_list, phases_t phase)
 			 * Make sure it matches both parent and implied lang.
 			 * Also, don't add object options. */
 
-                        // Hack to filter out -OPT: options to spin_cc1,
-			// which takes all front-end options except -OPT:.  Bug
-			// 10209.  (Why is -OPT classified as a front-end
-			// option in the first place?)
-			//
-			// Pass -OPT: options to wgen for bug 10262.
-			if (gnu_major_version == 4 &&
-			    !strcmp("-OPT:", get_option_name(iflag))) {
-			  if (phase == P_spin_cc1 ||
-			      phase == P_spin_cc1plus)
-			    continue;
-// java
-			  else if (phase == P_wgen)
-			    matches_phase = TRUE;
-			  else
-			    matches_phase = option_matches_phase(iflag, phase);
-			} else
-			matches_phase = option_matches_phase(iflag, phase);
+                        /* mapclang combines parsing and WHIRL construction.
+                         * Its phase mask overlaps the GNU parsers, so route
+                         * the group here and leave member selection to it. */
+                        if (iflag == O_OPT_ &&
+                            (phase == P_clangfe ||
+                             (gnu_major_version == 4 && phase == P_wgen)))
+                            matches_phase = TRUE;
+                        else if (iflag == O_OPT_ && gnu_major_version == 4 &&
+                                 (phase == P_spin_cc1 || phase == P_spin_cc1plus))
+                            continue;
+                        else
+                            matches_phase = option_matches_phase(iflag, phase);
 
 			if (matches_phase
 			    && option_matches_language(flag, source_lang)

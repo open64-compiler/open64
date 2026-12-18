@@ -331,12 +331,9 @@ check also pass. No candidate or new GCC ties-away executable links
 a math or other runtime library.
 
 The two retained constant-folding images differ by the single intended
-integer result. A third replay using `-OPT:wn_simp=off` produces identical
-frontend WHIRL to the corrected default image; the recorded driver
-command forwards the flag to the backend phase, but this Clang mapper
-does not receive it. The dynamic operand QEMU controls independently
-exercise native RMM without constant folding. This flag-propagation
-limitation remains a separate frontend option-control issue.
+integer result. At this checkpoint (`c15732e013`), the third replay with
+`-OPT:wn_simp=off` still produced the corrected default WHIRL. The
+following entry records the separate driver and frontend fix.
 
 The six original scalar-source fixtures still require RVV optimization
 for their upstream DejaGnu oracles, and half-precision/vector work
@@ -344,6 +341,38 @@ remains deferred. Source inputs, prior diagnostic evidence, separate
 mapped `.B` and `.T` images, raw before/after diff, allocated CG, ELF
 assembly/objects, table checks, QEMU and reference receipts are retained
 at `artifacts/review/riscv/shared-cg/rv64-iround-ties-away-o0/sha256-6bc78a3494f29fbade8cbfb06e1747128b68d0e7ee088e5cbf87f66b58f3c4ca`.
+
+### clang2whirl construction-time simplifier control at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| With `-OPT:wn_simp=off`, `__builtin_iround(0.49999999999999994)` was already `I4INTCONST 0` in the frontend image. The on and off dumps matched. | The driver routed `-OPT:` to the backend and legacy WHIRL producer but skipped `P_clangfe`. Backend option handling occurs after the frontend has built and folded the tree. | Forward complete groups in order to the integrated mapper, preserving existing phase routing. Both phase commands now show the requested settings. |
+| Passing the group directly to `mapclang -cc1` or changing only the driver produced `invalid integral value 'PT:wn_simp=off'`. | Clang interpreted the group as a joined `-O` value. The mapper had no step to apply the WHIRL switch before Clang validated the command line. | Use the cc1 option table to separate groups from option operands. Pass only the simplifier members to Open64's `Process_Command_Line_Group` and `Common_Option_Groups`. Both spellings control `Enable_WN_Simp`. Later settings take precedence and unrelated members stay with their owning phases. |
+
+SimpLight and MIPS use the same option service in `osprey/wgen/main.c`
+and the older `osprey/kgccfe/wfe_misc.cxx`. The Clang argument split
+is specific to the integrated frontend. No target hook, WHIRL encoding,
+constant folder or CG change was required.
+
+For the same RV64GC/LP64D source and disabled switch, the sole difference
+in `ir_b2a -st -src` is the return operand in `constant`. The new image
+retains `F8CONST`, a by-value `F8PARM` and `I4F8IDNINT`. Shared CG
+emits `fcvt.w.d ... rmm`. Default, explicit on and restored-on dumps
+match the original enabled trace. The separate literal probe returned
+zero under QEMU for the old and new disabled builds, the enabled build
+and GCC 14.3.
+
+All 47 scalar checks in `Regression/Open64/RISCV64ScalarRounding` passed
+using Clang 23.1.7. The 42 prior checks and five new controls include
+11 Open64 and 10 GCC reference executions under QEMU. Across F4/F8 and
+LP64/LP64D, disabling the simplifier retains all five literal operations
+alongside four dynamic operations. Reenabling it leaves four conversions.
+The original vector oracles remain deferred. The five new controls
+measure option handling and do not change the GCC campaign case count.
+
+Review `probe/probe.before.T`, `probe/probe.after.T`,
+`probe/probe.before-after.diff` and `verified-results.csv` under
+`artifacts/review/riscv/shared-cg/clang2whirl-wn-simp-o0/sha256-57bb372d01028db48690fb6574c8a0839734689c6d4ff1dbfc6edcb0708fd59e`.
 
 ## RV64 asm operand diagnostic at `-O0`
 
