@@ -64,6 +64,10 @@
 #
 #----------------------------------------------------------------------
 
+# Keep the complete LNO build as the default even when an object rule
+# appears before the default target below.
+.DEFAULT_GOAL := default
+
 #----------------------------------------------------------------------
 #  Set environment variables
 #
