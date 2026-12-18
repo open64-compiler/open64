@@ -34,7 +34,9 @@
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Frontend/ASTConsumers.h"
 #ifdef TARG_RISCV64
+#include "clang/AST/ParentMap.h"
 #include "clang/AST/RecursiveASTVisitor.h"
+#include <memory>
 #include "clang/Basic/TargetInfo.h"
 #if LLVM_VERSION_MAJOR >= 19
 #include "clang/Basic/TargetBuiltins.h"
@@ -89,6 +91,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   bool _allow_half_store = false;
   bool _variadic_scalar_body = false;
   const FunctionDecl *_half_result_function = nullptr;
+  Stmt *_half_body = nullptr;
+  std::unique_ptr<ParentMap> _half_parents;
 
   // Stop at the first binary16 use outside the supported storage and ABI paths.
   bool Reject(SourceLocation location) {
@@ -390,7 +394,12 @@ public:
   // function. This does not change the rules for calls through its type.
   // Validate each return of a half-result function at the ABI boundary.
   // Reject complex-half signatures before generic aggregate ABI handling.
+  // Scope the lazy parent map to this definition while the TU is being built.
   bool TraverseFunctionDecl(FunctionDecl *decl) {
+    if (decl->doesThisDeclarationHaveABody()) {
+      _half_body = decl->getBody();
+      _half_parents.reset();
+    }
     if (Is_complex_binary16(decl->getReturnType()))
       return Reject_complex(decl->getLocation(), true);
     if (Has_half_fields(decl->getReturnType()))
@@ -623,6 +632,30 @@ public:
     }
     float value;
     return C2W_Binary16_Literal_Operand(literal, value);
+  }
+
+  // Admit discarded C updates only when Sema chose half computation and
+  // storage. A consumed result needs a typed conversion at its use site,
+  // e.g. a condition must treat both signs of floating zero as false.
+  bool
+  TraverseCompoundAssignOperator(CompoundAssignOperator *expr)
+  {
+    if (!_allow_half_store || !expr->getLHS()->getType()->isFloat16Type())
+      return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseCompoundAssignOperator(expr);
+    if (!_half_body || _context.getLangOpts().CPlusPlus)
+      return Reject(expr->getOperatorLoc());
+    if (!_half_parents)
+      _half_parents.reset(new ParentMap(_half_body));
+    if (!_half_parents->hasParent(expr) || _half_parents->isConsumedExpr(expr))
+      return Reject(expr->getOperatorLoc());
+    const auto op = expr->getOpcode();
+    return ((op == BO_AddAssign || op == BO_SubAssign ||
+             op == BO_MulAssign || op == BO_DivAssign) &&
+            expr->getComputationLHSType()->isFloat16Type() &&
+            expr->getComputationResultType()->isFloat16Type() &&
+            Check_half_storage_ref(expr->getLHS()) &&
+            Check_half_store_value(expr->getRHS(), true)) ||
+           Reject(expr->getOperatorLoc());
   }
 
   // Admit half comparisons and scalar assignments, including results of
