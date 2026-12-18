@@ -120,12 +120,75 @@ case "$mode" in
         )
         ;;
     runtime-helper-diagnostic)
-        run gcc-multiply.log "$gcc" -march=rv32i -mabi=ilp32 -ffreestanding -O0 \
-            -S rv32-multiply.c -o gcc-multiply.s
-        grep -Fq '__mulsi3' gcc-multiply.s
-        reject 'RV32I CG does not yet lower multiply, divide or remainder to runtime calls' \
-            rv32-multiply.log "$driver" -clang -march=rv32i -mabi=ilp32 -O0 -S -fno-inline \
-            "-Yf,$frontend" "-Yb,$phase" rv32-multiply.c -o rejected.s
+        cp ../rv32-wide-multiply.c .
+        run gcc-wide.log "$gcc" -march=rv32i -mabi=ilp32 -ffreestanding -O0 \
+            -S rv32-wide-multiply.c -o gcc-wide.s
+        grep -Fq '__muldi3' gcc-wide.s
+        reject 'RV32I CG does not yet support aggregate or multi-register arguments and returns' \
+            rv32-wide-multiply.log "$driver" -clang -march=rv32i -mabi=ilp32 -O0 -S -fno-inline \
+            "-Yf,$frontend" "-Yb,$phase" rv32-wide-multiply.c -o rejected.s
+        ;;
+    variable-word-multiply)
+        cp ../rv32-variable-products.cxx ../rv32-variable-driver.c ../rv32-runtime-alignment.s .
+        runtime_archive=${OPEN64_RV32_COMPILER_RT:-}
+        if [ -z "$runtime_archive" ]; then
+            runtime_archive=$("$llvm/clang" --target=riscv32-unknown-elf -march=rv32i -mabi=ilp32 \
+                --rtlib=compiler-rt -print-libgcc-file-name)
+        fi
+        if [ ! -f "$runtime_archive" ]; then
+            printf 'An RV32I/ILP32 LLVM compiler-rt archive is required: %s\n' "$runtime_archive" >&2
+            printf 'Build it using Src/build-rv32-compiler-rt.sh and set OPEN64_RV32_COMPILER_RT.\n' >&2
+            exit 1
+        fi
+        runtime_archive=$(cd "$(dirname "$runtime_archive")" && pwd)/$(basename "$runtime_archive")
+        run compiler-rt-symbols.log "$llvm/llvm-nm" --defined-only "$runtime_archive"
+        grep -Eq '[[:space:]]T[[:space:]]+__mulsi3$' compiler-rt-symbols.log
+        run gcc-fixture.log "$gxx" -march=rv32i -mabi=ilp32 -O0 -ffreestanding \
+            -fno-exceptions -fno-inline -fno-stack-protector -S rv32-variable-products.cxx -o gcc-fixture.s
+        run gcc-signed.log "$gcc" -march=rv32i -mabi=ilp32 -O0 -ffreestanding \
+            -fno-stack-protector -S rv32-multiply.c -o gcc-signed.s
+        run gcc-driver.log "$gcc" -march=rv32i -mabi=ilp32 -O0 -ffreestanding \
+            -fno-stack-protector -S rv32-variable-driver.c -o gcc-driver.s
+        assemble gcc-fixture.s
+        assemble gcc-signed.s
+        assemble gcc-driver.s
+        assemble rv32-start.s
+        assemble rv32-runtime-alignment.s
+        mkdir gcc-qemu open64-default open64-no-simp
+        (cd gcc-qemu && execute --wrap=__mulsi3 ../rv32-start.o ../rv32-runtime-alignment.o \
+            ../gcc-fixture.o ../gcc-signed.o ../gcc-driver.o "$runtime_archive")
+        for flavor in open64-default open64-no-simp; do
+            (
+                cd "$flavor"
+                cp ../rv32-variable-products.cxx ../rv32-multiply.c .
+                set --
+                if [ "$flavor" = open64-no-simp ]; then set -- -OPT:wn_simp=OFF; fi
+                compile_open64 rv32-variable-products.cxx "$@"
+                compile_open64 rv32-multiply.c "$@"
+                grep -Fq 'U4MPY' rv32-variable-products.T
+                grep -Fq '__mulsi3>' rv32-variable-products.cg.t
+                grep -Fq 'Register Assignment for BB' rv32-variable-products.cg.t
+                execute --wrap=__mulsi3 ../rv32-start.o ../rv32-runtime-alignment.o \
+                    rv32-variable-products.o rv32-multiply.o ../gcc-driver.o "$runtime_archive"
+            )
+        done
+        for object in gcc-fixture.o gcc-signed.o open64-default/rv32-variable-products.o \
+                      open64-default/rv32-multiply.o open64-no-simp/rv32-variable-products.o \
+                      open64-no-simp/rv32-multiply.o; do
+            stem=${object%.o}
+            run "$stem.disassembly.log" "$llvm/llvm-objdump" -dr "$object"
+            grep -Eq 'R_RISCV_.*__mulsi3' "$stem.disassembly.log"
+            if grep -Eq '[[:space:]]mulw?[[:space:]]|__muldi3' "$stem.disassembly.log"; then
+                printf 'Unexpected native multiply or wide runtime call in %s\n' "$object" >&2
+                exit 1
+            fi
+        done
+        for flavor in gcc-qemu open64-default open64-no-simp; do
+            run "$flavor/linked-symbols.log" "$llvm/llvm-nm" --defined-only "$flavor/program.elf"
+            grep -Eq '[[:space:]]T[[:space:]]+__mulsi3$' "$flavor/linked-symbols.log"
+            run "$flavor/undefined-symbols.log" "$llvm/llvm-nm" -u "$flavor/program.elf"
+            test ! -s "$flavor/undefined-symbols.log"
+        done
         ;;
     power-of-two-scales)
         cp ../rv32-index-scale.cxx ../rv32-index-driver.c .
