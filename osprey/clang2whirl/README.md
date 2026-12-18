@@ -108,6 +108,24 @@ RVV values and intrinsics before WHIRL emission.
   $ opencc -clang -show -keep hello.c
   This command will invoke clang front end, inline, backend, as and linker to generate the executable
 
+### WHIRL construction options
+
+Use `opencc -clang -O0 -keep -show -OPT:wn_simp=off hello.c` to inspect
+WHIRL with the simplifier disabled. The driver sends each `-OPT:` group
+in order to both `mapclang -cc1` and the backend. A direct invocation of
+`mapclang -cc1` accepts the same groups. The mapper selects
+`wn_simplify` (abbreviated `wn_simp`) and leaves other group members
+to their owning phases. The last setting wins, including within a
+colon-separated group. The default remains on.
+
+This switch controls Open64's WN simplifier. Clang still evaluates
+language-required constants. To inspect the difference, save each
+`.B` separately and run `ir_b2a -st -src` with the original source
+available. For example, with the RV64 iround builtin the disabled
+form retains a floating operand and an NINT intrinsic for shared CG.
+A later backend invocation cannot recover a tree already folded in
+the frontend.
+
 6. Internal
   This front end does Clang AST to WHIRL, NOT LLVM IR to WHIRL. The implementation is we keep the interface for Clang CodeGen (which converts Clang AST to LLVM IR) unchanged but reimplement it to do Clang AST to WHIRL. Refer dummy_gen.cxx for the implementation. dummy_gen.cxx implements the Clang
 CodeGen interface and invoke WhirlGenConsumer to do the real conversion.

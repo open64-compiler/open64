@@ -404,3 +404,9 @@ BOOL Can_Be_Immediate(OPERATOR opr,
 {
   return ISA_LC_Value_In_Class( val, LC_simm32 );
 }
+
+// Keep the existing intrinsic lowering policy for this target.
+BOOL Targ_CG_Intrinsic_Op(const WN *)
+{
+  return FALSE;
+}

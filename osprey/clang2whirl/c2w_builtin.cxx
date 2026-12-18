@@ -1193,6 +1193,14 @@ WhirlExprBuilder::Convert_RV64_Compatibility_Builtin(const CallExpr *expr,
   const llvm::StringRef name = decl->getName();
   Result corev = Convert_CORE_V_Builtin(expr, decl, retv);
   if (corev.isNode()) return corev;
+  if (name == "__builtin_iround" || name == "__builtin_iroundf") {
+    // NINT is the existing high-level ties-away operation. Its value
+    // operand is the same form constructed by the Fortran frontend.
+    const INTRINSIC intrinsic = name == "__builtin_iroundf" ?
+                                INTRN_I4F4NINT : INTRN_I4F8IDNINT;
+    const TY_IDX type = _builder->TB().ConvertType(expr->getType());
+    return GenerateIntrinsic(expr, type, intrinsic, TRUE, retv);
+  }
   OPERATOR rounding = OPERATOR_UNKNOWN;
   if (name == "__builtin_iceil" || name == "__builtin_iceilf" ||
       name == "__builtin_lceil" || name == "__builtin_lceilf" ||

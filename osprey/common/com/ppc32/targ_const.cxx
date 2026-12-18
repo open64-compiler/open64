@@ -5456,7 +5456,25 @@ TCON Targ_IntrinsicOp ( UINT32 intrinsic, TCON c[], BOOL *folded)
       break;
 
     case INTRN_I4F4NINT:
-      c0 = Targ_WhirlOp(OPC_I4F4RND,c[0],c[0],folded);
+    case INTRN_I4F8IDNINT:
+      {
+        // Split the original value exactly before applying the ties-away
+        // rule. Adding 0.5 to a value just below a half can round to the
+        // next integer in host arithmetic. Leave unrepresentable results
+        // for runtime lowering instead of performing an invalid host cast.
+        const double value = intrinsic == INTRN_I4F4NINT ?
+                             (double)TCON_R4(c[0]) : TCON_R8(c[0]);
+        double integral;
+        const double fraction = modf(value, &integral);
+        if (fraction >= 0.5)
+          integral += 1.0;
+        else if (fraction <= -0.5)
+          integral -= 1.0;
+        if (integral >= -2147483648.0 && integral <= 2147483647.0)
+          c0 = Host_To_Targ(MTYPE_I4, (INT64)integral);
+        else
+          *folded = FALSE;
+      }
       break;
 
     case INTRN_I8F4NINT:
@@ -5465,10 +5483,6 @@ TCON Targ_IntrinsicOp ( UINT32 intrinsic, TCON c[], BOOL *folded)
 
     case INTRN_I2F8IDNINT:
       c0 = Targ_Conv(MTYPE_I2,Targ_WhirlOp(OPC_I4F8RND,c[0],c[0],folded));
-      break;
-
-    case INTRN_I4F8IDNINT:
-      c0 = Targ_WhirlOp(OPC_I4F8RND,c[0],c[0],folded);
       break;
 
     case INTRN_I8F8IDNINT:

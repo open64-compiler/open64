@@ -336,5 +336,138 @@
   "qemu-lp64d": {
     "abi": "lp64d",
     "runtime": true
+  },
+  "unop-math-iround-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-iround-0.c",
+    "sha256": "7716a21c6a5656bc8916de7e9bd2f92872fc970c99c00a89d55bc229ee97904a",
+    "builtin": "__builtin_iroundf",
+    "instruction": "fcvt.w.s",
+    "rounding": "rmm",
+    "whirl": "I4F4NINT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-iround-1": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-iround-1.c",
+    "sha256": "cd69a5fb9e3b278ea8ea6b3093884ff002622d115d62301e78fc08227a0b6d4f",
+    "builtin": "__builtin_iround",
+    "instruction": "fcvt.w.d",
+    "rounding": "rmm",
+    "whirl": "I4F8IDNINT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-iround-run-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-iround-run-0.c",
+    "sha256": "d5514005a946579234f990ce451d79f1c6e2195fc3a5a5dd9f90b80785ff0ef0",
+    "builtin": "__builtin_iroundf",
+    "instruction": "fcvt.w.s",
+    "rounding": "rmm",
+    "whirl": "I4F4NINT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-iround-run-1": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-iround-run-1.c",
+    "sha256": "536ed75f564fb39c631b73f890fcc2507e7d76f893f6b767dfb8c05ea07c4ef1",
+    "builtin": "__builtin_iround",
+    "instruction": "fcvt.w.d",
+    "rounding": "rmm",
+    "whirl": "I4F8IDNINT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "vls-math-iround-0": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-iround-0.c",
+    "sha256": "8255b9733cd7e433d76d9432029146b6b2695bd893b81d89c6e4caed8e53af10",
+    "builtin": "__builtin_iroundf",
+    "instruction": "fcvt.w.s",
+    "rounding": "rmm",
+    "whirl": "I4F4NINT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "vls-math-iround-1": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-iround-1.c",
+    "sha256": "3944fae3dab62cbe9015e4206312482e74c2b22eac82f946a8f9758f66f06229",
+    "builtin": "__builtin_iround",
+    "instruction": "fcvt.w.d",
+    "rounding": "rmm",
+    "whirl": "I4F8IDNINT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "qemu-iround-f32-lp64": {
+    "abi": "lp64",
+    "runtime": "ties-away",
+    "precision": "f32"
+  },
+  "qemu-iround-f64-lp64": {
+    "abi": "lp64",
+    "runtime": "ties-away",
+    "precision": "f64"
+  },
+  "qemu-iround-f32-lp64d": {
+    "abi": "lp64d",
+    "runtime": "ties-away",
+    "precision": "f32"
+  },
+  "qemu-iround-f64-lp64d": {
+    "abi": "lp64d",
+    "runtime": "ties-away",
+    "precision": "f64"
+  },
+  "qemu-wn-simp-off-f64-lp64d": {
+    "abi": "lp64d",
+    "runtime": "ties-away",
+    "precision": "f64",
+    "options": [
+      "-OPT:wn_simp=off"
+    ],
+    "folded": false
+  },
+  "qemu-wn-simp-off-f32-lp64d": {
+    "abi": "lp64d",
+    "runtime": "ties-away",
+    "precision": "f32",
+    "options": [
+      "-OPT:wn_simplify=off"
+    ],
+    "folded": false
+  },
+  "qemu-wn-simp-off-f64-lp64": {
+    "abi": "lp64",
+    "runtime": "ties-away",
+    "precision": "f64",
+    "options": [
+      "-OPT:wn_simp=on",
+      "-OPT:wn_simplify=off"
+    ],
+    "folded": false
+  },
+  "qemu-wn-simp-off-f32-lp64": {
+    "abi": "lp64",
+    "runtime": "ties-away",
+    "precision": "f32",
+    "options": [
+      "-OPT:unroll_level=1:wn_simp=on:wn_simplify=0"
+    ],
+    "folded": false
+  },
+  "qemu-wn-simp-restore-f64-lp64d": {
+    "abi": "lp64d",
+    "runtime": "ties-away",
+    "precision": "f64",
+    "options": [
+      "-OPT:wn_simp=off",
+      "-OPT:wn_simplify=on"
+    ],
+    "folded": true
   }
 }
