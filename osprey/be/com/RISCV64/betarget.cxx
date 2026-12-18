@@ -5,9 +5,20 @@
 #include "wn.h"
 #include "betarget.h"
 #include "w2op.h"
+#include "targ_isa_subset.h"
 
 BOOL Targ_Lower_Float_To_Unsigned = FALSE;
 BOOL Targ_Lower_Unsigned_To_Float = FALSE;
+
+// The no-M RV32 profiles need the low-word software multiply. The
+// standard ILP32 call gives both signed and unsigned operands the same bits.
+const char *Targ_Runtime_Multiply(TYPE_ID mtype)
+{
+    if (Is_Target_32bit() && (mtype == MTYPE_I4 || mtype == MTYPE_U4 || mtype == MTYPE_A4) &&
+        !ISA_SUBSET_Member(ISA_SUBSET_Value, TOP_mul))
+        return "__mulsi3";
+    return NULL;
+}
 
 // The load/store displacement is a signed 12-bit immediate.
 INT Max_Small_Frame_Offset = 2047;

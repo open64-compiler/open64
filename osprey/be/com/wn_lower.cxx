@@ -5810,6 +5810,54 @@ static WN * lower_float_compare(WN *block, WN *tree, LOWER_ACTIONS actions)
 }
 #endif //  TARG_SL && EMULATE_FLOAT_POINT
 
+#ifdef KEY
+// Build a canonical by-value word prototype and pure expression call.
+// Move the two original operands to the call once. The existing
+// PURE_CALL_OP lowering places arguments and captures the return value.
+static WN *make_word_runtime_multiply(WN *tree, const char *name)
+{
+    const TYPE_ID result_type = WN_rtype(tree);
+    const TY_IDX word_ty = MTYPE_To_TY(MTYPE_U4);
+    TY_IDX function_ty;
+    TY& function = New_TY(function_ty);
+    TY_Init(function, 0, KIND_FUNCTION, MTYPE_UNKNOWN, 0);
+    Set_TY_align(function_ty, 1);
+    Set_TY_has_prototype(function);
+
+    TYLIST_IDX list;
+    Set_TYLIST_type(New_TYLIST(list), word_ty);
+    Set_TY_tylist(function, list);
+    Set_TYLIST_type(New_TYLIST(list), word_ty);
+    Set_TYLIST_type(New_TYLIST(list), word_ty);
+    Set_TYLIST_type(New_TYLIST(list), TY_IDX_ZERO);
+    const TY_IDX unique_ty = TY_is_unique(function_ty);
+    if (unique_ty != function_ty &&
+        TY_IDX_index(function_ty) == Ty_tab.Size() - 1) {
+        Tylist_Table.Delete_last(4);
+        Ty_tab.Delete_last();
+        function_ty = unique_ty;
+    }
+
+    ST *callee = Gen_Intrinsic_Function(function_ty, name);
+    Set_PU_is_pure(Pu_Table[ST_pu(callee)]);
+    Set_PU_no_side_effects(Pu_Table[ST_pu(callee)]);
+
+    WN *call = WN_Create(OPR_PURE_CALL_OP, MTYPE_U4, MTYPE_V, 2);
+    WN_st_idx(call) = ST_st_idx(callee);
+    for (INT index = 0; index < 2; ++index) {
+        WN *operand = WN_kid(tree, index);
+        if (WN_rtype(operand) != MTYPE_U4)
+            operand = WN_Tas(MTYPE_U4, word_ty, operand);
+        WN_kid(call, index) = WN_CreateParm(MTYPE_U4, operand, word_ty,
+                                           WN_PARM_BY_VALUE | WN_PARM_READ_ONLY);
+    }
+    WN_Delete(tree);
+    return result_type == MTYPE_U4
+        ? call
+        : WN_Tas(result_type, MTYPE_To_TY(result_type), call);
+}
+#endif
+
 /* ====================================================================
  *
  * WN *lower_expr(WN *block, WN *tree, LOWER_ACTIONS actions)
@@ -7021,6 +7069,16 @@ static WN *lower_expr(WN *block, WN *tree, LOWER_ACTIONS actions)
     break;
 
 #ifdef KEY
+  case OPR_MPY:
+    if (Action(LOWER_TO_CG) &&
+        WN_operator(WN_kid0(tree)) != OPR_INTCONST &&
+        WN_operator(WN_kid1(tree)) != OPR_INTCONST) {
+      const char *runtime = Targ_Runtime_Multiply(type);
+      if (runtime != NULL)
+        return lower_expr(block, make_word_runtime_multiply(tree, runtime), actions);
+    }
+    break;
+
   case OPR_PURE_CALL_OP:
     if (Action(LOWER_TO_CG))
     {

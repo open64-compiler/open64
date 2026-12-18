@@ -385,6 +385,39 @@ encoding, and LLVM produced and disassembled the RV32 ELF object.
 [OpenHW extension definitions](https://github.com/openhwfoundation/cv32e40p/blob/master/docs/source/instruction_set_extensions.rst)
 · [GCC CORE-V builtins](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/CORE-V-Built-in-Functions.html)
 
+### RV32 CORE-V scalar qualification of the PR #305 campaign
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The frozen 4,059-case RV64 comparison at revision `b25dc1ece8` lists 193 CORE-V failures, including ten additional XCValu cases. | The source directives require RV32 and ILP32, but the recorded commands select RV64GC/LP64D. GCC 13.3.0 reported implicit builtin declaration warnings in the projected screen. | Apply the existing RV64 regression qualification to the exact retained source bytes and classify all 193 as out of profile. Preserve the frozen comparison. Route 32 upstream scalar fixtures to the native RV32 OpenCTI group. Keep the other 161 XCVsimd cases deferred. Removing this specific subset alone reduces the projected RV64 GCC-pass/Open64-fail count from 1,944 to 1,751. |
+| Eight upstream warning cases, `cv-alu-fail-compile-{addn,addrn,addun,addurn,subn,subrn,subun,suburn}.c`, failed under the projected profile. | The builtin's shift argument is `unsigned char`. Conversion of the integer 65536 to that type produces zero before instruction selection. The RV64 projection rejects the extension before checking the conversion. | Enroll the exact sources with `rv32i_xcvalu/ilp32` at `-O0`. Require successful compilation, the original source-line conversion warning with both values and destination type, the corresponding intrinsic in mapped WHIRL, and GCC-matching CORE-V instruction form and zero immediate in ELF32 assembly. All eight pass. |
+| `cv-alu-fail-compile-clip.c` and `cv-alu-fail-compile-clipu.c` failed in the RV64 projection. GCC's signed clip warning reports conversion to `int`, while Open64 reports conversion to `unsigned int`. | Both builtins consume 32-bit bounds. The source constant 4294967296 converts to zero, and the existing Open64 catalog declares the bound unsigned, consistent with the published GCC builtin interface. GCC 14.3.0's diagnostic for signed clip differs in destination signedness. | Enroll both original sources with their declared RV32 profile. Check the compiler-specific diagnostic types, original and converted values, and `cv.clip` or `cv.clipu` with immediate 1. A separate audit of 20 signed and unsigned clip functions matched GCC's immediate and register forms for zero, one, three, a non-power-of-two bound, the largest encodable bound, out-of-range bounds, -1, unsigned maximum, the wrapping constant, and a runtime bound. Both upstream cases pass. |
+| Runtime certification of CORE-V custom instructions is still pending. | The installed QEMU 7.2.22 has returned SIGILL for `cv.elw` and `cv.sle` in retained probes. | Report scalar compile, diagnostic, WHIRL and ELF32 coverage separately. Execute the custom instructions on compatible hardware or a simulator when available. |
+
+The new OpenCTI enrollment uses the existing `Regression/Open64/RISCV32CoreV`
+group and original source SHA-256 values, with GCC 14.3.0 as the external
+reference. On the verified PR #305 merged compiler, all **38 of 38** scalar
+cases pass at `-O0` (32 upstream and six local controls). XCValu passes 12 of
+12, XCVmac 19 of 19, and XCVelw 7 of 7. Seventeen successful compiles
+match 136 CORE-V mnemonic/immediate occurrences, reopen mapped WHIRL with
+`ir_b2a -st -src`, and assemble to ELF32 without unresolved builtin names.
+Twenty-one cases produce expected rejections, including 52 source-level
+error directives, and 22 source-level warning directives are checked.
+The ten newly enrolled warning fixtures all pass. The freshly replayed
+XCVelw QEMU probe again returned 132 (SIGILL) under QEMU 7.2.22.
+
+This batch extends the test harness and coverage through the existing
+shared compiler path. There is no SimpLight-specific implementation
+counterpart for the GCC CORE-V conversion diagnostic oracle. SimpLight
+continues to use the common WHIRL-to-OP/mandatory-allocation pipeline.
+
+The per-case RV64 applicability overlay, exact OpenCTI enrollment and
+results, source hashes, diagnostic logs, source-interleaved WHIRL, CG
+traces, ELF32 objects and clip-bound audit are retained at
+`artifacts/review/riscv/shared-cg/rv32-corev-scalar-qualification/sha256-dc3251c5995bb5a2d51b2b827c4da1e684786af74e9ea1947b851f13e56c7504`. The original 4,059-case campaign is retained independently.
+Vector implementation remains deferred.
+
+
 ### RV32I/ILP32 shared scalar CG at `-O0`
 
 | Symptom | Root cause | Resolution |
@@ -500,12 +533,13 @@ and reference-tool digests before running. Vector work remains deferred.
 | --- | --- | --- |
 | An array of three-byte elements or a pointer advanced by a variable index stopped at the RV32I runtime-helper diagnostic. A fixed subscript could fail when WHIRL simplification was disabled. | Direct subscripts reached shared lowering as `ARRAY` and became a multiply by three. Pointer arithmetic already contained the equivalent multiply. The no-M selector only accepted single-bit factors. | Extend shared CG to emit shift and add for factor three, as GCC 14.3.0 does. SimpLight and MIPS also use the target shift and add hooks for this sequence. Reuse the evaluated index TN and ordinary address lowering. |
 | Sparse and dense constants, signed negative factors, and a volatile input multiplied by zero could reach the same diagnostic. | The selector recognized only powers of two. The volatile operand still had to be evaluated before the result could become zero. | Legalize the low word with shared shifts, adds, subtracts and copies, including a bounded signed-digit sequence for dense factors. Compute coefficient digits in unsigned host arithmetic and discard carry above bit 31. Preserve the original operand until its last use. Verify a volatile load in emitted code and replay a mapped literal on the left. |
+| The XCVelw event-load probe on the PR #305 merge exited 132 (`SIGILL`). | The installed RV32 QEMU 7.2.22 cannot execute the probed `cv.elw` instruction. | All seven XCVelw cases pass the assembly, ELF encoding, and expected-diagnostic checks. Event Unit execution remains pending on a capable target or simulator. |
 
 On the same 26 focused inputs used for the pre-change GCC comparison,
-Open64 compiled 22, including 18 that previously failed. Two variable
-word products still require runtime-call lowering and two wide products
-still stop at the RV32 multi-register ABI guard. The independent divide
-diagnostic also passed.
+Open64 compiled 22, including 18 that previously failed. At this
+checkpoint, two variable word products required runtime-call lowering
+and two wide products stopped at the RV32 multi-register ABI guard.
+The independent divide diagnostic also passed.
 
 OpenCTI passed 41 scalar checks at `-O0` with 10 RV32I, 28 scalar
 CORE-V, and 3 RV64 passes. All 13 OpenCTI QEMU runs passed, including
@@ -515,6 +549,54 @@ comparison against independently calculated results passed 4,336
 products per compiler. A fresh XCVelw probe still raised `SIGILL`
 (exit 132) under QEMU 7.2.22. The seven OpenCTI XCVelw checks cover
 assembly, encoding, and expected diagnostics. Vector work remains deferred.
+
+The post-merge replay on RISC-V revision `b25dc1ece82` (PR #305)
+passed all 41 OpenCTI cases at `-O0` again (10 RV32I, 28 scalar
+CORE-V, 3 RV64). The 26 focused compile probes retained 22 passes,
+two variable-word diagnostics, and two wide ABI diagnostics. All
+13 OpenCTI QEMU runs passed. The standalone literal-left probe and
+both 4,336-product QEMU comparisons against independent expected
+values passed. All 20 retained WHIRL artifacts reopened with
+byte-identical `ir_b2a -st -src` output. The XCVelw compile cases
+matched 18 event-load instructions and the standalone opcode probe
+again exited 132. The merged and tested implementation trees are
+identical. Compiler-phase and reference-tool digests and the staged
+test inputs were checked before replay. Vector work remains deferred.
+
+### RV32I/ILP32 variable word products at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Signed and unsigned variable word multiplication reached the RV32I runtime-helper diagnostic. GCC 14.3.0 and Clang 23.1.7 emit calls to `__mulsi3`. | Base RV32I lacks native multiply. Constant legalization cannot implement two variable operands, and the shared lowering had no target query requesting a runtime call for this expression. | Add the backend target hook for runtime multiply selection. Use a canonical word prototype and the existing `PURE_CALL_OP` lowering before CG. Shared call lowering assigns the arguments, captures the result, and exposes the call to frame sizing and register allocation. SimpLight retains its existing native multiply path and provides the reference for arithmetic runtime calls through shared lowering. |
+| The pinned LLVM SDK resolved an RV32 compiler-rt archive pathname but the archive was absent. | The installed SDK did not contain the required RV32 builtins library. | Build LLVM's unmodified RV32 `mulsi3.S` and `int_mul_impl.inc` from revision `6532c21545b7` with the LLVM assembler and archiver. Link the resulting ILP32 archive at the target program boundary. The OpenCTI builder script can reproduce it, and the tests accept its path via `OPEN64_RV32_COMPILER_RT`. |
+
+The 26 focused GCC/Open64 probes now pass 24 inputs, including the two
+previously rejected variable word products. The two wide products still
+stop at the separate RV32 calling-convention guard. The independent
+wide-product and division expected-diagnostic checks pass.
+
+OpenCTI passed 42 scalar checks at `-O0` (11 RV32I, 28 scalar CORE-V,
+3 RV64). All 16 OpenCTI QEMU runs passed. The new variable-product
+fixture passed with GCC and with both Open64 simplifier settings,
+checking signed and unsigned inputs, nested products, results live over
+calls, single operand evaluation, short-circuit behavior, global
+storage, and a variable address. The call wrapper verifies 16-byte
+stack alignment and exercises caller-saved register clobbers. Both
+compilers link the pinned LLVM runtime archive.
+
+An archived x86-64 backend with the same shared change and default
+target hook passed signed and unsigned variable multiplication with
+identical native instructions. The RISC-V backend shared-library
+dependency list is unchanged and has no unresolved `__mulsi3` symbol.
+
+The standalone literal-left and both 4,336-product constant QEMU
+controls also passed. The 26 retained mapped WHIRL artifacts reopened
+with identical `ir_b2a -st -src` output, including a before/after
+checkpoint of the shared CG lowering showing the original multiply,
+typed call and captured result. XCVelw again passed its seven OpenCTI
+checks with 18 matching event-load instructions. Its standalone opcode
+probe exited 132 (`SIGILL`) under local QEMU 7.2.22. Event Unit runtime
+verification remains pending. Vector work remains deferred.
 
 ## RV64 cache management at `-O0`
 

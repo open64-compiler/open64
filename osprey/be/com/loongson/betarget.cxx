@@ -48,6 +48,12 @@
 BOOL Targ_Lower_Float_To_Unsigned = FALSE;
 BOOL Targ_Lower_Unsigned_To_Float = FALSE;
 
+// This target handles variable multiplication in its existing CG path.
+const char *Targ_Runtime_Multiply(TYPE_ID)
+{
+  return NULL;
+}
+
 // largest signed offset possible in small-frame stack model
 INT Max_Small_Frame_Offset = 0x7fff;  // 15 bits
 
