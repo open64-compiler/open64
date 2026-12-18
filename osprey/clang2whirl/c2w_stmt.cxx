@@ -2953,7 +2953,8 @@ WhirlStmtBuilder::ConvertLabelStmt(const LabelStmt *stmt) {
 // Build the return and cleanup. RV64 binary16 literals use the ABI carrier
 // selected for the procedure. Admitted arithmetic shares the F4 expression
 // path with assignments and narrows at the binary16 return boundary.
-// Direct LP64 real forwarding exposes the result to shared return lowering.
+// Constant builtins yield payloads for normal boxing. Only real calls
+// forward a call block and result read to shared return lowering.
 WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
   TRACE_FUNC();
   WN *ret = NULL;
@@ -3038,7 +3039,8 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
     }
     const bool lp64_real = _builder->Context()->getTargetInfo().getABI() == "lp64" &&
                            (TY_mtype(ret_ty) == MTYPE_F4 || TY_mtype(ret_ty) == MTYPE_F8);
-    if (retv->getType()->isFloat16Type() && isa<CallExpr>(value)) {
+    if (retv->getType()->isFloat16Type() && isa<CallExpr>(value) &&
+        !cast<CallExpr>(value)->getBuiltinCallee()) {
       FmtAssert(retw && WN_operator(retw) == OPR_COMMA,
                 ("RV64 binary16 forwarding must produce a call and result read"));
     }

@@ -95,6 +95,25 @@ void Expand_Sub(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
   Build_OP(word_instruction ? TOP_subw : TOP_sub, result, first, second, ops);
 }
 
+// LP64 transports FP values as bits in GPRs. Use a new allocatable TN
+// only for a bank crossing, preserving the input and the FP payload.
+TN *RV64_Floating_Operand(TN *input, TYPE_ID type, OPS *ops)
+{
+  if (TN_is_float(input))
+    return input;
+  TN *value = Build_TN_Of_Mtype(type);
+  Build_OP(type == MTYPE_F4 ? TOP_fmv_w_x : TOP_fmv_d_x, value, input, ops);
+  return value;
+}
+
+// Publish a temporary FP result into the supplied integer ABI destination.
+// An operation that defined its destination directly needs no transfer.
+void RV64_Finish_Floating_Result(TN *result, TN *value, TYPE_ID type, OPS *ops)
+{
+  if (value != result)
+    Build_OP(type == MTYPE_F4 ? TOP_fmv_x_w : TOP_fmv_x_d, result, value, ops);
+}
+
 // Append a scalar F/D operation. Float values assigned to integer ABI
 // registers cross register banks as bits. Comparisons still produce an
 // integer Boolean, with the architectural NaN behavior.
@@ -105,17 +124,8 @@ void Expand_Flop(OPCODE opcode, TN *result, TN *first, TN *second, TN *, OPS *op
   const TYPE_ID result_type = OPCODE_rtype(opcode);
   const bool floating_result = MTYPE_is_float(result_type);
   const TYPE_ID operand_type = floating_result ? result_type : OPCODE_desc(opcode);
-  const TOP from_integer = operand_type == MTYPE_F4 ? TOP_fmv_w_x : TOP_fmv_d_x;
-  if (!TN_is_float(first)) {
-    TN *fp_operand = Build_TN_Of_Mtype(operand_type);
-    Build_OP(from_integer, fp_operand, first, ops);
-    first = fp_operand;
-  }
-  if (!TN_is_float(second)) {
-    TN *fp_operand = Build_TN_Of_Mtype(operand_type);
-    Build_OP(from_integer, fp_operand, second, ops);
-    second = fp_operand;
-  }
+  first = RV64_Floating_Operand(first, operand_type, ops);
+  second = RV64_Floating_Operand(second, operand_type, ops);
   TN *op_result = floating_result && !TN_is_float(result)
       ? Build_TN_Of_Mtype(result_type) : result;
   const OPERATOR op = OPCODE_operator(opcode);
@@ -129,10 +139,7 @@ void Expand_Flop(OPCODE opcode, TN *result, TN *first, TN *second, TN *, OPS *op
   } else {
     Build_OP(top, op_result, first, second, ops);
   }
-  if (op_result != result) {
-    const TOP to_integer = result_type == MTYPE_F4 ? TOP_fmv_x_w : TOP_fmv_x_d;
-    Build_OP(to_integer, result, op_result, ops);
-  }
+  RV64_Finish_Floating_Result(result, op_result, result_type, ops);
 }
 
 // Materialize an integer through signed 12-bit chunks. Post-allocation
@@ -223,11 +230,15 @@ void Exp_Immediate(TN *result, TN *source, BOOL is_signed, OPS *ops)
   Expand_Immediate(result, source, is_signed, ops);
 }
 
+// Sign injection negates without quieting NaNs. Keep both operands and
+// the instruction result in FPRs even when the ABI uses a GPR.
 void Expand_Neg(TN *result, TN *source, TYPE_ID type, OPS *ops)
 {
   if (type == MTYPE_F4 || type == MTYPE_F8) {
-    Build_OP(type == MTYPE_F4 ? TOP_fsgnjn_s : TOP_fsgnjn_d,
-             result, source, source, ops);
+    source = RV64_Floating_Operand(source, type, ops);
+    TN *value = TN_is_float(result) ? result : Build_TN_Of_Mtype(type);
+    Build_OP(type == MTYPE_F4 ? TOP_fsgnjn_s : TOP_fsgnjn_d, value, source, source, ops);
+    RV64_Finish_Floating_Result(result, value, type, ops);
   } else {
     Expand_Sub(result, Zero_TN, source, type, ops);
   }
@@ -486,8 +497,8 @@ void Expand_Abs(TN *r, TN *input, TYPE_ID t, OPS *ops)
   Expand_Max(r, input, negative, t, ops);
 }
 
-// Materialize a scalar TCON in the requested register class. FP bit copies
-// preserve the payload and sign, including NaN-boxed half values.
+// Materialize the TCON bits in the supplied register class. LP64 can
+// return an F4 or F8 in an integer TN. Move the bits only for an FP TN.
 void Expand_Const(TN *result, TN *source, TYPE_ID type, OPS *ops)
 {
   FmtAssert(TN_is_symbol(source), ("RV64 constant expansion requires a TCON symbol"));
@@ -502,9 +513,10 @@ void Expand_Const(TN *result, TN *source, TYPE_ID type, OPS *ops)
     } else {
       memcpy(&bits, &TCON_R8(value), sizeof(bits));
     }
-    TN *integer = Build_TN_Of_Mtype(MTYPE_I8);
+    TN *integer = TN_is_float(result) ? Build_TN_Of_Mtype(MTYPE_I8) : result;
     Expand_Immediate(integer, Gen_Literal_TN(bits, 8), TRUE, ops);
-    Build_OP(type == MTYPE_F4 ? TOP_fmv_w_x : TOP_fmv_d_x, result, integer, ops);
+    if (integer != result)
+      Build_OP(type == MTYPE_F4 ? TOP_fmv_w_x : TOP_fmv_d_x, result, integer, ops);
   } else {
     ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support this constant type");
   }

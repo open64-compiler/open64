@@ -80,7 +80,11 @@ ST *Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_
 // untouched when the AST requires a conversion with a rounding step.
 bool C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value);
 
-// Recognize a binary16 floating literal with an optional unary sign.
+// Read a constant-producing half builtin without emitting a call. Return
+// false without changing bits for other calls or nonconstant payloads.
+bool C2W_Binary16_Builtin(const clang::CallExpr *call, UINT64 &bits);
+
+// Recognize a binary16 literal or constant builtin with an optional sign.
 bool C2W_Is_Binary16_Literal(const clang::Expr *expr);
 
 #ifdef TARG_RISCV64

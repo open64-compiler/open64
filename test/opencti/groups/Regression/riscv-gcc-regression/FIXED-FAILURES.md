@@ -374,6 +374,53 @@ Review `probe/probe.before.T`, `probe/probe.after.T`,
 `probe/probe.before-after.diff` and `verified-results.csv` under
 `artifacts/review/riscv/shared-cg/clang2whirl-wn-simp-o0/sha256-57bb372d01028db48690fb6574c8a0839734689c6d4ff1dbfc6edcb0708fd59e`.
 
+### Scalar IEEE constants, RV64GC at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `zfa-fli-4.c` through `-8.c` stopped at a half infinity or NaN return. Eleven isolated forms failed on each ABI, including negative signs, zero payloads and signaling NaNs. | The half checker recognized literals and ordinary ABI calls. It tried to validate builtin constructors as calls, and the return mapper expected a call block. | Ask Clang to evaluate only the four recognized binary16 constructors. Use the exact APFloat bits as an integer payload and reuse halfword storage, LP64 returns and LP64D NaN boxing. Ordinary calls still require a result read. A runtime NaN payload remains a diagnostic. |
+| `zfa-fli-zfh.c` stopped at a volatile local in `void foo_float16()`. The same declaration in a `(void)` definition worked. | A prototype requirement for calls also controlled local storage in a C definition with no formals. | Allow local storage in a zero-formal C definition. Keep call checks intact. The original procedure emits 32 halfword stores and runs on both ABIs. A separate pointer probe checks the value and adjacent bytes. |
+| After frontend recovery, LP64 assembly asserted on the first `float` return in `-4`, `-7` and `-8`. With `-OPT:wn_simp=off`, conversion in `-4` and negation in `-8` also tried to define an integer register with an FP instruction. | The scalar expanders used the floating WHIRL type to choose a destination even when the ABI had supplied an integer TN. The trace includes `x10 :- fmv_w_x`, `fcvt_s_d` and `fsgnjn_s`. | Materialize the TCON bits directly in a GPR when requested. Reuse the arithmetic register transfers for F/D negation and conversion. Shared CG continues to select the ABI destination, allocate registers and check the instructions. |
+| `zfa-fli-8.c` compiled but its single and double signaling NaNs became quiet NaNs. | Converting through host `long double` quieted the input before TCON interning. A quiet and a signaling NaN with payload one shared a symbol. | Intern matching IEEE widths using `Host_To_Targ_Float_4` and `Host_To_Targ_Float` before widening the numeric side-table copy. The returned signaling patterns are `0x7f800001` and `0x7ff0000000000001`. The corresponding quiet patterns remain distinct. |
+
+The frontend check and TCON construction have no SimpLight-specific mapper.
+SL supplies the same typed constructors in `common/com/SL/targ_const.cxx`.
+The backend path is `be/be/driver.cxx` → `CG_Generate_Code` →
+`Convert_WHIRL_To_OPs` → `Expand_Expr` → `Exp_OP1` → `Expand_OP`.
+SL and MIPS supply the same `Expand_Const`, `Expand_Neg` and
+`Expand_Float_To_Float` hooks in their respective `be/cg/*/expand.cxx`.
+SL can flip a sign in integer registers. RV64 uses sign injection in
+an FP register and a bit transfer at an integer ABI boundary.
+
+The PR #305 inventory contains six distinct GCC files in this batch.
+Each passes on RV64GC LP64 and LP64D with the unmodified source.
+The five numbered files skip `-O0` upstream. These are scalar source
+checks. Zfa instruction counts, vector profiles and a rerun of the full
+4,059-case campaign remain outside this result.
+
+[OpenCTI scalar unit](../Open64/RISCV64ScalarRounding/README.md) using
+Clang 23.1.7 and GCC 14.3.0 — **67/67 passed**. The 47 previous checks
+and 20 new ones include 12 source/ABI pairs, four simplifier-off replays,
+two independent payload and storage probes and two expected errors.
+All 57 OpenCTI QEMU executions passed (29 Open64, 28 GCC). Two further
+GCC-caller checks passed under QEMU with register arguments on both ABIs.
+The isolated before/after runs recovered 14 distinct snippets per ABI
+(11 return forms, two stores and the empty-parameter definition). Three
+positive controls per ABI have zero WHIRL diff. Dynamic payloads still
+reject on both ABIs. These probes do not add GCC campaign case IDs.
+
+The original rejected sources produced no valid before image. The paired
+control in `paired/trace-control.before.T`, `paired/trace-control.after.T`
+and `paired/trace-control.before-after.diff` shows separate constant symbols
+for signaling and quiet NaNs, with the resulting symbol renumbering.
+See `paired/trace-control.assembly.diff` for exact bits. The finite return
+and ordinary call are unchanged. The optional Clang 19 syntax check
+reproduces the baseline's missing `BI__builtin_c23_va_start` in the
+builtin and consumer files. Clang 19 remains outside this validation.
+
+Review `verified-results.csv`, `isolation.csv` and the paired controls under
+`artifacts/review/riscv/shared-cg/rv64-half-constants-o0/sha256-8bf2ccda117d3e5f2e873749b15c6c349f210ce2b653215ee4dbd1321a01d7e6`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

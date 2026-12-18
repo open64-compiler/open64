@@ -10,6 +10,12 @@ enum { TN_RELOC_RV64_NAMED_SYMBOL = 0x60 };
 // Return an existing GPR TN or append its literal materialization to ops.
 extern TN *RV64_Integral_Operand(TN *operand, TYPE_ID type, OPS *ops);
 
+// Return the FP input TN, appending a bit transfer for an integer ABI input.
+extern TN *RV64_Floating_Operand(TN *input, TYPE_ID type, OPS *ops);
+
+// Append the result bit transfer only when a temporary FP TN was needed.
+extern void RV64_Finish_Floating_Result(TN *result, TN *value, TYPE_ID type, OPS *ops);
+
 // Return the signed 12-bit residue of an XLEN immediate.
 inline INT64 RV64_Immediate_Low(INT64 value)
 {

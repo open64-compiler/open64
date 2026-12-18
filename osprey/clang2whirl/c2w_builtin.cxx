@@ -31,6 +31,7 @@
 #include "c2w_expr.h"
 #include "c2w_builder.h"
 #include "c2w_tracer.h"
+#include "c2w_utils.h"
 
 // clang header files
 #include "clanginc.h"
@@ -347,9 +348,39 @@ WhirlExprBuilder::EvaluateBuiltinNaN(QualType type, const Expr *arg0, bool snan)
   return Result::nwNode(WN_CreateConst(OPR_CONST, TY_mtype(ty), MTYPE_V, st), ty);
 }
 
-// Translate admitted Clang builtins into typed WHIRL expressions or calls.
-// Convert supported Clang builtin calls to WHIRL without truncating
-// the source width of RV64 legacy atomic operands.
+// Share Clang's evaluation between admission and emission. Restrict it to
+// binary16 constructors so no ordinary call or dynamic payload is folded.
+// Reading the APFloat bits directly preserves the signaling bit and payload.
+bool
+C2W_Binary16_Builtin(const CallExpr *call, UINT64 &bits)
+{
+#if LLVM_VERSION_MAJOR >= 19
+  const FunctionDecl *callee = call->getDirectCallee();
+  if (!callee || !call->getType()->isFloat16Type())
+    return false;
+  switch (callee->getBuiltinID()) {
+  case Builtin::BI__builtin_huge_valf16:
+  case Builtin::BI__builtin_inff16:
+  case Builtin::BI__builtin_nanf16:
+  case Builtin::BI__builtin_nansf16:
+    break;
+  default:
+    return false;
+  }
+  Expr::EvalResult result;
+  if (!call->EvaluateAsRValue(result, callee->getASTContext()) ||
+      result.HasSideEffects || !result.Val.isFloat())
+    return false;
+  bits = result.Val.getFloat().bitcastToAPInt().getZExtValue();
+  return true;
+#else
+  // The Clang 11 builtin table has no binary16 constant constructors.
+  return false;
+#endif
+}
+
+// Translate Clang builtins to WHIRL. Half constants use the literal payload
+// until ABI lowering. Preserve the source width of RV64 legacy atomics.
 Result
 WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *decl,
                                      unsigned builtin_id, BOOL retv) {
@@ -362,6 +393,10 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
   TYPE_ID ret_mtype = TY_mtype(ty);
 
 #ifdef TARG_RISCV64
+  UINT64 bits;
+  if (C2W_Binary16_Builtin(expr, bits))
+    return Result::nwNode(WN_Intconst(MTYPE_U4, bits), ty);
+
   if (builtin_id == Builtin::BI__builtin_lrint || builtin_id == Builtin::BI__builtin_lrintf) {
     WN *value = ConvertToNode(expr->getArg(0));
     // Unlike a source cast, lrint uses the current FP rounding direction.
