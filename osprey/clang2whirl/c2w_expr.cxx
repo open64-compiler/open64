@@ -1026,8 +1026,47 @@ RV64_Narrow_To_Half_Storage(WN *value, TY_IDX half_ty, SRCPOS position)
   return RV64_Binary16_Payload(RV64_Emit_Binary16_Conversion(value, half_ty, false, position));
 }
 
-// Lower an admitted expression for a return or store. Keep the live left
-// operand in a PREG across any runtime conversion of the right operand.
+// Consume a scalar once in the current block. The caller owns the returned
+// load and must copy it for any additional use of the saved value.
+static WN *
+RV64_Save_Half_Operand(WN *value, TY_IDX ty, SRCPOS position, const char *name)
+{
+  WN *save = WGEN_StidTemp(ty, value, name);
+  WN_Set_Linenum(save, position);
+  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
+  return WN_Ldid(TY_mtype(ty), WN_offset(save), WN_st(save), ty);
+}
+
+// Both ordinary and compound operators consume a widened left operand.
+// Preserve it across the right operand's conversion call. The caller owns
+// rounding at the storage boundary.
+static WN *
+RV64_Binary16_Operation(WhirlExprBuilder &builder, const BinaryOperator *binary,
+                        WN *left, TY_IDX half_ty, SRCPOS position)
+{
+  left = RV64_Save_Half_Operand(left, MTYPE_To_TY(MTYPE_F4), position, ".half.left");
+  WN *right = builder.Convert_RV64_Binary16_Expr(binary->getRHS(), half_ty, position);
+  switch (binary->getOpcode()) {
+    case BO_EQ: return WN_EQ(MTYPE_F4, left, right);
+    case BO_NE: return WN_NE(MTYPE_F4, left, right);
+    case BO_LT: return WN_LT(MTYPE_F4, left, right);
+    case BO_LE: return WN_LE(MTYPE_F4, left, right);
+    case BO_GT: return WN_GT(MTYPE_F4, left, right);
+    case BO_GE: return WN_GE(MTYPE_F4, left, right);
+    case BO_AddAssign:
+    case BO_Add: return WN_Add(MTYPE_F4, left, right);
+    case BO_SubAssign:
+    case BO_Sub: return WN_Sub(MTYPE_F4, left, right);
+    case BO_MulAssign:
+    case BO_Mul: return WN_Mpy(MTYPE_F4, left, right);
+    case BO_DivAssign:
+    case BO_Div: return WN_Div(MTYPE_F4, left, right);
+    default: FmtAssert(FALSE, ("unsupported admitted RV64 binary16 expression")); return NULL;
+  }
+}
+
+// Lower an admitted half expression or comparison. The caller supplies
+// the ABI carrier and owns the final narrowing of a stored result.
 WN *
 WhirlExprBuilder::Convert_RV64_Binary16_Expr(const Expr *expr, TY_IDX half_ty, SRCPOS position)
 {
@@ -1046,25 +1085,7 @@ WhirlExprBuilder::Convert_RV64_Binary16_Expr(const Expr *expr, TY_IDX half_ty, S
                                         half_ty, true, position);
   }
   WN *left = Convert_RV64_Binary16_Expr(binary->getLHS(), half_ty, position);
-  const PREG_NUM saved = Create_Preg(MTYPE_F4, ".half.left");
-  WN *save = WN_StidIntoPreg(MTYPE_F4, saved, MTYPE_To_PREG(MTYPE_F4), left);
-  WN_Set_Linenum(save, position);
-  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
-  left = WN_LdidPreg(MTYPE_F4, saved);
-  WN *right = Convert_RV64_Binary16_Expr(binary->getRHS(), half_ty, position);
-  switch (binary->getOpcode()) {
-    case BO_EQ: return WN_EQ(MTYPE_F4, left, right);
-    case BO_NE: return WN_NE(MTYPE_F4, left, right);
-    case BO_LT: return WN_LT(MTYPE_F4, left, right);
-    case BO_LE: return WN_LE(MTYPE_F4, left, right);
-    case BO_GT: return WN_GT(MTYPE_F4, left, right);
-    case BO_GE: return WN_GE(MTYPE_F4, left, right);
-    case BO_Add: return WN_Add(MTYPE_F4, left, right);
-    case BO_Sub: return WN_Sub(MTYPE_F4, left, right);
-    case BO_Mul: return WN_Mpy(MTYPE_F4, left, right);
-    case BO_Div: return WN_Div(MTYPE_F4, left, right);
-    default: FmtAssert(FALSE, ("unsupported admitted RV64 binary16 expression")); return NULL;
-  }
+  return RV64_Binary16_Operation(*this, binary, left, half_ty, position);
 }
 #endif
 
@@ -1721,7 +1742,8 @@ WhirlExprBuilder::ConvertConvertVectorExpr(const ConvertVectorExpr *expr) {
   return Result::nwNode(dst, ty_idx);
 }
 
-// Build scalar compound assignment or an indivisible C11 integer update.
+// Build a scalar compound assignment or an indivisible C11 integer update.
+// For half storage, evaluate the destination once and round once on writeback.
 Result
 WhirlExprBuilder::ConvertCompoundAssignOperator(const CompoundAssignOperator *expr, BOOL retv) {
   TRACE_FUNC();
@@ -1748,6 +1770,24 @@ WhirlExprBuilder::ConvertCompoundAssignOperator(const CompoundAssignOperator *ex
     WN *value = ConvertToNode(expr->getRHS());
     SetSrcPos(getLocation(expr));
     return Convert_Implicit_Atomic(expr->getLHS(), operation, value, GetRV(expr, retv) != R_NVALUE);
+  }
+  if (expr->getLHS()->getType()->isFloat16Type()) {
+    const SRCPOS position = SetSrcPos(getLocation(expr));
+    const TY_IDX storage = _builder->TB().ConvertType(expr->getType());
+    const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(expr->getType());
+    Result target = ConvertExpr(expr->getLHS());
+    if (target.isNode())
+      target.SetNode(RV64_Save_Half_Operand(target.Node(), target.Ty(), position, ".half.address"));
+    WN *value = target.ConvertToRValue(storage).GetRValue();
+    if (target.isNode())
+      target.SetNode(WN_COPY_Tree(target.Node()));
+    WN *left = RV64_Emit_Binary16_Conversion(RV64_Binary16_Carrier(value, half_ty),
+                                            half_ty, true, position);
+    WN *result = RV64_Binary16_Operation(*this, expr, left, half_ty, position);
+    WN *bits = RV64_Narrow_To_Half_Storage(result, half_ty, position);
+    // Admission guarantees a discarded result. Avoid a second volatile read.
+    SetSrcPos(getLocation(expr));
+    return EmitAssignNode(target, Result::nwNode(bits, storage), storage, R_NVALUE);
   }
 #endif
 

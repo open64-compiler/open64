@@ -1,0 +1,430 @@
+{
+  "gather_load_64-1": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-1.c",
+    "sha256": "46112f26e482714f430d7ee7566a540e4154e78dfa772bd456d4576a3ee23fbf",
+    "abi": "lp64d",
+    "index_case": 1,
+    "masked": false
+  },
+  "gather_load_64-10": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-10.c",
+    "sha256": "846ca5e25b82040babe2f90900ef96b800b8908f03447667d51f7eb60f1401de",
+    "abi": "lp64d",
+    "index_case": 10,
+    "masked": false
+  },
+  "gather_load_64-2": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-2.c",
+    "sha256": "f95c9f799789205d396220dac09ec272a417308d3840a804a0aa527f2e7d165b",
+    "abi": "lp64d",
+    "index_case": 2,
+    "masked": false
+  },
+  "gather_load_64-3": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-3.c",
+    "sha256": "a0662fbdc4fe1e98d3ed91b2e4597a51d803469cfdd627cfd9b467a3a128cbd2",
+    "abi": "lp64d",
+    "index_case": 3,
+    "masked": false
+  },
+  "gather_load_64-4": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-4.c",
+    "sha256": "a8bec73d36c1053abe04398d136b4c44df39d824b3821b725ba7e86a376ca716",
+    "abi": "lp64d",
+    "index_case": 4,
+    "masked": false
+  },
+  "gather_load_64-5": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-5.c",
+    "sha256": "3a6862a2f65350d04c106a437752883acf8d75f6255e086664250ba8bd49ab5b",
+    "abi": "lp64d",
+    "index_case": 5,
+    "masked": false
+  },
+  "gather_load_64-6": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-6.c",
+    "sha256": "070ae218878a25a5e4899c370e14f9c3bfca824308fa8aaac32260c82a316072",
+    "abi": "lp64d",
+    "index_case": 6,
+    "masked": false
+  },
+  "gather_load_64-7": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-7.c",
+    "sha256": "1e865fed04cfad0ccca4e3063a278eb353f0a50ea8dcdc5541413a00edcf6b3a",
+    "abi": "lp64d",
+    "index_case": 7,
+    "masked": false
+  },
+  "gather_load_64-8": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-8.c",
+    "sha256": "e19666487e074bc63926ab20d175aa2445cb0bc333af806e5abff667a88eb3b5",
+    "abi": "lp64d",
+    "index_case": 8,
+    "masked": false
+  },
+  "gather_load_64-9": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-9.c",
+    "sha256": "cf6f57aa432a72ffa45581df594323319ebe08f3b4d0a2df2cf49cc8699c69b4",
+    "abi": "lp64d",
+    "index_case": 9,
+    "masked": false
+  },
+  "mask_gather_load_64-1": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-1.c",
+    "sha256": "efb646da7c23c84859957da6bb7c5f21220406413ce3d9516a594c6612113719",
+    "abi": "lp64d",
+    "index_case": 1,
+    "masked": true
+  },
+  "mask_gather_load_64-10": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-10.c",
+    "sha256": "dcbafa8eaaff071bd4812244c83430b112b87c89b35d17312b43e81a2c596326",
+    "abi": "lp64d",
+    "index_case": 10,
+    "masked": true
+  },
+  "mask_gather_load_64-2": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-2.c",
+    "sha256": "f56b3df14592bd444e7f344b755ad8044cb32f3acdda1fff15c1d64223823aae",
+    "abi": "lp64d",
+    "index_case": 2,
+    "masked": true
+  },
+  "mask_gather_load_64-3": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-3.c",
+    "sha256": "b47d792aa70c0bfc815b8a7aa82b2d033107521aa600a700e53885b1966e7dc5",
+    "abi": "lp64d",
+    "index_case": 3,
+    "masked": true
+  },
+  "mask_gather_load_64-4": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-4.c",
+    "sha256": "00624ea5355390acf8c658c32b038121b2ffb52f354100a7d07dbdd0752466f0",
+    "abi": "lp64d",
+    "index_case": 4,
+    "masked": true
+  },
+  "mask_gather_load_64-5": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-5.c",
+    "sha256": "2fcdb9eda79ad02aa9cdfdba96445be9c570ffa13af0437c4a568c6f6dc5f764",
+    "abi": "lp64d",
+    "index_case": 5,
+    "masked": true
+  },
+  "mask_gather_load_64-6": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-6.c",
+    "sha256": "c74b57ffcb90e29458dafc67ff80e1fcf0e385e622621f47d310188ac4fd50cf",
+    "abi": "lp64d",
+    "index_case": 6,
+    "masked": true
+  },
+  "mask_gather_load_64-7": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-7.c",
+    "sha256": "633196382ceea4a120d8a11bbe546b6047d7798087d4af20f430b3caa7ed6317",
+    "abi": "lp64d",
+    "index_case": 7,
+    "masked": true
+  },
+  "mask_gather_load_64-8": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-8.c",
+    "sha256": "7a9dd0c9c3c0073d5aead05e353e9dfcaacc3f31f2d755bf82deabc38e2d11a5",
+    "abi": "lp64d",
+    "index_case": 8,
+    "masked": true
+  },
+  "mask_gather_load_64-9": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-9.c",
+    "sha256": "e13dc6fec5b85152afe79ce82278a28bc2af33acdd83b8756c55331ff58d325f",
+    "abi": "lp64d",
+    "index_case": 9,
+    "masked": true
+  },
+  "half-update-lp64": {
+    "source": "half-update.c",
+    "abi": "lp64"
+  },
+  "half-update-lp64d": {
+    "source": "half-update.c",
+    "abi": "lp64d"
+  },
+  "half-condition-lp64": {
+    "source": "half-condition.c",
+    "abi": "lp64",
+    "rejection": "error: RISC-V clang2whirl supports _Float16"
+  },
+  "half-condition-lp64d": {
+    "source": "half-condition.c",
+    "abi": "lp64d",
+    "rejection": "error: RISC-V clang2whirl supports _Float16"
+  },
+  "half-mixed-lp64": {
+    "source": "half-mixed.c",
+    "abi": "lp64",
+    "rejection": "error: RISC-V clang2whirl supports _Float16"
+  },
+  "half-mixed-lp64d": {
+    "source": "half-mixed.c",
+    "abi": "lp64d",
+    "rejection": "error: RISC-V clang2whirl supports _Float16"
+  },
+  "vadd-rv64gcv-nofm-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vadd-rv64gcv-nofm.c",
+    "sha256": "3be4a9b95e6faf1f4239bd25adb64e69216fa5ef0bd26aa48402f2a19068d7f5",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vadd-template.h": "a91a18abddedfb04a15c2286d286e86096094aa0fbdf09610acfdd30a579331f"
+    },
+    "abi": "lp64",
+    "operation": "add",
+    "fixed": false
+  },
+  "vadd-rv64gcv-nofm-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vadd-rv64gcv-nofm.c",
+    "sha256": "3be4a9b95e6faf1f4239bd25adb64e69216fa5ef0bd26aa48402f2a19068d7f5",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vadd-template.h": "a91a18abddedfb04a15c2286d286e86096094aa0fbdf09610acfdd30a579331f"
+    },
+    "abi": "lp64d",
+    "operation": "add",
+    "fixed": false
+  },
+  "vadd-rv64gcv-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vadd-rv64gcv.c",
+    "sha256": "2097add71e94955b010ce776cf843233c20fa6a4d3ac49bfc72352c391d411b1",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vadd-template.h": "a91a18abddedfb04a15c2286d286e86096094aa0fbdf09610acfdd30a579331f"
+    },
+    "abi": "lp64",
+    "operation": "add",
+    "fixed": false
+  },
+  "vadd-rv64gcv-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vadd-rv64gcv.c",
+    "sha256": "2097add71e94955b010ce776cf843233c20fa6a4d3ac49bfc72352c391d411b1",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vadd-template.h": "a91a18abddedfb04a15c2286d286e86096094aa0fbdf09610acfdd30a579331f"
+    },
+    "abi": "lp64d",
+    "operation": "add",
+    "fixed": false
+  },
+  "vdiv-rv64gcv-nofm-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vdiv-rv64gcv-nofm.c",
+    "sha256": "4a2b68283c0521abfd28efcbf2a149cf37a4b1a96e80557f13809f804dbe484f",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vdiv-template.h": "d66f1e02e4b6e7ab28a841e1d1d9fda907f1e0e9f8d9aa5e87364a02a7051804"
+    },
+    "abi": "lp64",
+    "operation": "div",
+    "fixed": false
+  },
+  "vdiv-rv64gcv-nofm-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vdiv-rv64gcv-nofm.c",
+    "sha256": "4a2b68283c0521abfd28efcbf2a149cf37a4b1a96e80557f13809f804dbe484f",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vdiv-template.h": "d66f1e02e4b6e7ab28a841e1d1d9fda907f1e0e9f8d9aa5e87364a02a7051804"
+    },
+    "abi": "lp64d",
+    "operation": "div",
+    "fixed": false
+  },
+  "vdiv-rv64gcv-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vdiv-rv64gcv.c",
+    "sha256": "aee680f10c2589b4669bc4a01ee5950c4e027581a5ebdfa13c89720a9b866598",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vdiv-template.h": "d66f1e02e4b6e7ab28a841e1d1d9fda907f1e0e9f8d9aa5e87364a02a7051804"
+    },
+    "abi": "lp64",
+    "operation": "div",
+    "fixed": false
+  },
+  "vdiv-rv64gcv-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vdiv-rv64gcv.c",
+    "sha256": "aee680f10c2589b4669bc4a01ee5950c4e027581a5ebdfa13c89720a9b866598",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vdiv-template.h": "d66f1e02e4b6e7ab28a841e1d1d9fda907f1e0e9f8d9aa5e87364a02a7051804"
+    },
+    "abi": "lp64d",
+    "operation": "div",
+    "fixed": false
+  },
+  "vmul-rv64gcv-nofm-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vmul-rv64gcv-nofm.c",
+    "sha256": "6a4687bd627adb239370e9fac27de55344ef7de31dd0c4d035b0f53358e9ce73",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vmul-template.h": "39e6d1771a4f97dbae9a6fef9f25dfb6c96b26c1243e9096958c80226efa8f56"
+    },
+    "abi": "lp64",
+    "operation": "mul",
+    "fixed": false
+  },
+  "vmul-rv64gcv-nofm-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vmul-rv64gcv-nofm.c",
+    "sha256": "6a4687bd627adb239370e9fac27de55344ef7de31dd0c4d035b0f53358e9ce73",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vmul-template.h": "39e6d1771a4f97dbae9a6fef9f25dfb6c96b26c1243e9096958c80226efa8f56"
+    },
+    "abi": "lp64d",
+    "operation": "mul",
+    "fixed": false
+  },
+  "vmul-rv64gcv-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vmul-rv64gcv.c",
+    "sha256": "d4c3bac30a5d71d57dfdfe252286f5ebb762d38bedb89e22b807464530ac2113",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vmul-template.h": "39e6d1771a4f97dbae9a6fef9f25dfb6c96b26c1243e9096958c80226efa8f56"
+    },
+    "abi": "lp64",
+    "operation": "mul",
+    "fixed": false
+  },
+  "vmul-rv64gcv-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vmul-rv64gcv.c",
+    "sha256": "d4c3bac30a5d71d57dfdfe252286f5ebb762d38bedb89e22b807464530ac2113",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vmul-template.h": "39e6d1771a4f97dbae9a6fef9f25dfb6c96b26c1243e9096958c80226efa8f56"
+    },
+    "abi": "lp64d",
+    "operation": "mul",
+    "fixed": false
+  },
+  "vsub-rv64gcv-nofm-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vsub-rv64gcv-nofm.c",
+    "sha256": "b357b8005180ddd3a305c608dbe94dbdb1001f570b77c67cbd1f99dfd65c3c7e",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vsub-template.h": "66ee0fcdfb4593a7c82f9dbf9b45452d8f4ae5d564421e621d95099c5a4277b4"
+    },
+    "abi": "lp64",
+    "operation": "sub",
+    "fixed": false
+  },
+  "vsub-rv64gcv-nofm-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vsub-rv64gcv-nofm.c",
+    "sha256": "b357b8005180ddd3a305c608dbe94dbdb1001f570b77c67cbd1f99dfd65c3c7e",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vsub-template.h": "66ee0fcdfb4593a7c82f9dbf9b45452d8f4ae5d564421e621d95099c5a4277b4"
+    },
+    "abi": "lp64d",
+    "operation": "sub",
+    "fixed": false
+  },
+  "vsub-rv64gcv-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vsub-rv64gcv.c",
+    "sha256": "96321e44c7cadd252b52cd803b9c36154ccb32e240c3496938f57ed23ce008ff",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vsub-template.h": "66ee0fcdfb4593a7c82f9dbf9b45452d8f4ae5d564421e621d95099c5a4277b4"
+    },
+    "abi": "lp64",
+    "operation": "sub",
+    "fixed": false
+  },
+  "vsub-rv64gcv-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vsub-rv64gcv.c",
+    "sha256": "96321e44c7cadd252b52cd803b9c36154ccb32e240c3496938f57ed23ce008ff",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vsub-template.h": "66ee0fcdfb4593a7c82f9dbf9b45452d8f4ae5d564421e621d95099c5a4277b4"
+    },
+    "abi": "lp64d",
+    "operation": "sub",
+    "fixed": false
+  },
+  "floating-point-add-2-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-add-2.c",
+    "sha256": "48cc2e98a103ed9281cb4cb47595f772fefb69e6c78b6741a1bed3f453359c0f",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "operation": "add",
+    "fixed": true
+  },
+  "floating-point-add-2-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-add-2.c",
+    "sha256": "48cc2e98a103ed9281cb4cb47595f772fefb69e6c78b6741a1bed3f453359c0f",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "operation": "add",
+    "fixed": true
+  },
+  "floating-point-div-2-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-div-2.c",
+    "sha256": "0039bbd5a2344ef00ae5bf9336cf89f0b2450911b6705abeef07cbd6b7e8bfb5",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "operation": "div",
+    "fixed": true
+  },
+  "floating-point-div-2-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-div-2.c",
+    "sha256": "0039bbd5a2344ef00ae5bf9336cf89f0b2450911b6705abeef07cbd6b7e8bfb5",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "operation": "div",
+    "fixed": true
+  },
+  "floating-point-mul-2-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-mul-2.c",
+    "sha256": "c07dccdffd9042a59916da8c3919cdd701bb50f1ff7be399194b055652f7b2a3",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "operation": "mul",
+    "fixed": true
+  },
+  "floating-point-mul-2-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-mul-2.c",
+    "sha256": "c07dccdffd9042a59916da8c3919cdd701bb50f1ff7be399194b055652f7b2a3",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "operation": "mul",
+    "fixed": true
+  },
+  "floating-point-sub-2-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-sub-2.c",
+    "sha256": "97eac05a1c3de88509e0ea7242545ba4daf9d57e3505e815144263257273b359",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "operation": "sub",
+    "fixed": true
+  },
+  "floating-point-sub-2-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-sub-2.c",
+    "sha256": "97eac05a1c3de88509e0ea7242545ba4daf9d57e3505e815144263257273b359",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "operation": "sub",
+    "fixed": true
+  },
+  "formal-excess-lp64": {
+    "source": "formal-excess.c",
+    "abi": "lp64",
+    "rejection": "error: RISC-V clang2whirl supports _Float16"
+  },
+  "formal-excess-lp64d": {
+    "source": "formal-excess.c",
+    "abi": "lp64d",
+    "rejection": "error: RISC-V clang2whirl supports _Float16"
+  },
+  "formal-write-lp64": {
+    "source": "formal-write.c",
+    "abi": "lp64",
+    "rejection": "error: RISC-V clang2whirl supports _Float16"
+  },
+  "formal-write-lp64d": {
+    "source": "formal-write.c",
+    "abi": "lp64d",
+    "rejection": "error: RISC-V clang2whirl supports _Float16"
+  }
+}

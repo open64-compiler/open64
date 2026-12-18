@@ -34,7 +34,9 @@
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Frontend/ASTConsumers.h"
 #ifdef TARG_RISCV64
+#include "clang/AST/ParentMap.h"
 #include "clang/AST/RecursiveASTVisitor.h"
+#include <memory>
 #include "clang/Basic/TargetInfo.h"
 #if LLVM_VERSION_MAJOR >= 19
 #include "clang/Basic/TargetBuiltins.h"
@@ -89,6 +91,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   bool _allow_half_store = false;
   bool _variadic_scalar_body = false;
   const FunctionDecl *_half_result_function = nullptr;
+  Stmt *_half_body = nullptr;
+  std::unique_ptr<ParentMap> _half_parents;
 
   // Stop at the first binary16 use outside the supported storage and ABI paths.
   bool Reject(SourceLocation location) {
@@ -165,9 +169,20 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
            (decl->getReturnType()->isVoidType() || Is_linear_arg(decl->getReturnType())))))
       return false;
 
+    return Has_register_formals(decl, false);
+  }
+
+  // Count the existing scalar ABI carriers. A restricted pointer in a
+  // storage function occupies the same slot as an unqualified pointer.
+  // Strip restrict only on the local copy used for validation.
+  bool
+  Has_register_formals(const FunctionDecl *decl, bool allow_restrict) const
+  {
     unsigned fp_count = 0, int_count = 0;
     for (const ParmVarDecl *parm : decl->parameters()) {
       QualType type = parm->getType();
+      if (allow_restrict && type->isPointerType())
+        type.removeLocalRestrict();
       if (type.hasQualifiers() || parm->hasDefaultArg())
         return false;
       type = type.getCanonicalType().getUnqualifiedType();
@@ -390,7 +405,12 @@ public:
   // function. This does not change the rules for calls through its type.
   // Validate each return of a half-result function at the ABI boundary.
   // Reject complex-half signatures before generic aggregate ABI handling.
+  // Scope the lazy parent map to this definition while the TU is being built.
   bool TraverseFunctionDecl(FunctionDecl *decl) {
+    if (decl->doesThisDeclarationHaveABody()) {
+      _half_body = decl->getBody();
+      _half_parents.reset();
+    }
     if (Is_complex_binary16(decl->getReturnType()))
       return Reject_complex(decl->getLocation(), true);
     if (Has_half_fields(decl->getReturnType()))
@@ -437,14 +457,27 @@ public:
     return valid;
   }
 
-  // Pass a pointer to binary16 storage as an ordinary address. Individual
-  // uses of the pointee are still checked before the mapper sees them.
+  // Pointers address two-byte objects. A named half value in an ordinary
+  // C definition uses the existing register ABI. Validate its signature
+  // separately from the reads that the body is allowed to perform.
   bool
   TraverseParmVarDecl(ParmVarDecl *decl)
   {
     const auto *pointer = decl->getType()->getAs<clang::PointerType>();
     if (_allow_half_store && pointer && pointer->getPointeeType()->isFloat16Type())
       return true;
+    if (_allow_half_store && decl->getType()->isFloat16Type()) {
+      const auto *fn = dyn_cast<FunctionDecl>(decl->getDeclContext());
+      if (!fn || !fn->doesThisDeclarationHaveABody() || !fn->hasPrototype() ||
+          fn->isVariadic() || fn->getType()->castAs<clang::FunctionType>()->getCallConv() != CC_C ||
+          !(fn->getReturnType()->isVoidType() || fn->getReturnType()->isScalarType()) ||
+          !Has_register_formals(fn, true))
+        return Reject(decl->getLocation());
+      for (const auto *attr : fn->attrs())
+        if (!isa<NoInlineAttr>(attr))
+          return Reject(decl->getLocation());
+      return true;
+    }
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseParmVarDecl(decl);
   }
 
@@ -499,8 +532,8 @@ public:
   }
 
   // Validate a half store from storage or an exact half literal. Arithmetic
-  // may also use exact integer literals. An explicit-width FP conversion
-  // is evaluated at the storage boundary.
+  // may also widen an incoming half carrier or use exact integer literals.
+  // An explicit-width FP conversion is evaluated at the storage boundary.
   bool
   Check_half_store_value(Expr *expr, bool arithmetic_operand = false)
   {
@@ -518,6 +551,8 @@ public:
              Check_half_store_value(unary->getSubExpr(), true);
     }
     if (!arithmetic_operand && Check_half_narrowing_cast(expr))
+      return true;
+    if (arithmetic_operand && expr->getType()->isFloat16Type() && Read_parameter(expr))
       return true;
     float literal;
     return Check_half_storage_read(expr) || C2W_Is_Binary16_Literal(expr) ||
@@ -623,6 +658,30 @@ public:
     }
     float value;
     return C2W_Binary16_Literal_Operand(literal, value);
+  }
+
+  // Admit discarded C updates only when Sema chose half computation and
+  // storage. A consumed result needs a typed conversion at its use site,
+  // e.g. a condition must treat both signs of floating zero as false.
+  bool
+  TraverseCompoundAssignOperator(CompoundAssignOperator *expr)
+  {
+    if (!_allow_half_store || !expr->getLHS()->getType()->isFloat16Type())
+      return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseCompoundAssignOperator(expr);
+    if (!_half_body || _context.getLangOpts().CPlusPlus)
+      return Reject(expr->getOperatorLoc());
+    if (!_half_parents)
+      _half_parents.reset(new ParentMap(_half_body));
+    if (!_half_parents->hasParent(expr) || _half_parents->isConsumedExpr(expr))
+      return Reject(expr->getOperatorLoc());
+    const auto op = expr->getOpcode();
+    return ((op == BO_AddAssign || op == BO_SubAssign ||
+             op == BO_MulAssign || op == BO_DivAssign) &&
+            expr->getComputationLHSType()->isFloat16Type() &&
+            expr->getComputationResultType()->isFloat16Type() &&
+            Check_half_storage_ref(expr->getLHS()) &&
+            Check_half_store_value(expr->getRHS(), true)) ||
+           Reject(expr->getOperatorLoc());
   }
 
   // Admit half comparisons and scalar assignments, including results of

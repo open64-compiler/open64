@@ -1,0 +1,54 @@
+# RV64 scalar indexed updates at `-O0`
+
+The OpenCTI unit `Regression/Open64/RISCV64ScalarIndexed` exercises the
+scalar C statement `dest[i] += src[indices[i]]` on RV64GC. Ten sources
+use the update unconditionally and ten guard it with `if (cond[i])`.
+The index arrays vary in signedness and element width. These 20 sources
+run with LP64D. The original vectorization scans and RVV profiles
+remain deferred.
+
+Twelve more GCC files pass a half scalar by value to an array loop.
+The eight variable-length files share four templates in `binop`. The
+four files in `vls` use ordinary C loops with fixed bounds. All twelve
+run on LP64 and LP64D. The original fast-math and no-fast-math wrappers
+share the same scalar options here. The GCC caller checks payloads for
+addition, subtraction, multiplication and division at twelve lengths
+from 1 to 2048. The variable-length cases also check zero iterations.
+These tests cover scalar arithmetic only.
+
+The two `half-update` checks use LP64 and LP64D to exercise scalar binary16
+addition, subtraction, multiplication, division and single evaluation of
+an indexed destination. Each positive check runs the same GCC caller against the
+Open64 and GCC implementations in separate freestanding QEMU executables.
+
+Eight expected-error checks cover both ABIs. A compound update used
+as a condition would need floating truth semantics for signed zero.
+An update with a float right operand calls for a different computation
+type. Both must produce a frontend diagnostic and leave no image or
+assembly until those forms have typed lowering. Two more cases per ABI
+check that a ninth half argument and a write to the formal itself still
+receive a diagnostic.
+
+## Running the unit
+
+Use the [scalar rounding unit](../RISCV64ScalarRounding/README.md) tool
+settings and OpenCTI script driver. Keep `RISCV64ScalarRounding` beside
+this unit under `$CTI_GROUPS/Regression/Open64`, or point
+`OPEN64_RV64_ROUNDING_DIR` at its absolute unit directory. Its shared
+helpers invoke the compiler, inspect the WHIRL image and allocated CG,
+assemble with LLVM, and retain ELF headers, relocations and disassembly.
+
+Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls}`. The 32
+unmodified GCC fixtures and their headers are external.
+[The input manifest](Src/inputs.json) pins their SHA-256 digests and
+selects the matching caller signatures. Supply LLVM
+compiler-rt objects `extendhfsf2.o` and `truncsfhf2.o` under
+`OPEN64_RV64_LP64_COMPILER_RT` for LP64 and `OPEN64_RV64_COMPILER_RT`
+for LP64D.
+
+Run `script-driver.pl -unit Regression/Open64/RISCV64ScalarIndexed`
+with a fresh host-mounted work directory and `CLEAN=false`. Inspect
+each `*.case.artifacts` directory for sources, commands, diagnostics,
+the mapped image, its `ir_b2a -st -src` dump, CG trace, assembly,
+objects and the two QEMU exit statuses.
