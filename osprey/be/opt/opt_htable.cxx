@@ -2983,6 +2983,8 @@ CODEMAP::Add_tcon(TCON_IDX tc)
 // ====================================================================
 // wn is an ILOAD node whose base is an LDA; if it can be folded to an
 // LDID, do the folding and return the CK_VAR node; otherwise, return NULL
+// Preserve the existing memory SSA when the scalar definition was killed
+// by DSE and cannot be restored locally during value numbering.
 // ====================================================================
 CODEREP *
 CODEMAP::Iload_folded(WN *wn, 			// the iload node
@@ -3027,12 +3029,13 @@ CODEMAP::Iload_folded(WN *wn, 			// the iload node
 	   opr == OPR_ILDBITS && 
 	   Sym()->Aux_stab_entry(vaux)->Bit_ofst() == WN_bit_offset(wn) &&
 	   Sym()->Aux_stab_entry(vaux)->Bit_size() == WN_bit_size(wn))) {
+        // DSE may have bypassed this dead CHI in later live uses. Reviving
+        // it here changes their reaching definition without renaming them.
+        // Retain the ILOAD and its virtual-variable SSA in that case.
+        if (!cnode->Live())
+          return NULL;
         base_ccr->Tree()->DecUsecnt();	// for the LDA coderep
 	_ssa->Value_number_mu_node(Sym()->Get_mem_mu_node(wn));
-	if (! cnode->Live()) {
-	  _ssa->Resurrect_chi(cnode);
-          cnode->RESULT()->Set_defstmt(dstmt);
-	}
         retv = cnode->RESULT();
 
 	if (retv->Is_flag_set(CF_IS_ZERO_VERSION)) {
@@ -3110,10 +3113,12 @@ CODEMAP::Iload_folded(WN *wn, 			// the iload node
 	   opr == OPR_ILDBITS && 
 	   Sym()->Aux_stab_entry(vaux)->Bit_ofst() == WN_bit_offset(wn) &&
 	   Sym()->Aux_stab_entry(vaux)->Bit_size() == WN_bit_size(wn))) {
+        // A dead PHI can also have bypassed uses and dead incoming CHIs.
+        // Do not resurrect that chain after DSE during value numbering.
+        if (!phi->Live())
+          return NULL;
         base_ccr->Tree()->DecUsecnt();	// for the LDA coderep
 	_ssa->Value_number_mu_node(Sym()->Get_mem_mu_node(wn));
-	if (! phi->Live()) 
-	  _ssa->Resurrect_phi(phi);
         retv = phi->RESULT();
   
 	if (retv->Is_flag_set(CF_IS_ZERO_VERSION)) {
