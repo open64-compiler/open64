@@ -169,9 +169,20 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
            (decl->getReturnType()->isVoidType() || Is_linear_arg(decl->getReturnType())))))
       return false;
 
+    return Has_register_formals(decl, false);
+  }
+
+  // Count the existing scalar ABI carriers. A restricted pointer in a
+  // storage function occupies the same slot as an unqualified pointer.
+  // Strip restrict only on the local copy used for validation.
+  bool
+  Has_register_formals(const FunctionDecl *decl, bool allow_restrict) const
+  {
     unsigned fp_count = 0, int_count = 0;
     for (const ParmVarDecl *parm : decl->parameters()) {
       QualType type = parm->getType();
+      if (allow_restrict && type->isPointerType())
+        type.removeLocalRestrict();
       if (type.hasQualifiers() || parm->hasDefaultArg())
         return false;
       type = type.getCanonicalType().getUnqualifiedType();
@@ -446,14 +457,27 @@ public:
     return valid;
   }
 
-  // Pass a pointer to binary16 storage as an ordinary address. Individual
-  // uses of the pointee are still checked before the mapper sees them.
+  // Pointers address two-byte objects. A named half value in an ordinary
+  // C definition uses the existing register ABI. Validate its signature
+  // separately from the reads that the body is allowed to perform.
   bool
   TraverseParmVarDecl(ParmVarDecl *decl)
   {
     const auto *pointer = decl->getType()->getAs<clang::PointerType>();
     if (_allow_half_store && pointer && pointer->getPointeeType()->isFloat16Type())
       return true;
+    if (_allow_half_store && decl->getType()->isFloat16Type()) {
+      const auto *fn = dyn_cast<FunctionDecl>(decl->getDeclContext());
+      if (!fn || !fn->doesThisDeclarationHaveABody() || !fn->hasPrototype() ||
+          fn->isVariadic() || fn->getType()->castAs<clang::FunctionType>()->getCallConv() != CC_C ||
+          !(fn->getReturnType()->isVoidType() || fn->getReturnType()->isScalarType()) ||
+          !Has_register_formals(fn, true))
+        return Reject(decl->getLocation());
+      for (const auto *attr : fn->attrs())
+        if (!isa<NoInlineAttr>(attr))
+          return Reject(decl->getLocation());
+      return true;
+    }
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseParmVarDecl(decl);
   }
 
@@ -508,8 +532,8 @@ public:
   }
 
   // Validate a half store from storage or an exact half literal. Arithmetic
-  // may also use exact integer literals. An explicit-width FP conversion
-  // is evaluated at the storage boundary.
+  // may also widen an incoming half carrier or use exact integer literals.
+  // An explicit-width FP conversion is evaluated at the storage boundary.
   bool
   Check_half_store_value(Expr *expr, bool arithmetic_operand = false)
   {
@@ -527,6 +551,8 @@ public:
              Check_half_store_value(unary->getSubExpr(), true);
     }
     if (!arithmetic_operand && Check_half_narrowing_cast(expr))
+      return true;
+    if (arithmetic_operand && expr->getType()->isFloat16Type() && Read_parameter(expr))
       return true;
     float literal;
     return Check_half_storage_read(expr) || C2W_Is_Binary16_Literal(expr) ||
