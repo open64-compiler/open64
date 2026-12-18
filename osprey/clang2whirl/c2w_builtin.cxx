@@ -1193,12 +1193,23 @@ WhirlExprBuilder::Convert_RV64_Compatibility_Builtin(const CallExpr *expr,
   const llvm::StringRef name = decl->getName();
   Result corev = Convert_CORE_V_Builtin(expr, decl, retv);
   if (corev.isNode()) return corev;
-  const bool ceil = name == "__builtin_lceil" || name == "__builtin_lceilf";
-  if (ceil || name == "__builtin_lfloor" || name == "__builtin_lfloorf") {
+  OPERATOR rounding = OPERATOR_UNKNOWN;
+  if (name == "__builtin_iceil" || name == "__builtin_iceilf" ||
+      name == "__builtin_lceil" || name == "__builtin_lceilf" ||
+      name == "__builtin_llceil" || name == "__builtin_llceilf") {
+    rounding = OPR_CEIL;
+  } else if (name == "__builtin_ifloor" || name == "__builtin_ifloorf" ||
+             name == "__builtin_lfloor" || name == "__builtin_lfloorf" ||
+             name == "__builtin_llfloor" || name == "__builtin_llfloorf") {
+    rounding = OPR_FLOOR;
+  } else if (name == "__builtin_irint" || name == "__builtin_irintf") {
+    // The current FP rounding mode is part of rint semantics.
+    rounding = OPR_CVT;
+  }
+  if (rounding != OPERATOR_UNKNOWN) {
     const TY_IDX type = _builder->TB().ConvertType(expr->getType());
     WN *value = ConvertToNode(expr->getArg(0));
-    WN *rounded = WN_Create(ceil ? OPR_CEIL : OPR_FLOOR,
-                            TY_mtype(type), WN_rtype(value), 1);
+    WN *rounded = WN_Create(rounding, TY_mtype(type), WN_rtype(value), 1);
     WN_kid0(rounded) = value;
     return Result::nwNode(rounded, type);
   }

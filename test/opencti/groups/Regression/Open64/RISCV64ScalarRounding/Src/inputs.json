@@ -1,0 +1,340 @@
+{
+  "unop-math-iceil-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-iceil-0.c",
+    "sha256": "a5037290341bce42f6d2545f3c03238bc7a1dea4e281624b0d9db0715241f466",
+    "builtin": "__builtin_iceilf",
+    "instruction": "fcvt.w.s",
+    "rounding": "rup",
+    "whirl": "I4F4CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-iceil-1": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-iceil-1.c",
+    "sha256": "eb3bdd2ce89c39c140880250b56c64b0b1337e527e21d5c6e6ef4218dbaa16da",
+    "builtin": "__builtin_iceil",
+    "instruction": "fcvt.w.d",
+    "rounding": "rup",
+    "whirl": "I4F8CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-iceil-run-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-iceil-run-0.c",
+    "sha256": "6e1e19a267dd17df1aafe5a8f2e21199052d71dbf0c220c9cd211d31cebb2cf4",
+    "builtin": "__builtin_iceilf",
+    "instruction": "fcvt.w.s",
+    "rounding": "rup",
+    "whirl": "I4F4CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-iceil-run-1": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-iceil-run-1.c",
+    "sha256": "b49e07417a974db22ac58bf6fc4cd2f3fa3e31ec88bcda75fcaf79e5233dbd6e",
+    "builtin": "__builtin_iceil",
+    "instruction": "fcvt.w.d",
+    "rounding": "rup",
+    "whirl": "I4F8CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-ifloor-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-ifloor-0.c",
+    "sha256": "2feebba22bfae50f10963e08cb881b5a0b1c2d37ca169bf8651226d158bea38c",
+    "builtin": "__builtin_ifloorf",
+    "instruction": "fcvt.w.s",
+    "rounding": "rdn",
+    "whirl": "I4F4FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-ifloor-1": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-ifloor-1.c",
+    "sha256": "67bf3de2bb5b86a681fccc1d516c6c55b76826c51e5ecdca3c17c10cefb90c87",
+    "builtin": "__builtin_ifloor",
+    "instruction": "fcvt.w.d",
+    "rounding": "rdn",
+    "whirl": "I4F8FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-ifloor-run-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-ifloor-run-0.c",
+    "sha256": "ef571a5232b06033fc3323daac69c639e1caca4f63fd0d2845bad0a4fd7b0c69",
+    "builtin": "__builtin_ifloorf",
+    "instruction": "fcvt.w.s",
+    "rounding": "rdn",
+    "whirl": "I4F4FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-ifloor-run-1": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-ifloor-run-1.c",
+    "sha256": "08932fa8c146e0be37ebd4447c363e12e28d08a1e14658572cb474e8a968fedc",
+    "builtin": "__builtin_ifloor",
+    "instruction": "fcvt.w.d",
+    "rounding": "rdn",
+    "whirl": "I4F8FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-irint-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-irint-0.c",
+    "sha256": "830495596e4d719feac95c440077a44758a26319ff91b43c56744f612ee78034",
+    "builtin": "__builtin_irintf",
+    "instruction": "fcvt.w.s",
+    "rounding": "dyn",
+    "whirl": "I4F4CVT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-irint-1": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-irint-1.c",
+    "sha256": "9da52a39b39caaa58287339894910fa1837b95e40227b6cc72045a47896683a9",
+    "builtin": "__builtin_irint",
+    "instruction": "fcvt.w.d",
+    "rounding": "dyn",
+    "whirl": "I4F8CVT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-irint-run-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-irint-run-0.c",
+    "sha256": "ae6652bc09c4305134968e6417fef18973e93f75e396c57d1107a018d98daf28",
+    "builtin": "__builtin_irint",
+    "instruction": "fcvt.w.d",
+    "rounding": "dyn",
+    "whirl": "I4F8CVT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-irintf-run-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-irintf-run-0.c",
+    "sha256": "1215b4cbced935442d3896dc176a2c6996005d15605df02e7821429fa7bd2820",
+    "builtin": "__builtin_irintf",
+    "instruction": "fcvt.w.s",
+    "rounding": "dyn",
+    "whirl": "I4F4CVT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-llceil-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-llceil-0.c",
+    "sha256": "9871f963f314577a9286ac8599b5a5a28fa8d2ec737ff2773b2765d98da31455",
+    "builtin": "__builtin_llceil",
+    "instruction": "fcvt.l.d",
+    "rounding": "rup",
+    "whirl": "I8F8CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-llceil-run-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-llceil-run-0.c",
+    "sha256": "e0bace4f5613684cc9811d4ab99f1b87c3646dac2c1e48ebcd435785e0045f9b",
+    "builtin": "__builtin_llceil",
+    "instruction": "fcvt.l.d",
+    "rounding": "rup",
+    "whirl": "I8F8CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-llceilf-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-llceilf-0.c",
+    "sha256": "2026105fe6e9fe765bd9b69f5e1b1003c6ae450d18d24de8c9955928838614f3",
+    "builtin": "__builtin_llceilf",
+    "instruction": "fcvt.l.s",
+    "rounding": "rup",
+    "whirl": "I8F4CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-llceilf-run-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-llceilf-run-0.c",
+    "sha256": "cd4142e2299b315ee4d58974fd5acbb701abdf43bfb2c126f05b8320add4cafb",
+    "builtin": "__builtin_llceilf",
+    "instruction": "fcvt.l.s",
+    "rounding": "rup",
+    "whirl": "I8F4CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-llfloor-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-llfloor-0.c",
+    "sha256": "04685a8de41a8990acaa370835ed35f29067445f171696931fcbf4b80bcaccf1",
+    "builtin": "__builtin_llfloor",
+    "instruction": "fcvt.l.d",
+    "rounding": "rdn",
+    "whirl": "I8F8FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-llfloor-run-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-llfloor-run-0.c",
+    "sha256": "97cd15acccb674877b26bef6d55255d413036060a1d65c3f9235f7c77fbb4d98",
+    "builtin": "__builtin_llfloor",
+    "instruction": "fcvt.l.d",
+    "rounding": "rdn",
+    "whirl": "I8F8FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-llfloorf-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-llfloorf-0.c",
+    "sha256": "1ed25ec976f638d2fff5551afb899d9c8fd190b75c335b105a28ae5bd51303b7",
+    "builtin": "__builtin_llfloorf",
+    "instruction": "fcvt.l.s",
+    "rounding": "rdn",
+    "whirl": "I8F4FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "unop-math-llfloorf-run-0": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/math-llfloorf-run-0.c",
+    "sha256": "cfc5dbfcbc133c84797b61486a8ad2f7908126135796b81c12cf227cbc2f952d",
+    "builtin": "__builtin_llfloorf",
+    "instruction": "fcvt.l.s",
+    "rounding": "rdn",
+    "whirl": "I8F4FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/unop/test-math.h": "0a6beb5a8762b5eaa5e3f78fedc5790384911a556e84b13b8018bad17b0e7116"
+    }
+  },
+  "vls-math-iceil-0": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-iceil-0.c",
+    "sha256": "f70f454e57e2f7b60405477ac962a09717193ddb58be608737a7f5a01d7bc84c",
+    "builtin": "__builtin_iceilf",
+    "instruction": "fcvt.w.s",
+    "rounding": "rup",
+    "whirl": "I4F4CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "vls-math-iceil-1": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-iceil-1.c",
+    "sha256": "66a866b0f2ab0755148df343abd301e4e39b25cc9ed8b58bb6978ad40674c70b",
+    "builtin": "__builtin_iceil",
+    "instruction": "fcvt.w.d",
+    "rounding": "rup",
+    "whirl": "I4F8CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "vls-math-ifloor-0": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-ifloor-0.c",
+    "sha256": "12b0938a2e8eacf762aece6122fbc4662215900e2b6065e6aaa21313d7f8022e",
+    "builtin": "__builtin_ifloorf",
+    "instruction": "fcvt.w.s",
+    "rounding": "rdn",
+    "whirl": "I4F4FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "vls-math-ifloor-1": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-ifloor-1.c",
+    "sha256": "4841547ae0d05eec9ee0812f4cbf67d48bd92248958f9aed9a85ff9f5bc99eea",
+    "builtin": "__builtin_ifloor",
+    "instruction": "fcvt.w.d",
+    "rounding": "rdn",
+    "whirl": "I4F8FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "vls-math-irint-0": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-irint-0.c",
+    "sha256": "d5d159e15746923ede814c2daefdaf0b966b46714d218c4be1406addc025292b",
+    "builtin": "__builtin_irintf",
+    "instruction": "fcvt.w.s",
+    "rounding": "dyn",
+    "whirl": "I4F4CVT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "vls-math-irint-1": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-irint-1.c",
+    "sha256": "a772cf4c6fc7beae7b0ee71c3c354560768afd63a81eb3ba7180b1890d6060d2",
+    "builtin": "__builtin_irint",
+    "instruction": "fcvt.w.d",
+    "rounding": "dyn",
+    "whirl": "I4F8CVT",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "vls-math-llceil-0": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-llceil-0.c",
+    "sha256": "271114063de7fce7d77af32b702d93d2a182e94dc25a18cd100e2e4739a7cfa2",
+    "builtin": "__builtin_llceil",
+    "instruction": "fcvt.l.d",
+    "rounding": "rup",
+    "whirl": "I8F8CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "vls-math-llceilf-0": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-llceilf-0.c",
+    "sha256": "25d2624294a68ccafa3bceeaa2769941f977919ec292f84dead5d4e801bffe02",
+    "builtin": "__builtin_llceilf",
+    "instruction": "fcvt.l.s",
+    "rounding": "rup",
+    "whirl": "I8F4CEIL",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "vls-math-llfloor-0": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-llfloor-0.c",
+    "sha256": "c95e34e889100761f0a4ff8f3a42058357bdd8dcf6e8e0e6dd80d05da1c548eb",
+    "builtin": "__builtin_llfloor",
+    "instruction": "fcvt.l.d",
+    "rounding": "rdn",
+    "whirl": "I8F8FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "vls-math-llfloorf-0": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/math-llfloorf-0.c",
+    "sha256": "1dc902877e5098b244942238aa97a28051105d579c2c66208e99998792e63829",
+    "builtin": "__builtin_llfloorf",
+    "instruction": "fcvt.l.s",
+    "rounding": "rdn",
+    "whirl": "I8F4FLOOR",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    }
+  },
+  "qemu-lp64": {
+    "abi": "lp64",
+    "runtime": true
+  },
+  "qemu-lp64d": {
+    "abi": "lp64d",
+    "runtime": true
+  }
+}
