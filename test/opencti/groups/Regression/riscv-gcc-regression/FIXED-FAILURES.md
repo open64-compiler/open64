@@ -337,6 +337,39 @@ encoding, and LLVM produced and disassembled the RV32 ELF object.
 [OpenHW extension definitions](https://github.com/openhwfoundation/cv32e40p/blob/master/docs/source/instruction_set_extensions.rst)
 · [GCC CORE-V builtins](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/CORE-V-Built-in-Functions.html)
 
+### RV32 CORE-V scalar qualification of the PR #305 campaign
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The frozen 4,059-case RV64 comparison at revision `b25dc1ece8` lists 193 CORE-V failures, including ten additional XCValu cases. | The source directives require RV32 and ILP32, but the recorded commands select RV64GC/LP64D. GCC 13.3.0 reported implicit builtin declaration warnings in the projected screen. | Apply the existing RV64 regression qualification to the exact retained source bytes and classify all 193 as out of profile. Preserve the frozen comparison. Route 32 upstream scalar fixtures to the native RV32 OpenCTI group. Keep the other 161 XCVsimd cases deferred. Removing this specific subset alone reduces the projected RV64 GCC-pass/Open64-fail count from 1,944 to 1,751. |
+| Eight upstream warning cases, `cv-alu-fail-compile-{addn,addrn,addun,addurn,subn,subrn,subun,suburn}.c`, failed under the projected profile. | The builtin's shift argument is `unsigned char`. Conversion of the integer 65536 to that type produces zero before instruction selection. The RV64 projection rejects the extension before checking the conversion. | Enroll the exact sources with `rv32i_xcvalu/ilp32` at `-O0`. Require successful compilation, the original source-line conversion warning with both values and destination type, the corresponding intrinsic in mapped WHIRL, and GCC-matching CORE-V instruction form and zero immediate in ELF32 assembly. All eight pass. |
+| `cv-alu-fail-compile-clip.c` and `cv-alu-fail-compile-clipu.c` failed in the RV64 projection. GCC's signed clip warning reports conversion to `int`, while Open64 reports conversion to `unsigned int`. | Both builtins consume 32-bit bounds. The source constant 4294967296 converts to zero, and the existing Open64 catalog declares the bound unsigned, consistent with the published GCC builtin interface. GCC 14.3.0's diagnostic for signed clip differs in destination signedness. | Enroll both original sources with their declared RV32 profile. Check the compiler-specific diagnostic types, original and converted values, and `cv.clip` or `cv.clipu` with immediate 1. A separate audit of 20 signed and unsigned clip functions matched GCC's immediate and register forms for zero, one, three, a non-power-of-two bound, the largest encodable bound, out-of-range bounds, -1, unsigned maximum, the wrapping constant, and a runtime bound. Both upstream cases pass. |
+| Runtime certification of CORE-V custom instructions is still pending. | The installed QEMU 7.2.22 has returned SIGILL for `cv.elw` and `cv.sle` in retained probes. | Report scalar compile, diagnostic, WHIRL and ELF32 coverage separately. Execute the custom instructions on compatible hardware or a simulator when available. |
+
+The new OpenCTI enrollment uses the existing `Regression/Open64/RISCV32CoreV`
+group and original source SHA-256 values, with GCC 14.3.0 as the external
+reference. On the verified PR #305 merged compiler, all **38 of 38** scalar
+cases pass at `-O0` (32 upstream and six local controls). XCValu passes 12 of
+12, XCVmac 19 of 19, and XCVelw 7 of 7. Seventeen successful compiles
+match 136 CORE-V mnemonic/immediate occurrences, reopen mapped WHIRL with
+`ir_b2a -st -src`, and assemble to ELF32 without unresolved builtin names.
+Twenty-one cases produce expected rejections, including 52 source-level
+error directives, and 22 source-level warning directives are checked.
+The ten newly enrolled warning fixtures all pass. The freshly replayed
+XCVelw QEMU probe again returned 132 (SIGILL) under QEMU 7.2.22.
+
+This batch extends the test harness and coverage through the existing
+shared compiler path. There is no SimpLight-specific implementation
+counterpart for the GCC CORE-V conversion diagnostic oracle. SimpLight
+continues to use the common WHIRL-to-OP/mandatory-allocation pipeline.
+
+The per-case RV64 applicability overlay, exact OpenCTI enrollment and
+results, source hashes, diagnostic logs, source-interleaved WHIRL, CG
+traces, ELF32 objects and clip-bound audit are retained at
+`artifacts/review/riscv/shared-cg/rv32-corev-scalar-qualification/sha256-dc3251c5995bb5a2d51b2b827c4da1e684786af74e9ea1947b851f13e56c7504`. The original 4,059-case campaign is retained independently.
+Vector implementation remains deferred.
+
+
 ### RV32I/ILP32 shared scalar CG at `-O0`
 
 | Symptom | Root cause | Resolution |
