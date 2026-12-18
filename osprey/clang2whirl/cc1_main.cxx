@@ -280,7 +280,9 @@ Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
         "long long __builtin_llfloor(double);\n"
         "long long __builtin_llfloorf(float);\n"
         "int __builtin_irint(double);\n"
-        "int __builtin_irintf(float);\n";
+        "int __builtin_irintf(float);\n"
+        "int __builtin_iround(double);\n"
+        "int __builtin_iroundf(float);\n";
     if (enabled("zicbom"))
       declarations +=
           "void __builtin_riscv_zicbom_cbo_clean(const volatile void *);\n"

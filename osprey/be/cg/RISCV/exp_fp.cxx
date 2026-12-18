@@ -7,6 +7,7 @@
 #include "cgexp.h"
 #include "cgexp_internals.h"
 #include "op.h"
+#include "targ_isa_subset.h"
 #include "expand_riscv.h"
 
 // Expand a Boolean comparison through the same F/D selector used by
@@ -69,7 +70,8 @@ void Expand_Int_To_Float(TN *r, TN *input, TYPE_ID integer, TYPE_ID real, OPS *o
 namespace {
 
 enum FP_INT_ROUNDING {
-  FP_INT_TRUNCATE, FP_INT_NEAREST, FP_INT_FLOOR, FP_INT_CEIL, FP_INT_DYNAMIC
+  FP_INT_TRUNCATE, FP_INT_NEAREST, FP_INT_FLOOR, FP_INT_CEIL, FP_INT_DYNAMIC,
+  FP_INT_NEAREST_AWAY
 };
 
 // Select the word or XLEN conversion with the mode encoded in the TOP.
@@ -82,14 +84,19 @@ void Expand_Float_To_Int(TN *result, TN *input, TYPE_ID integer, TYPE_ID real,
     return;
   }
 #define RV64_FP_INT_OPS(op) TOP_fcvt_##op, TOP_fcvt_##op##_rne, TOP_fcvt_##op##_rdn, \
-                            TOP_fcvt_##op##_rup, TOP_fcvt_##op##_dyn
-  static const TOP tops[2][4][5] = {
+                            TOP_fcvt_##op##_rup, TOP_fcvt_##op##_dyn, TOP_fcvt_##op##_rmm
+  static const TOP tops[2][4][6] = {
     {{RV64_FP_INT_OPS(w_s)}, {RV64_FP_INT_OPS(wu_s)}, {RV64_FP_INT_OPS(l_s)}, {RV64_FP_INT_OPS(lu_s)}},
     {{RV64_FP_INT_OPS(w_d)}, {RV64_FP_INT_OPS(wu_d)}, {RV64_FP_INT_OPS(l_d)}, {RV64_FP_INT_OPS(lu_d)}}
   };
 #undef RV64_FP_INT_OPS
   const INT slot = (MTYPE_byte_size(integer) == 8 ? 2 : 0) + !MTYPE_is_signed(integer);
-  Build_OP(tops[real == MTYPE_F8][slot][rounding], result, input, ops);
+  const TOP top = tops[real == MTYPE_F8][slot][rounding];
+  if (rounding == FP_INT_NEAREST_AWAY && !ISA_SUBSET_Member(ISA_SUBSET_Value, top)) {
+    ErrMsg(EC_Misc_User_Abort, "RISC-V ties-away conversion requires the matching F or D extension");
+    return;
+  }
+  Build_OP(top, result, input, ops);
 }
 
 } // namespace
@@ -108,6 +115,16 @@ void Expand_Float_To_Int_Ceil(TN *result, TN *input, TYPE_ID integer, TYPE_ID re
 
 void Expand_Float_To_Int_Floor(TN *result, TN *input, TYPE_ID integer, TYPE_ID real, OPS *ops)
 { Expand_Float_To_Int(result, input, integer, real, FP_INT_FLOOR, ops); }
+
+// Expand the signed int-result NINT selected by the common intrinsic
+// lowering capability hook. RMM is independent of the current rounding mode.
+BOOL RV64_Expand_Nint(INTRINSIC id, TN *result, TN *input, TYPE_ID real, OPS *ops)
+{
+  if (id != INTRN_I4F4NINT && id != INTRN_I4F8IDNINT)
+    return FALSE;
+  Expand_Float_To_Int(result, input, MTYPE_I4, real, FP_INT_NEAREST_AWAY, ops);
+  return TRUE;
+}
 
 // Mask an unordered comparison's input to +0 before using a signaling
 // relation. FP register bit moves preserve all numeric inputs exactly.

@@ -43,6 +43,9 @@ extern BOOL RISCV_Expand_CORE_V(INTRINSIC id, TN *const *args, INT count,
 
 // Expand a quiet comparison intrinsic with already-evaluated FP operands.
 // Return false for another intrinsic or an unsupported precision.
+// Select native RMM for the admitted signed int-result NINT expressions.
+extern BOOL RV64_Expand_Nint(INTRINSIC id, TN *result, TN *input,
+                             TYPE_ID real, OPS *ops);
 extern BOOL RV64_Expand_Quiet_Comparison(INTRINSIC id, TN *result, TN *left,
                                          TN *right, TYPE_ID real, OPS *ops);
 

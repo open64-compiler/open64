@@ -84,7 +84,7 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_fcvt_d_lu: return "fcvt.d.lu";
 #define RV64_FP_INT_ASM_NAME(unused, op, dst, src, bits) \
     case TOP_fcvt_##op: case TOP_fcvt_##op##_rne: case TOP_fcvt_##op##_rdn: \
-    case TOP_fcvt_##op##_rup: case TOP_fcvt_##op##_dyn: return "fcvt." #dst "." #src;
+    case TOP_fcvt_##op##_rup: case TOP_fcvt_##op##_rmm: case TOP_fcvt_##op##_dyn: return "fcvt." #dst "." #src;
     RV64_FP_INT_MODES(RV64_FP_INT_ASM_NAME, unused)
 #undef RV64_FP_INT_ASM_NAME
     case TOP_fcvt_d_s: return "fcvt.d.s";
@@ -161,6 +161,7 @@ int main()
   RV64_PRINT_FP_INT_MODE(round_nearest, RV64_FP_INT_MODES(RV64_FP_INT_RNE, RV64_TOP), "rne")
   RV64_PRINT_FP_INT_MODE(round_down, RV64_FP_INT_MODES(RV64_FP_INT_RDN, RV64_TOP), "rdn")
   RV64_PRINT_FP_INT_MODE(round_up, RV64_FP_INT_MODES(RV64_FP_INT_RUP, RV64_TOP), "rup")
+  RV64_PRINT_FP_INT_MODE(round_away, RV64_FP_INT_MODES(RV64_FP_INT_RMM, RV64_TOP), "rmm")
   RV64_PRINT_FP_INT_MODE(round_dynamic, RV64_FP_DYNAMIC_INT(RV64_TOP), "dyn")
 #undef RV64_PRINT_FP_INT_MODE
 

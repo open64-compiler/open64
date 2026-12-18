@@ -292,6 +292,59 @@ candidate mapped WHIRL and phase traces, GCC and Open64 assembly/ELF
 objects, per-case OpenCTI verdicts and QEMU receipts are retained at
 `artifacts/review/riscv/shared-cg/rv64-scalar-rounding-builtins-o0/sha256-773120314fdd94a331eab51f98e8f43aac83a0955246900b453ac328c5f11503`.
 
+### RV64 scalar iround ties-away rounding at `-O0`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Six saved original source projections reject `__builtin_iround[f]` as an unknown builtin. Four independent precision/ABI controls reproduce the same rejection. | Clang's RV64 compatibility declarations omit these int-result GCC spellings. The existing NINT intrinsic IDs already represent nearest-integral, ties-away rounding; ordinary WHIRL `RND` and current-mode `CVT` have different rounding contracts. | Declare the two typed builtins and construct the existing high-level `I4F4NINT` or `I4F8IDNINT` intrinsic with a by-value operand, following the Fortran frontend's NINT construction. The ten scalar cases now compile. |
+| The shared NINT emulation can introduce floating-point addition before truncation, while the RV64 generated ISA description omitted the static RMM conversion. | Common lowering normally emulates NINT. Fixed nearest, current-mode and ties-away rounding differ, so reusing an existing RNE or DYN instruction would produce the wrong half-way results. | Add a target capability hook for a native intrinsic expression to the existing shared lowering decision. RV64 retains only matching signed I4, scalar by-value NINT expressions for CG; existing targets return false. Generate the RMM conversion forms with rm=100 through the standard ISA generators. The shared intrinsic and operand expansion dispatch reaches the RV64 floating conversion selector and emits `fcvt.w.s/d ... rmm`. |
+| The constant `iround(0.49999999999999994)` incorrectly returns 1 with construction-time simplification. | The existing scalar TCON implementation shared by PPC32 and RV64 folded NINT through `RND`, using addition of 0.5 before integer truncation. Host FP rounding can turn the sum into exactly 1. | Correct I4 NINT folding in the reused scalar TCON implementation by splitting the integral and fractional components exactly with `modf`, applying ties-away to the integral part, and declining to fold values outside the signed I4 result range. The mapped WHIRL before/after trace changes only `I4INTCONST 1` to `I4INTCONST 0`. The direct controls check both precisions, positive and negative neighbors of the half-way boundary, exact ties, and integer limits. |
+
+The shared call path is `be/be/driver.cxx` -> `CG_Generate_Code` ->
+`Convert_WHIRL_To_OPs` -> `Handle_INTRINSIC_OP` ->
+`Exp_Intrinsic_Op` -> the RV64 rounding selector. The new
+`Targ_CG_Intrinsic_Op` entry is consulted by shared WHIRL lowering
+before legacy emulation. SimpLight, MIPS, x86-64 and the other targets
+keep their existing intrinsic lowering via the default false result.
+SimpLight and MIPS already implement general FP-to-integer conversion
+hooks; their existing NINT path uses the legacy emulation, while RV64
+can directly use RMM. The RV64 TCON folder includes the existing PPC32
+scalar implementation. The older separate target constant folders
+retain their prior NINT behavior. No existing WHIRL intrinsic IDs,
+opcode encodings or binary image formats change. The ISA manual defines
+the RMM selection in the scalar floating-point rounding-mode field.
+[RISC-V ISA specification](https://docs.riscv.org/reference/isa/_attachments/riscv-unprivileged.pdf#page=141)
+
+All 42 OpenCTI checks in `Regression/Open64/RISCV64ScalarRounding` pass
+at `-O0`, including 32 previous checks, six exact-source iround projections
+and four new precision/ABI controls. All ten new checks independently
+failed with unknown builtin on the prior PR #308 compiler. The four
+new Open64 QEMU executables and four matching GCC 14.3.0 freestanding
+executables all pass. GCC selects RMM at `-O0 -fno-math-errno
+-frounding-math`. Each control verifies formals, volatile local and
+global values, array operands and stored results, positive and negative
+ties, just-below and just-above ties, exact values, current rounding-mode
+independence across all five modes, and accrued flags for exact and
+fractional inputs. The previous ABI QEMU controls, the separate prior
+scalar semantics QEMU control and the extended target-table consistency
+check also pass. No candidate or new GCC ties-away executable links
+a math or other runtime library.
+
+The two retained constant-folding images differ by the single intended
+integer result. A third replay using `-OPT:wn_simp=off` produces identical
+frontend WHIRL to the corrected default image; the recorded driver
+command forwards the flag to the backend phase, but this Clang mapper
+does not receive it. The dynamic operand QEMU controls independently
+exercise native RMM without constant folding. This flag-propagation
+limitation remains a separate frontend option-control issue.
+
+The six original scalar-source fixtures still require RVV optimization
+for their upstream DejaGnu oracles, and half-precision/vector work
+remains deferred. Source inputs, prior diagnostic evidence, separate
+mapped `.B` and `.T` images, raw before/after diff, allocated CG, ELF
+assembly/objects, table checks, QEMU and reference receipts are retained
+at `artifacts/review/riscv/shared-cg/rv64-iround-ties-away-o0/sha256-6bc78a3494f29fbade8cbfb06e1747128b68d0e7ee088e5cbf87f66b58f3c4ca`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

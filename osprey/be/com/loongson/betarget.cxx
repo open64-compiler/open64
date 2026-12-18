@@ -458,3 +458,8 @@ BOOL Can_Be_Immediate(OPERATOR opr,
     return FALSE;
 }
 
+// Keep the existing intrinsic lowering policy for this target.
+BOOL Targ_CG_Intrinsic_Op(const WN *)
+{
+  return FALSE;
+}

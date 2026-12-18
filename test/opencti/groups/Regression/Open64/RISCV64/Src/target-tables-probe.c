@@ -96,6 +96,8 @@ int main(int argc, char **argv)
         {TOP_sc_w_rl, atomic_enabled}, {TOP_fence_rw_rw, atomic_enabled},
         {TOP_fadd_d, float_enabled}, {TOP_fld, float_enabled},
         {TOP_fcvt_d_s, float_enabled}, {TOP_fsgnjn_s, float_enabled},
+        {TOP_fcvt_w_s_rmm, float_enabled}, {TOP_fcvt_w_d_rmm, float_enabled},
+        {TOP_fcvt_l_s_rmm, float_enabled}, {TOP_fcvt_l_d_rmm, float_enabled},
         {TOP_fmv_w_x, float_enabled}, {TOP_fmv_d_x, float_enabled},
         {TOP_fmv_x_w, float_enabled}, {TOP_fmv_x_d, float_enabled},
         {TOP_vsetvli_e32m1, vector_enabled}, {TOP_vadd_vv, vector_enabled},
@@ -199,6 +201,18 @@ int main(int argc, char **argv)
     assert(word[0] == 0xe2050553);
     assert(!TOP_is_defs_fcr(TOP_fmv_d_x) && !TOP_is_refs_fcr(TOP_fmv_d_x));
     assert(!TOP_is_defs_fcr(TOP_fmv_x_d) && !TOP_is_refs_fcr(TOP_fmv_x_d));
+    /* RMM fixes rm=100, writes accrued FP flags and does not read frm. */
+    assert(TOP_is_defs_fcr(TOP_fcvt_w_s_rmm) && !TOP_is_refs_fcr(TOP_fcvt_w_s_rmm));
+    assert(TOP_is_defs_fcr(TOP_fcvt_w_d_rmm) && !TOP_is_refs_fcr(TOP_fcvt_w_d_rmm));
+    results[0] = 10;
+    operands[0] = 10;
+    assert(TI_ASM_Pack_Inst(TOP_fcvt_w_s_rmm, results, operands, word) == 1);
+    assert(word[0] == 0xc0054553);
+    assert(TI_ASM_Pack_Inst(TOP_fcvt_w_d_rmm, results, operands, word) == 1);
+    assert(word[0] == 0xc2054553);
+    results[0] = 10;
+    operands[0] = 10;
+    operands[1] = 11;
     assert(TI_ASM_Pack_Inst(TOP_add, results, operands, word) == 1);
     assert(word[0] == 0x00b50533);
     results[0] = 1;
@@ -240,6 +254,15 @@ int main(int argc, char **argv)
     rewind(stream);
     assert(fgets(output, sizeof(output), stream) != NULL);
     assert(strcmp(output, "jalr zero,0(ra)") == 0);
+    fclose(stream);
+    print_operands[0] = "fa0";
+    print_results[0] = "a0";
+    stream = tmpfile();
+    assert(stream != NULL);
+    assert(TI_ASM_Print_Inst(TOP_fcvt_w_d_rmm, print_results, print_operands, stream) > 0);
+    rewind(stream);
+    assert(fgets(output, sizeof(output), stream) != NULL);
+    assert(strcmp(output, "fcvt.w.d a0,fa0,rmm") == 0);
     fclose(stream);
     assert(TOP_is_side_effects(TOP_vsetvli_e32m1));
     assert(TOP_is_load(TOP_vle32_v) && TOP_is_store(TOP_vse32_v));

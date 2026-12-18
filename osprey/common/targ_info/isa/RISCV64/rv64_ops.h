@@ -122,12 +122,13 @@
 #define RV64_FP_INT_RTZ(X, op, dst, src, bits) X(fcvt_##op, bits | 0x1000)
 #define RV64_FP_INT_RDN(X, op, dst, src, bits) X(fcvt_##op##_rdn, bits | 0x2000)
 #define RV64_FP_INT_RUP(X, op, dst, src, bits) X(fcvt_##op##_rup, bits | 0x3000)
+#define RV64_FP_INT_RMM(X, op, dst, src, bits) X(fcvt_##op##_rmm, bits | 0x4000)
 #define RV64_FP_INT_DYN(X, op, dst, src, bits) X(fcvt_##op##_dyn, bits | 0x7000)
 #define RV64_FP_TRUNC_INT(X) RV64_FP_INT_MODES(RV64_FP_INT_RTZ, X)
 #define RV64_FP_DYNAMIC_INT(X) RV64_FP_INT_MODES(RV64_FP_INT_DYN, X)
 #define RV64_FP_TO_INT(X) RV64_FP_TRUNC_INT(X) RV64_FP_DYNAMIC_INT(X) \
   RV64_FP_INT_MODES(RV64_FP_INT_RNE, X) RV64_FP_INT_MODES(RV64_FP_INT_RDN, X) \
-  RV64_FP_INT_MODES(RV64_FP_INT_RUP, X)
+  RV64_FP_INT_MODES(RV64_FP_INT_RUP, X) RV64_FP_INT_MODES(RV64_FP_INT_RMM, X)
 #define RV64_FP_FROM_INT(X) \
   X(fcvt_s_w, 0xd0007053) X(fcvt_s_wu, 0xd0107053) \
   X(fcvt_s_l, 0xd0207053) X(fcvt_s_lu, 0xd0307053) \

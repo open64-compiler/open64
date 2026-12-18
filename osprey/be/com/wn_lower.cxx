@@ -5979,7 +5979,8 @@ static WN *lower_expr(WN *block, WN *tree, LOWER_ACTIONS actions)
     if (INTRN_is_nary(WN_intrinsic(tree)))
       break;
 
-    if (INTRN_cg_intrinsic(WN_intrinsic(tree)))
+    if (INTRN_cg_intrinsic(WN_intrinsic(tree)) ||
+        Targ_CG_Intrinsic_Op(tree))
       break;
 
 #ifdef TARG_X8664
@@ -7719,7 +7720,8 @@ static BOOL Equiv (WN* wn1, WN* wn2) {
 static BOOL has_call(WN *expr)
 {
   if (WN_operator(expr) == OPR_INTRINSIC_OP &&
-      ! INTRN_cg_intrinsic(WN_intrinsic(expr)))
+      !INTRN_cg_intrinsic(WN_intrinsic(expr)) &&
+      !Targ_CG_Intrinsic_Op(expr))
     return TRUE;
   for (INT i = 0; i < WN_kid_count(expr); i++) {
     if (has_call(WN_kid(expr, i)))

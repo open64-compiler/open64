@@ -3,8 +3,23 @@
 
 #include "defs.h"
 #include "wn.h"
+#include "config_targ.h"
 #include "betarget.h"
 #include "w2op.h"
+
+// Retain the by-value high-level NINT expression for native RMM selection.
+// The legacy by-reference intrinsic continues through shared emulation.
+BOOL Targ_CG_Intrinsic_Op(const WN *tree)
+{
+  if (Is_Target_32bit() || WN_operator(tree) != OPR_INTRINSIC_OP ||
+      WN_kid_count(tree) != 1 || WN_rtype(tree) != MTYPE_I4)
+    return FALSE;
+  const WN *arg = WN_kid0(tree);
+  if (WN_operator(arg) != OPR_PARM || !WN_Parm_By_Value(arg))
+    return FALSE;
+  return (WN_intrinsic(tree) == INTRN_I4F4NINT && WN_rtype(arg) == MTYPE_F4) ||
+         (WN_intrinsic(tree) == INTRN_I4F8IDNINT && WN_rtype(arg) == MTYPE_F8);
+}
 
 BOOL Targ_Lower_Float_To_Unsigned = FALSE;
 BOOL Targ_Lower_Unsigned_To_Float = FALSE;

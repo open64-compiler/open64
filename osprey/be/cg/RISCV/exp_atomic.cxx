@@ -275,6 +275,8 @@ TN *Read_Modify_Write(const ATOMIC_RMW_FORM &form, TYPE_ID type, TN *base,
 void Exp_Intrinsic_Op(INTRINSIC id, TN *result, TN *base, TN *second, TYPE_ID type,
                       OPS *ops, const WN *expr)
 {
+  if (RV64_Expand_Nint(id, result, base, type, ops))
+    return;
   if (RV64_Expand_Quiet_Comparison(id, result, base, second, type, ops))
     return;
   if (id == INTRN_CTZ) {

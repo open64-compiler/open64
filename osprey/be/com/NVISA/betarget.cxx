@@ -284,3 +284,9 @@ BOOL Can_Be_Float_Immediate(TYPE_ID mtype)
   return TRUE;
 }
 #endif
+
+// Keep the existing intrinsic lowering policy for this target.
+BOOL Targ_CG_Intrinsic_Op(const WN *)
+{
+  return FALSE;
+}
