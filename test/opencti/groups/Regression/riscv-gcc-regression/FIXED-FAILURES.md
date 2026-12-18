@@ -452,6 +452,7 @@ and reference-tool digests before running. Vector work remains deferred.
 | --- | --- | --- |
 | An array of three-byte elements or a pointer advanced by a variable index stopped at the RV32I runtime-helper diagnostic. A fixed subscript could fail when WHIRL simplification was disabled. | Direct subscripts reached shared lowering as `ARRAY` and became a multiply by three. Pointer arithmetic already contained the equivalent multiply. The no-M selector only accepted single-bit factors. | Extend shared CG to emit shift and add for factor three, as GCC 14.3.0 does. SimpLight and MIPS also use the target shift and add hooks for this sequence. Reuse the evaluated index TN and ordinary address lowering. |
 | Sparse and dense constants, signed negative factors, and a volatile input multiplied by zero could reach the same diagnostic. | The selector recognized only powers of two. The volatile operand still had to be evaluated before the result could become zero. | Legalize the low word with shared shifts, adds, subtracts and copies, including a bounded signed-digit sequence for dense factors. Compute coefficient digits in unsigned host arithmetic and discard carry above bit 31. Preserve the original operand until its last use. Verify a volatile load in emitted code and replay a mapped literal on the left. |
+| The XCVelw event-load probe on the PR #305 merge exited 132 (`SIGILL`). | The installed RV32 QEMU 7.2.22 cannot execute the probed `cv.elw` instruction. | All seven XCVelw cases pass the assembly, ELF encoding, and expected-diagnostic checks. Event Unit execution remains pending on a capable target or simulator. |
 
 On the same 26 focused inputs used for the pre-change GCC comparison,
 Open64 compiled 22, including 18 that previously failed. Two variable
@@ -467,6 +468,19 @@ comparison against independently calculated results passed 4,336
 products per compiler. A fresh XCVelw probe still raised `SIGILL`
 (exit 132) under QEMU 7.2.22. The seven OpenCTI XCVelw checks cover
 assembly, encoding, and expected diagnostics. Vector work remains deferred.
+
+The post-merge replay on RISC-V revision `b25dc1ece82` (PR #305)
+passed all 41 OpenCTI cases at `-O0` again (10 RV32I, 28 scalar
+CORE-V, 3 RV64). The 26 focused compile probes retained 22 passes,
+two variable-word diagnostics, and two wide ABI diagnostics. All
+13 OpenCTI QEMU runs passed. The standalone literal-left probe and
+both 4,336-product QEMU comparisons against independent expected
+values passed. All 20 retained WHIRL artifacts reopened with
+byte-identical `ir_b2a -st -src` output. The XCVelw compile cases
+matched 18 event-load instructions and the standalone opcode probe
+again exited 132. The merged and tested implementation trees are
+identical. Compiler-phase and reference-tool digests and the staged
+test inputs were checked before replay. Vector work remains deferred.
 
 ## RV64 cache management at `-O0`
 
