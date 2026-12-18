@@ -31,13 +31,19 @@ void Expand_Float_Equal(TN *r, TN *a, TN *b, VARIANT, TYPE_ID t, OPS *ops)
 void Expand_Float_Not_Equal(TN *r, TN *a, TN *b, VARIANT, TYPE_ID t, OPS *ops)
 { Compare_Floating(OPR_NE, r, a, b, t, ops); }
 
+// Convert between F4 and F8 in FPRs, preserving an equal-width copy.
+// Transfer the result bits to a GPR only at an integer ABI boundary.
 void Expand_Float_To_Float(TN *r, TN *input, TYPE_ID type, OPS *ops)
 {
   FmtAssert(type == MTYPE_F4 || type == MTYPE_F8, ("RV64 FP conversion width"));
-  if (TN_size(input) == MTYPE_byte_size(type))
-    Expand_Copy(r, input, type, ops);
+  const TYPE_ID source_type = TN_size(input) == 4 ? MTYPE_F4 : MTYPE_F8;
+  input = RV64_Floating_Operand(input, source_type, ops);
+  TN *value = TN_is_float(r) ? r : Build_TN_Of_Mtype(type);
+  if (source_type == type)
+    Expand_Copy(value, input, type, ops);
   else
-    Build_OP(type == MTYPE_F4 ? TOP_fcvt_s_d : TOP_fcvt_d_s, r, input, ops);
+    Build_OP(type == MTYPE_F4 ? TOP_fcvt_s_d : TOP_fcvt_d_s, value, input, ops);
+  RV64_Finish_Floating_Result(r, value, type, ops);
 }
 
 // Choose the direct destination precision from WHIRL. D conversions from
@@ -62,9 +68,7 @@ void Expand_Int_To_Float(TN *r, TN *input, TYPE_ID integer, TYPE_ID real, OPS *o
   }
   TN *fp_result = TN_is_float(r) ? r : Build_TN_Of_Mtype(real);
   Build_OP(top, fp_result, input, ops);
-  if (fp_result != r) {
-    Build_OP(real == MTYPE_F4 ? TOP_fmv_x_w : TOP_fmv_x_d, r, fp_result, ops);
-  }
+  RV64_Finish_Floating_Result(r, fp_result, real, ops);
 }
 
 namespace {

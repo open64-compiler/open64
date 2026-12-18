@@ -38,3 +38,33 @@ on both phase commands and the five literal returns in the mapped WHIRL.
 With simplification off all nine operations reach native RMM conversion.
 With the default or restored setting only the four dynamic operations do.
 The same driver checks the integer results under all five rounding modes.
+
+## Scalar IEEE constants and returns
+
+The constant tests use the same Open64 and GCC driver, assembler, ELF,
+allocated CG and WHIRL checks as the rounding tests. Supply six additional
+GCC sources under `$OPEN64_GCC_RISCV_TESTSUITE/gcc.target/riscv` named
+`zfa-fli-{4,5,6,7,8,zfh}.c`. Each file is checked against its pinned digest.
+The two volatile-store tests also require `truncdfhf2.o` from LLVM
+compiler-rt under `OPEN64_RV64_LP64_COMPILER_RT` and
+`OPEN64_RV64_COMPILER_RT` for LP64 and LP64D respectively.
+
+Run the same script-driver unit. The 20 new cases cover both ABIs.
+
+* Twelve checks compile the six unmodified sources at scalar RV64GC
+  `-O0`. The five numbered sources skip this level upstream. The original
+  Zfa instruction scans and vector profiles are outside this qualification.
+* Four repeat `zfa-fli-4.c` and `zfa-fli-8.c` with `-OPT:wn_simp=off`.
+  Check the retained conversion and negation in WHIRL and assembly.
+* Two run `half-constants.c` to check individual constants, volatile
+  halfword initialization and a pointer store.
+* Two require the mapper to reject `half-dynamic.c` without emitting an
+  image or assembly. They have no executable.
+
+Each positive check assembles a freestanding caller and links it separately
+with the Open64 and GCC implementations. The caller checks low bits in
+`a0` on LP64 and the full register in `fa0` on LP64D, including NaN boxes.
+Its one-based failure exit identifies the comparison in the retained
+`caller.s`. The original `foo_float16` has no externally visible result.
+Check its 32 volatile stores in WHIRL and assembly and call it under QEMU.
+The separate pointer probe checks the stored value and neighboring bytes.

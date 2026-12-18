@@ -469,5 +469,133 @@
       "-OPT:wn_simplify=on"
     ],
     "folded": true
+  },
+  "zfa-fli-4-lp64": {
+    "abi": "lp64",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-4.c",
+    "sha256": "bee9150b20834615562196e4d9cc2494f09e314c6b9896195d8fd2851f07757d"
+  },
+  "zfa-fli-5-lp64": {
+    "abi": "lp64",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-5.c",
+    "sha256": "88d79859214330203cf22daed47f67a2a821f73af7ae2544016f9d912a54f0c0"
+  },
+  "zfa-fli-6-lp64": {
+    "abi": "lp64",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-6.c",
+    "sha256": "b4caa59a38f79daca960b3c474d2ef77d86efa33ad6a5a42b5673ac13474fccc"
+  },
+  "zfa-fli-7-lp64": {
+    "abi": "lp64",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-7.c",
+    "sha256": "52bb7e0721d1025fee3ae12b66ac6b81a2f7a590187e2f17eb8964e82fc71095"
+  },
+  "zfa-fli-8-lp64": {
+    "abi": "lp64",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-8.c",
+    "sha256": "45d80517b7dbda2ef33c6360027dea46e1885b86c8685590ccb92b893b5a0067"
+  },
+  "zfa-fli-zfh-lp64": {
+    "abi": "lp64",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-zfh.c",
+    "sha256": "377bfdd75b854f97fd60d30b9db08915e50e69983eb2a13f727598f48ad9e3b4"
+  },
+  "half-constants-lp64": {
+    "abi": "lp64",
+    "runtime": "constants",
+    "source": "half-constants.c"
+  },
+  "half-dynamic-lp64": {
+    "abi": "lp64",
+    "rejection": "nonconstant",
+    "source": "half-dynamic.c"
+  },
+  "zfa-fli-4-lp64d": {
+    "abi": "lp64d",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-4.c",
+    "sha256": "bee9150b20834615562196e4d9cc2494f09e314c6b9896195d8fd2851f07757d"
+  },
+  "zfa-fli-5-lp64d": {
+    "abi": "lp64d",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-5.c",
+    "sha256": "88d79859214330203cf22daed47f67a2a821f73af7ae2544016f9d912a54f0c0"
+  },
+  "zfa-fli-6-lp64d": {
+    "abi": "lp64d",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-6.c",
+    "sha256": "b4caa59a38f79daca960b3c474d2ef77d86efa33ad6a5a42b5673ac13474fccc"
+  },
+  "zfa-fli-7-lp64d": {
+    "abi": "lp64d",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-7.c",
+    "sha256": "52bb7e0721d1025fee3ae12b66ac6b81a2f7a590187e2f17eb8964e82fc71095"
+  },
+  "zfa-fli-8-lp64d": {
+    "abi": "lp64d",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-8.c",
+    "sha256": "45d80517b7dbda2ef33c6360027dea46e1885b86c8685590ccb92b893b5a0067"
+  },
+  "zfa-fli-zfh-lp64d": {
+    "abi": "lp64d",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-zfh.c",
+    "sha256": "377bfdd75b854f97fd60d30b9db08915e50e69983eb2a13f727598f48ad9e3b4"
+  },
+  "half-constants-lp64d": {
+    "abi": "lp64d",
+    "runtime": "constants",
+    "source": "half-constants.c"
+  },
+  "half-dynamic-lp64d": {
+    "abi": "lp64d",
+    "rejection": "nonconstant",
+    "source": "half-dynamic.c"
+  },
+  "zfa-fli-4-off-lp64": {
+    "abi": "lp64",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-4.c",
+    "sha256": "bee9150b20834615562196e4d9cc2494f09e314c6b9896195d8fd2851f07757d",
+    "options": [
+      "-OPT:wn_simp=off"
+    ]
+  },
+  "zfa-fli-8-off-lp64": {
+    "abi": "lp64",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-8.c",
+    "sha256": "45d80517b7dbda2ef33c6360027dea46e1885b86c8685590ccb92b893b5a0067",
+    "options": [
+      "-OPT:wn_simp=off"
+    ]
+  },
+  "zfa-fli-4-off-lp64d": {
+    "abi": "lp64d",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-4.c",
+    "sha256": "bee9150b20834615562196e4d9cc2494f09e314c6b9896195d8fd2851f07757d",
+    "options": [
+      "-OPT:wn_simp=off"
+    ]
+  },
+  "zfa-fli-8-off-lp64d": {
+    "abi": "lp64d",
+    "runtime": "constants",
+    "source": "gcc.target/riscv/zfa-fli-8.c",
+    "sha256": "45d80517b7dbda2ef33c6360027dea46e1885b86c8685590ccb92b893b5a0067",
+    "options": [
+      "-OPT:wn_simp=off"
+    ]
   }
 }

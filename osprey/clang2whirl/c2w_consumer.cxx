@@ -269,10 +269,12 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   }
 
   // Validate the direct callee and its arguments before admitting a half
-  // result at a return or store boundary. Variadic tails have their own ABI.
+  // result at a return or store boundary. Constant builtins have no call ABI.
   bool
   Check_direct_half_call(CallExpr *expr)
   {
+    if (expr->getBuiltinCallee())
+      return C2W_Is_Binary16_Literal(expr);
     const FunctionDecl *callee = expr->getDirectCallee();
     return callee && callee->isVariadic() ? Check_variadic_call(expr)
                                          : Check_fixed_half_call(expr);
@@ -314,8 +316,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
            expr->getSubExpr()->getType()->isFloat16Type();
   }
 
-  // Admit a half value, one arithmetic operation on admitted operands, or a
-  // direct call with the validated signature. The return builder selects the carrier.
+  // Validate half leaves, signed constants, arithmetic and direct calls.
+  // The return builder selects the ABI carrier after expression lowering.
   bool
   Is_abi_return(const FunctionDecl *decl, Expr *value)
   {
@@ -323,7 +325,7 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
       return false;
     if (const ParmVarDecl *parm = Read_parameter(value))
       return parm->getDeclContext() == decl && parm->getType()->isFloat16Type();
-    if (Check_half_storage_read(value))
+    if (Check_half_storage_read(value) || C2W_Is_Binary16_Literal(value))
       return true;
     if (auto *binary = dyn_cast<BinaryOperator>(value->IgnoreParens())) {
       const auto op = binary->getOpcode();
@@ -384,7 +386,8 @@ public:
     : _diags(diags), _context(context), _allow_abi(allow_abi) {}
 
   // Check binary16 ABI boundaries separately from ordinary half storage.
-  // A fixed-prototype C function's result type does not govern its locals.
+  // A C definition with no formals can use the same locals as a prototyped
+  // function. This does not change the rules for calls through its type.
   // Validate each return of a half-result function at the ABI boundary.
   // Reject complex-half signatures before generic aggregate ABI handling.
   bool TraverseFunctionDecl(FunctionDecl *decl) {
@@ -414,7 +417,8 @@ public:
     if (!decl->getReturnType()->isFloat16Type()) {
       const bool previous = _allow_half_store;
       _allow_half_store = _allow_abi && !decl->getASTContext().getLangOpts().CPlusPlus &&
-                          decl->hasPrototype() && !decl->isVariadic();
+                          !decl->isVariadic() && (decl->hasPrototype() ||
+                          (decl->doesThisDeclarationHaveABody() && decl->getNumParams() == 0));
       const bool valid = RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseFunctionDecl(decl);
       _allow_half_store = previous;
       return valid;

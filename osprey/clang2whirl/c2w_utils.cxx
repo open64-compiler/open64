@@ -247,7 +247,8 @@ C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value)
   return true;
 }
 
-// Recognize the source forms whose unary conversion changes only the sign bit.
+// A sign on a half literal or constant builtin changes only its sign bit.
+// Keep arithmetic and ordinary function calls on their own lowering paths.
 bool
 C2W_Is_Binary16_Literal(const clang::Expr *expr)
 {
@@ -256,6 +257,10 @@ C2W_Is_Binary16_Literal(const clang::Expr *expr)
     if (sign->getOpcode() != clang::UO_Plus && sign->getOpcode() != clang::UO_Minus)
       return false;
     literal = sign->getSubExpr()->IgnoreParens();
+  }
+  if (const auto *call = llvm::dyn_cast<clang::CallExpr>(literal)) {
+    UINT64 bits;
+    return C2W_Binary16_Builtin(call, bits);
   }
   return llvm::isa<clang::FloatingLiteral>(literal) && literal->getType()->isFloat16Type();
 }
@@ -779,15 +784,29 @@ createTconFromValue(TY_IDX ty_idx, long double value) {
   return tcon_idx;
 }
 
+// Intern same-width IEEE values before promoting the numeric side-table
+// copy. Routing a signaling NaN through host long double quiets it. Leave
+// actual width conversions to the existing type-directed constructor.
 TCON_IDX
-Convert_float_to_tcon(TY_IDX ty_idx, const llvm::APFloat init) {
+Convert_float_to_tcon(TY_IDX ty_idx, const llvm::APFloat init)
+{
   Is_True(ty_idx != (TY_IDX)0, ("invalid ty idx"));
 
-  if (&init.getSemantics() == &llvm::APFloat::IEEEsingle() ||
-      &init.getSemantics() == &llvm::APFloat::IEEEdouble()) {
-    bool is_double = &init.getSemantics() == &llvm::APFloat::IEEEdouble();
-    double value = is_double? init.convertToDouble() : init.convertToFloat();
-    return createTconFromValue(ty_idx, value);
+  if (&init.getSemantics() == &llvm::APFloat::IEEEsingle()) {
+    const float value = init.convertToFloat();
+    if (TY_mtype(ty_idx) != MTYPE_F4)
+      return createTconFromValue(ty_idx, value);
+    const TCON_IDX idx = Enter_tcon(Host_To_Targ_Float_4(MTYPE_F4, value));
+    _tcon_value_map[idx] = value;
+    return idx;
+  }
+  if (&init.getSemantics() == &llvm::APFloat::IEEEdouble()) {
+    const double value = init.convertToDouble();
+    if (TY_mtype(ty_idx) != MTYPE_F8)
+      return createTconFromValue(ty_idx, value);
+    const TCON_IDX idx = Enter_tcon(Host_To_Targ_Float(MTYPE_F8, value));
+    _tcon_value_map[idx] = value;
+    return idx;
   }
 
   return createTconFromValue(ty_idx, convertToLongDouble(init));
