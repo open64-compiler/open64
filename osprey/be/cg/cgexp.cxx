@@ -121,6 +121,73 @@ CG_Expand_Power_Of_Two_Multiply(TN *result, TN *source, UINT64 factor,
   Expand_Shift(result, source, Gen_Literal_TN(count, 4), mtype, shift_left, ops);
   return TRUE;
 }
+
+// Legalize the low 32-bit product of an evaluated register and a literal.
+// Reject other types before changing the caller's result or OP list.
+BOOL
+CG_Expand_Word_Constant_Multiply(TN *result, TN *source, UINT32 factor,
+                                 TYPE_ID mtype, OPS *ops)
+{
+  if (!MTYPE_is_integral(mtype) || MTYPE_bit_size(mtype) != 32)
+    return FALSE;
+
+  if (factor == 0) {
+    Exp_Immediate(result, Gen_Literal_TN(0, 4), FALSE, ops);
+    return TRUE;
+  }
+  if (factor == 1) {
+    Expand_Copy(result, source, mtype, ops);
+    return TRUE;
+  }
+  if (CG_Expand_Power_Of_Two_Multiply(result, source, factor, mtype, ops))
+    return TRUE;
+
+  // Preserve the simple sum of two powers, including 3 = 2 + 1.
+  // For denser factors, represent runs of ones with signed digits.
+  // The carry into bit 32 contributes zero to the low word.
+  const UINT32 without_low_bit = factor & (factor - 1);
+  const BOOL use_signed_digits = (without_low_bit & (without_low_bit - 1)) != 0;
+  UINT64 remaining = factor;
+  INT8 digits[32];
+  INT highest = 0;
+  for (INT bit = 0; bit < 32; ++bit) {
+    INT8 digit = remaining & 1;
+    if (use_signed_digits && (remaining & 3) == 3) {
+      digit = -1;
+      ++remaining;
+    }
+    digits[bit] = digit;
+    if (digit != 0)
+      highest = bit;
+    remaining >>= 1;
+  }
+
+  // Evaluate from the highest digit down. Reserve result for the last
+  // write so it can alias source without clobbering a later addend.
+  TN *accumulator = source;
+  if (digits[highest] < 0) {
+    accumulator = highest == 0 ? result : Build_TN_Like(result);
+    Expand_Neg(accumulator, source, mtype, ops);
+  }
+  INT previous = highest;
+  for (INT bit = highest - 1; bit >= 0; --bit) {
+    if (digits[bit] == 0)
+      continue;
+    TN *shifted = Build_TN_Like(result);
+    Expand_Shift(shifted, accumulator, Gen_Literal_TN(previous - bit, 4), mtype,
+                 shift_left, ops);
+    accumulator = bit == 0 ? result : Build_TN_Like(result);
+    if (digits[bit] > 0)
+      Expand_Add(accumulator, shifted, source, mtype, ops);
+    else
+      Expand_Sub(accumulator, shifted, source, mtype, ops);
+    previous = bit;
+  }
+  if (previous != 0)
+    Expand_Shift(result, accumulator, Gen_Literal_TN(previous, 4), mtype,
+                 shift_left, ops);
+  return TRUE;
+}
 
 /* ====================================================================
  *

@@ -176,6 +176,11 @@ extern void Expand_Shift (TN *result, TN *src1, TN *src2, TYPE_ID mtype, SHIFT_D
 // Leave the caller's result and OP list untouched if the factor is ineligible.
 extern BOOL CG_Expand_Power_Of_Two_Multiply(TN *result, TN *source, UINT64 factor,
                                            TYPE_ID mtype, OPS *ops);
+
+// Define result with the low word of source times factor using target hooks.
+// Source is already evaluated in a register. A non-word type emits no OPs.
+extern BOOL CG_Expand_Word_Constant_Multiply(TN *result, TN *source, UINT32 factor,
+                                             TYPE_ID mtype, OPS *ops);
 #ifdef TARG_X8664
 extern void Expand_Rrotate (TN *result, TN *src1, TN *src2, TYPE_ID rtype, TYPE_ID desc, OPS *ops);
 extern void Expand_Left_Rotate (TN *result, TN *src1, TN *src2, TYPE_ID rtype, TYPE_ID desc, OPS *ops);
