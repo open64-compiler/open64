@@ -8,17 +8,23 @@
 #include "w2op.h"
 #include "targ_isa_subset.h"
 
-// Keep by-value NINT for RMM and CTZ only when the operand's instruction
-// is available. Otherwise let shared lowering handle the runtime call.
+// Keep by-value NINT for RMM and CTZ when its instruction is available.
+// Delegate CLZ and word/doubleword swaps to shared runtime lowering.
 // Leave unrelated forms and the ILP32 profile at their table defaults.
 BOOL Targ_CG_Intrinsic_Op(const WN *tree, BOOL cg_default)
 {
   if (Is_Target_32bit() || WN_operator(tree) != OPR_INTRINSIC_OP ||
-      WN_kid_count(tree) != 1 || WN_rtype(tree) != MTYPE_I4)
+      WN_kid_count(tree) != 1)
     return cg_default;
   const WN *arg = WN_kid0(tree);
   if (WN_operator(arg) != OPR_PARM || !WN_Parm_By_Value(arg))
     return cg_default;
+  if (WN_intrinsic(tree) == INTRN_BSWAP32 || WN_intrinsic(tree) == INTRN_BSWAP64)
+    return FALSE;
+  if (WN_rtype(tree) != MTYPE_I4)
+    return cg_default;
+  if (WN_intrinsic(tree) == INTRN_CLZ32)
+    return FALSE;
   if (WN_intrinsic(tree) == INTRN_CTZ) {
     const TOP top = MTYPE_byte_size(WN_rtype(arg)) == 8 ? TOP_ctz : TOP_ctzw;
     return ISA_SUBSET_Member(ISA_SUBSET_Value, top);

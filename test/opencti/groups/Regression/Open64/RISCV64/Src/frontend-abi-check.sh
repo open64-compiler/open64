@@ -44,7 +44,11 @@ else
     status=0
     "$@" > frontend.log 2>&1 || status=$?
     printf 'Exit status: %s\n' "$status" >> frontend.log
-    expected="error: RISC-V clang2whirl requires a riscv64 LP64D target or LP64 with F and D (got '$triple', ABI '$abi')"
+    if [ "$triple" = riscv32-unknown-linux-gnu ]; then
+        expected="error: RISC-V clang2whirl requires riscv32 ILP32 (got '$triple', ABI '$abi')"
+    else
+        expected="error: RISC-V clang2whirl requires a riscv64 LP64D target or LP64 with F and D or IMAC (got '$triple', ABI '$abi')"
+    fi
     if [ "$status" -ne 1 ] || ! grep -Fxq "$expected" frontend.log ||
         grep -Eq 'Stack dump:|Segmentation fault' frontend.log ||
         [ -e source.B.pending ] || [ -e source.B ]; then

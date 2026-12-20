@@ -63,6 +63,7 @@ const char *Isa_Name(TARGET_ISA isa)
     case TARGET_ISA_rv32i_xcvelw: return "rv32i_xcvelw";
     case TARGET_ISA_rv64im: return "rv64im";
     case TARGET_ISA_rv64ima: return "rv64ima";
+    case TARGET_ISA_rv64imac: return "rv64imac";
     case TARGET_ISA_rv64imafdc: return "rv64imafdc";
     case TARGET_ISA_rv64gc: return "rv64gc";
     case TARGET_ISA_rv64gcv: return "rv64gcv";
@@ -71,6 +72,8 @@ const char *Isa_Name(TARGET_ISA isa)
     case TARGET_ISA_rv64gc_zicbop: return "rv64gc_zicbop";
     case TARGET_ISA_rv64gc_zicboz: return "rv64gc_zicboz";
     case TARGET_ISA_rv64gc_zbb: return "rv64gc_zbb";
+    case TARGET_ISA_rv64gc_zbkb: return "rv64gc_zbkb";
+    case TARGET_ISA_rv64gc_ztso: return "rv64gc_ztso";
     default: return "undefined";
   }
 }
@@ -103,7 +106,8 @@ static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
                          (has_fd && isa != TARGET_ISA_rv64gcv && abi == ABI_lp64);
   const bool rv32 = RISCV_Is_RV32_ISA(isa);
   if (is_64bit == rv32 || !supported ||
-      (!rv32 && isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima && !has_fd) ||
+      (!rv32 && isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima &&
+       isa != TARGET_ISA_rv64imac && !has_fd) ||
       (Target_ABI != ABI_UNDEF && Target_ABI != abi) ||
       (Target_ISA != TARGET_ISA_UNDEF && Target_ISA != isa)) {
     return FALSE;
@@ -145,6 +149,8 @@ void Configure_Target(void)
     isa = TARGET_ISA_rv32i_xcvelw;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64ima") == 0) {
     isa = TARGET_ISA_rv64ima;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64imac") == 0) {
+    isa = TARGET_ISA_rv64imac;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64imafdc") == 0) {
     isa = TARGET_ISA_rv64imafdc;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc") == 0) {
@@ -157,6 +163,10 @@ void Configure_Target(void)
     isa = TARGET_ISA_rv64gc_zicboz;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zbb") == 0) {
     isa = TARGET_ISA_rv64gc_zbb;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zbkb") == 0) {
+    isa = TARGET_ISA_rv64gc_zbkb;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_ztso") == 0) {
+    isa = TARGET_ISA_rv64gc_ztso;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gcv") == 0) {
     isa = TARGET_ISA_rv64gcv;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gzk") == 0) {

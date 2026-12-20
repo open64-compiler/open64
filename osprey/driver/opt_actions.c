@@ -504,6 +504,8 @@ RISCV_GC_Extension_Feature(void)
     case ISA_RV64GC_ZICBOP: return "+zicbop";
     case ISA_RV64GC_ZICBOZ: return "+zicboz";
     case ISA_RV64GC_ZBB: return "+zbb";
+    case ISA_RV64GC_ZBKB: return "+zbkb";
+    case ISA_RV64GC_ZTSO: return "+ztso";
     default: return NULL;
   }
 }
@@ -555,6 +557,8 @@ Select_RISCV_ISA(const char *value, size_t length)
     toggle(&isa, ISA_RV64IM);
   } else if (length == sizeof("rv64ima") - 1 && strncmp(value, "rv64ima", length) == 0) {
     toggle(&isa, ISA_RV64IMA);
+  } else if (length == sizeof("rv64imac") - 1 && strncmp(value, "rv64imac", length) == 0) {
+    toggle(&isa, ISA_RV64IMAC);
   } else if (length == sizeof("rv64imafdc") - 1 && strncmp(value, "rv64imafdc", length) == 0) {
     toggle(&isa, ISA_RV64IMAFDC);
   } else if (length == sizeof("rv64gc") - 1 && strncmp(value, "rv64gc", length) == 0) {
@@ -567,6 +571,10 @@ Select_RISCV_ISA(const char *value, size_t length)
     toggle(&isa, ISA_RV64GC_ZICBOZ);
   } else if (length == sizeof("rv64gc_zbb") - 1 && strncmp(value, "rv64gc_zbb", length) == 0) {
     toggle(&isa, ISA_RV64GC_ZBB);
+  } else if (length == sizeof("rv64gc_zbkb") - 1 && strncmp(value, "rv64gc_zbkb", length) == 0) {
+    toggle(&isa, ISA_RV64GC_ZBKB);
+  } else if (length == sizeof("rv64gc_ztso") - 1 && strncmp(value, "rv64gc_ztso", length) == 0) {
+    toggle(&isa, ISA_RV64GC_ZTSO);
   } else if (length == sizeof("rv64gzk") - 1 && strncmp(value, "rv64gzk", length) == 0) {
     toggle(&isa, ISA_RV64GZK);
   } else if (length == sizeof("rv64gcv") - 1 && strncmp(value, "rv64gcv", length) == 0) {
@@ -588,7 +596,7 @@ Parse_RISCV_March(const char *value)
     return;
   }
   if (value == NULL || !Select_RISCV_ISA(value, strlen(value))) {
-    error("unsupported RISC-V option -march=%s (supported: rv32i, rv32i_xcvalu, rv32i_xcvmac, rv32i_xcvelw, rv64im, rv64ima, rv64imafdc, rv64gc, rv64gc_zihintntl, rv64gc_zicbom, rv64gc_zicbop, rv64gc_zicboz, rv64gc_zbb, rv64gcv, rv64gzk)",
+    error("unsupported RISC-V option -march=%s (supported: rv32i, rv32i_xcvalu, rv32i_xcvmac, rv32i_xcvelw, rv64im, rv64ima, rv64imac, rv64imafdc, rv64gc, rv64gc_zihintntl, rv64gc_zicbom, rv64gc_zicbop, rv64gc_zicboz, rv64gc_zbb, rv64gc_zbkb, rv64gc_ztso, rv64gcv, rv64gzk)",
           value ? value : "");
   } else {
     riscv_zihintntl = FALSE;
@@ -629,7 +637,7 @@ Validate_RISCV_Targ_Token(const char *token)
 
   if (strncasecmp(token, "isa=", 4) == 0) {
     if (!Select_RISCV_ISA(token + 4, token_length - 4)) {
-      error("unsupported RISC-V -TARG option '%.*s' (supported: isa=rv32i, isa=rv32i_xcvalu, isa=rv32i_xcvmac, isa=rv32i_xcvelw, isa=rv64im, isa=rv64ima, isa=rv64imafdc, isa=rv64gc, isa=rv64gc_zicbom, isa=rv64gc_zicbop, isa=rv64gc_zicboz, isa=rv64gc_zbb, isa=rv64gcv, isa=rv64gzk)",
+      error("unsupported RISC-V -TARG option '%.*s' (supported: isa=rv32i, isa=rv32i_xcvalu, isa=rv32i_xcvmac, isa=rv32i_xcvelw, isa=rv64im, isa=rv64ima, isa=rv64imac, isa=rv64imafdc, isa=rv64gc, isa=rv64gc_zicbom, isa=rv64gc_zicbop, isa=rv64gc_zicboz, isa=rv64gc_zbb, isa=rv64gc_zbkb, isa=rv64gc_ztso, isa=rv64gcv, isa=rv64gzk)",
             (int)token_length, token);
     }
     return;
@@ -970,6 +978,8 @@ Check_Target ( void )
   } else if (isa == ISA_RV64GZK) {
     add_option_seen(add_string_option(O_TARG_, riscv_abi == RISCV_ABI_LP64D
         ? "isa=rv64gzk:abi=lp64d:processor=generic" : "isa=rv64gzk:abi=lp64:processor=generic"));
+  } else if (isa == ISA_RV64IMAC) {
+    add_option_seen(add_string_option(O_TARG_, "isa=rv64imac:abi=lp64:processor=generic"));
   } else if (isa == ISA_RV64GC) {
     add_option_seen(add_string_option(O_TARG_, riscv_abi == RISCV_ABI_LP64D
         ? "isa=rv64gc:abi=lp64d:processor=generic" : "isa=rv64gc:abi=lp64:processor=generic"));

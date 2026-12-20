@@ -5865,22 +5865,26 @@ static BOOL keep_cg_intrinsic(const WN *tree)
   return Targ_CG_Intrinsic_Op(tree, INTRN_cg_intrinsic(WN_intrinsic(tree)));
 }
 
-// Use the existing CTZ64 runtime intrinsic for a non-native CTZ. Preserve
-// the single by-value operand and the I4 result. The first set bit of a
-// nonzero word has the same position after widening to unsigned 64 bits.
-static void lower_ctz_operand(WN *tree)
+// Reuse the 64-bit counting helpers without changing the I4 result or
+// evaluating the argument twice. Align the significant end being counted
+// with that end of the widened word. The PARM carries the source width.
+static void lower_zero_count_operand(WN *tree)
 {
+  const BOOL leading = WN_intrinsic(tree) == INTRN_CLZ32;
   WN *parm = WN_kid0(tree);
   const TYPE_ID type = WN_rtype(parm);
   Is_True(WN_kid_count(tree) == 1 && WN_operator(parm) == OPR_PARM &&
           WN_Parm_By_Value(parm) && MTYPE_is_integral(type) &&
-          MTYPE_byte_size(type) <= 8, ("invalid CTZ operand"));
+          MTYPE_byte_size(type) <= 8, ("invalid zero-count operand"));
   if (type != MTYPE_U8) {
     WN_kid0(parm) = WN_Cvt(type, MTYPE_U8, WN_kid0(parm));
     WN_set_rtype(parm, MTYPE_U8);
     WN_set_ty(parm, MTYPE_To_TY(MTYPE_U8));
   }
-  WN_intrinsic(tree) = INTRN_CTZ64;
+  if (leading && MTYPE_byte_size(type) < 8)
+    WN_kid0(parm) = WN_Shl(MTYPE_U8, WN_kid0(parm),
+                           WN_Intconst(MTYPE_U8, 64 - MTYPE_bit_size(type)));
+  WN_intrinsic(tree) = leading ? INTRN_CLZ : INTRN_CTZ64;
 }
 
 /* ====================================================================
@@ -6055,8 +6059,9 @@ static WN *lower_expr(WN *block, WN *tree, LOWER_ACTIONS actions)
     if (keep_cg_intrinsic(tree))
       break;
 
-    if (WN_intrinsic(tree) == INTRN_CTZ && Action(LOWER_INTRINSIC))
-      lower_ctz_operand(tree);
+    if ((WN_intrinsic(tree) == INTRN_CTZ || WN_intrinsic(tree) == INTRN_CLZ32) &&
+        Action(LOWER_INTRINSIC))
+      lower_zero_count_operand(tree);
 
 #ifdef TARG_X8664
     if( ( (INTRINSIC)WN_intrinsic(tree) == INTRN_F8ANINT ) &&

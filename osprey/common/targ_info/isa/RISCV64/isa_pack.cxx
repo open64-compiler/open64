@@ -18,7 +18,7 @@ int main()
   Result(0, 7, 5);
   Operand(0, 0, 15, 5);
   Operand(1, 0, 20, 5);
-  Instruction_Pack_Group(format, RV64_R(RV64_PACK) RV64_FP(RV64_PACK)
+  Instruction_Pack_Group(format, RV64_R(RV64_PACK) RV64_ZBKB_PACK(RV64_PACK) RV64_FP(RV64_PACK)
                          RV64_FP_COMPARE(RV64_PACK) RV64_FP_NEGATE(RV64_PACK)
                          XCVALU_BINARY(CORE_V_PACK) XCVALU_NORMALIZE_REGISTER(CORE_V_PACK)
                          XCVMAC_REGISTER(CORE_V_PACK) TOP_UNDEFINED);

@@ -16,7 +16,8 @@ typedef enum {
   TARGET_ISA_rv64imafdc, TARGET_ISA_rv64gzk,
   TARGET_ISA_rv64gc_zicbom, TARGET_ISA_rv64gc_zicbop, TARGET_ISA_rv64gc_zicboz,
   TARGET_ISA_rv64gc_zbb, TARGET_ISA_rv32i, TARGET_ISA_rv32i_xcvalu,
-  TARGET_ISA_rv32i_xcvmac, TARGET_ISA_rv32i_xcvelw
+  TARGET_ISA_rv32i_xcvmac, TARGET_ISA_rv32i_xcvelw,
+  TARGET_ISA_rv64imac, TARGET_ISA_rv64gc_zbkb, TARGET_ISA_rv64gc_ztso
 } TARGET_ISA;
 typedef enum { TARGET_UNDEF, TARGET_generic } TARGET_PROCESSOR;
 
@@ -38,7 +39,8 @@ static inline BOOL RV64_Has_FD(INT isa)
   return isa == TARGET_ISA_rv64imafdc || isa == TARGET_ISA_rv64gc ||
          isa == TARGET_ISA_rv64gcv || isa == TARGET_ISA_rv64gzk ||
          isa == TARGET_ISA_rv64gc_zicbom || isa == TARGET_ISA_rv64gc_zicbop ||
-         isa == TARGET_ISA_rv64gc_zicboz || isa == TARGET_ISA_rv64gc_zbb;
+         isa == TARGET_ISA_rv64gc_zicboz || isa == TARGET_ISA_rv64gc_zbb ||
+         isa == TARGET_ISA_rv64gc_zbkb || isa == TARGET_ISA_rv64gc_ztso;
 }
 #endif
 

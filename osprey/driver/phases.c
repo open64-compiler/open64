@@ -946,7 +946,7 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, "-target-feature");
         add_string(args, "+d");
       }
-      if (has_c) {
+      if (has_c || isa == ISA_RV64IMAC) {
         add_string(args, "-target-feature");
         add_string(args, "+c");
       }

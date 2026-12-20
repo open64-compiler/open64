@@ -16,6 +16,7 @@ void Initialize_Targ_Info(void)
              (Target_ABI == ABI_lp64d && RV64_Has_FD(Target_ISA)) ||
              (Target_ABI == ABI_lp64 &&
               (Target_ISA == TARGET_ISA_rv64im || Target_ISA == TARGET_ISA_rv64ima ||
+               Target_ISA == TARGET_ISA_rv64imac ||
                (RV64_Has_FD(Target_ISA) && Target_ISA != TARGET_ISA_rv64gcv)))),
             ("invalid RISC-V target configuration"));
   ISA_SUBSET subset = ISA_SUBSET_rv64im;
@@ -25,6 +26,8 @@ void Initialize_Targ_Info(void)
     case TARGET_ISA_rv32i_xcvmac: subset = ISA_SUBSET_rv32i_xcvmac; break;
     case TARGET_ISA_rv32i_xcvelw: subset = ISA_SUBSET_rv32i_xcvelw; break;
     case TARGET_ISA_rv64ima: subset = ISA_SUBSET_rv64ima; break;
+    // C has no separate TOPs. The assembler may compress base instructions.
+    case TARGET_ISA_rv64imac: subset = ISA_SUBSET_rv64ima; break;
     case TARGET_ISA_rv64imafdc:
     case TARGET_ISA_rv64gzk:
     case TARGET_ISA_rv64gc: subset = ISA_SUBSET_rv64gc; break;
@@ -33,6 +36,9 @@ void Initialize_Targ_Info(void)
     case TARGET_ISA_rv64gc_zicbop: subset = ISA_SUBSET_rv64gc_zicbop; break;
     case TARGET_ISA_rv64gc_zicboz: subset = ISA_SUBSET_rv64gc_zicboz; break;
     case TARGET_ISA_rv64gc_zbb: subset = ISA_SUBSET_rv64gc_zbb; break;
+    case TARGET_ISA_rv64gc_zbkb: subset = ISA_SUBSET_rv64gc_zbkb; break;
+    // Existing A-extension sequences are valid on the stronger memory model.
+    case TARGET_ISA_rv64gc_ztso: subset = ISA_SUBSET_rv64gc; break;
     default: break;
   }
   ABI_PROPERTIES_ABI abi = ABI_PROPERTIES_ABI_lp64;
@@ -42,6 +48,7 @@ void Initialize_Targ_Info(void)
   if (subset == ISA_SUBSET_rv32i_xcvalu) processor = PROCESSOR_generic_xcvalu;
   if (subset == ISA_SUBSET_rv32i_xcvmac) processor = PROCESSOR_generic_xcvmac;
   if (subset == ISA_SUBSET_rv32i_xcvelw) processor = PROCESSOR_generic_xcvelw;
+  if (subset == ISA_SUBSET_rv64gc_zbkb) processor = PROCESSOR_generic_zbkb;
   TI_Initialize(abi, subset, processor);
   Init_Targ_Sim();
 }

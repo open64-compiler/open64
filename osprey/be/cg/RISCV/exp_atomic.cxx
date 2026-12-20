@@ -279,6 +279,15 @@ void Exp_Intrinsic_Op(INTRINSIC id, TN *result, TN *base, TN *second, TYPE_ID ty
     return;
   if (RV64_Expand_Quiet_Comparison(id, result, base, second, type, ops))
     return;
+  if (id == INTRN_RISCV_PACK || id == INTRN_RISCV_PACKH || id == INTRN_RISCV_PACKW) {
+    const TOP top = id == INTRN_RISCV_PACK ? TOP_pack :
+                    id == INTRN_RISCV_PACKH ? TOP_packh : TOP_packw;
+    if (ISA_SUBSET_Member(ISA_SUBSET_Value, top))
+      Build_OP(top, result, base, second, ops);
+    else
+      ErrMsg(EC_Misc_User_Abort, "RV64 packing requires Zbkb");
+    return;
+  }
   if (id == INTRN_CTZ) {
     const TOP top = MTYPE_byte_size(type) == 8 ? TOP_ctz : TOP_ctzw;
     if (ISA_SUBSET_Member(ISA_SUBSET_Value, top))

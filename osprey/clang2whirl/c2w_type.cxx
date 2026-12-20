@@ -137,8 +137,9 @@ WhirlTypeBuilder::ConvertAtomicType(const AtomicType *type) {
     llvm::report_fatal_error("RISC-V clang2whirl does not support atomic objects wider than 64 bits",
                             /*gen_crash_diag=*/false);
   }
-#endif
+#else
   TRACE_WARN(("AtomicType is not supported, discard atomic"));
+#endif
   return ConvertType(value_type);
 }
 

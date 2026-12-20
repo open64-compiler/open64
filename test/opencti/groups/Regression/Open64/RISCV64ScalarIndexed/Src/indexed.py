@@ -889,7 +889,10 @@ def main():
         assert hashlib.sha256(source.read_bytes()).hexdigest() == spec["sha256"]
     if isinstance(spec.get("ctz"), list):
         source = isolate_ctz_loop(folder, source, spec)
-    if "record" in spec:
+    if "scalar_op" in spec:
+        from scalar_ops import check_scalar_op
+        check_scalar_op(folder, source, spec)
+    elif "record" in spec:
         from records import check_records
         check_records(folder, source, spec)
     elif "rejection" in spec:

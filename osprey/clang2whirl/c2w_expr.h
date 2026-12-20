@@ -238,6 +238,11 @@ private:
   // Validate and map reserved scalar CORE-V names before ordinary calls.
   Result Convert_CORE_V_Builtin(const clang::CallExpr *expr,
                                 const clang::FunctionDecl *decl, BOOL retv);
+  // Forward a captured GNU argument block with ordinary WHIRL calls.
+  // The resulting temporary, if requested, lives in the enclosing PU.
+  Result Convert_RV64_Apply(const clang::CallExpr *expr, BOOL retv);
+
+  // Translate recognized scalar compatibility names using their checked types.
   Result Convert_RV64_Compatibility_Builtin(const clang::CallExpr *expr,
                                     const clang::FunctionDecl *decl, BOOL retv);
 #endif
@@ -272,6 +277,13 @@ private:
 
   Result ConvertOffsetOfExpr(const clang::OffsetOfExpr *expr);
 
+  // Consume five single-use operands in the given block. Return the observed
+  // value in the return PREG, which the caller must capture before any call.
+  WN *Emit_Ordered_Cas(WN *block, INTRINSIC intrinsic, TY_IDX value_ty,
+                       WN *address, TY_IDX ptr_ty, WN *expected, WN *desired,
+                       WN *success_order, TY_IDX success_ty,
+                       WN *failure_order, TY_IDX failure_ty, SRCPOS position);
+
   // Build the ordered integer CAS and its conditional writeback in the current
   // PU. Return a block, or an expression that yields the source Boolean.
   Result Convert_Ordered_Compare_Exchange(const clang::AtomicExpr *expr, TY_IDX ptr_ty,
@@ -285,6 +297,10 @@ private:
   Result Atomic_Call_Result(WN *call, TY_IDX value_ty, BOOL retv, BOOL save);
 
 #ifdef TARG_RISCV64
+  // Build a retry loop for an admitted C binary16 increment or decrement.
+  // The expression yields the old payload for postfix and the new one for prefix.
+  Result Convert_Atomic_Half_Update(const clang::UnaryOperator *expr, BOOL retv);
+
   // Lower one implicit C11 lvalue access using the existing ordered intrinsic
   // convention. The base ID denotes the byte form of an integer store or RMW.
   Result Convert_Implicit_Atomic(const clang::Expr *lvalue, INTRINSIC intrinsic,
