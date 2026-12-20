@@ -1,5 +1,4 @@
-/* The visible definition is valid, but the caller must diagnose an
-   integer beyond the supported width before constructing the call. */
+/* Round the XLEN input at the named half argument boundary. */
 static void add(_Float16 *out, _Float16 value)
 {
     *out = *out + value;

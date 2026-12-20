@@ -373,18 +373,77 @@ def check_operands(asm, whirl, spec):
                              main)
 
 
+def check_values(source, asm, whirl, spec):
+    """Match the scalar operation in mapped WHIRL and allocated code.
+
+    Require a half conversion in the kernel even if the original main only
+    invokes a float sibling. Check ABI payload extraction at the local store.
+    """
+    name = source.stem
+    if name.startswith("cond_widen"):
+        operations = [("I4F4NE", "feq.s"), ("F8ADD", "fadd.d")]
+    elif name.startswith("cond_convert_float"):
+        operations = [("I4F4NE", "feq.s"), ("F4TRUNC", "fcvt.w")]
+    elif name.startswith("vfncvt"):
+        operations = [("F8U8CVT", "fcvt.d.lu")]
+    elif name.startswith("cond_convert_int"):
+        operations = [("F8I8CVT", "fcvt.d.l "), ("F8U8CVT", "fcvt.d.lu")]
+        assert "U4CSELECT" in whirl
+    elif name == "cvt-1":
+        operations = [("F8U8CVT", "fcvt.d.lu")]
+    elif name.startswith("reduc_zvfh"):
+        operations = [("F4MAX", "fmax.s"), ("F4MIN", "fmin.s")]
+    elif name.startswith(("reduc", "cond_reduc", "half-mixed")):
+        operations = [("F4ADD", "fadd.s")]
+    elif name.startswith("live"):
+        operations = [("F4MPY", "fmul.s")]
+    elif name.startswith(("vfwcvt", "value-bounds")):
+        operations = [("F8MPY", "fmul.d")]
+    elif name.startswith("vfsqrt"):
+        operations = [("F4SUB", "fsub.s"), ("fabsf16>", "fabsf16"), ("sqrtf16>", "sqrtf16")]
+    elif "copysign" in name or name.startswith("math-"):
+        operations = [("copysignf16>", "copysignf16")]
+    else:
+        operations = [("F8I8CVT", "fcvt.d.l ")]
+    for opcode, instruction in operations:
+        assert opcode in whirl and instruction in asm, (name, opcode, instruction)
+    if any(op.endswith("8CVT") for op, _ in operations) or name.startswith(("math-", "vfwcvt", "value-bounds")):
+        assert "__truncdfhf2" in whirl and "__truncdfhf2" in asm
+    if name.startswith(("vfsqrt", "vfwcvt")):
+        assert re.search(r"CALL .*fabsf16>.*?CALL .*__extendhfsf2>.*?F8F4CVT", whirl, re.S)
+    if name == "value-bounds":
+        assert "F8F4CVT" in whirl and "fcvt.d.s" in asm
+        assert "I4F4NE" in whirl and ".half.address" in whirl
+    if name in ("reduc_run-1", "reduc_strict_run-1", "live_run-1") and spec["abi"] == "lp64d":
+        assert re.search(r"F8COMMA\s+U8TAS[^\n]*\s+U4U8CVT\s+U2STID", whirl)
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
     extra = []
-    if spec.get("array_main") in ("indexed", "masked", "operand-assert"):
+    if spec.get("array_main") == "values":
+        shutil.copyfile("array-assert.h", folder / "assert.h")
+        extra = ["-I.", "-std=gnu99"]
+        if spec.get("main"):
+            # Clang's hosted stdint.h would include the worker's libc.
+            # Restrict this header to Open64. GCC supplies its own.
+            headers = folder / "target-headers"
+            headers.mkdir()
+            shutil.copyfile("value-stdint.h", headers / "stdint-gcc.h")
+            extra.insert(0, "-Itarget-headers")
+    elif spec.get("array_main") in ("indexed", "masked", "operand-assert"):
         shutil.copyfile("array-assert.h", folder / "assert.h")
         extra = ["-I."]
     elif spec.get("array_main") in ("product", "local", "operand"):
         # The upstream memory barrier uses the GNU spelling of asm.
         extra = ["-std=gnu99"]
-    asm, whirl = compile_open64(folder, source, abi, extra_flags=extra)
+    asm, whirl = compile_open64(folder, source, abi, extra_flags=extra,
+                                hosted=spec.get("main", False))
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if spec.get("array_main") == "values":
+        check_values(source, asm, whirl, spec)
+        return
     if spec.get("array_main", "").startswith("operand"):
         check_operands(asm, whirl, spec)
         return
@@ -438,15 +497,24 @@ def check_lowering(folder, source, spec):
 def check_execution(folder, source, spec):
     """Run a common entry point against separate Open64 and GCC objects.
     Use the same dialect for both builds. Run upstream mains where present,
-    supply a caller for compile-only kernels and strengthen min/max checks.
+    supply a caller for compile-only kernels and strengthen min/max and
+    integer conversion checks where upstream mains omit an operation.
     Retain loop lists and test callees for the other families.
     """
     abi = spec["abi"]
     gcc = os.environ["OPEN64_RV64_GCC14"]
-    options = flags(abi) + ["-fno-pic", "-fno-pie", "-msmall-data-limit=0"]
+    model = ["-fno-pic", "-fno-pie", "-msmall-data-limit=0"]
+    options = flags(abi) + model
     driver = "update-driver.c"
     defines = []
-    if "array_main" in spec:
+    values = spec.get("array_main") == "values"
+    if values:
+        shutil.copyfile("array-entry.c", folder / "array-entry.c")
+        driver = "value-driver.c"
+        defines = ["-DHALF_TO_DOUBLE", "-D" + spec.get("probe", "UPSTREAM")]
+        if spec.get("main"):
+            defines.append("-DCHECK_UPSTREAM")
+    elif "array_main" in spec:
         driver = "array-entry.c"
         if spec.get("half_to_double"):
             defines = ["-DHALF_TO_DOUBLE"]
@@ -503,21 +571,27 @@ def check_execution(folder, source, spec):
         defines = [f"-DINDEX_CASE={spec['index_case']}", f"-DMASKED={int(spec['masked'])}"]
     shutil.copyfile(driver, folder / driver)
     source_flags = ["-fno-stack-protector", "-I."] if "array_main" in spec else []
-    if spec.get("array_main") in ("product", "local", "operand"):
+    if values or spec.get("array_main") in ("product", "local", "operand"):
         source_flags.append("-std=gnu99")
-    run(folder, "gcc", [gcc, *options, *source_flags, "-S", source, "-o", "gcc.s"])
+    source_options = flags(abi, hosted=spec.get("main", False)) + model
+    run(folder, "gcc", [gcc, *source_options, *source_flags, "-S", source, "-o", "gcc.s"])
     # The freestanding caller has no libc stack protector runtime.
     run(folder, "caller", [gcc, *options, "-fno-stack-protector", *defines,
                            "-S", driver, "-o", "caller.s"])
     assemble(folder, "gcc", abi)
     assemble(folder, "caller", abi)
     reference = []
-    if "minmax" in spec or "rounding" in spec or "math_call" in spec or spec.get("absolute"):
+    extrema = "minmax" in spec or spec.get("probe") == "EXTREMA"
+    math_calls = "math_call" in spec or spec.get("absolute") or (values and
+        (spec.get("probe") in ("MATH_DISCARD", "MATH_LOSSY") or
+         source.stem.startswith(("cond_convert_int2float_run", "copysign", "cond_copysign",
+                                 "vfwcvt", "vfsqrt"))))
+    if extrema or "rounding" in spec or math_calls:
         # GCC 14 emits calls even at -O0 on RV64GC. Keep the test freestanding
         # and check the answers independently with integer bit comparisons.
         helper = "minmax-reference.c"
         extra = []
-        if "math_call" in spec or spec.get("absolute"):
+        if math_calls:
             helper = "math-library.c"
             extra = ["-msmall-data-limit=0", "-fno-stack-protector", "-fno-math-errno"]
         elif "rounding" in spec:
@@ -533,14 +607,15 @@ def check_execution(folder, source, spec):
         reference = ["reference.o"]
     runtime = Path(os.environ["OPEN64_RV64_LP64_COMPILER_RT" if abi == "lp64"
                               else "OPEN64_RV64_COMPILER_RT"])
+    runtime_objects = [runtime / "extendhfsf2.o", runtime / "truncsfhf2.o"]
     if "array_main" in spec or spec.get("math_call") in ("absolute", "fabs"):
-        reference.append(runtime / "truncdfhf2.o")
+        runtime_objects.insert(0, runtime / "truncdfhf2.o")
     for label in ("open64", "gcc"):
         run(folder, label + "-link", [
             llvm_tool("ld.lld"), "-m", "elf64lriscv", "--no-relax", "-static",
             "-e", "_start", "-o", label + ".elf", "caller.o", label + ".o",
-            *(reference if label == "gcc" or "minmax" not in spec else []),
-            runtime / "extendhfsf2.o", runtime / "truncsfhf2.o",
+            *(reference if label == "gcc" or not extrema else []),
+            *runtime_objects,
         ])
         run(folder, label + "-qemu", [os.environ["OPEN64_QEMU_RISCV64"], label + ".elf"])
 

@@ -44,6 +44,11 @@
 
 namespace wgen {
 
+#ifdef TARG_RISCV64
+// Consume an ABI carrier once and return the low halfword for storage.
+WN *RV64_Binary16_Payload(WN *value);
+#endif
+
 class WhirlBuilder;
 
 typedef std::vector< std::pair<WN *, TY_IDX> > WN_VECTOR;
@@ -311,6 +316,8 @@ public:
   WN *Convert_RV64_Binary16_Expr(const clang::Expr *expr, TY_IDX half_ty, SRCPOS position);
 #endif
 
+  // Consume an if or conditional predicate once and return its truth test.
+  WN *Convert_condition(const clang::Expr *expr);
   WN    *ConvertToNode(const clang::Expr *expr, Result dest = Result::nwNone(), BOOL retv = TRUE, BOOL *lvtorv = NULL);
 
   Result ConvertExpr(const clang::Expr *expr, Result dest = Result::nwNone(), BOOL retv = TRUE);

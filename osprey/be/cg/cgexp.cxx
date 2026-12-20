@@ -454,11 +454,8 @@ Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant
 	Expand_Convert(result, rtype, op1, desc, ops);
 #else
 	if (MTYPE_is_float(rtype) && MTYPE_is_float(desc)) {
-#if defined(TARG_X8664) || defined(TARG_SL) || defined(TARG_MIPS) || defined(TARG_PPC32) || defined(TARG_LOONGSON)
-		Expand_Float_To_Float (result, op1, rtype, desc, ops);
-#else
-		Expand_Float_To_Float (result, op1, rtype, ops);
-#endif
+                // A dedicated TN can be wider than the value it carries.
+                Expand_Float_To_Float (result, op1, rtype, desc, ops);
 	}
 	else if (MTYPE_is_float(rtype)) {
 		// desc is int

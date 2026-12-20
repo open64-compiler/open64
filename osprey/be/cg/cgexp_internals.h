@@ -104,11 +104,8 @@ extern void Expand_Convert_Length (TN *dest, TN *src, TN *length, TYPE_ID mtype,
 #if defined(TARG_NVISA) || defined(TARG_UWASM)
 extern void Expand_Convert (TN *result, TYPE_ID rtype, TN *src, TYPE_ID stype, OPS *ops);
 #endif
-#if defined(TARG_X8664) || defined(TARG_MIPS) || defined(TARG_PPC32) || defined(TARG_LOONGSON) || defined(TARG_UWASM)
+// Append the conversion from WHIRL desc to rtype to the caller's OPS.
 extern void Expand_Float_To_Float (TN *dest, TN *src, TYPE_ID rtype, TYPE_ID desc, OPS *ops);
-#else
-extern void Expand_Float_To_Float (TN *dest, TN *src, TYPE_ID mtype, OPS *ops);
-#endif
 extern void Expand_Int_To_Float (TN *dest, TN *src, TYPE_ID imtype, TYPE_ID fmtype, OPS *ops);
 extern void Expand_Float_To_Int_Cvt (TN *dest, TN *src, TYPE_ID imtype, TYPE_ID fmtype, OPS *ops);
 extern void Expand_Float_To_Int_Round (TN *dest, TN *src, TYPE_ID imtype, TYPE_ID fmtype, OPS *ops);

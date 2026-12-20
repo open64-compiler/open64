@@ -32,9 +32,12 @@ def llvm_tool(name):
     return Path(os.environ["OPEN64_RV64_LLVM_BIN"]) / name
 
 
-def flags(abi):
-    """Use scalar RV64GC, the selected ABI and the mandatory -O0 path."""
-    return ["-march=rv64gc", "-mabi=" + abi, "-O0", "-std=c99", "-ffreestanding"]
+def flags(abi, hosted=False):
+    """Keep scalar RV64GC at -O0. Hosted C gives fall-through main its zero result."""
+    options = ["-march=rv64gc", "-mabi=" + abi, "-O0", "-std=c99"]
+    if not hosted:
+        options.append("-ffreestanding")
+    return options
 
 
 def assemble(folder, label, abi):
@@ -55,13 +58,14 @@ def assemble(folder, label, abi):
     run(folder, label + "-disassembly", [llvm_tool("llvm-objdump"), "-dr", label + ".o"])
 
 
-def compile_open64(folder, source, abi, extra_flags=(), rejection=None):
+def compile_open64(folder, source, abi, extra_flags=(), rejection=None, hosted=False):
     """Follow the normal driver through mapped WHIRL and allocated CG.
 
+    Select hosted semantics only for programs that need the C main contract.
     An expected frontend rejection must leave no image or assembly.
     """
     run(folder, "open64", [
-        os.environ["OPEN64_RV64_DRIVER"], "-clang", "-show", *flags(abi), *extra_flags,
+        os.environ["OPEN64_RV64_DRIVER"], "-clang", "-show", *flags(abi, hosted), *extra_flags,
         "-S", "-keep", "-fno-inline",
         "-I" + os.environ["OPEN64_RV64_CLANG_RESOURCE_INCLUDE"],
         "-I" + os.environ["OPEN64_GCC_RISCV_COMPAT_INCLUDE"],

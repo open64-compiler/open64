@@ -134,25 +134,29 @@ and single-to-double conversion. The `operand-round` control tests
 direct double-to-half rounding just above a midpoint, an integer tie,
 single evaluation and a null pointer in each unchosen arm.
 
-Thirty-two expected-error checks cover both ABIs. A compound update used
-as a condition would need floating truth semantics for signed zero.
-An update with a float right operand calls for a different computation
-type. Both must produce a frontend diagnostic and leave no image or
-assembly until those forms have typed lowering. Two more cases per ABI
-check that a ninth half argument and a write to the formal itself still
-receive a diagnostic. Two checks reject the inexact integer argument
-2049 to the half minimum builtin until it supports rounded arguments.
-Two more reject conversion of a half value to a 128-bit integer.
-Four check that passing 2049 to `__builtin_ceilf16` or 2049.0
-to `__builtin_copysignf16` still requires a real conversion.
-Four more require a diagnostic when a discarded call would narrow an
-inexact argument or consume a nested half call without a supported cast.
-Two reject a 64-bit integer source for a half store. Two more reject
-that input after a valid first array initializer. Four more cover
-64-bit integer conversions in a conditional initializer and a named
-half argument. F8 cannot represent every integer of that width exactly.
-The last four check 64-bit integer conversion inside a comparison
-and narrowing from long double inside arithmetic on both ABIs.
+The scalar value checks cover another 33 source paths on both ABIs.
+Two RV32-named inputs have identical bytes. All run as scalar RV64GC.
+Fifteen use the upstream main with hosted C's implicit zero return.
+Only Open64 sees the test header `value-stdint.h` as `stdint-gcc.h`
+for these mains. Its typedefs come from the Clang target. GCC uses its
+own header. The caller and link remain freestanding. Eighteen kernel
+inputs use explicit callers. The integer conversion main exercises
+only float, so its driver also invokes both half conversions directly.
+
+`value-driver.c` checks signed and unsigned XLEN inputs at half ties,
+overflow and the high bit. It supplies GCC's two integer conversion
+helpers through compiler-rt narrowing. Independent expected bit patterns
+check those answers. Eight former rejection probes per ABI now exercise
+real values. The additional `value-bounds` control checks both signs of
+zero, NaN, an unselected null pointer and a volatile indexed update just
+above a half midpoint. It requires `F8F4CVT` and `fcvt.d.s`.
+
+Twenty expected-error checks cover ten cases on each ABI. They check
+an update consumed as a condition, a ninth half argument, assignment
+to a half formal, inexact arguments to minimum and ceiling, a nested
+call without a supported cast, conversions to and from 128-bit integers,
+and long double in arithmetic and compound assignment. Each requires
+a frontend diagnostic without a mapped image or assembly.
 
 ## Running the unit
 
@@ -164,7 +168,7 @@ helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop,ternop}`. The 185
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop,ternop,partial,reduc}`. The 218
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM

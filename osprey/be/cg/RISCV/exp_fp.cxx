@@ -31,12 +31,14 @@ void Expand_Float_Equal(TN *r, TN *a, TN *b, VARIANT, TYPE_ID t, OPS *ops)
 void Expand_Float_Not_Equal(TN *r, TN *a, TN *b, VARIANT, TYPE_ID t, OPS *ops)
 { Compare_Floating(OPR_NE, r, a, b, t, ops); }
 
-// Convert between F4 and F8 in FPRs, preserving an equal-width copy.
+// Convert using the WHIRL source precision. A dedicated FPR such as fa0
+// has room for F8 even when it holds a NaN-boxed F4 return value.
 // Transfer the result bits to a GPR only at an integer ABI boundary.
-void Expand_Float_To_Float(TN *r, TN *input, TYPE_ID type, OPS *ops)
+void Expand_Float_To_Float(TN *r, TN *input, TYPE_ID type, TYPE_ID source_type, OPS *ops)
 {
-  FmtAssert(type == MTYPE_F4 || type == MTYPE_F8, ("RV64 FP conversion width"));
-  const TYPE_ID source_type = TN_size(input) == 4 ? MTYPE_F4 : MTYPE_F8;
+  FmtAssert((type == MTYPE_F4 || type == MTYPE_F8) &&
+            (source_type == MTYPE_F4 || source_type == MTYPE_F8),
+            ("RV64 FP conversion width"));
   input = RV64_Floating_Operand(input, source_type, ops);
   TN *value = TN_is_float(r) ? r : Build_TN_Of_Mtype(type);
   if (source_type == type)
