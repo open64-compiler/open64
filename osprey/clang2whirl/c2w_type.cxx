@@ -399,14 +399,14 @@ WhirlTypeBuilder::NeedFakeParm(QualType type) {
   return false;
 }
 
-// Select the scalar binary16 carrier at a validated call boundary. LP64D
-// uses boxed FPR bits. LP64 carries the payload in the low 16 bits of a GPR.
-// The object type remains a two-byte payload.
+// Select the same binary16 carrier for _Float16 and Clang's __fp16
+// builtin signatures. LP64D uses boxed FPR bits and LP64 the low 16 bits
+// of a GPR. Keep object layout and ordinary expression promotion separate.
 TY_IDX
 WhirlTypeBuilder::Convert_abi_value_type(QualType type)
 {
 #ifdef TARG_RISCV64
-  if (type->isFloat16Type()) {
+  if (type->isFloat16Type() || type->isHalfType()) {
     const bool integer_abi = _builder->Context()->getTargetInfo().getABI() == "lp64";
     return MTYPE_To_TY(integer_abi ? MTYPE_U4 : MTYPE_F8);
   }

@@ -53,12 +53,23 @@ Checks cover truncation toward zero, guard elements, fixed and variable
 bounds, both kinds of fallback and a null source in an unselected arm.
 Only the scalar loops run. Vectorization directives remain deferred.
 
+Twelve GCC sources call `ceil`, `floor`, `rint`, `round`, `roundeven` and
+`trunc` through their typed builtins. Per ABI the caller checks 78 half,
+66 float and 60 double loops, including zero trips for variable bounds.
+Inspect `rounding-cases.h` for the full list. Check the named calls and
+store widths in WHIRL, assembly and ELF relocations. Both objects link
+with the same Clang-built test callees in `rounding-library.c`. The GCC
+caller compares result bits with independent tables for all five rounding
+modes. This tests the call ABI and value transport. Application links need
+the corresponding math symbols. Libm exception flags and signaling NaNs
+are outside this test.
+
 The two `half-update` checks use LP64 and LP64D to exercise scalar binary16
 addition, subtraction, multiplication, division and single evaluation of
 an indexed destination. Each positive check runs the same GCC caller against the
 Open64 and GCC implementations in separate freestanding QEMU executables.
 
-Twelve expected-error checks cover both ABIs. A compound update used
+Fourteen expected-error checks cover both ABIs. A compound update used
 as a condition would need floating truth semantics for signed zero.
 An update with a float right operand calls for a different computation
 type. Both must produce a frontend diagnostic and leave no image or
@@ -67,6 +78,8 @@ check that a ninth half argument and a write to the formal itself still
 receive a diagnostic. Two checks reject the inexact integer
 argument 2049 until the mapper can round it to half before selection.
 Two more reject conversion of a half value to a 128-bit integer.
+The last two check that passing 2049 to `__builtin_ceilf16` still
+requires a real conversion.
 
 ## Running the unit
 
@@ -78,7 +91,7 @@ helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions}`. The 81
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop}`. The 93
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM

@@ -95,6 +95,13 @@ void Expand_Sub(TN *result, TN *first, TN *second, TYPE_ID mtype, OPS *ops)
   Build_OP(word_instruction ? TOP_subw : TOP_sub, result, first, second, ops);
 }
 
+// Transfer raw LP64 or constant bits to the caller's FPR. The single
+// precision move also boxes the payload in the wider register.
+static void Move_To_Floating(TN *result, TN *input, TYPE_ID type, OPS *ops)
+{
+  Build_OP(type == MTYPE_F4 ? TOP_fmv_w_x : TOP_fmv_d_x, result, input, ops);
+}
+
 // LP64 transports FP values as bits in GPRs. Use a new allocatable TN
 // only for a bank crossing, preserving the input and the FP payload.
 TN *RV64_Floating_Operand(TN *input, TYPE_ID type, OPS *ops)
@@ -102,7 +109,7 @@ TN *RV64_Floating_Operand(TN *input, TYPE_ID type, OPS *ops)
   if (TN_is_float(input))
     return input;
   TN *value = Build_TN_Of_Mtype(type);
-  Build_OP(type == MTYPE_F4 ? TOP_fmv_w_x : TOP_fmv_d_x, value, input, ops);
+  Move_To_Floating(value, input, type, ops);
   return value;
 }
 
@@ -185,16 +192,26 @@ void RV64_Expand_Allocated_Immediate(TN *result, INT64 value, OPS *ops)
   Expand_Integer_Immediate(result, value, true, ops);
 }
 
-// Preserve an entire register value. Integer and floating copies carry the
-// shared copy flag so allocation can coalesce them.
+// Preserve register bits, including scalar FP values crossing the LP64
+// call boundary. Only copies within one register class can be coalesced.
 void Expand_Copy(TN *result, TN *source, TYPE_ID type, OPS *ops)
 {
   if (TN_has_value(source)) {
     Expand_Immediate(result, source, TRUE, ops);
     return;
   }
-  FmtAssert(TN_is_register(source) && TN_register_class(result) == TN_register_class(source),
-            ("RV64 register copy requires matching register classes"));
+  FmtAssert(TN_is_register(source), ("RV64 copy requires a register or literal"));
+  if (TN_register_class(result) != TN_register_class(source)) {
+    FmtAssert((type == MTYPE_F4 || type == MTYPE_F8) &&
+              ((TN_is_float(result) && TN_register_class(source) == ISA_REGISTER_CLASS_integer) ||
+               (TN_is_float(source) && TN_register_class(result) == ISA_REGISTER_CLASS_integer)),
+              ("RV64 cross-class copy requires an integer and a scalar FP register"));
+    if (TN_is_float(result))
+      Move_To_Floating(result, source, type, ops);
+    else
+      RV64_Finish_Floating_Result(result, source, type, ops);
+    return;
+  }
   if (TN_register_class(source) == ISA_REGISTER_CLASS_integer) {
     Build_OP(TOP_addi, result, source, Gen_Literal_TN(0, 4), ops);
   } else {
@@ -204,11 +221,13 @@ void Expand_Copy(TN *result, TN *source, TYPE_ID type, OPS *ops)
   Set_OP_copy(OPS_last(ops));
 }
 
-// Infer the type of a register copy from the caller's allocated TN.
+// Infer transfer width from the floating endpoint. LP64 GPRs hold both
+// single and double payloads in a full-width integer register.
 void Exp_COPY(TN *result, TN *source, OPS *ops)
 {
-  const TYPE_ID type = TN_register_class(result) == ISA_REGISTER_CLASS_float
-    ? (TN_size(result) == 4 ? MTYPE_F4 : MTYPE_F8) : MTYPE_U8;
+  TN *fp = TN_is_float(result) ? result : source;
+  const TYPE_ID type = TN_is_register(fp) && TN_is_float(fp)
+    ? (TN_size(fp) == 4 ? MTYPE_F4 : MTYPE_F8) : MTYPE_U8;
   Expand_Copy(result, source, type, ops);
 }
 
@@ -528,7 +547,7 @@ void Expand_Const(TN *result, TN *source, TYPE_ID type, OPS *ops)
     TN *integer = TN_is_float(result) ? Build_TN_Of_Mtype(MTYPE_I8) : result;
     Expand_Immediate(integer, Gen_Literal_TN(bits, 8), TRUE, ops);
     if (integer != result)
-      Build_OP(type == MTYPE_F4 ? TOP_fmv_w_x : TOP_fmv_d_x, result, integer, ops);
+      Move_To_Floating(result, integer, type, ops);
   } else {
     ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support this constant type");
   }

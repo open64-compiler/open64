@@ -683,6 +683,54 @@ creating its inputs. Exact half literals removed that dependency.
 Only the corrected runs are counted. The first link logs are retained
 under `caller-trial`.
 
+## Scalar half rounding through ordinary typed calls at `-O0`
+
+Parent `76039970e5` rejected 12 distinct GCC sources on both RV64GC
+ABIs. Each of `ceil`, `floor`, `rint`, `round`, `roundeven` and `trunc`
+appears in `unop/math-*-0.c` and `vls/math-*-1.c`. These are ordinary
+scalar C loops under the selected options. No vector profile or scan
+is counted.
+
+| Symptom | Root cause | Resolution |
+|---|---|---|
+| The first half call in each of 24 source and ABI pairs stopped before WHIRL. The matching float and double probes produced ordinary calls. | Clang declares these builtins as `__fp16 (__fp16)`. The existing half checker only admitted this result spelling for promoted min/max. The generic expression type also lost the distinction between a half payload and an F4 calculation. | Validate the unary builtin ID and the implicit spelling change of a checked half read or literal. Use the existing named binary16 carrier for the prototype, parameter and result. Let ordinary call lowering select the symbol and extract the payload once for the two-byte store. A conversion of the integer 2049 still requires real rounding and is rejected on both ABIs. |
+| On LP64 the isolated float and double calls hit the matching-register-class assertion when saving a return value. | LP64 returns scalar FP bits in an integer register. The shared copy request can have an FP destination, but RV64 required matching classes and inferred width only from the destination. | Use the FP endpoint to select the width in the RV64 copy hook. Reuse the bit moves in both directions. Only same-class copies are marked for coalescing. All 12 float and double control pairs retain identical WHIRL. |
+
+The shared mapper follows `ConvertCallExpr` through builtin dispatch,
+`WhirlSymBuilder::ConvertFunction`, `ConvertFunctionType` and
+`SetCallParm`. As in GCC 14.3, the names for the ceiling family are
+`ceilf16`, `ceilf` and `ceil`. The generic `ConvertBuiltinType` lookup
+still prints its F2 promotion warning. The half call uses `U4PARM` and
+`U4CALL` on LP64, or NaN-boxed `F8PARM` and `F8CALL` on LP64D. Both
+end in `U2ISTORE`. No widening or narrowing call appears in those loops.
+
+From the backend driver, `CG_Generate_Code` and `Convert_WHIRL_To_OPs`
+reach `Handle_STID`, `Handle_LDID`, `Exp_COPY` and `Expand_Copy` for the
+return transfer. Shared allocation, frame finalization and emission
+remain in place. SimpLight's `SL/expand.cxx` uses OR with zero and
+register pairs for doubles. MIPS uses typed FP moves. Neither needs
+the RV64 LP64 bank crossing here. There is no separate SimpLight
+Clang half spelling rule.
+
+**Batch results** — 26/26 OpenCTI checks and 48/48 QEMU executions.
+The 24 positive checks cover 156 half, 132 float and 120 double loops
+across the ABIs. Two additional checks require the inexact-argument
+diagnostic. The Open64 and GCC objects call the same Clang-built test
+callees. A separate caller checks expected bits under five rounding
+modes. Applications need the matching math library symbols. These
+checks do not qualify a production libm, exception flags or signaling NaNs.
+
+**Combined rerun including this batch** — 255/255 OpenCTI checks
+(239 positive, 16 expected diagnostics) and 411/411 QEMU executions.
+LP64 contributed 99 checks and 184 executions. LP64D contributed
+156 and 227. The execution count includes six additional register
+and storage controls. All 215 prior positive disassemblies matched
+their baselines. All 305 validation images reopened with identical
+`ir_b2a -st -src` dumps. These are targeted results.
+
+See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
+under `artifacts/review/riscv/shared-cg/rv64-half-rounding-o0/sha256-8559a52a58c993faa3859472594833c8f240cc7a629170a7052e901a2fca9ee1`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

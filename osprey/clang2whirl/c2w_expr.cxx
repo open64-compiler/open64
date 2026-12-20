@@ -1394,6 +1394,7 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
 
 // Fill the call's by-value parameter nodes and advance the insertion index.
 // An unnamed RV64 binary16 uses the integer payload carrier on either ABI.
+// A half rounding builtin uses the named carrier of its original half read.
 void
 WhirlExprBuilder::SetCallParm(const clang::CallExpr *expr, WN *wn, int &start_offset) {
   int parm_idx = start_offset;
@@ -1402,6 +1403,10 @@ WhirlExprBuilder::SetCallParm(const clang::CallExpr *expr, WN *wn, int &start_of
   const auto *prototype = pointer ? pointer->getPointeeType()->getAs<FunctionProtoType>() : nullptr;
 #endif
   for (const Expr *args : expr->arguments()) {
+#ifdef TARG_RISCV64
+    if (C2W_Is_Binary16_Rounding(expr))
+      args = cast<ImplicitCastExpr>(args)->getSubExpr();
+#endif
     WN *arg_wn = ConvertToNode(args);
     TY_IDX arg_ty_idx = _builder->TB().Convert_abi_value_type(args->getType());
 #ifdef TARG_RISCV64
@@ -4025,7 +4030,8 @@ Find_non_derived_to_base(const CastExpr* expr) {
 // Convert the Clang AST cast to WHIRL. RV64 integer-to-half stores narrow
 // an exact F4 value to U2. Half-to-integer casts widen the payload to F4 before
 // truncating toward zero. Real-to-half casts round directly from their
-// original width. Runtime calls stay inside the cast expression.
+// original width. A half library result needs only payload extraction.
+// Runtime calls stay inside the cast expression.
 Result
 WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
   TRACE_FUNC();
@@ -4046,6 +4052,9 @@ WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
   }
   if (kind == CK_FloatingCast &&
       (expr->getType()->isFloat16Type() || sub->getType()->isFloat16Type())) {
+    if (expr->getType()->isFloat16Type() &&
+        C2W_Is_Binary16_Rounding(dyn_cast<CallExpr>(sub->IgnoreParens())))
+      return Result::nwNode(RV64_Binary16_Payload(ConvertToNode(sub)), to_ty);
     WN *block = WhirlBlockUtil::nwBlock();
     const bool widen = sub->getType()->isFloat16Type();
     const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(

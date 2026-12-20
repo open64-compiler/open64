@@ -308,8 +308,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     return Check_half_storage_read(expr) || C2W_Binary16_Literal_Operand(expr, literal);
   }
 
-  // Validate a real operand before narrowing to half. Clang declares
-  // fminf16 and fmaxf16 with __fp16 results, represented here by F4.
+  // Validate real-to-half stores. Clang's __fp16 rounding calls transport
+  // the original half bits. Min/max still uses the promoted F4 expression.
   bool
   Check_half_narrowing_cast(Expr *expr)
   {
@@ -321,6 +321,10 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     const QualType type = source->getType();
     if (type->isHalfType()) {
       auto *call = dyn_cast<CallExpr>(source->IgnoreParens());
+      if (C2W_Is_Binary16_Rounding(call)) {
+        Expr *input = llvm::cast<ImplicitCastExpr>(call->getArg(0))->getSubExpr();
+        return Check_half_read(input) || C2W_Is_Binary16_Literal(input);
+      }
       return call && C2W_binary16_minmax(call) != OPERATOR_UNKNOWN && TraverseStmt(call);
     }
     return (type->isSpecificBuiltinType(BuiltinType::Float) ||

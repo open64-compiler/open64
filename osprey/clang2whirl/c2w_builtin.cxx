@@ -395,6 +395,32 @@ C2W_binary16_minmax(const CallExpr *call)
 #endif
   return OPERATOR_UNKNOWN;
 }
+
+// These Clang library builtins follow the ordinary float and double call
+// path. Only the implicit change of half spelling may be peeled at the ABI
+// boundary. A wider operand would first require real narrowing.
+bool
+C2W_Is_Binary16_Rounding(const CallExpr *call)
+{
+#if LLVM_VERSION_MAJOR >= 19
+  if (!call || !call->getType()->isHalfType() || call->getNumArgs() != 1)
+    return false;
+  const auto *arg = dyn_cast<ImplicitCastExpr>(call->getArg(0));
+  if (!arg || arg->getCastKind() != CK_FloatingCast ||
+      !arg->getType()->isHalfType() || !arg->getSubExpr()->getType()->isFloat16Type())
+    return false;
+  switch (call->getBuiltinCallee()) {
+  case Builtin::BI__builtin_ceilf16:
+  case Builtin::BI__builtin_floorf16:
+  case Builtin::BI__builtin_rintf16:
+  case Builtin::BI__builtin_roundf16:
+  case Builtin::BI__builtin_roundevenf16:
+  case Builtin::BI__builtin_truncf16:
+    return true;
+  }
+#endif
+  return false;
+}
 #endif
 
 // Translate Clang builtins to WHIRL. Half constants use the literal payload
