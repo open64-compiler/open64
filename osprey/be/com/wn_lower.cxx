@@ -10392,13 +10392,22 @@ static void lower_complex_actual (WN *block, WN *val, PLOC ploc,
 
 
 
+// Locate a byte of a partial integer register in memory order. The
+// aggregate mover left-justifies short pieces on big-endian targets.
+static INT
+aggregate_byte_shift(TYPE_ID type, INT byte)
+{
+  return 8 * (Target_Byte_Sex == BIG_ENDIAN ? MTYPE_byte_size(type) - byte - 1 : byte);
+}
+
 /* ====================================================================
  *
  * void lower_mload_actual
  *
  * Perform lowering (see WN_Lower description) for structure actuals
  * Copy pieces to registers or the stack. A target can specify padding
- * before a register piece in the source object.
+ * before a register piece in the source object. Exact partial integer
+ * pieces must not read beyond the object.
  *
  *
  * ==================================================================== */
@@ -10584,7 +10593,21 @@ static void lower_mload_actual (WN *block, WN *mload, PLOC ploc,
 	*  special case "small" structs (or remainder of struct)
 	*  we will try not to run off the end of the structure (as bad)
 	*/
-	if (todo < MTYPE_alignment(type))
+        if (Preg_Offset_Is_Int(regNo) && PLOC_size(ploc) < todo)
+          todo = PLOC_size(ploc);
+        if (todo < MTYPE_alignment(type) && (todo & (todo - 1)) != 0 &&
+            todo == PLOC_size(ploc) && Preg_Offset_Is_Int(regNo)) {
+          // The next power of two would include a byte outside this piece.
+          load = WN_Intconst(type, 0);
+          for (INT byte = 0; byte < todo; ++byte) {
+            WN *part = WN_IloadLdid(MTYPE_U1, mloadOffset + byte,
+                                    MTYPE_To_TY(MTYPE_U1), preg, addrN);
+            lower_copy_maps(mload, part, actions);
+            part = WN_Cvt(WN_rtype(part), type, part);
+            load = WN_Bior(type, load, WN_Shl(type, part,
+                           WN_Intconst(type, aggregate_byte_shift(type, byte))));
+          }
+        } else if (todo < MTYPE_alignment(type))
 	{
 	  TYPE_ID	quantum;
 	  INT32		newAlign, shiftn;
@@ -10635,6 +10658,7 @@ static void lower_mload_actual (WN *block, WN *mload, PLOC ploc,
  * Perform lowering (see WN_Lower description) for structure formals
  * Copy incoming register pieces to their stack homes, including any
  * target-specified padding before a register piece in the destination.
+ * Only write the declared bytes of a partial integer piece.
  *
  * ==================================================================== */
 
@@ -10724,7 +10748,23 @@ static void lower_mload_formal(WN *block, WN *mload, PLOC ploc,
 	*  special case "small" structs (or remainder of struct)
 	*  to use type closer to size of remaining todo
 	*/
-	if (todo < MTYPE_alignment(type))
+        if (Preg_Offset_Is_Int(regNo) && PLOC_size(ploc) < todo)
+          todo = PLOC_size(ploc);
+        if (todo < MTYPE_alignment(type) && (todo & (todo - 1)) != 0 &&
+            todo == PLOC_size(ploc) && Preg_Offset_Is_Int(regNo)) {
+          for (INT byte = 0; byte < todo; ++byte) {
+            WN *part = WN_Lshr(type, byte ? WN_LdidPreg(type, regNo) : ldid,
+                               WN_Intconst(type, aggregate_byte_shift(type, byte)));
+            store = WN_Stid(MTYPE_U1, offset + byte, sym, MTYPE_To_TY(MTYPE_U1), part);
+            lower_copy_maps(mload, store, actions);
+            WN_Set_Linenum(store, current_srcpos);
+            WN_INSERT_BlockLast(block, store);
+          }
+          offset += todo;
+          ploc = Get_Struct_Input_Parameter_Location(ploc);
+          continue;
+        }
+        if (todo < MTYPE_alignment(type))
 	{
 	  TYPE_ID	quantum;
           INT32         newAlign, shiftn;
@@ -11515,12 +11555,36 @@ static WN *take_out_special_ia32_ops(WN *block, WN *tree)
 }
 #endif
 
+// Transfer the value tree to an independent caller-owned object before
+// placing any call registers. The address becomes an ordinary by-value
+// argument. Early preparation leaves the store to subsequent lowering,
+// while the final call pass must lower its new copy immediately.
+static void
+lower_indirect_actual(WN *block, WN *call, INT index, TY_IDX type,
+                      LOWER_ACTIONS actions)
+{
+  WN *parm = WN_actual(call, index);
+  WN *value = WN_operator(parm) == OPR_PARM ? WN_kid0(parm) : parm;
+  ST *temp = Gen_Temp_Named_Symbol(type, ".m_param", CLASS_VAR, SCLASS_AUTO);
+  Set_ST_addr_saved(temp);
+  WN *copy = WN_Stid(MTYPE_M, ST_ofst(temp), temp, type, value);
+  WN_Set_Linenum(copy, WN_Get_Linenum(call));
+  if (Action(LOWER_CALL))
+    copy = lower_mstid(block, copy, actions);
+  if (copy) WN_INSERT_BlockLast(block, copy);
+  WN *addr = WN_Lda(Pointer_Mtype, ST_ofst(temp), temp);
+  WN_actual(call, index) = WN_CreateParm(Pointer_Mtype, addr,
+                                        Make_Pointer_Type(type, FALSE), WN_PARM_BY_VALUE);
+  if (parm != value) WN_Delete(parm);
+}
+
 /* ====================================================================
  *
  * WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
  *
  * Perform lowering (see WN_Lower description) on call statement <tree>,
- * returning lowered tree.
+ * returning the lowered tree. Indirect aggregates use caller-owned
+ * copies before the shared scalar location walk.
  *
  * ==================================================================== */
 
@@ -11542,24 +11606,25 @@ static WN *lower_call(WN *block, WN *tree, LOWER_ACTIONS actions)
       WN		*actual = WN_operator_is(parm, OPR_PARM) ? WN_kid0(parm)
                                                          : parm;
       if (MTYPE_is_m(parmType)) {
-        TY_IDX arg_ty_idx = WN_ty(actual);
-        ST* parmST = Gen_Temp_Named_Symbol(arg_ty_idx, ".m_param", CLASS_VAR, SCLASS_AUTO);
-        WN* copy_struct_wn = WN_Stid(MTYPE_M, ST_ofst(parmST), parmST, arg_ty_idx, actual);
-        WN_INSERT_BlockLast(block, copy_struct_wn);
-        WN* arg_wn = WN_Lda(Pointer_Mtype, ST_ofst(parmST), parmST);
-        Set_ST_addr_saved(parmST);
-        arg_ty_idx = Make_Pointer_Type(arg_ty_idx, FALSE);
-        TYPE_ID arg_mtype = Pointer_Mtype;
-        arg_wn  = WN_CreateParm (Mtype_comparison (arg_mtype), arg_wn,
-				    arg_ty_idx, WN_PARM_BY_VALUE);
-        WN_Delete(parm);
-        WN_actual(tree, i) = arg_wn;
+        lower_indirect_actual(block, tree, i, WN_ty(actual), actions);
       }
     }
   }
 #endif
   Is_True(OPERATOR_is_call(WN_operator(tree)),
 	  ("expected call node, not %s", OPERATOR_name(WN_operator(tree))));
+
+  // Query the ABI while the original by-value parameter TY is still
+  // available. Lowering the copy can introduce a call, so do this before
+  // either walk of the outgoing register and stack locations.
+  if (Action(LOWER_CALL)) {
+    for (i = 0; i < num_actuals; ++i) {
+      WN *parm = WN_actual(tree, i);
+      if (WN_operator(parm) == OPR_PARM && WN_rtype(parm) == MTYPE_M &&
+          WN_Parm_By_Value(parm) && ABI_INDIRECT_AGGREGATE_ACTUAL(WN_ty(parm)))
+        lower_indirect_actual(block, tree, i, WN_ty(parm), actions);
+    }
+  }
 
   // If ST's tls_model is dynamic, we need to generate __tls_get_addr call.
   // In order to avoid the output register conflict,

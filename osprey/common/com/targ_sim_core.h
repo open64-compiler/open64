@@ -285,6 +285,12 @@ Get_Preg_Num (PREG_IDX i)       { return i + Last_Dedicated_Preg_Offset; }
 #define PUSH_RETURN_ADDRESS_ON_STACK FALSE
 #endif
 
+/* Opt in to caller-owned aggregate copies before assigning argument
+ * locations. Other ABIs retain their existing parameter lowering. */
+#ifndef ABI_INDIRECT_AGGREGATE_ACTUAL
+#define ABI_INDIRECT_AGGREGATE_ACTUAL(ty) FALSE
+#endif
+
 #ifndef PUSH_FRAME_POINTER_ON_STACK
 #define PUSH_FRAME_POINTER_ON_STACK  FALSE
 #endif

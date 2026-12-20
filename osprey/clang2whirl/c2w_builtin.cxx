@@ -466,6 +466,7 @@ C2W_Binary16_Exact_Argument(const Expr *arg, UINT64 &bits)
 // Translate Clang builtins to WHIRL. Half constants use the literal payload
 // until ABI lowering. Leave named half library calls to ConvertCallExpr
 // before generic expression promotion. Preserve RV64 legacy atomic widths.
+// Represent unwind initialization as a side effect owned by shared CG.
 Result
 WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *decl,
                                      unsigned builtin_id, BOOL retv) {
@@ -841,6 +842,9 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     return Result::nwNone();
 
   case Builtin::BI__builtin_unwind_init:
+#ifdef TARG_RISCV64
+    return GenerateIntrinsic(expr, ty, INTRN_UNWIND_INIT, FALSE, retv);
+#endif
   case Builtin::BI__builtin_eh_return_data_regno:
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();

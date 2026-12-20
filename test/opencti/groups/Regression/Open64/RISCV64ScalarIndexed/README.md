@@ -248,8 +248,29 @@ The compiler command records both macros. The WHIRL and assembly checks
 distinguish pointer loads from two-byte object accesses and require
 conversion helpers only for arithmetic.
 
+### Scalar record calls and returns
+
+The 20 record checks use RV64GC, GNU C99 and `-O0` on LP64 and LP64D.
+Seven GCC sources per ABI are scalar projections. The flattened pair
+fixtures, `pr116720.c` and `bug-8.c` originally select RV32. The other
+three skip `-O0`. These checks do not run upstream optimization,
+diagnostic, Zcmp or vector scans.
+
+`records.py` checks both compilers' assembly and relocations.
+`record-probe.c` supplies a GCC peer that inspects both field orders,
+integer and FP bank exhaustion, three-byte transport and the independence
+of 21 indirect copies. The first and last complex fields distinguish
+copies of repeated globals. The bit-field source has no named member.
+Its separate three-byte control observes all three bytes.
+
+`zero-extend-4.c` loops forever. `zcmp_push_fpr.c` passes an uninitialized
+record and falls off a non-void function. Both stop at object inspection.
+Separate defined controls exercise a 44-byte result and repeated
+`__builtin_unwind_init` under QEMU. Each executable check runs the same
+caller with an Open64 object and a GCC reference object.
+
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/` including its `struct` subdirectory. The 269
+`gcc.target/riscv/` including the `rvv/autovec/struct` directory. The 276
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM

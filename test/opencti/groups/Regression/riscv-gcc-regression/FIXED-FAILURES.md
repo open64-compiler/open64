@@ -1232,6 +1232,53 @@ scans remain outside this run. See `scalar-screen.csv`, `before-after.csv`,
 `call-path.md`, `opencti-all.csv` and `qemu-all.csv` under
 `artifacts/review/riscv/shared-cg/rv64-half-indirection-o0/sha256-d53bd2695280570bd7c046e0c076f552772984eda12c380079ea99def6a26e41`.
 
+## RV64 scalar record arguments and hidden results at `-O0`
+
+On `e616066c24`, all seven sources failed in the RV64 signature checks
+on both LP64 and LP64D. GCC 14.3 compiled every combination. These are
+scalar RV64GC checks of the original C sources. Four upstream tests
+select RV32 and the other three skip `-O0`. Their original optimization,
+diagnostic and extension-specific scans are outside this result.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `flattened-struct-abi-1.c` and `-2.c` rejected two-field arguments. Forwarding also failed after local layout raised the home alignment. | Classification covered integer records and one real field. Zero-width bit-fields and a stronger local alignment obscured the actual pair. | Inspect the field offsets. Reserve both LP64D pieces together in field order, using FP plus integer or two FP registers. Use integer transport on LP64 or when either bank cannot fit the pair. |
+| `pr116720.c` rejected a three-byte record. | The old integer transfer required a one-, two-, four- or eight-byte piece. A four-byte access would touch a neighboring byte. | Let shared formal and actual lowering transfer exactly the remaining bytes in target byte order. A separate three-byte control observes every byte. |
+| `bug-8.c` rejected a union passed to a callback. | The struct filter rejected unions before integer classification. | Pass the union's object representation in the integer convention on both ABIs. Check both branches with a GCC peer. |
+| `pr98777.c` rejected a call without a prototype and 21 large record arguments. | The guard allowed no such actuals and the outgoing walk lacked independent by-value copies. | Admit this direct-call form when all actuals are indirect by-value records. Reuse the shared temporary and address path before assigning eight registers and 13 stack slots. A GCC callee checks both ends of each 192-byte copy and changes the copies while the caller checks the originals. |
+| `zero-extend-4.c` and `zcmp_push_fpr.c` rejected large results. | The hidden-address rule allowed only a particular three-word layout. | Use the target return descriptor and shared hidden first argument for supported records wider than two XLENs. A returning control checks the 44-byte buffer and the following scalar argument. |
+| After enabling the record transfers, `zcmp_push_fpr.c` emitted `jal x1,unwind_init`. | The frontend treated a request to save registers as an external function call. | Represent the request with a side-effecting intrinsic. Reuse the shared asm clobber save list and normal frame generation. Verify one save and restore per applicable register even for repeated requests. |
+
+The 20 new OpenCTI checks passed, covering the seven GCC sources and
+three controls on each ABI. The 32 QEMU runs paired each defined case
+with a GCC reference. The original `zero-extend-4.c` loops forever.
+The original `zcmp_push_fpr.c` uses uninitialized storage. These two
+stop at assembly and object checks on each ABI.
+
+The parallel scalar run passed all 881 OpenCTI checks (412 LP64,
+469 LP64D), including 22 expected rejections. All 1,641 QEMU
+executions passed (799 LP64, 842 LP64D), including six independent
+storage and argument-bank controls. The two Zbb checks were rerun
+with the local collector hook after a staging error before enumeration.
+Of 837 prior positive indexed and rounding disassemblies, 835 matched
+exactly. The remaining two, `struct_vect_run-10` on each ABI, differed
+only in section-relative addresses. Both ELF symbol tables resolved
+all 336 changed references to the same objects and field offsets.
+
+The separate LP64D compilation screen improved from 157 to 164 of
+168. The four remaining first diagnostics concern atomic binary16
+post-increment, two intrinsic selections and `__builtin_exit`.
+No vector feature, native Zcmp encoding, exception unwinding or
+general inbound large-record support is claimed.
+
+SimpLight uses the same return and structure location interfaces in
+`common/com/SL/targ_sim.cxx`, shared formal and actual lowering and
+the CG callee-save machinery. LP64D register choices belong to the
+RISC-V ABI. The existing RV64 admission checks have no SL equivalent.
+See `call-path.md`, `lowering.csv`, `scalar-screen.csv`, `opencti-all.csv`
+and `qemu-all.csv` under
+`artifacts/review/riscv/shared-cg/rv64-scalar-record-abi-o0/sha256-363d69e6ba3dd355541d01d2ea3e08090d4ca34ef5d2301edaf0b5c3f3d7e8b8`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

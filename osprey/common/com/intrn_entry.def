@@ -8636,6 +8636,12 @@ DEF_INTRN_ENTRY(INTRN_RISCV_CV_ELW, "RISCV_CV_ELW", BYVAL, NOT_PURE, SIDEEFFECTS
                 DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE,
                 IRETURN_U4, NULL, "RISCV_CV_ELW", NULL)
 
+// Keep existing intrinsic IDs stable. Unwind initialization requests a
+// complete ABI callee-save set for the enclosing procedure, with no libcall.
+DEF_INTRN_ENTRY(INTRN_UNWIND_INIT, "UNWIND_INIT", BYVAL, NOT_PURE, SIDEEFFECTS,
+                DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE,
+                IRETURN_V, "__builtin_unwind_init", NULL, NULL)
+
 /* END of DEF_INTRN_ENTRY */
 
 #if defined (DEF_INTRN_ENTRY)

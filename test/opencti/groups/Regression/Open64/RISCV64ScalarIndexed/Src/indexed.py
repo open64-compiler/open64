@@ -869,7 +869,7 @@ def check_execution(folder, source, spec):
 
 
 def main():
-    """Pin each source and template before compiling it or isolating a named loop."""
+    """Pin the source before dispatching its ABI or scalar operation checks."""
     if not __debug__:
         raise RuntimeError("The OpenCTI scalar checks require Python assertions")
     case = Path(sys.argv[1])
@@ -889,7 +889,10 @@ def main():
         assert hashlib.sha256(source.read_bytes()).hexdigest() == spec["sha256"]
     if isinstance(spec.get("ctz"), list):
         source = isolate_ctz_loop(folder, source, spec)
-    if "rejection" in spec:
+    if "record" in spec:
+        from records import check_records
+        check_records(folder, source, spec)
+    elif "rejection" in spec:
         compile_open64(folder, source, spec["abi"], rejection=spec["rejection"])
     else:
         check_lowering(folder, source, spec)
