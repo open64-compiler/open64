@@ -108,6 +108,46 @@ int main(void)
     test_uint64_t_2__Float16(out, input, fallback, upred, XLEN_INPUTS);
     return verify(out, 0);
 #endif
+#elif defined(FP_ARRAY) || defined(FP_SCALAR)
+    /* All six source/destination pairs use the same predicate rules.
+       Both signed zeros choose the fallback. A NaN selects the input.
+       Keep the fallback ABI identical to the included kernel header. */
+#ifdef FP_ARRAY
+#define FP_ARG(T) T *
+#define FP_ELSE fallback
+#else
+#define FP_ARG(T) T
+#define FP_ELSE fallback[1]
+#endif
+#define CHECK_FP(S, D, code) do {                                           \
+        extern void test_##S##_2_##D(D *, S *, FP_ARG(D), S *, int);        \
+        static S pred[] = {-1, -0.0, __builtin_nan(""), 0, 1};             \
+        static S src[] = {1.5, 99, -2.25, 42, 0x1p-24};                    \
+        static D fallback[] = {7, -3, 9, 11, 4};                           \
+        D dst[6] = {0, 0, 0, 0, 0, 5};                                    \
+        test_##S##_2_##D(dst, src, FP_ELSE, pred, 5);                       \
+        if (dst[0] != 1.5 || dst[1] != -3 || dst[2] != -2.25 ||             \
+            dst[3] != expected || dst[4] != 0x1p-24 || dst[5] != 5)         \
+            return code;                                                    \
+    } while (0)
+#ifdef FP_ARRAY
+    const int expected = 11;
+#else
+    const int expected = -3;
+#endif
+    CHECK_FP(_Float16, float, 1);
+    CHECK_FP(_Float16, double, 2);
+    CHECK_FP(float, double, 3);
+    CHECK_FP(float, _Float16, 4);
+    CHECK_FP(double, _Float16, 5);
+    CHECK_FP(double, float, 6);
+
+    /* Distinguish direct narrowing from a double round through float. */
+    extern void test_double_2__Float16(half *, double *, FP_ARG(half), double *, int);
+    double a[] = {0x1.002p0, 0x1.0020000000001p0}, pred[] = {1, -1};
+    half fallback[] = {0, 0}, out[2];
+    test_double_2__Float16(out, a, FP_ELSE, pred, 2);
+    return bits(out[0]) != 0x3c00 || bits(out[1]) != 0x3c01;
 #elif defined(NARROW)
     extern void convert(half *, long *, int);
     long a[] = {0x80000003L, 2051, -1};

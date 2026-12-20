@@ -168,6 +168,29 @@ tags `"0.0"` and `"1.0"`. For these links only, Clang builds
 This checks the call boundary and infinity conversion on each ABI.
 It does not test a production libm or payload selection.
 
+The 20 sources previously checked only through frontend mapping in
+the `491fa681eb` batch now run on both ABIs. Sixteen use their original
+hosted C mains and the existing freestanding entry point.
+
+- The seven `mask_struct_load_run` and seven `mask_struct_store_run`
+  programs exercise widths two through eight. Each calls 76 scalar
+  kernels. Check the four binary16 kernels separately for each width.
+  A 16-bit integer predicate and a half payload both use `U2ILOAD`.
+  Count source reads independently of that predicate.
+- `struct_vect_run-10.c` checks all 14 interleave and deinterleave
+  loops using global half arrays. `pr112694-1.c` multiplies in place.
+- Four `cond_convert_float2float-rv{32,64}-{1,2}.c` compile fixtures
+  use the same two headers as their run variants. The GCC-built
+  [value driver](Src/value-driver.c) calls all six conversions per
+  fixture with array or scalar fallbacks. Check signed-zero and NaN
+  predicates, the smallest half subnormal, a guard element and a
+  double just above a half midpoint.
+
+Both compiler commands use `-O0` and scalar RV64GC. GCC can honor the
+original per-function `optimize(1)` attributes on some test mains.
+Open64 uses its ordinary `-O0` path. The original RV32 and vector
+directives and instruction scans are outside this scalar check.
+
 Twenty expected-error checks cover ten cases on each ABI. They check
 an update consumed as a condition, a ninth half argument, assignment
 to a half formal, inexact arguments to minimum and ceiling, a nested
@@ -185,7 +208,7 @@ helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop,ternop,partial,reduc}`. The 230
+`gcc.target/riscv/rvv/autovec/` including its `struct` subdirectory. The 250
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM
@@ -193,7 +216,8 @@ compiler-rt objects `extendhfsf2.o`, `truncsfhf2.o` and `truncdfhf2.o` under
 `OPEN64_RV64_LP64_COMPILER_RT` for LP64 and `OPEN64_RV64_COMPILER_RT`
 for LP64D.
 
-For the 12 math programs, set `OPEN64_RV64_LLVM_LIBC_INCLUDE` to
+For the 12 math programs and 16 additional hosted mains using
+`stdint-gcc.h`, set `OPEN64_RV64_LLVM_LIBC_INCLUDE` to
 the absolute directory containing LLVM libc's generated Linux RISC-V
 C headers. To reproduce the tested set, use LLVM tag `llvmorg-23.1.7`
 (`6532c21545b74e8dbc62183785d397da73e2442e`), CMake 3.20 or later

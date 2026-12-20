@@ -1059,6 +1059,45 @@ See `before-after.csv`, `opencti-all.csv`, `qemu-all.csv` and
 `call-path.md` under
 `artifacts/review/riscv/shared-cg/rv64-half-math-o0/sha256-1d0dbc854c543872fb1391101752448b58d649c1d9cc6f91dca71882e1e303d5`.
 
+## RV64 frontend-only scalar cases from `491fa681eb` at `-O0`
+
+Of 47 new admissions in that increment, 27 had execution coverage.
+The other 20 now have independent OpenCTI records for LP64 and LP64D.
+All 40 pairs already produced assembly at `95595a33b6`. This closes
+a coverage gap. The compiler and the original GCC sources are unchanged.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Four conditional conversion sources had no runtime verdict. | They instantiate six kernels from two headers without a main. The false arm is an array in one signature and a value in the other. | Extend the existing GCC caller for all six half, float and double conversions. Check both outcomes, signed zeros, a NaN predicate, the smallest half subnormal, a guard element and direct double-to-half rounding. |
+| Fourteen masked load/store programs lacked end-to-end checks. The first pilot then failed all 28 ABI checks on the 16-bit mask. | No runner checked the included loops. The pilot counted a `uint16_t` predicate as another binary16 input because both use `U2ILOAD`. | Run the original 76 calls in each main. Check source loads separately from the predicate in all four half kernels. For widths two through eight, verify the number of loads, additions and stores in the mapped loop and the scalar instructions. |
+| `struct_vect_run-10.c` and `pr112694-1.c` had no evidence for data movement or in-place multiplication. | The screen stopped at frontend mapping, before the original mains could check their arrays. | Reuse hosted C semantics, the existing LLVM integer headers and the freestanding entry point. Run all 14 interleave/deinterleave loops and the 512-element in-place multiply. |
+
+The normal pipeline uses shared VHO for conditional evaluation and
+shared CG for expansion, allocation, frame layout and emission.
+SimpLight and MIPS use `Expand_Load` and `Expand_Store` in
+`exp_loadstore.cxx`, `Expand_Flop` and `Expand_Float_To_Float` in
+`expand.cxx`, and `Exp_Call` in `exp_branch.cxx`. RV64 keeps its
+existing scalar hooks and compiler-rt calls. No new target hook was
+needed for the OpenCTI caller or checks.
+
+| Scalar RV64GC | New checks | New QEMU runs | Total OpenCTI | Total QEMU |
+| --- | ---: | ---: | ---: | ---: |
+| LP64 | 20/20 | 40/40 | 272/272 | 524/524 |
+| LP64D | 20/20 | 40/40 | 329/329 | 567/567 |
+| Both | 40/40 | 80/80 | 601/601 | 1,091/1,091 |
+
+Totals include 22 expected diagnostics and six additional QEMU controls.
+The run reached 12 concurrent cases. All 539 earlier positive cases
+retained identical disassembly and relocation dumps. All 785 qualification
+images reopened with matching `ir_b2a -st -src` output. The LP64D frontend
+screen still maps 196/196 inputs. This covers the identified 20 sources
+on scalar RV64GC. Some mains have a GCC `optimize(1)` attribute. Both
+compiler commands use `-O0`. Original RV32 and vector profiles, instruction
+scans and the full 4,059-case campaign are outside this run.
+See `before-after.csv`, `opencti-all.csv`, `qemu-all.csv` and
+`call-path.md` under
+`artifacts/review/riscv/shared-cg/rv64-scalar-coverage-o0/sha256-ac06c9fb99f2deb6e74816132dc334160050d3b0738b8787387e8c12656a7c59`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

@@ -285,11 +285,58 @@ def check_initialized_arrays(folder, asm, bodies, source, form):
     assert re.search(r"(?m)^\s*sh\s", asm)
 
 
+def check_interleaved(source, asm, bodies):
+    """Verify the scalar half loops invoked by the original main.
+
+    A masked gather reads the whole record and stores one sum. The reverse
+    operation reads one value and writes the biased result to every field.
+    The unmasked f/g pairs move all fields without changing their precision.
+    """
+    main = bodies["main"]
+    if source.stem.startswith("mask_struct_"):
+        width = int(source.stem.split("-")[-1]) + 1
+        load = source.stem.startswith("mask_struct_load")
+        assert len(bodies) == 77 and len(re.findall(r"VCALL .*?,test_", main)) == 76
+        for mask in ("i8", "i16", "f32", "f64"):
+            name = f"test_f16_f16_{mask}_{width}"
+            assert re.search(rf"VCALL .*?,{name}>", main), name
+            body = bodies[name]
+            code = asm.split(name + ":", 1)[1].split(".globl", 1)[0]
+            # uint16_t masks and binary16 payloads share the U2 descriptor.
+            # Count the source accesses separately from the predicate load.
+            inputs = width if load else 1
+            assert len(re.findall(r"LDID 0 <\d+,\d+,src>", body)) == inputs, name
+            assert body.count("U2ILOAD") == inputs + (mask == "i16"), name
+            assert body.count("U2ISTORE") == (1 if load else width), name
+            assert body.count("F4ADD") == (width - 1 if load else 1), name
+            assert "fadd.s" in code and "__truncsfhf2" in code, name
+            if mask in ("f32", "f64"):
+                kind, insn = ("F4", "feq.s") if mask == "f32" else ("F8", "feq.d")
+                assert "I4" + kind + "NE" in body and insn in code, name
+    else:
+        for width in range(2, 9):
+            for name in (f"f{width}", f"g{width}"):
+                assert re.search(rf"VCALL .*?,{name}>", main), name
+                body = bodies[name]
+                assert body.count("U2ILOAD") == body.count("U2ISTORE") == width, name
+                code = asm.split(name + ":", 1)[1].split(".globl", 1)[0]
+                assert "lhu " in code and "sh " in code, name
+
+
 def check_array_main(folder, source, asm, whirl, form):
-    """Dispatch whole-program checks for initialized arrays, casts and indexed updates."""
+    """Check the called scalar loops and storage operations in whole programs."""
     bodies = {body.splitlines()[0].split(">")[0].split(",")[-1]: body
               for body in whirl.split("FUNC_ENTRY ")[1:]}
     assert "main" in bodies
+    if form == "interleaved":
+        check_interleaved(source, asm, bodies)
+        return
+    if form == "multiply":
+        body = bodies["vmul__Float16"]
+        assert re.search(r"VCALL .*?,vmul__Float16>", bodies["main"])
+        assert body.count("U2ILOAD") == 2 and "F4MPY" in body and "U2ISTORE" in body
+        assert "fmul.s" in asm and "__truncsfhf2" in asm
+        return
     if form in ("masked", "product", "init"):
         check_initialized_arrays(folder, asm, bodies, source, form)
         return
@@ -380,7 +427,15 @@ def check_values(source, asm, whirl, spec):
     invokes a float sibling. Check ABI payload extraction at the local store.
     """
     name = source.stem
-    if name.startswith("cond_widen"):
+    if name.startswith("cond_convert_float2float-"):
+        # Both fallback signatures instantiate the same six conversion pairs.
+        for kind in ("U4", "F4", "F8"):
+            assert whirl.count(kind + "CSELECT") == 2
+        for helper in ("__extendhfsf2", "__truncsfhf2", "__truncdfhf2"):
+            assert helper in whirl and helper in asm
+        operations = [("I4F4NE", "feq.s"), ("I4F8NE", "feq.d"),
+                      ("F8F4CVT", "fcvt.d.s"), ("F4F8CVT", "fcvt.s.d")]
+    elif name.startswith("cond_widen"):
         operations = [("I4F4NE", "feq.s"), ("F8ADD", "fadd.d")]
     elif name.startswith("cond_convert_float"):
         operations = [("I4F4NE", "feq.s"), ("F4TRUNC", "fcvt.w")]
@@ -418,11 +473,11 @@ def check_values(source, asm, whirl, spec):
         assert re.search(r"F8COMMA\s+U8TAS[^\n]*\s+U4U8CVT\s+U2STID", whirl)
 
 
-def math_headers(folder, compiler=None):
+def libc_headers(folder, compiler=None, math=True):
     """Select the LLVM libc C headers and verify the actual include trace.
 
-    Both compilers must read the same math.h. The Open64 compatibility
-    header must also resolve stdint.h inside the target include directory.
+    Math programs share the same math.h across compilers. For hosted
+    integer types the Open64 compatibility header must reach LLVM stdint.h.
     """
     root = Path(os.environ["OPEN64_RV64_LLVM_LIBC_INCLUDE"]).resolve(strict=True)
     if compiler is None:
@@ -430,7 +485,10 @@ def math_headers(folder, compiler=None):
         return ["-H", "-I" + str(root)]
     trace = (folder / (compiler + ".stderr")).read_text()
     headers = [Path(p).resolve() for p in re.findall(r"(?m)^\.+ (.+)$", trace)]
-    for name in ("math.h", "__llvm-libc-common.h", "math-macros.h", "stdint.h"):
+    names = ("stdint.h",)
+    if math:
+        names += ("math.h", "__llvm-libc-common.h", "math-macros.h")
+    for name in names:
         if compiler == "gcc" and name == "stdint.h":
             continue  # GCC provides its own stdint-gcc.h.
         wanted = root / ("llvm-libc-macros" if name == "math-macros.h" else "") / name
@@ -441,8 +499,9 @@ def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
     extra = []
-    if spec.get("llvm_math"):
-        extra = math_headers(folder) + ["-std=gnu99"]
+    hosted_arrays = spec.get("array_main") in ("interleaved", "multiply")
+    if spec.get("llvm_math") or hosted_arrays:
+        extra = libc_headers(folder) + ["-std=gnu99"]
     elif spec.get("array_main") == "values":
         shutil.copyfile("array-assert.h", folder / "assert.h")
         extra = ["-I.", "-std=gnu99"]
@@ -462,8 +521,10 @@ def check_lowering(folder, source, spec):
     asm, whirl = compile_open64(folder, source, abi, extra_flags=extra,
                                 hosted=spec.get("main", False))
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if hosted_arrays:
+        libc_headers(folder, "open64", math=False)
     if spec.get("llvm_math"):
-        math_headers(folder, "open64")
+        libc_headers(folder, "open64")
         assert re.search(r"FUNC_ENTRY <[^>]+,main>", whirl)
         if spec.get("nan"):
             assert re.search(r"F8CALL .*?,nan>", whirl)
@@ -614,13 +675,13 @@ def check_execution(folder, source, spec):
     shutil.copyfile(driver, folder / driver)
     source_flags = ["-fno-stack-protector", "-I."] if "array_main" in spec else []
     if spec.get("llvm_math"):
-        source_flags = math_headers(folder) + ["-fno-stack-protector", "-std=gnu99"]
-    elif values or spec.get("array_main") in ("product", "local", "operand"):
+        source_flags = libc_headers(folder) + ["-fno-stack-protector", "-std=gnu99"]
+    elif values or spec.get("array_main") in ("product", "local", "operand", "interleaved", "multiply"):
         source_flags.append("-std=gnu99")
     source_options = flags(abi, hosted=spec.get("main", False)) + model
     run(folder, "gcc", [gcc, *source_options, *source_flags, "-S", source, "-o", "gcc.s"])
     if spec.get("llvm_math"):
-        math_headers(folder, "gcc")
+        libc_headers(folder, "gcc")
     # The freestanding caller has no libc stack protector runtime.
     run(folder, "caller", [gcc, *options, "-fno-stack-protector", *defines,
                            "-S", driver, "-o", "caller.s"])
@@ -659,7 +720,7 @@ def check_execution(folder, source, spec):
     if spec.get("nan"):
         shutil.copyfile("math-nan.c", folder / "math-nan.c")
         run(folder, "math-nan", [llvm_tool("clang"), "--target=riscv64", *flags(abi),
-                                 *math_headers(folder), "-msmall-data-limit=0",
+                                 *libc_headers(folder), "-msmall-data-limit=0",
                                  "-S", "math-nan.c", "-o", "math-nan.s"])
         assemble(folder, "math-nan", abi)
         runtime_objects.append("math-nan.o")
