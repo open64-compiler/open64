@@ -291,8 +291,8 @@ BOOL Can_Be_Float_Immediate(TYPE_ID mtype)
 }
 #endif
 
-// Keep the existing intrinsic lowering policy for this target.
-BOOL Targ_CG_Intrinsic_Op(const WN *)
+// Preserve the intrinsic table decision for this target.
+BOOL Targ_CG_Intrinsic_Op(const WN *, BOOL cg_default)
 {
-  return FALSE;
+  return cg_default;
 }

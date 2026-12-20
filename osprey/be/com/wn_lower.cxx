@@ -5858,6 +5858,31 @@ static WN *make_word_runtime_multiply(WN *tree, const char *name)
 }
 #endif
 
+// Query the same target policy when discovering calls and when lowering
+// them. The intrinsic table is the default, not an unconditional CG gate.
+static BOOL keep_cg_intrinsic(const WN *tree)
+{
+  return Targ_CG_Intrinsic_Op(tree, INTRN_cg_intrinsic(WN_intrinsic(tree)));
+}
+
+// Use the existing CTZ64 runtime intrinsic for a non-native CTZ. Preserve
+// the single by-value operand and the I4 result. The first set bit of a
+// nonzero word has the same position after widening to unsigned 64 bits.
+static void lower_ctz_operand(WN *tree)
+{
+  WN *parm = WN_kid0(tree);
+  const TYPE_ID type = WN_rtype(parm);
+  Is_True(WN_kid_count(tree) == 1 && WN_operator(parm) == OPR_PARM &&
+          WN_Parm_By_Value(parm) && MTYPE_is_integral(type) &&
+          MTYPE_byte_size(type) <= 8, ("invalid CTZ operand"));
+  if (type != MTYPE_U8) {
+    WN_kid0(parm) = WN_Cvt(type, MTYPE_U8, WN_kid0(parm));
+    WN_set_rtype(parm, MTYPE_U8);
+    WN_set_ty(parm, MTYPE_To_TY(MTYPE_U8));
+  }
+  WN_intrinsic(tree) = INTRN_CTZ64;
+}
+
 /* ====================================================================
  *
  * WN *lower_expr(WN *block, WN *tree, LOWER_ACTIONS actions)
@@ -6027,9 +6052,11 @@ static WN *lower_expr(WN *block, WN *tree, LOWER_ACTIONS actions)
     if (INTRN_is_nary(WN_intrinsic(tree)))
       break;
 
-    if (INTRN_cg_intrinsic(WN_intrinsic(tree)) ||
-        Targ_CG_Intrinsic_Op(tree))
+    if (keep_cg_intrinsic(tree))
       break;
+
+    if (WN_intrinsic(tree) == INTRN_CTZ && Action(LOWER_INTRINSIC))
+      lower_ctz_operand(tree);
 
 #ifdef TARG_X8664
     if( ( (INTRINSIC)WN_intrinsic(tree) == INTRN_F8ANINT ) &&
@@ -7777,9 +7804,7 @@ static BOOL Equiv (WN* wn1, WN* wn2) {
    ==================================================================== */
 static BOOL has_call(WN *expr)
 {
-  if (WN_operator(expr) == OPR_INTRINSIC_OP &&
-      !INTRN_cg_intrinsic(WN_intrinsic(expr)) &&
-      !Targ_CG_Intrinsic_Op(expr))
+  if (WN_operator(expr) == OPR_INTRINSIC_OP && !keep_cg_intrinsic(expr))
     return TRUE;
   for (INT i = 0; i < WN_kid_count(expr); i++) {
     if (has_call(WN_kid(expr, i)))

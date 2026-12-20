@@ -5344,5 +5344,1181 @@
     "abi": "lp64d",
     "rounding": "nearbyint",
     "fixed": false
+  },
+  "ctz32-uint64-uint64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "uint64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint64-uint64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "uint64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint64-uint32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "uint32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint64-uint32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "uint32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint64-uint16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "uint16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint64-uint16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "uint16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint64-uint8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "uint8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint64-uint8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "uint8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint64-int64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "int64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint64-int64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "int64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint64-int32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "int32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint64-int32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "int32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint64-int16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "int16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint64-int16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "int16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint64-int8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "int8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint64-int8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint64_t",
+      "int8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int64-uint64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "uint64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int64-uint64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "uint64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int64-uint32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "uint32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int64-uint32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "uint32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int64-uint16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "uint16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int64-uint16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "uint16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int64-uint8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "uint8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int64-uint8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "uint8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int64-int64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "int64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int64-int64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "int64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int64-int32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "int32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int64-int32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "int32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int64-int16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "int16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int64-int16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "int16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int64-int8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "int8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int64-int8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int64_t",
+      "int8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint32-uint64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "uint64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint32-uint64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "uint64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint32-uint32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "uint32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint32-uint32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "uint32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint32-uint16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "uint16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint32-uint16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "uint16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint32-uint8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "uint8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint32-uint8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "uint8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint32-int64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "int64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint32-int64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "int64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint32-int32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "int32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint32-int32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "int32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint32-int16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "int16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint32-int16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "int16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint32-int8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "int8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint32-int8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint32_t",
+      "int8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int32-uint64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "uint64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int32-uint64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "uint64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int32-uint32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "uint32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int32-uint32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "uint32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int32-uint16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "uint16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int32-uint16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "uint16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int32-uint8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "uint8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int32-uint8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "uint8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int32-int64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "int64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int32-int64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "int64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int32-int32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "int32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int32-int32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "int32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int32-int16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "int16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int32-int16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "int16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int32-int8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "int8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int32-int8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int32_t",
+      "int8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint16-uint64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "uint64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint16-uint64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "uint64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint16-uint32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "uint32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint16-uint32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "uint32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint16-uint16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "uint16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint16-uint16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "uint16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint16-uint8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "uint8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint16-uint8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "uint8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint16-int64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "int64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint16-int64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "int64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint16-int32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "int32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint16-int32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "int32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint16-int16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "int16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint16-int16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "int16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint16-int8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "int8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint16-int8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint16_t",
+      "int8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int16-uint64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "uint64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int16-uint64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "uint64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int16-uint32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "uint32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int16-uint32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "uint32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int16-uint16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "uint16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int16-uint16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "uint16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int16-uint8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "uint8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int16-uint8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "uint8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int16-int64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "int64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int16-int64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "int64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int16-int32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "int32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int16-int32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "int32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int16-int16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "int16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int16-int16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "int16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int16-int8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "int8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int16-int8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int16_t",
+      "int8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint8-uint64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "uint64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint8-uint64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "uint64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint8-uint32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "uint32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint8-uint32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "uint32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint8-uint16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "uint16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint8-uint16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "uint16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint8-uint8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "uint8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint8-uint8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "uint8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint8-int64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "int64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint8-int64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "int64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint8-int32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "int32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint8-int32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "int32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint8-int16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "int16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint8-int16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "int16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-uint8-int8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "int8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-uint8-int8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "uint8_t",
+      "int8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int8-uint64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "uint64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int8-uint64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "uint64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int8-uint32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "uint32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int8-uint32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "uint32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int8-uint16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "uint16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int8-uint16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "uint16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int8-uint8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "uint8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int8-uint8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "uint8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int8-int64-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "int64_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int8-int64-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "int64_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int8-int32-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "int32_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int8-int32-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "int32_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int8-int16-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "int16_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int8-int16-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "int16_t"
+    ],
+    "abi": "lp64d"
+  },
+  "ctz32-int8-int8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "int8_t"
+    ],
+    "abi": "lp64"
+  },
+  "ctz32-int8-int8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": [
+      "int8_t",
+      "int8_t"
+    ],
+    "abi": "lp64d"
+  },
+  "popcount-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": "program",
+    "main": true,
+    "abi": "lp64"
+  },
+  "popcount-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/unop/popcount.c",
+    "sha256": "bf97e19f741d3c6af6fd27690cd330c60cba3f101f1261ff506c868f58676182",
+    "ctz": "program",
+    "main": true,
+    "abi": "lp64d"
+  },
+  "ctz-boundary-lp64": {
+    "source": "ctz-boundary.c",
+    "ctz": "pair",
+    "abi": "lp64"
+  },
+  "ctz-boundary-lp64d": {
+    "source": "ctz-boundary.c",
+    "ctz": "pair",
+    "abi": "lp64d"
   }
 }

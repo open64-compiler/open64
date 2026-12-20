@@ -1141,6 +1141,51 @@ See `before-after.csv`, `call-path.md`, `opencti-all.csv`, `qemu-all.csv`
 and `contrasts/lp64d/prototype/prototype.before-after.diff` under
 `artifacts/review/riscv/shared-cg/rv64-half-rounding-calls-o0/sha256-760ac3f739c82c51ea8916c1efca84aebad23b4d1cc21fe90f121332f8eb1b60`.
 
+## RV64 scalar count trailing zeros without Zbb at `-O0`
+
+The campaign recorded a timeout for `rvv/autovec/unop/popcount.c`.
+On parent `f52e368462`, the scalar RV64GC replay reached a specific
+diagnostic. The full source, 64 individually compiled `DEFCTZ32` kernels
+and one side-effect control reproduced it on both ABIs. GCC 14.3
+compiled all 132 with calls to `__ctzdi2`. The 64 kernels cover every
+ordered source and destination pair of signed and unsigned 8-, 16-,
+32- and 64-bit integers. Only the full source enters the upstream index.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| All 64 word-count loops and the full program stop at `RV64 count-trailing-zeros requires Zbb` on LP64 and LP64D. | The intrinsic table retained `INTRN_CTZ` for CG unconditionally. Shared call discovery and expression lowering both skipped the target query. RV64GC has neither `ctzw` nor `ctz`. | Both shared callers now use the target's effective decision. RV64 checks the selected ISA. For a non-native count, shared lowering widens the by-value operand after the C word conversion and uses the existing `INTRN_CTZ64` runtime entry. The result remains I4. |
+| A word and an XLEN count of post-incremented operands also failed in one expression. | The same intrinsic serves both widths. Narrowing the XLEN value or evaluating either operand twice would change the result or its side effects. | Preserve the XLEN operand and pass each argument once through ordinary call lowering. The control checks the sum of 31 and 63 and both updates. Two separate Zbb controls still emit native `ctzw` and `ctz`. |
+
+SimpLight and MIPS return the table default from `Targ_CG_Intrinsic_Op`
+in `be/com/{SL,MIPS}/betarget.cxx`, as do five other targets. Their
+previous decisions are unchanged by inspection. Shared call lowering
+uses `Handle_Call_Site` and the existing `Exp_Call` in each target's
+`exp_branch.cxx`. There is no new expander or host runtime dependency.
+The scalar tests link LLVM compiler-rt for the target.
+
+| ABI | New OpenCTI | New QEMU | Total OpenCTI including Zbb | Total QEMU including Zbb |
+| --- | ---: | ---: | ---: | ---: |
+| LP64 | 66/66 | 132/132 | 359/359 | 697/697 |
+| LP64D | 66/66 | 132/132 | 416/416 | 740/740 |
+| Both | 132/132 | 264/264 | 775/775 | 1,437/1,437 |
+
+The totals include 22 expected diagnostics and the two native controls.
+The run reached 12 concurrent OpenCTI cases. All 196 frontend inputs
+mapped and 1,095 images reopened with matching `ir_b2a -st -src` dumps.
+Of 619 prior positives, 617 had identical disassembly and relocations.
+For `struct_vect_run-10` on both ABIs, 336 section offsets changed.
+ELF symbol checks confirmed identical instructions, referenced objects
+and offsets within them. Both programs passed QEMU.
+
+The full 769-function program calls CTZ on zero for some elements.
+Its exit status does not define that result. The separate shift-based
+oracle uses only nonzero converted inputs and checks store guards.
+This is one upstream scalar replay. The original RVV profile, vector
+scans, higher optimization levels and full campaign remain deferred.
+See `before-after.csv`, `call-path.md`, `opencti-all.csv`, `qemu-all.csv`,
+`layout.csv` and `checkpoint/lp64d/ctz.before-after.diff` under
+`artifacts/review/riscv/shared-cg/rv64-ctz-runtime-o0/sha256-b897d6356ffd92d78371d31c69db005ae35771e3ff8619081ca7b86d17955f36`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

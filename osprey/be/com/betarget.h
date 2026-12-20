@@ -76,10 +76,10 @@ extern "C" {
 extern TOP TAS_To_TOP(WN *tas_wn);
 extern INT Copy_Quantum_Ratio(void);
 
-// True when the target can retain this high-level intrinsic expression
-// through shared lowering for native CG selection. Other forms continue
-// through the existing emulation or runtime-call lowering.
-extern BOOL Targ_CG_Intrinsic_Op(const WN *tree);
+// Return the effective CG decision for a borrowed intrinsic expression.
+// A target may override the table default in either direction. Call
+// discovery and lowering must agree, so this query must not mutate the tree.
+extern BOOL Targ_CG_Intrinsic_Op(const WN *tree, BOOL cg_default);
 
 // largest offset possible in small-frame stack model
 extern INT Max_Small_Frame_Offset;

@@ -219,14 +219,42 @@ this unit under `$CTI_GROUPS/Regression/Open64`, or point
 helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
+The scalar trailing-zero checks use one upstream program, `unop/popcount.c`.
+Each ABI runs its original main, all 64 individual `DEFCTZ32` source and
+destination pairs, and a word and XLEN post-increment control. OpenCTI
+copies each invocation and its definition from the pinned source. The
+independent caller counts low zero bits with shifts and checks the output
+width, untouched guards and zero-length calls. It uses nonzero inputs after
+conversion to unsigned int. The original program also calls CTZ on zero,
+whose result is undefined, so its exit status alone cannot establish
+correctness. The original vectorization checks remain deferred.
+
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/` including its `struct` subdirectory. The 250
+`gcc.target/riscv/rvv/autovec/` including its `struct` subdirectory. The 266
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM
 compiler-rt objects `extendhfsf2.o`, `truncsfhf2.o` and `truncdfhf2.o` under
 `OPEN64_RV64_LP64_COMPILER_RT` for LP64 and `OPEN64_RV64_COMPILER_RT`
-for LP64D.
+for LP64D. The trailing-zero checks also require `ctzdi2.o`, `ctzsi2.o`,
+`ffsdi2.o` and `popcountdi2.o` in the matching directories. Build those
+test runtime objects once from LLVM 23.1.7 before starting the workers.
+Use `clang` from that distribution and set `LLVM_PROJECT` to its source root.
+
+```sh
+for abi in lp64 lp64d; do
+    dest=$OPEN64_RV64_COMPILER_RT
+    if [ "$abi" = lp64 ]; then dest=$OPEN64_RV64_LP64_COMPILER_RT; fi
+    for name in ctzdi2 ctzsi2 ffsdi2 popcountdi2; do
+        clang --target=riscv64-unknown-elf -march=rv64gc -mabi="$abi" \
+            -O2 -ffreestanding -fno-stack-protector \
+            -c "$LLVM_PROJECT/compiler-rt/lib/builtins/$name.c" -o "$dest/$name.o"
+    done
+done
+```
+
+The callers and test programs use `-O0`. The separate native Zbb controls
+live in `Regression/Open64/RISCV64` as `qemu-zbb-ctz-lp64{,d}.case`.
 
 For the 12 math programs and 16 additional hosted mains using
 `stdint-gcc.h`, set `OPEN64_RV64_LLVM_LIBC_INCLUDE` to

@@ -514,6 +514,42 @@ def libc_headers(folder, compiler=None, math=True):
         assert {p for p in headers if p.name == name} == {wanted}, (compiler, name)
 
 
+def isolate_ctz_loop(folder, source, spec):
+    """Retain one exact DEFCTZ32 invocation alongside its pinned upstream source."""
+    text = source.read_text()
+    start = text.index("#define DEFCTZ32(")
+    end = text.index("#define DEFFFS64(", start)
+    dest, src = spec["ctz"]
+    invocation = f"DEFCTZ32 ({dest}, {src})"
+    assert text.count(invocation) == 1
+    kernel = folder / (f"ctz32-{dest[:-2]}-{src[:-2]}.c")
+    kernel.write_text('#include "stdint-gcc.h"\n' + text[start:end] + invocation + "\n")
+    return kernel
+
+
+def check_ctz(folder, asm, whirl, spec):
+    """Require shared CTZ lowering and real runtime relocations without Zbb."""
+    form = spec["ctz"]
+    words, wide = (128, 128) if form == "program" else (2 if form == "pair" else 1, 0)
+    assert len(re.findall(r"I4INTRINSIC_OP .*?,CTZ>", whirl)) == words
+    assert len(re.findall(r"I4INTRINSIC_OP .*?,CTZ64>", whirl)) == wide
+    assert not re.search(r"(?m)^\s*ctzw?\s", asm)
+    assert len(re.findall(r"(?m)^\s*jal x1,__ctzdi2\s", asm)) == words + wide
+    elf = (folder / "open64-elf.stdout").read_text()
+    assert len(re.findall(r"R_RISCV_JAL\s+\w+\s+__ctzdi2\s", elf)) == words + wide
+    if form == "program":
+        assert whirl.count("FUNC_ENTRY ") == 769 and re.search(r"FUNC_ENTRY <[^>]+,main>", whirl)
+    elif form == "pair":
+        assert "U4PARM " in whirl and "U8PARM " in whirl
+    else:
+        dest, src = form
+        assert f",ctz32_{dest}{src}>" in whirl and "U4PARM " in whirl
+        size = int(re.search(r"\d+", dest)[0]) // 8
+        store = {1: "sb", 2: "sh", 4: "sw", 8: "sd"}[size]
+        assert re.search(rf"[IU]{size}ISTORE ", whirl)
+        assert re.search(rf"(?m)^\s*{store}\s", asm)
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
@@ -521,7 +557,7 @@ def check_lowering(folder, source, spec):
     hosted_arrays = spec.get("array_main") in ("interleaved", "multiply")
     if spec.get("llvm_math") or hosted_arrays:
         extra = libc_headers(folder) + ["-std=gnu99"]
-    elif spec.get("array_main") == "values":
+    elif spec.get("array_main") == "values" or spec.get("ctz") == "program":
         shutil.copyfile("array-assert.h", folder / "assert.h")
         extra = ["-I.", "-std=gnu99"]
         if spec.get("main"):
@@ -542,6 +578,9 @@ def check_lowering(folder, source, spec):
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
     if hosted_arrays:
         libc_headers(folder, "open64", math=False)
+    if "ctz" in spec:
+        check_ctz(folder, asm, whirl, spec)
+        return
     if spec.get("llvm_math"):
         libc_headers(folder, "open64")
         assert re.search(r"FUNC_ENTRY <[^>]+,main>", whirl)
@@ -619,6 +658,7 @@ def check_execution(folder, source, spec):
     supply a caller for compile-only kernels and strengthen min/max and
     integer conversion checks where upstream mains omit an operation.
     Retain loop lists, direct signatures and test callees for the other families.
+    Link scalar CTZ checks against the selected ABI's LLVM runtime objects.
     """
     abi = spec["abi"]
     gcc = os.environ["OPEN64_RV64_GCC14"]
@@ -627,7 +667,16 @@ def check_execution(folder, source, spec):
     driver = "update-driver.c"
     defines = []
     values = spec.get("array_main") == "values"
-    if values:
+    if "ctz" in spec:
+        driver = "ctz-driver.c"
+        shutil.copyfile("array-entry.c", folder / "array-entry.c")
+        form = spec["ctz"]
+        if form in ("program", "pair"):
+            defines = ["-DCHECK_" + form.upper()]
+        else:
+            dest, src = form
+            defines = [f"-DDEST={dest}", f"-DSRC={src}", f"-DLOOP=ctz32_{dest}{src}"]
+    elif values:
         shutil.copyfile("array-entry.c", folder / "array-entry.c")
         driver = "value-driver.c"
         defines = ["-DHALF_TO_DOUBLE", "-D" + spec.get("probe", "UPSTREAM")]
@@ -701,7 +750,8 @@ def check_execution(folder, source, spec):
         driver = "scalar-driver.c"
         defines = [f"-DINDEX_CASE={spec['index_case']}", f"-DMASKED={int(spec['masked'])}"]
     shutil.copyfile(driver, folder / driver)
-    source_flags = ["-fno-stack-protector", "-I."] if "array_main" in spec else []
+    arrays = "array_main" in spec or spec.get("ctz") == "program"
+    source_flags = ["-fno-stack-protector", "-I."] if arrays else []
     if spec.get("llvm_math"):
         source_flags = libc_headers(folder) + ["-fno-stack-protector", "-std=gnu99"]
     elif values or spec.get("array_main") in ("product", "local", "operand", "interleaved", "multiply"):
@@ -742,7 +792,12 @@ def check_execution(folder, source, spec):
         reference = ["reference.o"]
     runtime = Path(os.environ["OPEN64_RV64_LP64_COMPILER_RT" if abi == "lp64"
                               else "OPEN64_RV64_COMPILER_RT"])
-    runtime_objects = [runtime / "extendhfsf2.o", runtime / "truncsfhf2.o"]
+    if "ctz" in spec:
+        runtime_objects = [runtime / "ctzdi2.o", runtime / "ctzsi2.o"]
+        if spec["ctz"] == "program":
+            runtime_objects.extend([runtime / "popcountdi2.o", runtime / "ffsdi2.o"])
+    else:
+        runtime_objects = [runtime / "extendhfsf2.o", runtime / "truncsfhf2.o"]
     if "array_main" in spec or spec.get("llvm_math") or spec.get("math_call") in ("absolute", "fabs"):
         runtime_objects.insert(0, runtime / "truncdfhf2.o")
     if spec.get("nan"):
@@ -763,7 +818,7 @@ def check_execution(folder, source, spec):
 
 
 def main():
-    """Pin each source and included template before compiling the retained copy."""
+    """Pin each source and template before compiling it or isolating a named loop."""
     if not __debug__:
         raise RuntimeError("The OpenCTI scalar checks require Python assertions")
     case = Path(sys.argv[1])
@@ -781,6 +836,8 @@ def main():
     source = Path(shutil.copyfile(source, folder / source.name))
     if "sha256" in spec:
         assert hashlib.sha256(source.read_bytes()).hexdigest() == spec["sha256"]
+    if isinstance(spec.get("ctz"), list):
+        source = isolate_ctz_loop(folder, source, spec)
     if "rejection" in spec:
         compile_open64(folder, source, spec["abi"], rejection=spec["rejection"])
     else:
