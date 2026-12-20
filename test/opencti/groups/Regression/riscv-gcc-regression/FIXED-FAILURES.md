@@ -731,6 +731,51 @@ their baselines. All 305 validation images reopened with identical
 See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
 under `artifacts/review/riscv/shared-cg/rv64-half-rounding-o0/sha256-8559a52a58c993faa3859472594833c8f240cc7a629170a7052e901a2fca9ee1`.
 
+## RV64 scalar half math calls at `-O0`
+
+On parent `dec312684a`, 14 distinct GCC source packets failed before
+WHIRL on both RV64GC/LP64 and RV64GC/LP64D. Twelve involve half
+builtins and two use the double prototype of `__builtin_fabs`.
+Only the scalar C loops were replayed. The original vector profiles
+and instruction scans remain deferred.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Five sign-copy sources, four conditional unary sources and three square-root sources stopped at the half-expression check. | Clang declares these builtins with `__fp16`. The mapper recognized only the unary rounding family and missed half call results promoted in an arithmetic expression or conditional arm. | Extend the existing named math call path by Clang ID and arity. Validate each half read and losslessly representable floating literal. Use `SetCallParm` and the existing ABI carriers. Keep calls within the selected expression and store two bytes. |
+| `abs-1.c` and `abs-rv64gcv.c` rejected the argument of `fabs`. | The half read could widen to float, but the generic builtin takes double. | Widen exactly through F4 to F8, make the ordinary `fabs` call and narrow directly with `__truncdfhf2`. |
+| In the first executable trial, three LP64 sign products failed and both LP64D generic absolute-value cases returned wrong bits. | A bit reinterpretation or further widening hid the direct return-register load from shared `vho_lower_comma`. A sibling conversion reused `a0` on LP64. LP64D passed the single result to `fabs` without `fcvt.d.s`. | Make the return-register load the value of `COMMA`, then reinterpret or widen its result. Existing VHO preserves the first operand. The two conversions feed distinct multiply operands and `fabs` receives a double. |
+| A discarded call passed 2049.0 as an F8 argument to a half callee. A nested discarded call crashed in `SetCallParm`. | Both skipped the enclosing assignment and promotion checks. Parameter construction assumed every remaining argument was a cast. | Validate named arguments during call traversal too. Reject unsupported nested calls and lossy conversions before WHIRL. Six expected-error cases cover used and discarded results across the two ABIs. |
+| The first OpenCTI staging attempt tried to execute `math-driver.c`. | Test support filenames were placed on the timeout line. | Stage the five helper sources in `TEST_AUXFILES`. Keep the 90-second limit. Exclude this setup failure and intermediate compiler attempts from the final totals. |
+
+The normal float and double builtin path supplies the named call. A
+named half argument uses U4 on LP64 and NaN-boxed F8 on LP64D.
+The backend driver enters `CG_Generate_Code`, then
+`Convert_WHIRL_To_OPs` and `Handle_Call_Site` dispatch to `Exp_Call`.
+Shared allocation, frame finalization and emission remain unchanged.
+SimpLight shares the VHO contract and uses `SL/exp_branch.cxx` for
+`Exp_Call` and `SL/expand.cxx` for `Expand_Copy`, `Expand_Select` and
+`Expand_Float_To_Float`. It has no equivalent Clang half spelling or
+RV64 NaN-boxing rule. No CG source, WHIRL format or optimizer changed.
+
+**New checks** — 34/34 OpenCTI and 56/56 QEMU. The 28 positive
+source/ABI pairs exercise 81 half loops per ABI. The GCC 14.3 caller
+compares the two separately linked implementations against independent
+expected bits and guards. Both links use Clang-built test callees.
+Application links need the corresponding math symbols. Exact roots,
+signs and argument transport are covered. General libm rounding,
+exception flags and signaling NaNs are outside this check.
+
+**Combined targeted rerun** — 289/289 OpenCTI (267 positive and
+22 expected errors) and 467/467 QEMU executions. LP64 contributed
+116 checks and 212 executions. LP64D contributed 173 and 255.
+Six executions are additional register and storage controls.
+The 239 prior positive disassemblies matched their baselines.
+All 335 validation images reopened with identical `ir_b2a -st -src`
+output. These totals cover the targeted scalar units.
+
+See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
+under `artifacts/review/riscv/shared-cg/rv64-half-math-o0/sha256-9de052f97f0ab70017c0496d49e86ae2ccf7c97644ad9e73f7b39521636fb466`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

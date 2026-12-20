@@ -64,12 +64,21 @@ modes. This tests the call ABI and value transport. Application links need
 the corresponding math symbols. Libm exception flags and signaling NaNs
 are outside this test.
 
+Fourteen additional sources exercise scalar sign copy, absolute value and
+square root, including conditional and product expressions. Each ABI checks
+81 half loops listed in `math-cases.h`. The GCC caller compares output bits
+and guard elements independently for the two compiled objects. The test
+callees in `math-library.c` provide the external symbols for both links.
+The inputs include signed zero, distinct multiply operands and exact roots.
+These checks cover scalar calls and result transport. They do not certify a
+production math library, arbitrary root rounding or exception flags.
+
 The two `half-update` checks use LP64 and LP64D to exercise scalar binary16
 addition, subtraction, multiplication, division and single evaluation of
 an indexed destination. Each positive check runs the same GCC caller against the
 Open64 and GCC implementations in separate freestanding QEMU executables.
 
-Fourteen expected-error checks cover both ABIs. A compound update used
+Twenty expected-error checks cover both ABIs. A compound update used
 as a condition would need floating truth semantics for signed zero.
 An update with a float right operand calls for a different computation
 type. Both must produce a frontend diagnostic and leave no image or
@@ -78,8 +87,10 @@ check that a ninth half argument and a write to the formal itself still
 receive a diagnostic. Two checks reject the inexact integer
 argument 2049 until the mapper can round it to half before selection.
 Two more reject conversion of a half value to a 128-bit integer.
-The last two check that passing 2049 to `__builtin_ceilf16` still
-requires a real conversion.
+Four check that passing 2049 to `__builtin_ceilf16` or 2049.0
+to `__builtin_copysignf16` still requires a real conversion.
+Four more require a diagnostic when a discarded call would narrow an
+inexact argument or consume a nested half call without a supported cast.
 
 ## Running the unit
 
@@ -91,11 +102,11 @@ helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop}`. The 93
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop}`. The 107
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM
-compiler-rt objects `extendhfsf2.o` and `truncsfhf2.o` under
+compiler-rt objects `extendhfsf2.o`, `truncsfhf2.o` and `truncdfhf2.o` under
 `OPEN64_RV64_LP64_COMPILER_RT` for LP64 and `OPEN64_RV64_COMPILER_RT`
 for LP64D.
 

@@ -396,35 +396,55 @@ C2W_binary16_minmax(const CallExpr *call)
   return OPERATOR_UNKNOWN;
 }
 
-// These Clang library builtins follow the ordinary float and double call
-// path. Only the implicit change of half spelling may be peeled at the ABI
-// boundary. A wider operand would first require real narrowing.
+// Match Clang library IDs and arity, leaving operand validation to the
+// visitor. Like their float and double siblings these use ordinary calls.
 bool
-C2W_Is_Binary16_Rounding(const CallExpr *call)
+C2W_Is_Binary16_Library_Call(const CallExpr *call)
 {
 #if LLVM_VERSION_MAJOR >= 19
-  if (!call || !call->getType()->isHalfType() || call->getNumArgs() != 1)
-    return false;
-  const auto *arg = dyn_cast<ImplicitCastExpr>(call->getArg(0));
-  if (!arg || arg->getCastKind() != CK_FloatingCast ||
-      !arg->getType()->isHalfType() || !arg->getSubExpr()->getType()->isFloat16Type())
+  if (!call || !call->getType()->isHalfType())
     return false;
   switch (call->getBuiltinCallee()) {
+  case Builtin::BI__builtin_copysignf16:
+    return call->getNumArgs() == 2;
+  case Builtin::BI__builtin_fabsf16:
+  case Builtin::BI__builtin_sqrtf16:
   case Builtin::BI__builtin_ceilf16:
   case Builtin::BI__builtin_floorf16:
   case Builtin::BI__builtin_rintf16:
   case Builtin::BI__builtin_roundf16:
   case Builtin::BI__builtin_roundevenf16:
   case Builtin::BI__builtin_truncf16:
-    return true;
+    return call->getNumArgs() == 1;
   }
 #endif
   return false;
 }
+
+// Obtain the exact binary16 payload of a floating literal argument, e.g.
+// the magnitude in copysignf16(1.0, x). Never discard a dynamic conversion.
+bool
+C2W_Binary16_Exact_Argument(const Expr *arg, UINT64 &bits)
+{
+  const auto *cast = dyn_cast<ImplicitCastExpr>(arg);
+  if (!cast || !cast->getType()->isHalfType() || cast->getCastKind() != CK_FloatingCast)
+    return false;
+  const auto *literal = dyn_cast<FloatingLiteral>(cast->getSubExpr()->IgnoreParens());
+  if (!literal)
+    return false;
+  llvm::APFloat value = literal->getValue();
+  bool loses_info = false;
+  if (value.convert(llvm::APFloat::IEEEhalf(), llvm::APFloat::rmNearestTiesToEven,
+                    &loses_info) != llvm::APFloat::opOK || loses_info)
+    return false;
+  bits = value.bitcastToAPInt().getZExtValue();
+  return true;
+}
 #endif
 
 // Translate Clang builtins to WHIRL. Half constants use the literal payload
-// until ABI lowering. Preserve the source width of RV64 legacy atomics.
+// until ABI lowering. Leave named half library calls to ConvertCallExpr
+// before generic expression promotion. Preserve RV64 legacy atomic widths.
 Result
 WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *decl,
                                      unsigned builtin_id, BOOL retv) {
@@ -433,6 +453,10 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
   if (builtin_id >= Builtin::FirstTSBuiltin)
     return ConvertTargetBuiltinExpr(expr, decl, builtin_id);
 
+#ifdef TARG_RISCV64
+  if (C2W_Is_Binary16_Library_Call(expr))
+    return Result::nwNone();
+#endif
   TY_IDX ty = _builder->TB().ConvertType(expr->getType());
   TYPE_ID ret_mtype = TY_mtype(ty);
 

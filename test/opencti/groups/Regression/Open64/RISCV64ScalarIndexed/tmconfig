@@ -1,7 +1,7 @@
 UNIT_DRIVER=script-driver.pl
 SCRIPT_TEST_COLLECTION_HOOK=collect-riscv.sh
 SCRIPT_TEST_INVOKER=./check.sh
-TEST_AUXFILES=check.sh indexed.py inputs.json scalar-driver.c half-update.c update-driver.c half-condition.c half-mixed.c formal-driver.c formal-excess.c formal-write.c choice-driver.c choice-lazy.c choice-lazy-driver.c conditional-driver.c conditional-lazy.c conditional-lazy-driver.c minmax-driver.c minmax-reference.c minmax-lazy.c minmax-inexact.c cast-driver.c cast-wide.c rounding-driver.c rounding-library.c rounding-inexact.c
+TEST_AUXFILES=check.sh indexed.py inputs.json scalar-driver.c half-update.c update-driver.c half-condition.c half-mixed.c formal-driver.c formal-excess.c formal-write.c choice-driver.c choice-lazy.c choice-lazy-driver.c conditional-driver.c conditional-lazy.c conditional-lazy-driver.c minmax-driver.c minmax-reference.c minmax-lazy.c minmax-inexact.c cast-driver.c cast-wide.c rounding-driver.c rounding-library.c rounding-inexact.c math-driver.c math-library.c math-lossy.c math-discard.c math-nested.c
 RUN_TESTS_CHECK_EXIT=true
 OUTPUT_COMPARE=true
 MASTER_FILE_PATH=../Masters

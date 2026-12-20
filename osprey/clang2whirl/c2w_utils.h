@@ -92,9 +92,13 @@ bool C2W_Is_Binary16_Literal(const clang::Expr *expr);
 // Other calls return OPERATOR_UNKNOWN and retain their ordinary ABI rules.
 OPERATOR C2W_binary16_minmax(const clang::CallExpr *call);
 
-// Recognize unary half rounding builtins whose __fp16 argument is a
-// representation-preserving cast from _Float16. No AST nodes are changed.
-bool C2W_Is_Binary16_Rounding(const clang::CallExpr *call);
+// Identify library calls with a named half ABI. The visitor checks the
+// arguments separately. Neither helper changes the borrowed AST.
+bool C2W_Is_Binary16_Library_Call(const clang::CallExpr *call);
+
+// Return the bits of an exact floating literal cast to __fp16.
+// Leave bits untouched if this argument needs evaluation or rounding.
+bool C2W_Binary16_Exact_Argument(const clang::Expr *arg, UINT64 &bits);
 
 // Append a binary16 runtime conversion to the current block. The supplied
 // half type describes the ABI carrier. Widening yields F4 and narrowing

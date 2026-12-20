@@ -1394,7 +1394,7 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
 
 // Fill the call's by-value parameter nodes and advance the insertion index.
 // An unnamed RV64 binary16 uses the integer payload carrier on either ABI.
-// A half rounding builtin uses the named carrier of its original half read.
+// Named half library arguments carry a checked half read or exact literal.
 void
 WhirlExprBuilder::SetCallParm(const clang::CallExpr *expr, WN *wn, int &start_offset) {
   int parm_idx = start_offset;
@@ -1403,11 +1403,20 @@ WhirlExprBuilder::SetCallParm(const clang::CallExpr *expr, WN *wn, int &start_of
   const auto *prototype = pointer ? pointer->getPointeeType()->getAs<FunctionProtoType>() : nullptr;
 #endif
   for (const Expr *args : expr->arguments()) {
+    WN *arg_wn = NULL;
 #ifdef TARG_RISCV64
-    if (C2W_Is_Binary16_Rounding(expr))
-      args = cast<ImplicitCastExpr>(args)->getSubExpr();
+    if (C2W_Is_Binary16_Library_Call(expr)) {
+      UINT64 bits;
+      if (C2W_Binary16_Exact_Argument(args, bits)) {
+        const TY_IDX carrier = _builder->TB().Convert_abi_value_type(args->getType());
+        arg_wn = RV64_Binary16_Carrier(WN_Intconst(MTYPE_U4, bits), carrier);
+      } else {
+        args = cast<ImplicitCastExpr>(args)->getSubExpr();
+      }
+    }
 #endif
-    WN *arg_wn = ConvertToNode(args);
+    if (!arg_wn)
+      arg_wn = ConvertToNode(args);
     TY_IDX arg_ty_idx = _builder->TB().Convert_abi_value_type(args->getType());
 #ifdef TARG_RISCV64
     if (args->getType()->isFloat16Type()) {
@@ -4027,15 +4036,51 @@ Find_non_derived_to_base(const CastExpr* expr) {
   return sub;
 }
 
+#ifdef TARG_RISCV64
+// Finish a half promotion using the caller's block and value exactly once.
+// vho_lower_comma saves a direct Return_Val_Preg load before a sibling
+// call. Keep the LP64 bit reinterpretation outside that COMMA so VHO sees
+// the load. Apply any further widening to the protected F4 result.
+static WN *
+RV64_Half_Promotion(WN *block, WN *value, TYPE_ID target)
+{
+  if (WN_operator(value) == OPR_TAS) {
+    WN *bits = WN_kid0(value);
+    WN_kid0(value) = WGEN_CreateComma(WN_rtype(bits), block, bits);
+  } else {
+    value = WGEN_CreateComma(MTYPE_F4, block, value);
+  }
+  return target == MTYPE_F8 ? WN_Cvt(MTYPE_F4, MTYPE_F8, value) : value;
+}
+#endif
+
 // Convert the Clang AST cast to WHIRL. RV64 integer-to-half stores narrow
 // an exact F4 value to U2. Half-to-integer casts widen the payload to F4 before
 // truncating toward zero. Real-to-half casts round directly from their
-// original width. A half library result needs only payload extraction.
-// Runtime calls stay inside the cast expression.
+// original width. A named half call may supply a payload directly or
+// widen to F4 inside its own arm. Half reads widen exactly via F4 to F8.
+// Runtime calls stay inside the cast expression with their return-register
+// loads visible to shared COMMA lowering.
 Result
 WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
   TRACE_FUNC();
   const Expr *sub = expr->getSubExpr();
+#ifdef TARG_RISCV64
+  if (expr->getCastKind() == CK_FloatingCast &&
+      C2W_Is_Binary16_Library_Call(dyn_cast<CallExpr>(sub->IgnoreParens()))) {
+    const TY_IDX target = _builder->TB().ConvertType(expr->getType());
+    if (expr->getType()->isFloat16Type())
+      return Result::nwNode(RV64_Binary16_Payload(ConvertToNode(sub)), target);
+    if (expr->getType()->isSpecificBuiltinType(BuiltinType::Float)) {
+      const SRCPOS position = SetSrcPos(getLocation(expr));
+      const TY_IDX carrier = _builder->TB().Convert_abi_value_type(sub->getType());
+      WN *block = WhirlBlockUtil::nwBlock();
+      WN *value = RV64_Emit_Binary16_Conversion(ConvertToNode(sub), carrier, true, position);
+      WhirlBlockUtil::popCurrentBlock();
+      return Result::nwNode(RV64_Half_Promotion(block, value, MTYPE_F4), target);
+    }
+  }
+#endif
   TY_IDX from_ty = _builder->TB().ConvertType(sub->getType());
   TY_IDX to_ty = _builder->TB().ConvertType(expr->getType());
   SRCPOS spos = SetSrcPos(getLocation(expr));
@@ -4052,9 +4097,6 @@ WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
   }
   if (kind == CK_FloatingCast &&
       (expr->getType()->isFloat16Type() || sub->getType()->isFloat16Type())) {
-    if (expr->getType()->isFloat16Type() &&
-        C2W_Is_Binary16_Rounding(dyn_cast<CallExpr>(sub->IgnoreParens())))
-      return Result::nwNode(RV64_Binary16_Payload(ConvertToNode(sub)), to_ty);
     WN *block = WhirlBlockUtil::nwBlock();
     const bool widen = sub->getType()->isFloat16Type();
     const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(
@@ -4062,6 +4104,8 @@ WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
     WN *value = widen ? Convert_RV64_Binary16_Expr(sub, half_ty, spos)
                       : RV64_Narrow_To_Half_Storage(ConvertToNode(sub), half_ty, spos);
     WhirlBlockUtil::popCurrentBlock();
+    if (widen)
+      return Result::nwNode(RV64_Half_Promotion(block, value, TY_mtype(to_ty)), to_ty);
     return Result::nwNode(WGEN_CreateComma(WN_rtype(value), block, value), to_ty);
   }
   if (kind == CK_FloatingToIntegral && sub->getType()->isFloat16Type()) {

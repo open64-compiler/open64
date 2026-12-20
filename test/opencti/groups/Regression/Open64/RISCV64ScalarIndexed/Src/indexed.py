@@ -1,4 +1,4 @@
-"""Verify scalar updates, arithmetic, casts, rounding and stores through shared CG and QEMU."""
+"""Verify scalar arithmetic, casts, math calls and stores through shared CG and QEMU."""
 import hashlib
 import json
 import os
@@ -201,11 +201,65 @@ def check_rounding(folder, asm, whirl, spec):
             assert ("fmv.w.x" if typ == "float" else "fmv.d.x") in code, name
 
 
+def math_functions(form):
+    """Yield half function names, signatures, result rules and lengths from the C templates."""
+    if form.startswith(("unary", "root")):
+        op = "sqrt" if form.startswith("root") else "fabs"
+        yield "test__Float16___builtin_" + op + "f16", "CHOOSE", op, 17
+        if op == "fabs":
+            yield "test__Float16_neg", "CHOOSE", "neg", 17
+    elif form in ("copy", "conditional"):
+        for op in ("copysign", "xorsign", "ncopysign"):
+            yield op + "__Float16", "PAIR", op, 17
+            yield op + "s__Float16", "SCALAR", op, 17
+    elif form == "absolute":
+        yield "vabs__Float16", "ARRAY", "fabs", 17
+    elif form in ("sqrt", "fabs"):
+        for power in range(1, 12):
+            yield f"{form}__Float16{1 << power}", "FIXED", form, 1 << power
+    else:
+        assert form in ("product", "sign", "scalar")
+        for power in range(12):
+            yield (f"sgnj__Float16{1 << power}", "VALUE" if form == "scalar" else "BOTH",
+                   "xorsign" if form == "product" else "copysign", 1 << power)
+
+
+def check_math_calls(folder, asm, whirl, spec):
+    """Check every half body, including the ordinary double fabs prototype and lazy arms."""
+    form = spec["math_call"]
+    functions = {body.splitlines()[0].split(">")[0].split(",")[-1]: body
+                 for body in whirl.split("FUNC_ENTRY ")[1:]}
+    assert {k for k in functions if "Float16" in k} == {x[0] for x in math_functions(form)}
+    elf = (folder / "open64-elf.stdout").read_text()
+    for name, signature, op, _ in math_functions(form):
+        body = functions[name]
+        code = asm.split(name + ":", 1)[1].split(".globl", 1)[0]
+        assert "U2ISTORE" in body and re.search(r"(?m)^\s*sh\s", code), name
+        if signature == "CHOOSE" or form == "conditional":
+            assert "CSELECT" in body, name
+        if op == "neg":
+            assert "U4BXOR" in body and "0x8000" in body, name
+            continue
+        symbol = "copysignf16" if op.endswith("sign") else op + "f16"
+        carrier = "U4" if spec["abi"] == "lp64" else "F8"
+        if form in ("absolute", "fabs"):
+            symbol, carrier = "fabs", "F8"
+            assert "F8F4CVT" in body and "__truncdfhf2" in body, name
+        assert re.search(rf"{carrier}CALL .*?,{symbol}>", body), name
+        assert re.search(rf"jal x1,{symbol}\s", code), name
+        assert re.search(rf"R_RISCV_(?:JAL|CALL|CALL_PLT)\s+\w+\s+{symbol}\s", elf), name
+        if op == "xorsign":
+            assert "F4MPY" in body and "fmul.s" in code, name
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
     asm, whirl = compile_open64(folder, source, abi)
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if "math_call" in spec:
+        check_math_calls(folder, asm, whirl, spec)
+        return
     if "rounding" in spec:
         check_rounding(folder, asm, whirl, spec)
         return
@@ -245,16 +299,24 @@ def check_lowering(folder, source, spec):
 
 
 def check_execution(folder, source, spec):
-    """Run one GCC caller against both objects. Retain every cast and rounding
-    loop in a generated header. Rounding tests supply both objects with the
-    same test callees. Only GCC needs those for min/max.
+    """Run one GCC caller against both objects. Retain the cast, rounding
+    and math loop lists. Named library calls use common test callees.
+    Only GCC needs the min/max definitions.
     """
     abi = spec["abi"]
     gcc = os.environ["OPEN64_RV64_GCC14"]
     options = flags(abi) + ["-fno-pic", "-fno-pie", "-msmall-data-limit=0"]
     driver = "update-driver.c"
     defines = []
-    if "rounding" in spec:
+    if "math_call" in spec:
+        driver = "math-driver.c"
+        form = spec["math_call"]
+        variant = int(form[-1]) if form.startswith(("unary", "root")) else 0
+        defines = [f"-DVARIANT={variant}", f"-DCONDITIONAL={int(form == 'conditional')}"]
+        (folder / "math-cases.h").write_text("".join(
+            f"CHECK({name}, {signature}, {op.upper()}, {count})\n"
+            for name, signature, op, count in math_functions(form)))
+    elif "rounding" in spec:
         driver = "rounding-driver.c"
         op = spec["rounding"]
         mode = ("roundeven", "trunc", "floor", "ceil", "round", "rint").index(op)
@@ -296,12 +358,15 @@ def check_execution(folder, source, spec):
     assemble(folder, "gcc", abi)
     assemble(folder, "caller", abi)
     reference = []
-    if "minmax" in spec or "rounding" in spec:
+    if "minmax" in spec or "rounding" in spec or "math_call" in spec:
         # GCC 14 emits calls even at -O0 on RV64GC. Keep the test freestanding
         # and check the answers independently with integer bit comparisons.
         helper = "minmax-reference.c"
         extra = []
-        if "rounding" in spec:
+        if "math_call" in spec:
+            helper = "math-library.c"
+            extra = ["-msmall-data-limit=0", "-fno-stack-protector", "-fno-math-errno"]
+        elif "rounding" in spec:
             helper = "rounding-library.c"
             extra = [*defines, "-msmall-data-limit=0", "-fno-stack-protector"]
             elf = (folder / "gcc-elf.stdout").read_text()
@@ -314,11 +379,13 @@ def check_execution(folder, source, spec):
         reference = ["reference.o"]
     runtime = Path(os.environ["OPEN64_RV64_LP64_COMPILER_RT" if abi == "lp64"
                               else "OPEN64_RV64_COMPILER_RT"])
+    if spec.get("math_call") in ("absolute", "fabs"):
+        reference.append(runtime / "truncdfhf2.o")
     for label in ("open64", "gcc"):
         run(folder, label + "-link", [
             llvm_tool("ld.lld"), "-m", "elf64lriscv", "--no-relax", "-static",
             "-e", "_start", "-o", label + ".elf", "caller.o", label + ".o",
-            *(reference if label == "gcc" or "rounding" in spec else []),
+            *(reference if label == "gcc" or "minmax" not in spec else []),
             runtime / "extendhfsf2.o", runtime / "truncsfhf2.o",
         ])
         run(folder, label + "-qemu", [os.environ["OPEN64_QEMU_RISCV64"], label + ".elf"])
