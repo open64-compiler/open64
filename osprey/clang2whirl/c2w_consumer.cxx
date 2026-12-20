@@ -262,12 +262,13 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
   }
 
   // A named half argument must fit the same register bank at both ends.
-  // Use the visible C definition for storage functions, without assuming
-  // anything about the body or stripping qualifiers from the declaration.
+  // Require a visible definition except for the typed half libm fallbacks.
+  // Check the same calling convention and register limits for both.
   bool
   Is_half_storage_function(const FunctionDecl *fn) const
   {
-    if (!fn || !fn->doesThisDeclarationHaveABody() || !fn->hasPrototype() ||
+    if (!fn || (!fn->doesThisDeclarationHaveABody() && !C2W_Is_Half_Rounding_Prototype(fn)) ||
+        !fn->hasPrototype() ||
         fn->isVariadic() || fn->getType()->castAs<clang::FunctionType>()->getCallConv() != CC_C ||
         !(fn->getReturnType()->isVoidType() || fn->getReturnType()->isScalarType()) ||
         !Has_register_formals(fn, true))
@@ -488,7 +489,11 @@ public:
   // Validate each return of a half-result function at the ABI boundary.
   // Reject complex-half signatures before generic aggregate ABI handling.
   // Scope the lazy parent map to this definition while the TU is being built.
+  // Injected prototypes alone require no code generation. Check their uses
+  // at the call site under the current ABI and optimization level.
   bool TraverseFunctionDecl(FunctionDecl *decl) {
+    if (C2W_Is_Half_Rounding_Prototype(decl))
+      return true;
     if (decl->doesThisDeclarationHaveABody()) {
       _half_body = decl->getBody();
       _half_parents.reset();

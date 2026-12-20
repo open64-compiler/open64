@@ -380,6 +380,27 @@ C2W_Binary16_Builtin(const CallExpr *call, UINT64 &bits)
 }
 
 #ifdef TARG_RISCV64
+// Share the fallback signature check between admission and symbol creation.
+// An ordinary declaration, definition or different prototype keeps its name.
+bool
+C2W_Is_Half_Rounding_Prototype(const FunctionDecl *decl)
+{
+#if LLVM_VERSION_MAJOR >= 19
+  if (!decl || !decl->getIdentifier() || decl->getBuiltinID() ||
+      decl->doesThisDeclarationHaveABody() || !decl->isExternC() ||
+      !decl->hasPrototype() || decl->isVariadic() || decl->getNumParams() != 1 ||
+      !decl->getParamDecl(0)->getType()->isFloat16Type())
+    return false;
+  llvm::StringRef spelling = decl->getName();
+#define C2W_HALF_ROUNDING(name, result, kind) \
+  if (spelling == "__builtin_" #name) \
+    return decl->getReturnType()->isSpecificBuiltinType(BuiltinType::kind);
+#include "c2w_half_rounding.def"
+#undef C2W_HALF_ROUNDING
+#endif
+  return false;
+}
+
 // Admission and expression lowering must agree on the two half builtins.
 // Use Clang's identity so an ordinary function never acquires builtin semantics.
 OPERATOR

@@ -101,6 +101,18 @@ modes. This tests the call ABI and value transport. Application links need
 the corresponding math symbols. Libm exception flags and signaling NaNs
 are outside this test.
 
+Another 15 GCC sources exercise `lrintf16`, `llrintf16`, `lroundf16`,
+`llroundf16` and `nearbyintf16`. Eight have variable bounds and seven
+instantiate fixed counts. The four filenames containing `rv32` run
+as scalar C under RV64GC, with 64-bit `long`. The suite checks 80 half,
+11 float and 10 double loops per ABI, plus five independent by-value
+returns in `direct-*.c`. Each call must use the typed symbol in both
+ELF objects. The integer calls take a half and return a signed XLEN
+value. Only finite inputs are checked for these calls. The caller
+checks ties away from zero for the round family and all five dynamic
+rounding modes for the rint family and nearbyint. The test callees
+provide the symbols for both executables. No vector code is required.
+
 Fourteen additional sources exercise scalar sign copy, absolute value and
 square root, including conditional and product expressions. Each ABI checks
 81 half loops listed in `math-cases.h`. The GCC caller compares output bits

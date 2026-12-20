@@ -1,11 +1,22 @@
 /* Independent expected values in RNE, RTZ, RDN, RUP and RMM order. Compare
-   storage bits so negative zero and narrow stores are observable. */
+   signed integer results at full width and floating results by storage bits.
+   Only finite inputs have a portable expected integer value here. */
 #define SAME(x) { x, { x, x, x, x, x } }
+#ifdef RESULT
+#define NONFINITE
+#define OUTPUT(T) DEST
+#define VERIFY(T, got, want) if ((got) != (DEST)(float)(want)) return 3;
+#else
+#define NONFINITE SAME(__builtin_inf()), SAME(-__builtin_inf()), SAME(__builtin_nan("")),
+#define OUTPUT(T) T
+#define VERIFY(T, got, want) \
+    if (((T##_bits){ got }).bits != ((T##_bits){ want }).bits) return 3;
+#endif
 #define TABLE(T, U) \
     typedef union { T value; U bits; } T##_bits; \
     static const struct { T input; T expected[5]; } T##_samples[] = { \
         SAME(0.0), SAME(-0.0), SAME(65504), SAME(-17), \
-        SAME(__builtin_inf()), SAME(-__builtin_inf()), SAME(__builtin_nan("")), \
+        NONFINITE \
         { 0x1p-24, { 0, 0, 0, 1, 0 } }, \
         { -0x1p-24, { -0., -0., -1, -0., -0. } }, \
         { 0.5, { 0, 0, 0, 1, 1 } }, \
@@ -21,22 +32,27 @@ TABLE(_Float16, unsigned short)
 TABLE(float, unsigned int)
 TABLE(double, unsigned long)
 
-#if FIXED
+#if DIRECT
 #define INVOKE(fn, T, n) \
-    extern void fn(T *, T *); \
+    extern OUTPUT(T) fn(T); \
+    dest[1] = fn(src[0]);
+#elif FIXED
+#define INVOKE(fn, T, n) \
+    extern void fn(OUTPUT(T) *, T *); \
     fn(dest + 1, src);
 #else
 #define INVOKE(fn, T, n) \
-    extern void fn(T *, T *, unsigned); \
+    extern void fn(OUTPUT(T) *, T *, unsigned); \
     fn(dest + 1, src, 0); \
     if (dest[1] != 29) return 1; \
     fn(dest + 1, src, n);
 #endif
 
-/* Exercise all samples even for a one-element loop, guarding both ends. */
+/* Exercise all samples even for a direct call or one-element loop, guarding both ends. */
 #define CHECK(fn, T, n) \
     { \
-        T src[n], dest[(n) + 2]; \
+        T src[n]; \
+        OUTPUT(T) dest[(n) + 2]; \
         unsigned size = sizeof(T##_samples) / sizeof(T##_samples[0]); \
         for (unsigned offset = 0; offset < size; offset += (n)) { \
             for (unsigned i = 0; i < (n); ++i) { \
@@ -47,14 +63,12 @@ TABLE(double, unsigned long)
             INVOKE(fn, T, n) \
             if (dest[0] != 13 || dest[(n) + 1] != 13) return 2; \
             for (unsigned i = 0; i < (n); ++i) { \
-                T##_bits got = { dest[i + 1] }; \
-                T##_bits want = { T##_samples[(i + offset) % size].expected[column] }; \
-                if (got.bits != want.bits) return 3; \
+                VERIFY(T, dest[i + 1], T##_samples[(i + offset) % size].expected[column]) \
             } \
         } \
     }
 
-/* Only rint follows the dynamic rounding mode. Return the first mismatch. */
+/* The rint family and nearbyint use the current mode. Return the first mismatch. */
 static int verify(void)
 {
     for (unsigned mode = 0; mode < 5; ++mode) {

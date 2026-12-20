@@ -167,8 +167,21 @@ def check_casts(asm, whirl, spec):
 
 
 def rounding_functions(spec):
-    """Enumerate the pinned loops and their library symbols for inspection and execution."""
+    """Describe the direct probes and pinned loops for both inspection and execution."""
     op = spec["rounding"]
+    if spec.get("direct"):
+        yield "direct_" + op + "f16", "_Float16", op + "f16", 1
+        return
+    if op in ("lrint", "llrint", "lround", "llround"):
+        dest = "int64_t" if op.startswith("ll") else "long"
+        symbol = op + "f16"
+        if spec["fixed"]:
+            for power in range(10):
+                count = 1 << power
+                yield f"{symbol}__Float16_{dest}_{count}", "_Float16", symbol, count
+        else:
+            yield f"test__Float16_{dest}___builtin_{symbol}", "_Float16", symbol, 31
+        return
     if not spec["fixed"]:
         yield "test__Float16___builtin_" + op + "f16", "_Float16", op + "f16", 31
         return
@@ -180,7 +193,7 @@ def rounding_functions(spec):
 
 
 def check_rounding(folder, asm, whirl, spec):
-    """Require a typed call, result store and resolved symbol spelling in every scalar loop."""
+    """Check each argument and return ABI, loop store and external call relocation."""
     half = "U4" if spec["abi"] == "lp64" else "F8"
     types = {"_Float16": (half, "U2", "sh"), "float": ("F4", "F4", "fsw"),
              "double": ("F8", "F8", "fsd")}
@@ -192,8 +205,14 @@ def check_rounding(folder, asm, whirl, spec):
         carrier, storage, store = types[typ]
         body = functions[name]
         code = asm.split(name + ":", 1)[1].split(".globl", 1)[0]
-        assert re.search(rf"{carrier}CALL .*?,{symbol}>", body) and carrier + "PARM " in body, name
-        assert storage + "ISTORE " in body and re.search(rf"(?m)^\s*{store}\s", code), name
+        result = carrier
+        if symbol.startswith("l"):
+            result, storage, store = "I8", "I8", "sd"
+        assert re.search(rf"{result}CALL .*?,{symbol}>", body) and carrier + "PARM " in body, name
+        if spec.get("direct"):
+            assert result + "RETURN_VAL " in body, name
+        else:
+            assert storage + "ISTORE " in body and re.search(rf"(?m)^\s*{store}\s", code), name
         assert re.search(rf"jal x1,{symbol}\s", code), name
         assert re.search(rf"R_RISCV_(?:JAL|CALL|CALL_PLT)\s+\w+\s+{symbol}\s", elf), name
         assert "__extendhfsf2" not in code and "__truncsfhf2" not in code, name
@@ -599,7 +618,7 @@ def check_execution(folder, source, spec):
     Use the same dialect for both builds. Run upstream mains where present,
     supply a caller for compile-only kernels and strengthen min/max and
     integer conversion checks where upstream mains omit an operation.
-    Retain loop lists and test callees for the other families.
+    Retain loop lists, direct signatures and test callees for the other families.
     """
     abi = spec["abi"]
     gcc = os.environ["OPEN64_RV64_GCC14"]
@@ -638,8 +657,17 @@ def check_execution(folder, source, spec):
     elif "rounding" in spec:
         driver = "rounding-driver.c"
         op = spec["rounding"]
-        mode = ("roundeven", "trunc", "floor", "ceil", "round", "rint").index(op)
+        mode = {"roundeven": 0, "trunc": 1, "floor": 2, "ceil": 3,
+                "round": 4, "lround": 4, "llround": 4,
+                "rint": 5, "lrint": 5, "llrint": 5, "nearbyint": 5}[op]
         defines = [f"-DOP={op}", f"-DMODE={mode}", f"-DFIXED={int(spec['fixed'])}"]
+        if spec.get("direct"):
+            defines.append("-DDIRECT")
+        if op.startswith("l"):
+            # The long long builtins feed int64_t arrays in the original loops.
+            result = "long long" if op.startswith("ll") else "long"
+            dest = "__INT64_TYPE__" if op.startswith("ll") and not spec.get("direct") else result
+            defines.extend([f"-DRESULT={result}", f"-DDEST={dest}"])
         (folder / "rounding-cases.h").write_text("".join(
             f"CHECK({name}, {typ}, {count})\n"
             for name, typ, _, count in rounding_functions(spec)))

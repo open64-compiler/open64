@@ -1098,6 +1098,49 @@ See `before-after.csv`, `opencti-all.csv`, `qemu-all.csv` and
 `call-path.md` under
 `artifacts/review/riscv/shared-cg/rv64-scalar-coverage-o0/sha256-ac06c9fb99f2deb6e74816132dc334160050d3b0738b8787387e8c12656a7c59`.
 
+## RV64 scalar binary16 rounding calls at `-O0`
+
+Parent `30a6f457a7` failed all 30 upstream source and ABI pairs and
+ten additional direct-call controls before producing WHIRL. GCC 14.3
+emitted calls to the typed math symbols on RV64GC. The 15 original
+sources have distinct hashes. Eight use variable bounds and seven use
+fixed bounds. The five by-value probes are separate from the GCC index.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Thirteen GCC sources stop at an unknown `__builtin_lrintf16`, `__builtin_llrintf16`, `__builtin_lroundf16` or `__builtin_llroundf16` on both ABIs. | Clang lacks these builtin declarations. The mapper also expects a visible definition for an ordinary function taking a half and returning an integer. | Supply missing unary prototypes with the exact `long` or `long long` result. Admit only these checked fallback signatures without a body. Use the normal half parameter, signed `I8CALL` and full-width store or return. All 26 original checks and eight direct probes pass. |
+| Two more sources reject `__builtin_nearbyintf16` on both ABIs. An explicit declaration alone leaves an unresolved `__builtin_` name. | The same missing Clang identity prevents the existing symbol builder from selecting the library name. | Share the five-signature check between admission and symbol creation. Use `nearbyintf16` with the existing half parameter and result carriers. All four original checks and both direct probes pass. |
+
+The same call path handles both rows. LP64 uses `U4PARM` and LP64D
+uses `F8PARM`. Shared `Handle_Call_Site` dispatches to `Exp_Call` in
+`RISCV/exp_branch.cxx`, as in `SL/exp_branch.cxx` and
+`MIPS/exp_branch.cxx`. Their `exp_loadstore.cxx` hooks handle typed
+loads and stores. SimpLight has no separate Clang spelling rule.
+Shared CG, allocation, layout, emission and ABI tables are unchanged.
+
+| Scalar RV64GC | New checks | New QEMU runs | Total OpenCTI | Total QEMU |
+| --- | ---: | ---: | ---: | ---: |
+| LP64 | 20/20 | 40/40 | 292/292 | 564/564 |
+| LP64D | 20/20 | 40/40 | 349/349 | 607/607 |
+| Both | 40/40 | 80/80 | 641/641 | 1,171/1,171 |
+
+The totals include 22 expected diagnostics. The run reached 12 concurrent
+checks. All 579 earlier positive cases have unchanged disassembly and
+relocations. The separate frontend screen maps 196/196. All 837 images
+reopened with matching `ir_b2a -st -src` dumps, including 12 comparison
+images. The explicit prototype control changes only the symbol spelling,
+its printed layout and the ten bytes occupied by the prefix. Native
+rounding and ordinary integer controls have empty diffs.
+
+GCC and Open64 objects call the same Clang-built test functions under
+five rounding modes. Application links require the corresponding math
+symbols. Libm exception flags and invalid integer conversions are outside
+these checks. Four filenames containing `rv32` use the scalar RV64GC
+profile here. Vector work and the full campaign remain deferred.
+See `before-after.csv`, `call-path.md`, `opencti-all.csv`, `qemu-all.csv`
+and `contrasts/lp64d/prototype/prototype.before-after.diff` under
+`artifacts/review/riscv/shared-cg/rv64-half-rounding-calls-o0/sha256-760ac3f739c82c51ea8916c1efca84aebad23b4d1cc21fe90f121332f8eb1b60`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |
