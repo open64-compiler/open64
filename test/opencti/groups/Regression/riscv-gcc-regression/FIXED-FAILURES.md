@@ -1914,3 +1914,41 @@ Zfh/Zhinx/Zfa and LP64F qualification and vector work remain deferred.
 
 Reviewable evidence and the per-case ledger are retained at
 `artifacts/review/riscv/shared-cg/scalar-binary16-o1/sha256-736a7be820b39c4e219812f94377fc91344d05ff767fd5792f2b0f02c323da54`.
+
+## Scalar -O1 shared CG recovery
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `pr114639-1.c`, `pr114639-3.c` failed in shared dependence analysis at the qualified GNU89 profiles. | The RV64 `CGTARG_Mem_Ref_Bytes` hook omitted F4/F8 loads and stores. Shared EBO and scheduling could not determine the reference size. | Return four bytes for `flw/fsw` and eight for `fld/fsd`, following SL/MIPS `lwc1/swc1` and `ldc1/sdc1`. Both original cases and all four defined GNU apply QEMU checks pass. |
+| `cmo-zicbop-1.c`, `cmo-zicbop-2.c` failed in the scheduler at their required Zicbop profiles. | The shared prefetch operand lookup assumed a leading hint operand, while RISC-V has base and offset only. | Use the generated operand-use table for prefetch. SL/MIPS retains hint/base/offset positions and RV64/RV32 uses base/offset positions. Both original assembly checks pass, and the pointer-based functions run using valid buffers under QEMU. |
+| `call-with-empty-struct-float.C` reported an incorrect register class during assembly. | VHO changed an FP-containing small `MPARM` into a U8 value while shared argument classification still assigned its F4 field to a floating register. | Reuse VHO's existing MIPS/x86-64 recursive floating-field guard, including empty-record handling. Preserve the aggregate carrier. The original LP64D fixture passes QEMU, as do the reduced LP64D FP and LP64 integer record controls. |
+| `smax.c`, `smax-ieee.c`, `smin.c`, and `smin-ieee.c` failed at F8 extrema expansion. | VHO introduced F8 MIN/MAX unconditionally for the conditional pattern, and RV64 expansion covered only F4. Strict conditionals may select different NaN and signed-zero operands. | Preserve strict compare/select in VHO and permit the floating MIN/MAX rewrite only with explicitly relaxed IEEE semantics. Add F8 operations through the standard generated F4/F8 target descriptions and expansion path. All original cases compile, strict bitwise QEMU checks pass, and relaxed assembly contains both F4 and F8 extrema instructions. |
+| Strict extrema initially compiled at `-O1` but returned the wrong value under QEMU. | The shared EBO dead-result pass removed `jal x0` because its modeled destination was unused. The jump to the join block remained semantically essential; the other arm overwrote the result. SL/MIPS direct jumps have no result and were already retained by the result-count check. | Retain control transfers in shared EBO unused-result deletion independently of result liveness. Explicit branch resolution owns control-flow mutation. The `-O0` and `-O1` QEMU checks pass, and the O1 assembly retains the join branch. |
+
+The final 935-case frozen GCC 13.3.0 scalar `-O1` comparison improved
+from 805 to 810 mutual passes relative to PR #318. The remaining 55
+raw GCC-pass/Open64-fail cases were replayed at their qualified profiles:
+44 pass and 11 CORE-V assembly-count differences remain. No compiler
+failure remains in that group. The 59 qualified tests (including the
+four existing apply runtime probes) and six runtime OpenCTI cases were
+replayed on the final candidate. Four additional focused checks also
+passed with optional CFLOW disabled. All 63 QEMU executions passed.
+The 3,124 vector workloads remain deferred.
+
+The strict smax function's mapped post-VHO text is identical at O0 and
+O1. Relaxed smax selects F8MAX at O1. The aggregate trace preserves MPARM
+and MMLDID through VHO. The validation-only backend snapshot producer
+uses the existing mapped WHIRL writer, with independently reopened traces.
+
+The project guide now explicitly requires optimization-independent lowering
+and CFG-preserving basic-block-local O1 optimization. The existing shared CG
+first optional CFLOW invocation still runs at `CG_opt_level > 0`; phase
+scheduling and mandatory CFG maintenance require a separate all-target
+scope audit. These scalar fixes pass without optional CFLOW. Exploratory
+LP64 FP/empty-record passing and default exception-enabled C++ processing
+fail at O0 even in the frontend-only baseline and remain outside this
+qualified nine-case recovery.
+
+The complete per-case results, three-column ledger, diffs, generated tables,
+QEMU commands, mapped images, and source-interleaved traces are at
+`artifacts/review/riscv/shared-cg/scalar-o1-cg-recovery/sha256-0e29ed6a0d1ed36897ccc772042e23b517e9793def56e2d0d6d74c38f8d4ce7f`.
