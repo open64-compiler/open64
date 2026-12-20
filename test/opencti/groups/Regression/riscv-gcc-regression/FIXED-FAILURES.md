@@ -1019,6 +1019,46 @@ optimization scans and the full campaign remain outside this result.
 See `before-after.csv`, `opencti-all.csv`, `qemu-all.csv` and `comparisons/`
 under `artifacts/review/riscv/shared-cg/rv64-half-values-o0/sha256-9ec0ea0017078f83f4e4adbf1e6fa93a5c0c8d32536630d076b05727703d4810`.
 
+## RV64 scalar binary16 programs using `math.h` at `-O0`
+
+The 12 remaining inputs in the 196-source LP64D screen share a header
+search failure. They comprise two pairwise and eight conditional min/max
+programs, one reduction and one integer-to-half conversion. Run their
+unmodified C sources and original mains on scalar RV64GC for both ABIs.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| All 12 inputs stopped before WHIRL with a missing `math.h`. The driver instead reached a host header and failed on a nested `bits` include. | The Clang resource headers lacked the target C library headers. The GCC 14.3 reference sysroot also lacked the LP64 glibc stubs. | Generate `math.h` and `stdint.h` with LLVM libc 23.1.7 and supply the directory to these OpenCTI cases with `-I`. Check both compilers' `-H` traces. Open64 uses LLVM's integer definitions and the GCC reference retains its private `stdint-gcc.h`. |
+| Generating every math declaration exposed an unused `cbrtf16` prototype that the frontend rejected. | The unrestricted generator included half math functions outside LLVM libc's Linux RISC-V entry-point list. | Use that list with LLVM's header generator in `prepare-llvm-headers.cmake`. This leaves the frontend checks intact and makes no claim about calls to `cbrtf16`. |
+| Three mains require an external `nan` call at link time. | The freestanding test link has no target libm. The programs only need a quiet NaN. | Compile a test-only callee with Clang against LLVM's prototype for these three links. Run the original checks and the independent min/max bit-pattern checks. NaN payload selection and libm exceptions remain untested. |
+| Three LP64 pilot checks expected an `F4CONST` argument for infinity. | The check assumed LP64D's floating argument convention on both ABIs. | Check both signs at `__truncsfhf2`. LP64 passes `0x7f800000` and `0xff800000` as `U4PARM` low words. LP64D uses `F4CONST` and `F4PARM`. Both execute correctly. |
+
+Shared CG already handles these operations. The common dispatcher in
+`cgexp.cxx` calls `Expand_Min` and `Expand_Max`. RV64 uses `Expand_Flop`
+and `fmin.s` or `fmax.s`. The SimpLight hooks in `SL/expand.cxx`
+handle integers and reject floating operands. MIPS also handles floating
+inputs. The call and store counterparts are `SL/exp_branch.cxx::Exp_Call`
+and `SL/exp_loadstore.cxx::Expand_Store`. Header preparation belongs to
+the test environment. No compiler, ABI or library dependency changed.
+
+All 24 new checks passed, with 48 QEMU executions of separate Open64 and
+GCC builds. These are included in the full scalar results below.
+
+| RV64GC profile | OpenCTI passes | Expected rejections included | QEMU passes |
+| --- | ---: | ---: | ---: |
+| LP64 | 252/252 | 11 | 484/484 |
+| LP64D | 309/309 | 11 | 527/527 |
+| Total | 561/561 | 22 | 1011/1011 |
+
+The run reached 12 concurrent checks. All 515 previous positive cases
+retained identical disassembly and relocations. All 745 qualification
+images reopened with `ir_b2a -st -src`. The LP64D frontend screen
+advanced from 184 to 196 mapped inputs. Vector profiles, optimizer
+scans and the full 4,059-case campaign remain outside this result.
+See `before-after.csv`, `opencti-all.csv`, `qemu-all.csv` and
+`call-path.md` under
+`artifacts/review/riscv/shared-cg/rv64-half-math-o0/sha256-1d0dbc854c543872fb1391101752448b58d649c1d9cc6f91dca71882e1e303d5`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

@@ -418,11 +418,32 @@ def check_values(source, asm, whirl, spec):
         assert re.search(r"F8COMMA\s+U8TAS[^\n]*\s+U4U8CVT\s+U2STID", whirl)
 
 
+def math_headers(folder, compiler=None):
+    """Select the LLVM libc C headers and verify the actual include trace.
+
+    Both compilers must read the same math.h. The Open64 compatibility
+    header must also resolve stdint.h inside the target include directory.
+    """
+    root = Path(os.environ["OPEN64_RV64_LLVM_LIBC_INCLUDE"]).resolve(strict=True)
+    if compiler is None:
+        assert (root / "__llvm-libc-common.h").is_file()
+        return ["-H", "-I" + str(root)]
+    trace = (folder / (compiler + ".stderr")).read_text()
+    headers = [Path(p).resolve() for p in re.findall(r"(?m)^\.+ (.+)$", trace)]
+    for name in ("math.h", "__llvm-libc-common.h", "math-macros.h", "stdint.h"):
+        if compiler == "gcc" and name == "stdint.h":
+            continue  # GCC provides its own stdint-gcc.h.
+        wanted = root / ("llvm-libc-macros" if name == "math-macros.h" else "") / name
+        assert {p for p in headers if p.name == name} == {wanted}, (compiler, name)
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
     extra = []
-    if spec.get("array_main") == "values":
+    if spec.get("llvm_math"):
+        extra = math_headers(folder) + ["-std=gnu99"]
+    elif spec.get("array_main") == "values":
         shutil.copyfile("array-assert.h", folder / "assert.h")
         extra = ["-I.", "-std=gnu99"]
         if spec.get("main"):
@@ -441,6 +462,24 @@ def check_lowering(folder, source, spec):
     asm, whirl = compile_open64(folder, source, abi, extra_flags=extra,
                                 hosted=spec.get("main", False))
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if spec.get("llvm_math"):
+        math_headers(folder, "open64")
+        assert re.search(r"FUNC_ENTRY <[^>]+,main>", whirl)
+        if spec.get("nan"):
+            assert re.search(r"F8CALL .*?,nan>", whirl)
+            # The narrowing helper receives the binary32 payload in an
+            # integer slot on LP64 and a floating argument on LP64D.
+            if abi == "lp64":
+                payloads = re.findall(r"U4INTCONST (-?\d+) [^\n]+\s+U4PARM [^\n]+"
+                                      r"\s+U4CALL [^\n]*,__truncsfhf2>", whirl)
+                assert {0x7f800000, 0xff800000} <= {int(x) & 0xffffffff for x in payloads}
+            else:
+                for sign in ("_", "-"):
+                    assert re.search(r"F4CONST .*?" + sign + r"inf>\s+F4PARM [^\n]+"
+                                     r"\s+F8CALL [^\n]*,__truncsfhf2>", whirl)
+        if spec.get("absolute"):
+            assert "F8I8CVT" in whirl and "fcvt.d.l " in asm
+            assert "F4SUB" in whirl and "fabsf16" in asm
     if spec.get("array_main") == "values":
         check_values(source, asm, whirl, spec)
         return
@@ -551,6 +590,9 @@ def check_execution(folder, source, spec):
     elif "minmax" in spec:
         driver = "minmax-driver.c"
         defines = [f"-DVARIANT={spec['variant']}", f"-DMAXIMUM={int(spec['minmax'] == 'max')}"]
+        if spec.get("main"):
+            shutil.copyfile("array-entry.c", folder / "array-entry.c")
+            defines += ["-DCHECK_UPSTREAM", "-DHALF_TO_DOUBLE"]
     elif spec.get("conditional") == "lazy":
         driver = "conditional-lazy-driver.c"
     elif "conditional" in spec:
@@ -571,10 +613,14 @@ def check_execution(folder, source, spec):
         defines = [f"-DINDEX_CASE={spec['index_case']}", f"-DMASKED={int(spec['masked'])}"]
     shutil.copyfile(driver, folder / driver)
     source_flags = ["-fno-stack-protector", "-I."] if "array_main" in spec else []
-    if values or spec.get("array_main") in ("product", "local", "operand"):
+    if spec.get("llvm_math"):
+        source_flags = math_headers(folder) + ["-fno-stack-protector", "-std=gnu99"]
+    elif values or spec.get("array_main") in ("product", "local", "operand"):
         source_flags.append("-std=gnu99")
     source_options = flags(abi, hosted=spec.get("main", False)) + model
     run(folder, "gcc", [gcc, *source_options, *source_flags, "-S", source, "-o", "gcc.s"])
+    if spec.get("llvm_math"):
+        math_headers(folder, "gcc")
     # The freestanding caller has no libc stack protector runtime.
     run(folder, "caller", [gcc, *options, "-fno-stack-protector", *defines,
                            "-S", driver, "-o", "caller.s"])
@@ -608,8 +654,15 @@ def check_execution(folder, source, spec):
     runtime = Path(os.environ["OPEN64_RV64_LP64_COMPILER_RT" if abi == "lp64"
                               else "OPEN64_RV64_COMPILER_RT"])
     runtime_objects = [runtime / "extendhfsf2.o", runtime / "truncsfhf2.o"]
-    if "array_main" in spec or spec.get("math_call") in ("absolute", "fabs"):
+    if "array_main" in spec or spec.get("llvm_math") or spec.get("math_call") in ("absolute", "fabs"):
         runtime_objects.insert(0, runtime / "truncdfhf2.o")
+    if spec.get("nan"):
+        shutil.copyfile("math-nan.c", folder / "math-nan.c")
+        run(folder, "math-nan", [llvm_tool("clang"), "--target=riscv64", *flags(abi),
+                                 *math_headers(folder), "-msmall-data-limit=0",
+                                 "-S", "math-nan.c", "-o", "math-nan.s"])
+        assemble(folder, "math-nan", abi)
+        runtime_objects.append("math-nan.o")
     for label in ("open64", "gcc"):
         run(folder, label + "-link", [
             llvm_tool("ld.lld"), "-m", "elf64lriscv", "--no-relax", "-static",

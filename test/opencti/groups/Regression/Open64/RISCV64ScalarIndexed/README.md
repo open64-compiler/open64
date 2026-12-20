@@ -151,6 +151,23 @@ real values. The additional `value-bounds` control checks both signs of
 zero, NaN, an unselected null pointer and a volatile indexed update just
 above a half midpoint. It requires `F8F4CVT` and `fcvt.d.s`.
 
+Twelve further upstream mains use LLVM libc headers on both ABIs.
+They cover two pairwise and eight conditional minimum/maximum programs,
+one reduction and one integer-to-half conversion program. Both compilers
+trace their includes with `-H`. The driver verifies the actual LLVM
+`math.h` and macro paths. Open64's `stdint-gcc.h` compatibility include
+also reaches LLVM libc's `stdint.h`. The GCC reference supplies its own
+compiler-private `stdint-gcc.h`.
+
+The original mains use hosted C semantics with a freestanding link.
+The ten min/max programs also run the independent bit-pattern checks
+from `minmax-driver.c`. The reduction and conversion programs reuse
+`value-driver.c`. Three programs use `nan` with the non-identifier
+tags `"0.0"` and `"1.0"`. For these links only, Clang builds
+`math-nan.c` against the LLVM prototype and returns a quiet NaN.
+This checks the call boundary and infinity conversion on each ABI.
+It does not test a production libm or payload selection.
+
 Twenty expected-error checks cover ten cases on each ABI. They check
 an update consumed as a condition, a ninth half argument, assignment
 to a half formal, inexact arguments to minimum and ceiling, a nested
@@ -168,13 +185,36 @@ helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop,ternop,partial,reduc}`. The 218
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop,ternop,partial,reduc}`. The 230
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM
 compiler-rt objects `extendhfsf2.o`, `truncsfhf2.o` and `truncdfhf2.o` under
 `OPEN64_RV64_LP64_COMPILER_RT` for LP64 and `OPEN64_RV64_COMPILER_RT`
 for LP64D.
+
+For the 12 math programs, set `OPEN64_RV64_LLVM_LIBC_INCLUDE` to
+the absolute directory containing LLVM libc's generated Linux RISC-V
+C headers. To reproduce the tested set, use LLVM tag `llvmorg-23.1.7`
+(`6532c21545b74e8dbc62183785d397da73e2442e`), CMake 3.20 or later
+and Python 3 with PyYAML. Run from this unit directory with
+`LLVM_PROJECT` set to the absolute LLVM source root and `RUN_DIR` to
+an absolute working directory. Generate the headers once before starting
+parallel workers. The output directory must be new and accessible to
+every worker.
+
+```sh
+export OPEN64_RV64_LLVM_LIBC_INCLUDE="$RUN_DIR/rv64-include"
+cmake -DLIBC_SOURCE="$LLVM_PROJECT/libc" \
+      -DOUTPUT_DIR="$OPEN64_RV64_LLVM_LIBC_INCLUDE" \
+      -P prepare-llvm-headers.cmake
+```
+
+The script uses LLVM's RISC-V entry-point list and public header
+generator. Generating every math declaration without selecting the
+target also exposes `cbrtf16` in this LLVM release. The RISC-V profile
+does not advertise the half math library. The tests use scalar builtins
+and explicit test callees. No system header or sysroot is modified.
 
 Run `script-driver.pl -unit Regression/Open64/RISCV64ScalarIndexed`
 with a fresh host-mounted work directory and `CLEAN=false`. Inspect
