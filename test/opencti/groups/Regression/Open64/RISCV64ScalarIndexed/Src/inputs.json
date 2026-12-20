@@ -6520,5 +6520,613 @@
     "source": "ctz-boundary.c",
     "ctz": "pair",
     "abi": "lp64d"
+  },
+  "gather_load_32-11-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_32-11.c",
+    "sha256": "8efb9ee4340ddcb4fe2bf19bc825752bf95bb4fb166571a95227a37f4ff81897",
+    "support": {},
+    "indirect": "upstream",
+    "abi": "lp64"
+  },
+  "gather_load_32-11-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_32-11.c",
+    "sha256": "8efb9ee4340ddcb4fe2bf19bc825752bf95bb4fb166571a95227a37f4ff81897",
+    "support": {},
+    "indirect": "upstream",
+    "abi": "lp64d"
+  },
+  "gather_load_64-11-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-11.c",
+    "sha256": "e0bdc68fa3debaa237cf4bcab8e5c8713ad66b619d471943568e972e81597c6a",
+    "support": {},
+    "indirect": "upstream",
+    "abi": "lp64"
+  },
+  "gather_load_64-11-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-11.c",
+    "sha256": "e0bdc68fa3debaa237cf4bcab8e5c8713ad66b619d471943568e972e81597c6a",
+    "support": {},
+    "indirect": "upstream",
+    "abi": "lp64d"
+  },
+  "gather_load_run-11-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-11.c",
+    "sha256": "015b26cc4cc6ddff2354d8ee1bc5be9e9498f244e359eed84ff90823758f5831",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-11.c": "e0bdc68fa3debaa237cf4bcab8e5c8713ad66b619d471943568e972e81597c6a"
+    },
+    "main": true,
+    "indirect": "program",
+    "abi": "lp64"
+  },
+  "gather_load_run-11-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-11.c",
+    "sha256": "015b26cc4cc6ddff2354d8ee1bc5be9e9498f244e359eed84ff90823758f5831",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-11.c": "e0bdc68fa3debaa237cf4bcab8e5c8713ad66b619d471943568e972e81597c6a"
+    },
+    "main": true,
+    "indirect": "program",
+    "abi": "lp64d"
+  },
+  "indirect-read-star-copy-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_STAR",
+    "operation": "copy",
+    "abi": "lp64"
+  },
+  "indirect-read-star-copy-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_STAR",
+    "operation": "copy",
+    "abi": "lp64d"
+  },
+  "indirect-read-star-add-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_STAR",
+    "operation": "add",
+    "abi": "lp64"
+  },
+  "indirect-read-star-add-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_STAR",
+    "operation": "add",
+    "abi": "lp64d"
+  },
+  "indirect-read-star-sub-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_STAR",
+    "operation": "sub",
+    "abi": "lp64"
+  },
+  "indirect-read-star-sub-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_STAR",
+    "operation": "sub",
+    "abi": "lp64d"
+  },
+  "indirect-read-star-mul-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_STAR",
+    "operation": "mul",
+    "abi": "lp64"
+  },
+  "indirect-read-star-mul-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_STAR",
+    "operation": "mul",
+    "abi": "lp64d"
+  },
+  "indirect-read-star-div-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_STAR",
+    "operation": "div",
+    "abi": "lp64"
+  },
+  "indirect-read-star-div-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_STAR",
+    "operation": "div",
+    "abi": "lp64d"
+  },
+  "indirect-read-index-copy-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_INDEX",
+    "operation": "copy",
+    "abi": "lp64"
+  },
+  "indirect-read-index-copy-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_INDEX",
+    "operation": "copy",
+    "abi": "lp64d"
+  },
+  "indirect-read-index-add-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_INDEX",
+    "operation": "add",
+    "abi": "lp64"
+  },
+  "indirect-read-index-add-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_INDEX",
+    "operation": "add",
+    "abi": "lp64d"
+  },
+  "indirect-read-index-sub-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_INDEX",
+    "operation": "sub",
+    "abi": "lp64"
+  },
+  "indirect-read-index-sub-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_INDEX",
+    "operation": "sub",
+    "abi": "lp64d"
+  },
+  "indirect-read-index-mul-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_INDEX",
+    "operation": "mul",
+    "abi": "lp64"
+  },
+  "indirect-read-index-mul-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_INDEX",
+    "operation": "mul",
+    "abi": "lp64d"
+  },
+  "indirect-read-index-div-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_INDEX",
+    "operation": "div",
+    "abi": "lp64"
+  },
+  "indirect-read-index-div-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_INDEX",
+    "operation": "div",
+    "abi": "lp64d"
+  },
+  "indirect-read-offset-copy-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_OFFSET",
+    "operation": "copy",
+    "abi": "lp64"
+  },
+  "indirect-read-offset-copy-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_OFFSET",
+    "operation": "copy",
+    "abi": "lp64d"
+  },
+  "indirect-read-offset-add-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_OFFSET",
+    "operation": "add",
+    "abi": "lp64"
+  },
+  "indirect-read-offset-add-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_OFFSET",
+    "operation": "add",
+    "abi": "lp64d"
+  },
+  "indirect-read-offset-sub-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_OFFSET",
+    "operation": "sub",
+    "abi": "lp64"
+  },
+  "indirect-read-offset-sub-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_OFFSET",
+    "operation": "sub",
+    "abi": "lp64d"
+  },
+  "indirect-read-offset-mul-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_OFFSET",
+    "operation": "mul",
+    "abi": "lp64"
+  },
+  "indirect-read-offset-mul-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_OFFSET",
+    "operation": "mul",
+    "abi": "lp64d"
+  },
+  "indirect-read-offset-div-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_OFFSET",
+    "operation": "div",
+    "abi": "lp64"
+  },
+  "indirect-read-offset-div-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_OFFSET",
+    "operation": "div",
+    "abi": "lp64d"
+  },
+  "indirect-read-alias-copy-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_ALIAS",
+    "operation": "copy",
+    "abi": "lp64"
+  },
+  "indirect-read-alias-copy-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_ALIAS",
+    "operation": "copy",
+    "abi": "lp64d"
+  },
+  "indirect-read-alias-add-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_ALIAS",
+    "operation": "add",
+    "abi": "lp64"
+  },
+  "indirect-read-alias-add-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_ALIAS",
+    "operation": "add",
+    "abi": "lp64d"
+  },
+  "indirect-read-alias-sub-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_ALIAS",
+    "operation": "sub",
+    "abi": "lp64"
+  },
+  "indirect-read-alias-sub-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_ALIAS",
+    "operation": "sub",
+    "abi": "lp64d"
+  },
+  "indirect-read-alias-mul-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_ALIAS",
+    "operation": "mul",
+    "abi": "lp64"
+  },
+  "indirect-read-alias-mul-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_ALIAS",
+    "operation": "mul",
+    "abi": "lp64d"
+  },
+  "indirect-read-alias-div-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_ALIAS",
+    "operation": "div",
+    "abi": "lp64"
+  },
+  "indirect-read-alias-div-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "READ_ALIAS",
+    "operation": "div",
+    "abi": "lp64d"
+  },
+  "indirect-write-star-copy-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_STAR",
+    "operation": "copy",
+    "abi": "lp64"
+  },
+  "indirect-write-star-copy-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_STAR",
+    "operation": "copy",
+    "abi": "lp64d"
+  },
+  "indirect-write-star-add-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_STAR",
+    "operation": "add",
+    "abi": "lp64"
+  },
+  "indirect-write-star-add-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_STAR",
+    "operation": "add",
+    "abi": "lp64d"
+  },
+  "indirect-write-star-sub-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_STAR",
+    "operation": "sub",
+    "abi": "lp64"
+  },
+  "indirect-write-star-sub-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_STAR",
+    "operation": "sub",
+    "abi": "lp64d"
+  },
+  "indirect-write-star-mul-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_STAR",
+    "operation": "mul",
+    "abi": "lp64"
+  },
+  "indirect-write-star-mul-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_STAR",
+    "operation": "mul",
+    "abi": "lp64d"
+  },
+  "indirect-write-star-div-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_STAR",
+    "operation": "div",
+    "abi": "lp64"
+  },
+  "indirect-write-star-div-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_STAR",
+    "operation": "div",
+    "abi": "lp64d"
+  },
+  "indirect-write-index-copy-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_INDEX",
+    "operation": "copy",
+    "abi": "lp64"
+  },
+  "indirect-write-index-copy-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_INDEX",
+    "operation": "copy",
+    "abi": "lp64d"
+  },
+  "indirect-write-index-add-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_INDEX",
+    "operation": "add",
+    "abi": "lp64"
+  },
+  "indirect-write-index-add-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_INDEX",
+    "operation": "add",
+    "abi": "lp64d"
+  },
+  "indirect-write-index-sub-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_INDEX",
+    "operation": "sub",
+    "abi": "lp64"
+  },
+  "indirect-write-index-sub-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_INDEX",
+    "operation": "sub",
+    "abi": "lp64d"
+  },
+  "indirect-write-index-mul-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_INDEX",
+    "operation": "mul",
+    "abi": "lp64"
+  },
+  "indirect-write-index-mul-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_INDEX",
+    "operation": "mul",
+    "abi": "lp64d"
+  },
+  "indirect-write-index-div-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_INDEX",
+    "operation": "div",
+    "abi": "lp64"
+  },
+  "indirect-write-index-div-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_INDEX",
+    "operation": "div",
+    "abi": "lp64d"
+  },
+  "indirect-write-local-copy-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_LOCAL",
+    "operation": "copy",
+    "abi": "lp64"
+  },
+  "indirect-write-local-copy-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_LOCAL",
+    "operation": "copy",
+    "abi": "lp64d"
+  },
+  "indirect-write-local-add-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_LOCAL",
+    "operation": "add",
+    "abi": "lp64"
+  },
+  "indirect-write-local-add-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_LOCAL",
+    "operation": "add",
+    "abi": "lp64d"
+  },
+  "indirect-write-local-sub-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_LOCAL",
+    "operation": "sub",
+    "abi": "lp64"
+  },
+  "indirect-write-local-sub-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_LOCAL",
+    "operation": "sub",
+    "abi": "lp64d"
+  },
+  "indirect-write-local-mul-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_LOCAL",
+    "operation": "mul",
+    "abi": "lp64"
+  },
+  "indirect-write-local-mul-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_LOCAL",
+    "operation": "mul",
+    "abi": "lp64d"
+  },
+  "indirect-write-local-div-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_LOCAL",
+    "operation": "div",
+    "abi": "lp64"
+  },
+  "indirect-write-local-div-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_LOCAL",
+    "operation": "div",
+    "abi": "lp64d"
+  },
+  "indirect-write-once-copy-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_ONCE",
+    "operation": "copy",
+    "abi": "lp64"
+  },
+  "indirect-write-once-copy-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_ONCE",
+    "operation": "copy",
+    "abi": "lp64d"
+  },
+  "indirect-write-once-add-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_ONCE",
+    "operation": "add",
+    "abi": "lp64"
+  },
+  "indirect-write-once-add-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_ONCE",
+    "operation": "add",
+    "abi": "lp64d"
+  },
+  "indirect-write-once-sub-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_ONCE",
+    "operation": "sub",
+    "abi": "lp64"
+  },
+  "indirect-write-once-sub-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_ONCE",
+    "operation": "sub",
+    "abi": "lp64d"
+  },
+  "indirect-write-once-mul-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_ONCE",
+    "operation": "mul",
+    "abi": "lp64"
+  },
+  "indirect-write-once-mul-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_ONCE",
+    "operation": "mul",
+    "abi": "lp64d"
+  },
+  "indirect-write-once-div-lp64": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_ONCE",
+    "operation": "div",
+    "abi": "lp64"
+  },
+  "indirect-write-once-div-lp64d": {
+    "source": "indirect-half.c",
+    "indirect": "probe",
+    "address": "WRITE_ONCE",
+    "operation": "div",
+    "abi": "lp64d"
   }
 }

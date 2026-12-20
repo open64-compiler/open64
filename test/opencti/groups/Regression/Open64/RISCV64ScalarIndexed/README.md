@@ -229,8 +229,27 @@ conversion to unsigned int. The original program also calls CTZ on zero,
 whose result is undefined, so its exit status alone cannot establish
 correctness. The original vectorization checks remain deferred.
 
+The indirect binary16 checks use the original `gather_load_32-11.c`,
+`gather_load_64-11.c` and `gather_load_run-11.c` sources. Each ABI runs
+the original main and two independent callers for the compile-only
+kernels. The callers reverse the source pointers, leave a gap between
+pointees and check all inputs and destination guards. The two compile
+fixtures share a C body. The 32-bit filename refers to an upstream
+profile. These tests select scalar RV64GC only.
+
+The separate `indirect-half.c` test selects one address expression and
+one of `=`, `+=`, `-=`, `*=` or `/=` per compiler invocation. Its eight
+forms read or write through table entries, offsets, a local pointer or a
+local pointer array. The post-increment case returns both final indices
+so repeated address evaluation changes the result. Each of the 40 cases
+runs on LP64 and LP64D with positive and negative exact values. The
+caller checks guards and the unchanged source as well as the result.
+The compiler command records both macros. The WHIRL and assembly checks
+distinguish pointer loads from two-byte object accesses and require
+conversion helpers only for arithmetic.
+
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/` including its `struct` subdirectory. The 266
+`gcc.target/riscv/rvv/autovec/` including its `struct` subdirectory. The 269
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM

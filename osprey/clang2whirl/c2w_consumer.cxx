@@ -560,8 +560,33 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseParmVarDecl(decl);
   }
 
-  // Validate scalar storage, record fields, and named complex-half
-  // components. A by-value parameter follows its ABI carrier path.
+  // A pointer carries an address even inside another pointer or a local
+  // array. Stop at the scalar pointee without skipping the surrounding
+  // declaration, its bounds or its initializer. Forward Clang's qualifier
+  // traversal flag on SDKs that supply one.
+  template <typename... Options>
+  bool
+  TraversePointerTypeLoc(PointerTypeLoc location, Options... options)
+  {
+    if (_allow_half_store && location.getType()->getPointeeType()->isFloat16Type())
+      return true;
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraversePointerTypeLoc(location, options...);
+  }
+
+  // Validate the expression producing an address, including indices and
+  // side effects. The ordinary mapper owns evaluation and pointer scaling.
+  // Preserve the existing formal-only rule for other pointee types.
+  bool
+  Check_storage_pointer(Expr *base)
+  {
+    QualType type = base->getType();
+    return (Read_parameter(base) ||
+            (_allow_half_store && type->isPointerType() &&
+             type->getPointeeType()->isFloat16Type())) && TraverseStmt(base);
+  }
+
+  // Validate direct and indirect storage, record fields, and named
+  // complex-half components. A by-value parameter keeps its ABI carrier.
   bool
   Check_half_storage_ref(Expr *expr)
   {
@@ -575,7 +600,7 @@ public:
     if (auto *unary = dyn_cast<UnaryOperator>(operand)) {
       Expr *base = unary->getSubExpr();
       if (unary->getOpcode() == UO_Deref)
-        return Read_parameter(base) && TraverseStmt(base);
+        return Check_storage_pointer(base);
       if (unary->getOpcode() == UO_Real || unary->getOpcode() == UO_Imag) {
         const auto *complex = base->getType()->getAs<ComplexType>();
         return complex && complex->getElementType()->isFloat16Type() &&
@@ -598,7 +623,7 @@ public:
         return Check_half_storage_ref(cast->getSubExpr()) && TraverseStmt(element->getIdx());
       }
     }
-    return Read_parameter(base) && TraverseStmt(base) && TraverseStmt(element->getIdx());
+    return Check_storage_pointer(base) && TraverseStmt(element->getIdx());
   }
 
   // A binary16 load from its two-byte object uses the existing scalar mapper.

@@ -550,14 +550,44 @@ def check_ctz(folder, asm, whirl, spec):
         assert re.search(rf"(?m)^\s*{store}\s", asm)
 
 
+def indirect_flags(spec):
+    """Select one address and operator for both compilers. Leave GCC sources intact."""
+    if "address" not in spec:
+        return []
+    operator = {"copy": "=", "add": "+=", "sub": "-=", "mul": "*=", "div": "/="}
+    return ["-D" + spec["address"], "-DUPDATE=" + operator[spec["operation"]]]
+
+
+def check_indirect(asm, whirl, spec):
+    """Check pointer loads, halfword accesses and arithmetic in the selected kernel."""
+    name = "update" if "address" in spec else "f__Float16"
+    body, = [f for f in whirl.split("FUNC_ENTRY ")[1:] if f",{name}>" in f.splitlines()[0]]
+    code = asm.split("\n" + name + ":", 1)[1].split(".globl", 1)[0]
+    assert "U8U8ILOAD" in body and re.search(r"U[48]U2ILOAD", body)
+    assert "U2ISTORE" in body and re.search(r"(?m)^\s*ld ", code)
+    assert re.search(r"(?m)^\s*lhu ", code) and re.search(r"(?m)^\s*sh ", code)
+    op = spec.get("operation", "add")
+    if op == "copy":
+        assert "__extendhfsf2" not in code and "__truncsfhf2" not in code
+    else:
+        _, opcode, mnemonic = FORMAL_OPS[op]
+        assert ".half.address" in body and opcode in body and mnemonic in code
+        for helper, count in (("__extendhfsf2", 2), ("__truncsfhf2", 1)):
+            assert code.count("jal x1," + helper) == count
+    if spec.get("main"):
+        assert re.search(r"FUNC_ENTRY <[^>]+,main>", whirl)
+        assert re.search(r"CALL .*?,f__Float16>", whirl)
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
-    extra = []
+    extra = indirect_flags(spec)
     hosted_arrays = spec.get("array_main") in ("interleaved", "multiply")
     if spec.get("llvm_math") or hosted_arrays:
         extra = libc_headers(folder) + ["-std=gnu99"]
-    elif spec.get("array_main") == "values" or spec.get("ctz") == "program":
+    elif (spec.get("array_main") == "values" or spec.get("ctz") == "program" or
+          spec.get("indirect") == "program"):
         shutil.copyfile("array-assert.h", folder / "assert.h")
         extra = ["-I.", "-std=gnu99"]
         if spec.get("main"):
@@ -578,6 +608,9 @@ def check_lowering(folder, source, spec):
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
     if hosted_arrays:
         libc_headers(folder, "open64", math=False)
+    if "indirect" in spec:
+        check_indirect(asm, whirl, spec)
+        return
     if "ctz" in spec:
         check_ctz(folder, asm, whirl, spec)
         return
@@ -659,6 +692,8 @@ def check_execution(folder, source, spec):
     integer conversion checks where upstream mains omit an operation.
     Retain loop lists, direct signatures and test callees for the other families.
     Link scalar CTZ checks against the selected ABI's LLVM runtime objects.
+    For indirect half accesses, use identical source defines and check
+    destination guards, side effects and values with the same caller.
     """
     abi = spec["abi"]
     gcc = os.environ["OPEN64_RV64_GCC14"]
@@ -667,7 +702,17 @@ def check_execution(folder, source, spec):
     driver = "update-driver.c"
     defines = []
     values = spec.get("array_main") == "values"
-    if "ctz" in spec:
+    if "indirect" in spec:
+        driver = "array-entry.c"
+        if not spec.get("main"):
+            shutil.copyfile(driver, folder / driver)
+            driver = "indirect-driver.c"
+            defines = ["-DUPSTREAM"]
+            if "address" in spec:
+                op = spec["operation"]
+                index = 0 if op == "copy" else FORMAL_OPS[op][0]
+                defines = ["-D" + spec["address"], f"-DOP={index}"]
+    elif "ctz" in spec:
         driver = "ctz-driver.c"
         shutil.copyfile("array-entry.c", folder / "array-entry.c")
         form = spec["ctz"]
@@ -750,8 +795,13 @@ def check_execution(folder, source, spec):
         driver = "scalar-driver.c"
         defines = [f"-DINDEX_CASE={spec['index_case']}", f"-DMASKED={int(spec['masked'])}"]
     shutil.copyfile(driver, folder / driver)
-    arrays = "array_main" in spec or spec.get("ctz") == "program"
-    source_flags = ["-fno-stack-protector", "-I."] if arrays else []
+    arrays = ("array_main" in spec or spec.get("ctz") == "program" or
+              spec.get("indirect") == "program")
+    source_flags = ["-fno-stack-protector", "-I."] if arrays else indirect_flags(spec)
+    if "address" in spec:
+        # GCC protects local pointer arrays by default. The test links
+        # without libc, just like the array programs and caller below.
+        source_flags.append("-fno-stack-protector")
     if spec.get("llvm_math"):
         source_flags = libc_headers(folder) + ["-fno-stack-protector", "-std=gnu99"]
     elif values or spec.get("array_main") in ("product", "local", "operand", "interleaved", "multiply"):
@@ -798,7 +848,8 @@ def check_execution(folder, source, spec):
             runtime_objects.extend([runtime / "popcountdi2.o", runtime / "ffsdi2.o"])
     else:
         runtime_objects = [runtime / "extendhfsf2.o", runtime / "truncsfhf2.o"]
-    if "array_main" in spec or spec.get("llvm_math") or spec.get("math_call") in ("absolute", "fabs"):
+    if ("array_main" in spec or "indirect" in spec or spec.get("llvm_math") or
+            spec.get("math_call") in ("absolute", "fabs")):
         runtime_objects.insert(0, runtime / "truncdfhf2.o")
     if spec.get("nan"):
         shutil.copyfile("math-nan.c", folder / "math-nan.c")

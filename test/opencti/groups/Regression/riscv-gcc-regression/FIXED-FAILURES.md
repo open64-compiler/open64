@@ -1186,6 +1186,52 @@ See `before-after.csv`, `call-path.md`, `opencti-all.csv`, `qemu-all.csv`,
 `layout.csv` and `checkpoint/lp64d/ctz.before-after.diff` under
 `artifacts/review/riscv/shared-cg/rv64-ctz-runtime-o0/sha256-b897d6356ffd92d78371d31c69db005ae35771e3ff8619081ca7b86d17955f36`.
 
+## RV64 scalar binary16 pointer loads and stores at `-O0`
+
+On parent `4884ef0294`, GCC 14.3 compiled all 86 case and ABI
+combinations. Open64 rejected them before publishing mapped WHIRL.
+Three source files come from GCC's `gather-scatter` directory. The
+32- and 64-bit compile fixtures share the C body. Here both use
+RV64GC. The run fixture calls the 64-bit kernels from its own main.
+The other 40 cases are independent tests of eight address forms
+with assignment, addition, subtraction, multiplication and division.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `gather_load_32-11.c`, `gather_load_64-11.c` and `gather_load_run-11.c` reject `_Float16 *restrict *src`. Even an empty function taking `_Float16 **p` fails. | The RV64 frontend recognized direct half pointer parameters. Traversal of nested pointers and local pointer arrays reached the general rejection of a scalar half type. | Recognize the scalar pointee during pointer type traversal inside admitted bodies. Continue checking the enclosing declaration, bounds and initializer. Pointer parameters keep their ordinary ABI. |
+| `*p` works, but `*(p + 1)`, `*rows[i]`, `rows[i][j]` and local aliases fail as half sources or destinations. | The storage validator required the address expression to read an incoming parameter directly. A pointer loaded from a table or produced by arithmetic fails that test. | Validate the type and child expressions of the pointer, then reuse ordinary dereference and subscript mapping. Existing update lowering saves the destination once. The post-increment control checks both final indices and guarded storage. |
+
+Only `mapclang` changed among the 25 pinned components. The frontend
+uses the existing scalar mapper and shared CG. SimpLight has no RV64
+half admission check. The common `Handle_ILOAD` and `Handle_ISTORE`
+path reaches `Expand_Load` and `Expand_Store` in each target's
+`exp_loadstore.cxx`, including SL, MIPS and RISCV. No target hook,
+binary WHIRL, ABI or optimization policy changed.
+
+| ABI | New OpenCTI | New QEMU | Total OpenCTI | Total QEMU |
+| --- | ---: | ---: | ---: | ---: |
+| LP64 | 43/43 | 86/86 | 402/402 | 783/783 |
+| LP64D | 43/43 | 86/86 | 459/459 | 826/826 |
+| Both | 86/86 | 172/172 | 861/861 | 1,609/1,609 |
+
+The totals include 22 expected diagnostics and two native Zbb controls.
+The run reached 12 concurrent cases. All 196 frontend inputs mapped.
+All 1,394 images reopened with matching `ir_b2a -st -src` dumps.
+Of 751 earlier disassemblies, 749 matched exactly. Both ABIs of
+`struct_vect_run-10` changed section offsets. All 336 checked
+references still select the same symbols, sizes and in-object offsets.
+The reduced address-of-parameter, consumed update and variable-bound
+row controls remain rejected. The supplemental LP64D scalar compilation
+screen improved from 154 to 157 of 168 files. The 11 remaining first
+diagnostics concern call ABI (7), intrinsic selection (2), atomic half
+update (1) and `__builtin_exit` (1). Some source directives require
+other profiles. These results apply to the scalar screen only.
+
+The full campaign, original RV32 options, vector ISA and vectorization
+scans remain outside this run. See `scalar-screen.csv`, `before-after.csv`,
+`call-path.md`, `opencti-all.csv` and `qemu-all.csv` under
+`artifacts/review/riscv/shared-cg/rv64-half-indirection-o0/sha256-d53bd2695280570bd7c046e0c076f552772984eda12c380079ea99def6a26e41`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |
