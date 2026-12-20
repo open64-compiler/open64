@@ -1780,6 +1780,14 @@ Expand_Float_To_Float (TN *dest, TN *src, TYPE_ID mtype, OPS *ops)
 }
 
 
+// IA-64 normalizes the register to the requested precision regardless
+// of the source format. Keep the same local helper for integer inputs.
+void
+Expand_Float_To_Float (TN *dest, TN *src, TYPE_ID rtype, TYPE_ID, OPS *ops)
+{
+  Expand_Float_To_Float (dest, src, rtype, ops);
+}
+
 void
 Expand_Int_To_Float (TN *dest, TN *src, TYPE_ID imtype, TYPE_ID fmtype, OPS *ops)
 {

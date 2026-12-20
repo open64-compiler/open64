@@ -8,17 +8,23 @@
 #include "w2op.h"
 #include "targ_isa_subset.h"
 
-// Retain the by-value high-level NINT expression for native RMM selection.
-// The legacy by-reference intrinsic continues through shared emulation.
-BOOL Targ_CG_Intrinsic_Op(const WN *tree)
+// Keep by-value NINT for RMM and CTZ only when the operand's instruction
+// is available. Otherwise let shared lowering handle the runtime call.
+// Leave unrelated forms and the ILP32 profile at their table defaults.
+BOOL Targ_CG_Intrinsic_Op(const WN *tree, BOOL cg_default)
 {
   if (Is_Target_32bit() || WN_operator(tree) != OPR_INTRINSIC_OP ||
       WN_kid_count(tree) != 1 || WN_rtype(tree) != MTYPE_I4)
-    return FALSE;
+    return cg_default;
   const WN *arg = WN_kid0(tree);
   if (WN_operator(arg) != OPR_PARM || !WN_Parm_By_Value(arg))
-    return FALSE;
-  return (WN_intrinsic(tree) == INTRN_I4F4NINT && WN_rtype(arg) == MTYPE_F4) ||
+    return cg_default;
+  if (WN_intrinsic(tree) == INTRN_CTZ) {
+    const TOP top = MTYPE_byte_size(WN_rtype(arg)) == 8 ? TOP_ctz : TOP_ctzw;
+    return ISA_SUBSET_Member(ISA_SUBSET_Value, top);
+  }
+  return cg_default ||
+         (WN_intrinsic(tree) == INTRN_I4F4NINT && WN_rtype(arg) == MTYPE_F4) ||
          (WN_intrinsic(tree) == INTRN_I4F8IDNINT && WN_rtype(arg) == MTYPE_F8);
 }
 

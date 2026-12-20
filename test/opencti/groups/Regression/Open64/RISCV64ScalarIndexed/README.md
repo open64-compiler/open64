@@ -30,6 +30,20 @@ again. It distinguishes a sum of 2049 in single precision from the
 explicit half cast that rounds it to 2048. The freestanding entry point
 provides byte filling and exits with failure if the program calls `abort`.
 
+Nineteen more GCC programs run the original conditional arithmetic checks
+on LP64 and LP64D. They include `cond_arith_run-{1,3,5,7,8,9,10}.c`,
+`cond_fma_fnma_run-{1..6}.c` and `cond_fms_fnms_run-{1..6}.c`. The test
+follows each half kernel call into the caller's verification loop, from
+`U4CSELECT` through a two-byte local store and reload to the F4 comparison.
+Both compilers use GNU C99 for the memory barriers. These are scalar
+RV64GC executions. The vector and optimization directives remain deferred.
+
+`local-choice` passes a null pointer to the unselected arm and checks
+the index increments in both arms. It distinguishes rounding 2049 to
+2048 before arithmetic from rounding only the final result. It also
+checks that a conversion helper's return is protected while the caller
+sets up earlier arguments on the same register bank.
+
 Twelve more GCC files pass a half scalar by value to an array loop.
 The eight variable-length files share four templates in `binop`. The
 four files in `vls` use ordinary C loops with fixed bounds. All twelve
@@ -87,6 +101,18 @@ modes. This tests the call ABI and value transport. Application links need
 the corresponding math symbols. Libm exception flags and signaling NaNs
 are outside this test.
 
+Another 15 GCC sources exercise `lrintf16`, `llrintf16`, `lroundf16`,
+`llroundf16` and `nearbyintf16`. Eight have variable bounds and seven
+instantiate fixed counts. The four filenames containing `rv32` run
+as scalar C under RV64GC, with 64-bit `long`. The suite checks 80 half,
+11 float and 10 double loops per ABI, plus five independent by-value
+returns in `direct-*.c`. Each call must use the typed symbol in both
+ELF objects. The integer calls take a half and return a signed XLEN
+value. Only finite inputs are checked for these calls. The caller
+checks ties away from zero for the round family and all five dynamic
+rounding modes for the rint family and nearbyint. The test callees
+provide the symbols for both executables. No vector code is required.
+
 Fourteen additional sources exercise scalar sign copy, absolute value and
 square root, including conditional and product expressions. Each ABI checks
 81 half loops listed in `math-cases.h`. The GCC caller compares output bits
@@ -101,22 +127,88 @@ addition, subtraction, multiplication, division and single evaluation of
 an indexed destination. Each positive check runs the same GCC caller against the
 Open64 and GCC implementations in separate freestanding QEMU executables.
 
-Twenty-four expected-error checks cover both ABIs. A compound update used
-as a condition would need floating truth semantics for signed zero.
-An update with a float right operand calls for a different computation
-type. Both must produce a frontend diagnostic and leave no image or
-assembly until those forms have typed lowering. Two more cases per ABI
-check that a ninth half argument and a write to the formal itself still
-receive a diagnostic. Two checks reject the inexact integer
-argument 2049 until the mapper can round it to half before selection.
-Two more reject conversion of a half value to a 128-bit integer.
-Four check that passing 2049 to `__builtin_ceilf16` or 2049.0
-to `__builtin_copysignf16` still requires a real conversion.
-Four more require a diagnostic when a discarded call would narrow an
-inexact argument or consume a nested half call without a supported cast.
-Two reject a 64-bit integer source for a half store. Two more reject
-that input after a valid first array initializer. F8 cannot represent
-every integer of that width exactly.
+Another 27 GCC sources exercise converted half operands on both ABIs.
+Twenty run their original mains, including conditional arithmetic,
+width conversions, unary operations and comparisons with integers.
+Seven of the programs include kernels that also have independent
+compile tests. For those seven kernel tests, `operand-driver.c` drives
+all 30 half specializations with both predicate outcomes. For minimum
+and maximum it also checks both operand orders and equal inputs after
+the upstream main. The original assertions compare the result with
+a relational expression and can miss an incorrect answer.
+
+The conditional programs retain their GNU C99 memory barriers. The
+seven assertion programs use C99 and the existing assertion sink.
+The absolute-value cases use `math-library.c`. For the conversion
+programs, the GCC reference calls `__extendhfdf2`. The freestanding
+caller implements that exact widening via compiler-rt's `__extendhfsf2`
+and single-to-double conversion. The `operand-round` control tests
+direct double-to-half rounding just above a midpoint, an integer tie,
+single evaluation and a null pointer in each unchosen arm.
+
+The scalar value checks cover another 33 source paths on both ABIs.
+Two RV32-named inputs have identical bytes. All run as scalar RV64GC.
+Fifteen use the upstream main with hosted C's implicit zero return.
+Only Open64 sees the test header `value-stdint.h` as `stdint-gcc.h`
+for these mains. Its typedefs come from the Clang target. GCC uses its
+own header. The caller and link remain freestanding. Eighteen kernel
+inputs use explicit callers. The integer conversion main exercises
+only float, so its driver also invokes both half conversions directly.
+
+`value-driver.c` checks signed and unsigned XLEN inputs at half ties,
+overflow and the high bit. It supplies GCC's two integer conversion
+helpers through compiler-rt narrowing. Independent expected bit patterns
+check those answers. Eight former rejection probes per ABI now exercise
+real values. The additional `value-bounds` control checks both signs of
+zero, NaN, an unselected null pointer and a volatile indexed update just
+above a half midpoint. It requires `F8F4CVT` and `fcvt.d.s`.
+
+Twelve further upstream mains use LLVM libc headers on both ABIs.
+They cover two pairwise and eight conditional minimum/maximum programs,
+one reduction and one integer-to-half conversion program. Both compilers
+trace their includes with `-H`. The driver verifies the actual LLVM
+`math.h` and macro paths. Open64's `stdint-gcc.h` compatibility include
+also reaches LLVM libc's `stdint.h`. The GCC reference supplies its own
+compiler-private `stdint-gcc.h`.
+
+The original mains use hosted C semantics with a freestanding link.
+The ten min/max programs also run the independent bit-pattern checks
+from `minmax-driver.c`. The reduction and conversion programs reuse
+`value-driver.c`. Three programs use `nan` with the non-identifier
+tags `"0.0"` and `"1.0"`. For these links only, Clang builds
+`math-nan.c` against the LLVM prototype and returns a quiet NaN.
+This checks the call boundary and infinity conversion on each ABI.
+It does not test a production libm or payload selection.
+
+The 20 sources previously checked only through frontend mapping in
+the `491fa681eb` batch now run on both ABIs. Sixteen use their original
+hosted C mains and the existing freestanding entry point.
+
+- The seven `mask_struct_load_run` and seven `mask_struct_store_run`
+  programs exercise widths two through eight. Each calls 76 scalar
+  kernels. Check the four binary16 kernels separately for each width.
+  A 16-bit integer predicate and a half payload both use `U2ILOAD`.
+  Count source reads independently of that predicate.
+- `struct_vect_run-10.c` checks all 14 interleave and deinterleave
+  loops using global half arrays. `pr112694-1.c` multiplies in place.
+- Four `cond_convert_float2float-rv{32,64}-{1,2}.c` compile fixtures
+  use the same two headers as their run variants. The GCC-built
+  [value driver](Src/value-driver.c) calls all six conversions per
+  fixture with array or scalar fallbacks. Check signed-zero and NaN
+  predicates, the smallest half subnormal, a guard element and a
+  double just above a half midpoint.
+
+Both compiler commands use `-O0` and scalar RV64GC. GCC can honor the
+original per-function `optimize(1)` attributes on some test mains.
+Open64 uses its ordinary `-O0` path. The original RV32 and vector
+directives and instruction scans are outside this scalar check.
+
+Twenty expected-error checks cover ten cases on each ABI. They check
+an update consumed as a condition, a ninth half argument, assignment
+to a half formal, inexact arguments to minimum and ceiling, a nested
+call without a supported cast, conversions to and from 128-bit integers,
+and long double in arithmetic and compound assignment. Each requires
+a frontend diagnostic without a mapped image or assembly.
 
 ## Running the unit
 
@@ -127,14 +219,85 @@ this unit under `$CTI_GROUPS/Regression/Open64`, or point
 helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
+The scalar trailing-zero checks use one upstream program, `unop/popcount.c`.
+Each ABI runs its original main, all 64 individual `DEFCTZ32` source and
+destination pairs, and a word and XLEN post-increment control. OpenCTI
+copies each invocation and its definition from the pinned source. The
+independent caller counts low zero bits with shifts and checks the output
+width, untouched guards and zero-length calls. It uses nonzero inputs after
+conversion to unsigned int. The original program also calls CTZ on zero,
+whose result is undefined, so its exit status alone cannot establish
+correctness. The original vectorization checks remain deferred.
+
+The indirect binary16 checks use the original `gather_load_32-11.c`,
+`gather_load_64-11.c` and `gather_load_run-11.c` sources. Each ABI runs
+the original main and two independent callers for the compile-only
+kernels. The callers reverse the source pointers, leave a gap between
+pointees and check all inputs and destination guards. The two compile
+fixtures share a C body. The 32-bit filename refers to an upstream
+profile. These tests select scalar RV64GC only.
+
+The separate `indirect-half.c` test selects one address expression and
+one of `=`, `+=`, `-=`, `*=` or `/=` per compiler invocation. Its eight
+forms read or write through table entries, offsets, a local pointer or a
+local pointer array. The post-increment case returns both final indices
+so repeated address evaluation changes the result. Each of the 40 cases
+runs on LP64 and LP64D with positive and negative exact values. The
+caller checks guards and the unchanged source as well as the result.
+The compiler command records both macros. The WHIRL and assembly checks
+distinguish pointer loads from two-byte object accesses and require
+conversion helpers only for arithmetic.
+
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop,ternop}`. The 139
+`gcc.target/riscv/rvv/autovec/` including its `struct` subdirectory. The 269
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM
 compiler-rt objects `extendhfsf2.o`, `truncsfhf2.o` and `truncdfhf2.o` under
 `OPEN64_RV64_LP64_COMPILER_RT` for LP64 and `OPEN64_RV64_COMPILER_RT`
-for LP64D.
+for LP64D. The trailing-zero checks also require `ctzdi2.o`, `ctzsi2.o`,
+`ffsdi2.o` and `popcountdi2.o` in the matching directories. Build those
+test runtime objects once from LLVM 23.1.7 before starting the workers.
+Use `clang` from that distribution and set `LLVM_PROJECT` to its source root.
+
+```sh
+for abi in lp64 lp64d; do
+    dest=$OPEN64_RV64_COMPILER_RT
+    if [ "$abi" = lp64 ]; then dest=$OPEN64_RV64_LP64_COMPILER_RT; fi
+    for name in ctzdi2 ctzsi2 ffsdi2 popcountdi2; do
+        clang --target=riscv64-unknown-elf -march=rv64gc -mabi="$abi" \
+            -O2 -ffreestanding -fno-stack-protector \
+            -c "$LLVM_PROJECT/compiler-rt/lib/builtins/$name.c" -o "$dest/$name.o"
+    done
+done
+```
+
+The callers and test programs use `-O0`. The separate native Zbb controls
+live in `Regression/Open64/RISCV64` as `qemu-zbb-ctz-lp64{,d}.case`.
+
+For the 12 math programs and 16 additional hosted mains using
+`stdint-gcc.h`, set `OPEN64_RV64_LLVM_LIBC_INCLUDE` to
+the absolute directory containing LLVM libc's generated Linux RISC-V
+C headers. To reproduce the tested set, use LLVM tag `llvmorg-23.1.7`
+(`6532c21545b74e8dbc62183785d397da73e2442e`), CMake 3.20 or later
+and Python 3 with PyYAML. Run from this unit directory with
+`LLVM_PROJECT` set to the absolute LLVM source root and `RUN_DIR` to
+an absolute working directory. Generate the headers once before starting
+parallel workers. The output directory must be new and accessible to
+every worker.
+
+```sh
+export OPEN64_RV64_LLVM_LIBC_INCLUDE="$RUN_DIR/rv64-include"
+cmake -DLIBC_SOURCE="$LLVM_PROJECT/libc" \
+      -DOUTPUT_DIR="$OPEN64_RV64_LLVM_LIBC_INCLUDE" \
+      -P prepare-llvm-headers.cmake
+```
+
+The script uses LLVM's RISC-V entry-point list and public header
+generator. Generating every math declaration without selecting the
+target also exposes `cbrtf16` in this LLVM release. The RISC-V profile
+does not advertise the half math library. The tests use scalar builtins
+and explicit test callees. No system header or sysroot is modified.
 
 Run `script-driver.pl -unit Regression/Open64/RISCV64ScalarIndexed`
 with a fresh host-mounted work directory and `CLEAN=false`. Inspect

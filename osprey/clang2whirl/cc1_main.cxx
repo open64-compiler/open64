@@ -254,7 +254,8 @@ Add_RV64_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihi
 }
 
 // Declare GCC's scalar rounding and enabled RISC-V builtin spellings for Sema.
-// The WHIRL mapper consumes the reserved names without external definitions.
+// Half rounding fallbacks use typed external calls. Native Clang declarations
+// take precedence and the other compatibility names retain their own lowering.
 static void
 Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
 {
@@ -286,6 +287,15 @@ Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
         "int __builtin_irintf(float);\n"
         "int __builtin_iround(double);\n"
         "int __builtin_iroundf(float);\n";
+#if LLVM_VERSION_MAJOR >= 19
+    // Give Sema the real parameter and result types before it sees any use.
+    // In particular, implicit int and default argument promotions lose the ABI.
+#define C2W_HALF_ROUNDING(name, result, kind) \
+    declarations += "#if defined(__FLT16_MANT_DIG__) && !__has_builtin(__builtin_" #name ")\n" \
+                    #result " __builtin_" #name "(_Float16);\n#endif\n";
+#include "c2w_half_rounding.def"
+#undef C2W_HALF_ROUNDING
+#endif
     if (enabled("zicbom"))
       declarations +=
           "void __builtin_riscv_zicbom_cbo_clean(const volatile void *);\n"

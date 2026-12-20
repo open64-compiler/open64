@@ -88,6 +88,10 @@ bool C2W_Binary16_Builtin(const clang::CallExpr *call, UINT64 &bits);
 bool C2W_Is_Binary16_Literal(const clang::Expr *expr);
 
 #ifdef TARG_RISCV64
+// Recognize only the reserved unary half prototypes provided for missing
+// Clang builtins. The borrowed declaration is unchanged on either result.
+bool C2W_Is_Half_Rounding_Prototype(const clang::FunctionDecl *decl);
+
 // Classify Clang's scalar half min/max builtins without evaluating arguments.
 // Other calls return OPERATOR_UNKNOWN and retain their ordinary ABI rules.
 OPERATOR C2W_binary16_minmax(const clang::CallExpr *call);

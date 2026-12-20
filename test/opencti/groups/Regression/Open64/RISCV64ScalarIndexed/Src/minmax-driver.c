@@ -109,6 +109,20 @@ static int verify(void)
 #endif
 #endif
 
+#ifdef CHECK_UPSTREAM
+/* Run the original main before the independent bit-pattern checks.
+   Share the no-libc entry point and abort sink with other run fixtures. */
+#define main check_half
+#include "array-entry.c"
+#undef main
+extern int main(void);
+
+/* Preserve any upstream failure even when the independent checks pass. */
+int check_half(void)
+{
+    return main() ? 90 : verify();
+}
+#else
 /* Pass the first failure to Linux without a C runtime. */
 void _start(void)
 {
@@ -117,3 +131,4 @@ void _start(void)
     __asm__ volatile("ecall" : : "r"(status), "r"(syscall) : "memory");
     __builtin_unreachable();
 }
+#endif

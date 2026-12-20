@@ -2397,7 +2397,8 @@ WN *WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
   return NULL;
 }
 
-// Initialize VarDecl
+// Initialize a variable in its declared representation. A half call
+// returns ABI bits, so extract its payload just as for an assignment.
 WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
   WN *ret = NULL;
   const Expr *init = decl->getInit();
@@ -2530,6 +2531,10 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
                     (TY_kind(ty_idx) == KIND_ARRAY || r.IsRef())
                         ? WN_Ldid(TY_mtype(ty_idx), 0, r.Sym(), ty_idx)
                         : r.GetRValue();
+#ifdef TARG_RISCV64
+      if (decl->getType()->isFloat16Type() && isa<CallExpr>(init->IgnoreParens()))
+        init_wn = RV64_Binary16_Payload(init_wn);
+#endif
 
       if (isa<StringLiteral>(init) && TY_kind(ty_idx) == KIND_ARRAY) {
         WN *addr_wn = WN_Lda(Pointer_Mtype, 0, st);
@@ -2887,6 +2892,7 @@ void WhirlStmtBuilder::HandleConditionVar(const Decl *decl) {
   }
 }
 
+// Lower the predicate once, before entering either branch's statement block.
 WN *WhirlStmtBuilder::ConvertIfStmt(const IfStmt *stmt) {
   TRACE_FUNC();
   TY_IDX cond_ty, then_ty, else_ty;
@@ -2898,7 +2904,7 @@ WN *WhirlStmtBuilder::ConvertIfStmt(const IfStmt *stmt) {
     HandleConditionVar(stmt->getConditionVariable());
   }
   WhirlExprBuilder expr_bldr(_builder);
-  WN *cond_wn = expr_bldr.ConvertToNode(stmt->getCond());
+  WN *cond_wn = expr_bldr.Convert_condition(stmt->getCond());
   Is_True(cond_wn != NULL, ("Child 0 of IF can not be NULL!"));
 
   WN *then_block = WhirlBlockUtil::nwBlock();
@@ -2911,7 +2917,6 @@ WN *WhirlStmtBuilder::ConvertIfStmt(const IfStmt *stmt) {
     AppendStmt(stmt->getElse());
   }
   WhirlBlockUtil::popCurrentBlock();
-  cond_wn = Handle_cond_wn(cond_wn);
   if_stmt = WN_CreateIf(cond_wn, then_block, else_block);
   WN_Set_Linenum(if_stmt, SetSrcPos(getLocation(stmt)));
   return if_stmt;

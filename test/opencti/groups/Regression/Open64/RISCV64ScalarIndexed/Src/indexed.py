@@ -167,8 +167,21 @@ def check_casts(asm, whirl, spec):
 
 
 def rounding_functions(spec):
-    """Enumerate the pinned loops and their library symbols for inspection and execution."""
+    """Describe the direct probes and pinned loops for both inspection and execution."""
     op = spec["rounding"]
+    if spec.get("direct"):
+        yield "direct_" + op + "f16", "_Float16", op + "f16", 1
+        return
+    if op in ("lrint", "llrint", "lround", "llround"):
+        dest = "int64_t" if op.startswith("ll") else "long"
+        symbol = op + "f16"
+        if spec["fixed"]:
+            for power in range(10):
+                count = 1 << power
+                yield f"{symbol}__Float16_{dest}_{count}", "_Float16", symbol, count
+        else:
+            yield f"test__Float16_{dest}___builtin_{symbol}", "_Float16", symbol, 31
+        return
     if not spec["fixed"]:
         yield "test__Float16___builtin_" + op + "f16", "_Float16", op + "f16", 31
         return
@@ -180,7 +193,7 @@ def rounding_functions(spec):
 
 
 def check_rounding(folder, asm, whirl, spec):
-    """Require a typed call, result store and resolved symbol spelling in every scalar loop."""
+    """Check each argument and return ABI, loop store and external call relocation."""
     half = "U4" if spec["abi"] == "lp64" else "F8"
     types = {"_Float16": (half, "U2", "sh"), "float": ("F4", "F4", "fsw"),
              "double": ("F8", "F8", "fsd")}
@@ -192,8 +205,14 @@ def check_rounding(folder, asm, whirl, spec):
         carrier, storage, store = types[typ]
         body = functions[name]
         code = asm.split(name + ":", 1)[1].split(".globl", 1)[0]
-        assert re.search(rf"{carrier}CALL .*?,{symbol}>", body) and carrier + "PARM " in body, name
-        assert storage + "ISTORE " in body and re.search(rf"(?m)^\s*{store}\s", code), name
+        result = carrier
+        if symbol.startswith("l"):
+            result, storage, store = "I8", "I8", "sd"
+        assert re.search(rf"{result}CALL .*?,{symbol}>", body) and carrier + "PARM " in body, name
+        if spec.get("direct"):
+            assert result + "RETURN_VAL " in body, name
+        else:
+            assert storage + "ISTORE " in body and re.search(rf"(?m)^\s*{store}\s", code), name
         assert re.search(rf"jal x1,{symbol}\s", code), name
         assert re.search(rf"R_RISCV_(?:JAL|CALL|CALL_PLT)\s+\w+\s+{symbol}\s", elf), name
         assert "__extendhfsf2" not in code and "__truncsfhf2" not in code, name
@@ -285,11 +304,58 @@ def check_initialized_arrays(folder, asm, bodies, source, form):
     assert re.search(r"(?m)^\s*sh\s", asm)
 
 
+def check_interleaved(source, asm, bodies):
+    """Verify the scalar half loops invoked by the original main.
+
+    A masked gather reads the whole record and stores one sum. The reverse
+    operation reads one value and writes the biased result to every field.
+    The unmasked f/g pairs move all fields without changing their precision.
+    """
+    main = bodies["main"]
+    if source.stem.startswith("mask_struct_"):
+        width = int(source.stem.split("-")[-1]) + 1
+        load = source.stem.startswith("mask_struct_load")
+        assert len(bodies) == 77 and len(re.findall(r"VCALL .*?,test_", main)) == 76
+        for mask in ("i8", "i16", "f32", "f64"):
+            name = f"test_f16_f16_{mask}_{width}"
+            assert re.search(rf"VCALL .*?,{name}>", main), name
+            body = bodies[name]
+            code = asm.split(name + ":", 1)[1].split(".globl", 1)[0]
+            # uint16_t masks and binary16 payloads share the U2 descriptor.
+            # Count the source accesses separately from the predicate load.
+            inputs = width if load else 1
+            assert len(re.findall(r"LDID 0 <\d+,\d+,src>", body)) == inputs, name
+            assert body.count("U2ILOAD") == inputs + (mask == "i16"), name
+            assert body.count("U2ISTORE") == (1 if load else width), name
+            assert body.count("F4ADD") == (width - 1 if load else 1), name
+            assert "fadd.s" in code and "__truncsfhf2" in code, name
+            if mask in ("f32", "f64"):
+                kind, insn = ("F4", "feq.s") if mask == "f32" else ("F8", "feq.d")
+                assert "I4" + kind + "NE" in body and insn in code, name
+    else:
+        for width in range(2, 9):
+            for name in (f"f{width}", f"g{width}"):
+                assert re.search(rf"VCALL .*?,{name}>", main), name
+                body = bodies[name]
+                assert body.count("U2ILOAD") == body.count("U2ISTORE") == width, name
+                code = asm.split(name + ":", 1)[1].split(".globl", 1)[0]
+                assert "lhu " in code and "sh " in code, name
+
+
 def check_array_main(folder, source, asm, whirl, form):
-    """Dispatch whole-program checks for initialized arrays, casts and indexed updates."""
+    """Check the called scalar loops and storage operations in whole programs."""
     bodies = {body.splitlines()[0].split(">")[0].split(",")[-1]: body
               for body in whirl.split("FUNC_ENTRY ")[1:]}
     assert "main" in bodies
+    if form == "interleaved":
+        check_interleaved(source, asm, bodies)
+        return
+    if form == "multiply":
+        body = bodies["vmul__Float16"]
+        assert re.search(r"VCALL .*?,vmul__Float16>", bodies["main"])
+        assert body.count("U2ILOAD") == 2 and "F4MPY" in body and "U2ISTORE" in body
+        assert "fmul.s" in asm and "__truncsfhf2" in asm
+        return
     if form in ("masked", "product", "init"):
         check_initialized_arrays(folder, asm, bodies, source, form)
         return
@@ -313,18 +379,268 @@ def check_array_main(folder, source, asm, whirl, form):
     assert "__truncdfhf2" in asm and re.search(r"(?m)^\s*sh\s", asm)
 
 
+def check_local_choice(asm, whirl, spec):
+    """Follow the selected half through its local slot and the caller's use."""
+    functions = whirl.split("FUNC_ENTRY ")[1:]
+    main, = [body for body in functions if ",main>" in body.splitlines()[0]]
+    assert "feq.s" in asm and re.search(r"(?m)^\s*sh\s", asm)
+    if spec["array_main"] == "local-check":
+        choose, = [body for body in functions if ",choose>" in body.splitlines()[0]]
+        assert re.search(r"U4CSELECT\s+U2STID 0 <[^>]+,value>", choose)
+        assert main.count(",choose>") == 2 and choose.count("U4CSELECT") == 1
+        # VHO must see the helper's return preg before payload extraction.
+        carrier = "U4" if spec["abi"] == "lp64" else "F8"
+        assert re.search(r"CALL .*?,__truncdfhf2>.*\n\s*END_BLOCK\s+"
+                         + carrier * 2 + r"LDID -1 .*?\.preg_return_val>.*\n\s*"
+                         + carrier + r"COMMA\b", main)
+        return
+    check_conditional(asm, whirl, spec)
+    loops = re.findall(r"VCALL [^\n]*?,test__Float16_\w+>(.*?)VCALL [^\n]*?,abort>",
+                       main, re.S)
+    assert len(loops) == (4 if spec["conditional"] == "arith" else 2)
+    for loop in loops:
+        slot = re.search(r"U4CSELECT\s+U2STID 0 (<[^>]+,expected>)", loop)
+        assert slot and re.search(r"U[48]U2LDID 0 " + re.escape(slot[1]) + r".*?I4F4NE",
+                                  loop[slot.end():], re.S)
+
+
+def check_operands(asm, whirl, spec):
+    """Check half operands in the relevant function, away from F4/F8 siblings."""
+    functions = whirl.split("FUNC_ENTRY ")[1:]
+    assert "__extendhfsf2" in asm and "__truncdfhf2" in asm
+    if "kernel" in spec:
+        add = spec["kernel"] == "add"
+        loops = [body for body in functions if ",test__Float16_" in body.splitlines()[0]]
+        assert len(loops) == (6 if add else 3)
+        for loop in loops:
+            assert "__truncdfhf2" in loop and ("F4ADD" if add else "F4MPY") in loop
+            assert "U4CSELECT" in loop and "U2ISTORE" in loop
+        assert ("fadd.s" if add else "fmul.s") in asm
+        if "variant" in spec:
+            return
+    main, = [body for body in functions if ",main>" in body.splitlines()[0]]
+    assert "feq.s" in asm
+    if spec["array_main"] == "operand-assert":
+        assert ",scalar_assert_fail>" in main and "I4F4EQ" in main
+        assert "__truncdfhf2" in main
+    elif spec["array_main"] == "operand-round":
+        match, = [body for body in functions if ",matches>" in body.splitlines()[0]]
+        assert all(op in match for op in ("U4CSELECT", "__truncdfhf2", "__truncsfhf2", "I4F4EQ"))
+        assert "F8I4CVT" in main and "I4F4NE" in main
+    else:
+        assert "U4CSELECT" in main and "I4F4NE" in main and ",abort>" in main
+        if spec.get("absolute") or spec.get("half_to_double"):
+            # A sibling call also returns in a0 or fa0. The predicate must
+            # carry its own return load under COMMA, before the truth test.
+            carrier = "U4" if spec["abi"] == "lp64" else "F4"
+            assert re.search(r"CALL [^\n]*,__extendhfsf2>[^\n]*\s+END_BLOCK\s+"
+                             + carrier * 2 + r"LDID -1 .*?\.preg_return_val>[^\n]*\s+"
+                             + carrier + r"COMMA\s+(?:F4TAS [^\n]*\s+)?F4CONST [^\n]*\s+I4F4NE",
+                             main)
+
+
+def check_values(source, asm, whirl, spec):
+    """Match the scalar operation in mapped WHIRL and allocated code.
+
+    Require a half conversion in the kernel even if the original main only
+    invokes a float sibling. Check ABI payload extraction at the local store.
+    """
+    name = source.stem
+    if name.startswith("cond_convert_float2float-"):
+        # Both fallback signatures instantiate the same six conversion pairs.
+        for kind in ("U4", "F4", "F8"):
+            assert whirl.count(kind + "CSELECT") == 2
+        for helper in ("__extendhfsf2", "__truncsfhf2", "__truncdfhf2"):
+            assert helper in whirl and helper in asm
+        operations = [("I4F4NE", "feq.s"), ("I4F8NE", "feq.d"),
+                      ("F8F4CVT", "fcvt.d.s"), ("F4F8CVT", "fcvt.s.d")]
+    elif name.startswith("cond_widen"):
+        operations = [("I4F4NE", "feq.s"), ("F8ADD", "fadd.d")]
+    elif name.startswith("cond_convert_float"):
+        operations = [("I4F4NE", "feq.s"), ("F4TRUNC", "fcvt.w")]
+    elif name.startswith("vfncvt"):
+        operations = [("F8U8CVT", "fcvt.d.lu")]
+    elif name.startswith("cond_convert_int"):
+        operations = [("F8I8CVT", "fcvt.d.l "), ("F8U8CVT", "fcvt.d.lu")]
+        assert "U4CSELECT" in whirl
+    elif name == "cvt-1":
+        operations = [("F8U8CVT", "fcvt.d.lu")]
+    elif name.startswith("reduc_zvfh"):
+        operations = [("F4MAX", "fmax.s"), ("F4MIN", "fmin.s")]
+    elif name.startswith(("reduc", "cond_reduc", "half-mixed")):
+        operations = [("F4ADD", "fadd.s")]
+    elif name.startswith("live"):
+        operations = [("F4MPY", "fmul.s")]
+    elif name.startswith(("vfwcvt", "value-bounds")):
+        operations = [("F8MPY", "fmul.d")]
+    elif name.startswith("vfsqrt"):
+        operations = [("F4SUB", "fsub.s"), ("fabsf16>", "fabsf16"), ("sqrtf16>", "sqrtf16")]
+    elif "copysign" in name or name.startswith("math-"):
+        operations = [("copysignf16>", "copysignf16")]
+    else:
+        operations = [("F8I8CVT", "fcvt.d.l ")]
+    for opcode, instruction in operations:
+        assert opcode in whirl and instruction in asm, (name, opcode, instruction)
+    if any(op.endswith("8CVT") for op, _ in operations) or name.startswith(("math-", "vfwcvt", "value-bounds")):
+        assert "__truncdfhf2" in whirl and "__truncdfhf2" in asm
+    if name.startswith(("vfsqrt", "vfwcvt")):
+        assert re.search(r"CALL .*fabsf16>.*?CALL .*__extendhfsf2>.*?F8F4CVT", whirl, re.S)
+    if name == "value-bounds":
+        assert "F8F4CVT" in whirl and "fcvt.d.s" in asm
+        assert "I4F4NE" in whirl and ".half.address" in whirl
+    if name in ("reduc_run-1", "reduc_strict_run-1", "live_run-1") and spec["abi"] == "lp64d":
+        assert re.search(r"F8COMMA\s+U8TAS[^\n]*\s+U4U8CVT\s+U2STID", whirl)
+
+
+def libc_headers(folder, compiler=None, math=True):
+    """Select the LLVM libc C headers and verify the actual include trace.
+
+    Math programs share the same math.h across compilers. For hosted
+    integer types the Open64 compatibility header must reach LLVM stdint.h.
+    """
+    root = Path(os.environ["OPEN64_RV64_LLVM_LIBC_INCLUDE"]).resolve(strict=True)
+    if compiler is None:
+        assert (root / "__llvm-libc-common.h").is_file()
+        return ["-H", "-I" + str(root)]
+    trace = (folder / (compiler + ".stderr")).read_text()
+    headers = [Path(p).resolve() for p in re.findall(r"(?m)^\.+ (.+)$", trace)]
+    names = ("stdint.h",)
+    if math:
+        names += ("math.h", "__llvm-libc-common.h", "math-macros.h")
+    for name in names:
+        if compiler == "gcc" and name == "stdint.h":
+            continue  # GCC provides its own stdint-gcc.h.
+        wanted = root / ("llvm-libc-macros" if name == "math-macros.h" else "") / name
+        assert {p for p in headers if p.name == name} == {wanted}, (compiler, name)
+
+
+def isolate_ctz_loop(folder, source, spec):
+    """Retain one exact DEFCTZ32 invocation alongside its pinned upstream source."""
+    text = source.read_text()
+    start = text.index("#define DEFCTZ32(")
+    end = text.index("#define DEFFFS64(", start)
+    dest, src = spec["ctz"]
+    invocation = f"DEFCTZ32 ({dest}, {src})"
+    assert text.count(invocation) == 1
+    kernel = folder / (f"ctz32-{dest[:-2]}-{src[:-2]}.c")
+    kernel.write_text('#include "stdint-gcc.h"\n' + text[start:end] + invocation + "\n")
+    return kernel
+
+
+def check_ctz(folder, asm, whirl, spec):
+    """Require shared CTZ lowering and real runtime relocations without Zbb."""
+    form = spec["ctz"]
+    words, wide = (128, 128) if form == "program" else (2 if form == "pair" else 1, 0)
+    assert len(re.findall(r"I4INTRINSIC_OP .*?,CTZ>", whirl)) == words
+    assert len(re.findall(r"I4INTRINSIC_OP .*?,CTZ64>", whirl)) == wide
+    assert not re.search(r"(?m)^\s*ctzw?\s", asm)
+    assert len(re.findall(r"(?m)^\s*jal x1,__ctzdi2\s", asm)) == words + wide
+    elf = (folder / "open64-elf.stdout").read_text()
+    assert len(re.findall(r"R_RISCV_JAL\s+\w+\s+__ctzdi2\s", elf)) == words + wide
+    if form == "program":
+        assert whirl.count("FUNC_ENTRY ") == 769 and re.search(r"FUNC_ENTRY <[^>]+,main>", whirl)
+    elif form == "pair":
+        assert "U4PARM " in whirl and "U8PARM " in whirl
+    else:
+        dest, src = form
+        assert f",ctz32_{dest}{src}>" in whirl and "U4PARM " in whirl
+        size = int(re.search(r"\d+", dest)[0]) // 8
+        store = {1: "sb", 2: "sh", 4: "sw", 8: "sd"}[size]
+        assert re.search(rf"[IU]{size}ISTORE ", whirl)
+        assert re.search(rf"(?m)^\s*{store}\s", asm)
+
+
+def indirect_flags(spec):
+    """Select one address and operator for both compilers. Leave GCC sources intact."""
+    if "address" not in spec:
+        return []
+    operator = {"copy": "=", "add": "+=", "sub": "-=", "mul": "*=", "div": "/="}
+    return ["-D" + spec["address"], "-DUPDATE=" + operator[spec["operation"]]]
+
+
+def check_indirect(asm, whirl, spec):
+    """Check pointer loads, halfword accesses and arithmetic in the selected kernel."""
+    name = "update" if "address" in spec else "f__Float16"
+    body, = [f for f in whirl.split("FUNC_ENTRY ")[1:] if f",{name}>" in f.splitlines()[0]]
+    code = asm.split("\n" + name + ":", 1)[1].split(".globl", 1)[0]
+    assert "U8U8ILOAD" in body and re.search(r"U[48]U2ILOAD", body)
+    assert "U2ISTORE" in body and re.search(r"(?m)^\s*ld ", code)
+    assert re.search(r"(?m)^\s*lhu ", code) and re.search(r"(?m)^\s*sh ", code)
+    op = spec.get("operation", "add")
+    if op == "copy":
+        assert "__extendhfsf2" not in code and "__truncsfhf2" not in code
+    else:
+        _, opcode, mnemonic = FORMAL_OPS[op]
+        assert ".half.address" in body and opcode in body and mnemonic in code
+        for helper, count in (("__extendhfsf2", 2), ("__truncsfhf2", 1)):
+            assert code.count("jal x1," + helper) == count
+    if spec.get("main"):
+        assert re.search(r"FUNC_ENTRY <[^>]+,main>", whirl)
+        assert re.search(r"CALL .*?,f__Float16>", whirl)
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
-    extra = []
-    if spec.get("array_main") in ("indexed", "masked"):
+    extra = indirect_flags(spec)
+    hosted_arrays = spec.get("array_main") in ("interleaved", "multiply")
+    if spec.get("llvm_math") or hosted_arrays:
+        extra = libc_headers(folder) + ["-std=gnu99"]
+    elif (spec.get("array_main") == "values" or spec.get("ctz") == "program" or
+          spec.get("indirect") == "program"):
+        shutil.copyfile("array-assert.h", folder / "assert.h")
+        extra = ["-I.", "-std=gnu99"]
+        if spec.get("main"):
+            # Clang's hosted stdint.h would include the worker's libc.
+            # Restrict this header to Open64. GCC supplies its own.
+            headers = folder / "target-headers"
+            headers.mkdir()
+            shutil.copyfile("value-stdint.h", headers / "stdint-gcc.h")
+            extra.insert(0, "-Itarget-headers")
+    elif spec.get("array_main") in ("indexed", "masked", "operand-assert"):
         shutil.copyfile("array-assert.h", folder / "assert.h")
         extra = ["-I."]
-    elif spec.get("array_main") == "product":
+    elif spec.get("array_main") in ("product", "local", "operand"):
         # The upstream memory barrier uses the GNU spelling of asm.
         extra = ["-std=gnu99"]
-    asm, whirl = compile_open64(folder, source, abi, extra_flags=extra)
+    asm, whirl = compile_open64(folder, source, abi, extra_flags=extra,
+                                hosted=spec.get("main", False))
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if hosted_arrays:
+        libc_headers(folder, "open64", math=False)
+    if "indirect" in spec:
+        check_indirect(asm, whirl, spec)
+        return
+    if "ctz" in spec:
+        check_ctz(folder, asm, whirl, spec)
+        return
+    if spec.get("llvm_math"):
+        libc_headers(folder, "open64")
+        assert re.search(r"FUNC_ENTRY <[^>]+,main>", whirl)
+        if spec.get("nan"):
+            assert re.search(r"F8CALL .*?,nan>", whirl)
+            # The narrowing helper receives the binary32 payload in an
+            # integer slot on LP64 and a floating argument on LP64D.
+            if abi == "lp64":
+                payloads = re.findall(r"U4INTCONST (-?\d+) [^\n]+\s+U4PARM [^\n]+"
+                                      r"\s+U4CALL [^\n]*,__truncsfhf2>", whirl)
+                assert {0x7f800000, 0xff800000} <= {int(x) & 0xffffffff for x in payloads}
+            else:
+                for sign in ("_", "-"):
+                    assert re.search(r"F4CONST .*?" + sign + r"inf>\s+F4PARM [^\n]+"
+                                     r"\s+F8CALL [^\n]*,__truncsfhf2>", whirl)
+        if spec.get("absolute"):
+            assert "F8I8CVT" in whirl and "fcvt.d.l " in asm
+            assert "F4SUB" in whirl and "fabsf16" in asm
+    if spec.get("array_main") == "values":
+        check_values(source, asm, whirl, spec)
+        return
+    if spec.get("array_main", "").startswith("operand"):
+        check_operands(asm, whirl, spec)
+        return
+    if spec.get("array_main") in ("local", "local-check"):
+        check_local_choice(asm, whirl, spec)
+        return
     if "array_main" in spec:
         check_array_main(folder, source, asm, whirl, spec["array_main"])
         return
@@ -371,17 +687,59 @@ def check_lowering(folder, source, spec):
 
 def check_execution(folder, source, spec):
     """Run a common entry point against separate Open64 and GCC objects.
-    Array fixtures supply their own main and use the same source dialect
-    for both builds. Retain loop lists and test callees for the other
-    families. Only GCC needs min/max definitions.
+    Use the same dialect for both builds. Run upstream mains where present,
+    supply a caller for compile-only kernels and strengthen min/max and
+    integer conversion checks where upstream mains omit an operation.
+    Retain loop lists, direct signatures and test callees for the other families.
+    Link scalar CTZ checks against the selected ABI's LLVM runtime objects.
+    For indirect half accesses, use identical source defines and check
+    destination guards, side effects and values with the same caller.
     """
     abi = spec["abi"]
     gcc = os.environ["OPEN64_RV64_GCC14"]
-    options = flags(abi) + ["-fno-pic", "-fno-pie", "-msmall-data-limit=0"]
+    model = ["-fno-pic", "-fno-pie", "-msmall-data-limit=0"]
+    options = flags(abi) + model
     driver = "update-driver.c"
     defines = []
-    if "array_main" in spec:
+    values = spec.get("array_main") == "values"
+    if "indirect" in spec:
         driver = "array-entry.c"
+        if not spec.get("main"):
+            shutil.copyfile(driver, folder / driver)
+            driver = "indirect-driver.c"
+            defines = ["-DUPSTREAM"]
+            if "address" in spec:
+                op = spec["operation"]
+                index = 0 if op == "copy" else FORMAL_OPS[op][0]
+                defines = ["-D" + spec["address"], f"-DOP={index}"]
+    elif "ctz" in spec:
+        driver = "ctz-driver.c"
+        shutil.copyfile("array-entry.c", folder / "array-entry.c")
+        form = spec["ctz"]
+        if form in ("program", "pair"):
+            defines = ["-DCHECK_" + form.upper()]
+        else:
+            dest, src = form
+            defines = [f"-DDEST={dest}", f"-DSRC={src}", f"-DLOOP=ctz32_{dest}{src}"]
+    elif values:
+        shutil.copyfile("array-entry.c", folder / "array-entry.c")
+        driver = "value-driver.c"
+        defines = ["-DHALF_TO_DOUBLE", "-D" + spec.get("probe", "UPSTREAM")]
+        if spec.get("main"):
+            defines.append("-DCHECK_UPSTREAM")
+    elif "array_main" in spec:
+        driver = "array-entry.c"
+        if spec.get("half_to_double"):
+            defines = ["-DHALF_TO_DOUBLE"]
+        if "extreme" in spec or ("kernel" in spec and "variant" in spec):
+            shutil.copyfile(driver, folder / driver)
+            driver = "operand-driver.c"
+            if "extreme" in spec:
+                name = spec["extreme"]
+                defines = ["-DEXTREMA", f"-DMAXIMUM={int(name == 'max')}",
+                           f"-DPAIR=v{name}__Float16", f"-DSCALAR=v{name}s__Float16"]
+            else:
+                defines = [f"-DVARIANT={spec['variant']}", f"-DMULTIPLY={int(spec['kernel'] == 'mul')}"]
     elif "math_call" in spec:
         driver = "math-driver.c"
         form = spec["math_call"]
@@ -393,8 +751,17 @@ def check_execution(folder, source, spec):
     elif "rounding" in spec:
         driver = "rounding-driver.c"
         op = spec["rounding"]
-        mode = ("roundeven", "trunc", "floor", "ceil", "round", "rint").index(op)
+        mode = {"roundeven": 0, "trunc": 1, "floor": 2, "ceil": 3,
+                "round": 4, "lround": 4, "llround": 4,
+                "rint": 5, "lrint": 5, "llrint": 5, "nearbyint": 5}[op]
         defines = [f"-DOP={op}", f"-DMODE={mode}", f"-DFIXED={int(spec['fixed'])}"]
+        if spec.get("direct"):
+            defines.append("-DDIRECT")
+        if op.startswith("l"):
+            # The long long builtins feed int64_t arrays in the original loops.
+            result = "long long" if op.startswith("ll") else "long"
+            dest = "__INT64_TYPE__" if op.startswith("ll") and not spec.get("direct") else result
+            defines.extend([f"-DRESULT={result}", f"-DDEST={dest}"])
         (folder / "rounding-cases.h").write_text("".join(
             f"CHECK({name}, {typ}, {count})\n"
             for name, typ, _, count in rounding_functions(spec)))
@@ -406,6 +773,9 @@ def check_execution(folder, source, spec):
     elif "minmax" in spec:
         driver = "minmax-driver.c"
         defines = [f"-DVARIANT={spec['variant']}", f"-DMAXIMUM={int(spec['minmax'] == 'max')}"]
+        if spec.get("main"):
+            shutil.copyfile("array-entry.c", folder / "array-entry.c")
+            defines += ["-DCHECK_UPSTREAM", "-DHALF_TO_DOUBLE"]
     elif spec.get("conditional") == "lazy":
         driver = "conditional-lazy-driver.c"
     elif "conditional" in spec:
@@ -425,22 +795,38 @@ def check_execution(folder, source, spec):
         driver = "scalar-driver.c"
         defines = [f"-DINDEX_CASE={spec['index_case']}", f"-DMASKED={int(spec['masked'])}"]
     shutil.copyfile(driver, folder / driver)
-    source_flags = ["-fno-stack-protector", "-I."] if "array_main" in spec else []
-    if spec.get("array_main") == "product":
+    arrays = ("array_main" in spec or spec.get("ctz") == "program" or
+              spec.get("indirect") == "program")
+    source_flags = ["-fno-stack-protector", "-I."] if arrays else indirect_flags(spec)
+    if "address" in spec:
+        # GCC protects local pointer arrays by default. The test links
+        # without libc, just like the array programs and caller below.
+        source_flags.append("-fno-stack-protector")
+    if spec.get("llvm_math"):
+        source_flags = libc_headers(folder) + ["-fno-stack-protector", "-std=gnu99"]
+    elif values or spec.get("array_main") in ("product", "local", "operand", "interleaved", "multiply"):
         source_flags.append("-std=gnu99")
-    run(folder, "gcc", [gcc, *options, *source_flags, "-S", source, "-o", "gcc.s"])
+    source_options = flags(abi, hosted=spec.get("main", False)) + model
+    run(folder, "gcc", [gcc, *source_options, *source_flags, "-S", source, "-o", "gcc.s"])
+    if spec.get("llvm_math"):
+        libc_headers(folder, "gcc")
     # The freestanding caller has no libc stack protector runtime.
     run(folder, "caller", [gcc, *options, "-fno-stack-protector", *defines,
                            "-S", driver, "-o", "caller.s"])
     assemble(folder, "gcc", abi)
     assemble(folder, "caller", abi)
     reference = []
-    if "minmax" in spec or "rounding" in spec or "math_call" in spec:
+    extrema = "minmax" in spec or spec.get("probe") == "EXTREMA"
+    math_calls = "math_call" in spec or spec.get("absolute") or (values and
+        (spec.get("probe") in ("MATH_DISCARD", "MATH_LOSSY") or
+         source.stem.startswith(("cond_convert_int2float_run", "copysign", "cond_copysign",
+                                 "vfwcvt", "vfsqrt"))))
+    if extrema or "rounding" in spec or math_calls:
         # GCC 14 emits calls even at -O0 on RV64GC. Keep the test freestanding
         # and check the answers independently with integer bit comparisons.
         helper = "minmax-reference.c"
         extra = []
-        if "math_call" in spec:
+        if math_calls:
             helper = "math-library.c"
             extra = ["-msmall-data-limit=0", "-fno-stack-protector", "-fno-math-errno"]
         elif "rounding" in spec:
@@ -456,20 +842,34 @@ def check_execution(folder, source, spec):
         reference = ["reference.o"]
     runtime = Path(os.environ["OPEN64_RV64_LP64_COMPILER_RT" if abi == "lp64"
                               else "OPEN64_RV64_COMPILER_RT"])
-    if "array_main" in spec or spec.get("math_call") in ("absolute", "fabs"):
-        reference.append(runtime / "truncdfhf2.o")
+    if "ctz" in spec:
+        runtime_objects = [runtime / "ctzdi2.o", runtime / "ctzsi2.o"]
+        if spec["ctz"] == "program":
+            runtime_objects.extend([runtime / "popcountdi2.o", runtime / "ffsdi2.o"])
+    else:
+        runtime_objects = [runtime / "extendhfsf2.o", runtime / "truncsfhf2.o"]
+    if ("array_main" in spec or "indirect" in spec or spec.get("llvm_math") or
+            spec.get("math_call") in ("absolute", "fabs")):
+        runtime_objects.insert(0, runtime / "truncdfhf2.o")
+    if spec.get("nan"):
+        shutil.copyfile("math-nan.c", folder / "math-nan.c")
+        run(folder, "math-nan", [llvm_tool("clang"), "--target=riscv64", *flags(abi),
+                                 *libc_headers(folder), "-msmall-data-limit=0",
+                                 "-S", "math-nan.c", "-o", "math-nan.s"])
+        assemble(folder, "math-nan", abi)
+        runtime_objects.append("math-nan.o")
     for label in ("open64", "gcc"):
         run(folder, label + "-link", [
             llvm_tool("ld.lld"), "-m", "elf64lriscv", "--no-relax", "-static",
             "-e", "_start", "-o", label + ".elf", "caller.o", label + ".o",
-            *(reference if label == "gcc" or "minmax" not in spec else []),
-            runtime / "extendhfsf2.o", runtime / "truncsfhf2.o",
+            *(reference if label == "gcc" or not extrema else []),
+            *runtime_objects,
         ])
         run(folder, label + "-qemu", [os.environ["OPEN64_QEMU_RISCV64"], label + ".elf"])
 
 
 def main():
-    """Pin each source and included template before compiling the retained copy."""
+    """Pin each source and template before compiling it or isolating a named loop."""
     if not __debug__:
         raise RuntimeError("The OpenCTI scalar checks require Python assertions")
     case = Path(sys.argv[1])
@@ -487,6 +887,8 @@ def main():
     source = Path(shutil.copyfile(source, folder / source.name))
     if "sha256" in spec:
         assert hashlib.sha256(source.read_bytes()).hexdigest() == spec["sha256"]
+    if isinstance(spec.get("ctz"), list):
+        source = isolate_ctz_loop(folder, source, spec)
     if "rejection" in spec:
         compile_open64(folder, source, spec["abi"], rejection=spec["rejection"])
     else:

@@ -4,7 +4,7 @@
 #define JOIN(a, b) JOIN_INNER(a, b)
 
 /* Round an IEEE payload without an FP conversion or a recursive builtin.
-   Preserve signed zero and nonfinite inputs. Only rint reads the caller's frm. */
+   Preserve signed zero and nonfinite inputs. Mode 5 reads the caller's frm. */
 static unsigned long round_bits(unsigned long bits, unsigned frac, unsigned exp_bits)
 {
     unsigned long sign = bits & (1UL << (frac + exp_bits));
@@ -39,7 +39,17 @@ static unsigned long round_bits(unsigned long bits, unsigned frac, unsigned exp_
     return sign | whole;
 }
 
-/* Expose the ordinary typed ABI of each external math function. */
+#ifdef RESULT
+/* Model the long or long long ABI for finite inputs. Widen the exact
+   rounded half before converting it to the signed integer result. */
+RESULT JOIN(OP, f16)(_Float16 x)
+{
+    union { _Float16 value; unsigned short bits; } arg = { x };
+    arg.bits = round_bits(arg.bits, 10, 5);
+    return (RESULT)(float)arg.value;
+}
+#else
+/* Expose the ordinary typed ABI of each external floating result. */
 #define DEFINE(fn, T, U, frac, exp) \
     T fn(T x) \
     { \
@@ -50,3 +60,4 @@ static unsigned long round_bits(unsigned long bits, unsigned frac, unsigned exp_
 DEFINE(JOIN(OP, f16), _Float16, unsigned short, 10, 5)
 DEFINE(JOIN(OP, f), float, unsigned int, 23, 8)
 DEFINE(OP, double, unsigned long, 52, 11)
+#endif

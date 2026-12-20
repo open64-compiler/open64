@@ -405,8 +405,8 @@ BOOL Can_Be_Immediate(OPERATOR opr,
   return ISA_LC_Value_In_Class( val, LC_simm32 );
 }
 
-// Keep the existing intrinsic lowering policy for this target.
-BOOL Targ_CG_Intrinsic_Op(const WN *)
+// Preserve the intrinsic table decision for this target.
+BOOL Targ_CG_Intrinsic_Op(const WN *, BOOL cg_default)
 {
-  return FALSE;
+  return cg_default;
 }
