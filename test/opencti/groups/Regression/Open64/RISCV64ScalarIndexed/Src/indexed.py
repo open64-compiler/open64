@@ -252,11 +252,47 @@ def check_math_calls(folder, asm, whirl, spec):
             assert "F4MPY" in body and "fmul.s" in code, name
 
 
-def check_array_main(asm, whirl, form):
-    """Require rounding before integer use and an active assertion in every original loop."""
+def check_initialized_arrays(folder, asm, bodies, source, form):
+    """Check the zero-fill byte ranges and the rounding point in the original main."""
+    main = bodies["main"]
+    if form == "masked":
+        for name in ("dest", "dest2", "src"):
+            assert re.search(rf",{name}__Float16>.*\n\s*U4INTCONST 254 .*\n\s*MSTORE 2 ", main)
+        assert len(re.findall(r"VCALL .*?,scalar_assert_fail>", main)) == 22
+        assert "F4ADD" in bodies["f__Float16"] and "U2ISTORE" in bodies["f__Float16"]
+        assert "fadd.s" in asm and "feq.s" in asm
+    elif form == "product":
+        text = (folder / source).read_text()
+        sizes = re.findall(r"TEST_LOOP\s*\(_Float16, (\d+)\)", text)
+        arrays = text.count("= {}")
+        checks = text.count("__builtin_abort") * len(sizes)
+        assert sizes and arrays and checks
+        for size in sizes:
+            assert len(re.findall(rf"U4INTCONST {2 * int(size)} .*\n\s*MSTORE 0 ", main)) == arrays
+        assert len(re.findall(r"VCALL .*?,ternop__Float16>", main)) == len(sizes)
+        assert len(re.findall(r"VCALL .*?,abort>", main)) == checks
+        assert main.count("I4F4NE") == main.count("__truncsfhf2>") == checks
+        assert "F4MPY" in bodies["ternop__Float16"] and "fmul.s" in asm and "feq.s" in asm
+    else:
+        assert form == "init"
+        for count, offset in ((14, 0), (254, 2), (12, 6)):
+            assert re.search(rf"U4INTCONST {count} .*\n\s*MSTORE {offset} ", bodies["check"])
+        # Ignore the conversions in the initializer preceding the two sums.
+        _, cast_sum, plain_sum = main.split("F4ADD")
+        assert "__truncsfhf2>" in cast_sum and "I4F4NE" in cast_sum
+        assert "__truncsfhf2>" not in plain_sum and "I4F4EQ" in plain_sum
+    assert "__extendhfsf2" in asm and "__truncdfhf2" in asm
+    assert re.search(r"(?m)^\s*sh\s", asm)
+
+
+def check_array_main(folder, source, asm, whirl, form):
+    """Dispatch whole-program checks for initialized arrays, casts and indexed updates."""
     bodies = {body.splitlines()[0].split(">")[0].split(",")[-1]: body
               for body in whirl.split("FUNC_ENTRY ")[1:]}
     assert "main" in bodies
+    if form in ("masked", "product", "init"):
+        check_initialized_arrays(folder, asm, bodies, source, form)
+        return
     if form == "round":
         body = bodies["check"]
         assert "F8I4CVT" in body and "F8U4CVT" in body
@@ -281,13 +317,16 @@ def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
     extra = []
-    if spec.get("array_main") == "indexed":
+    if spec.get("array_main") in ("indexed", "masked"):
         shutil.copyfile("array-assert.h", folder / "assert.h")
         extra = ["-I."]
+    elif spec.get("array_main") == "product":
+        # The upstream memory barrier uses the GNU spelling of asm.
+        extra = ["-std=gnu99"]
     asm, whirl = compile_open64(folder, source, abi, extra_flags=extra)
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
     if "array_main" in spec:
-        check_array_main(asm, whirl, spec["array_main"])
+        check_array_main(folder, source, asm, whirl, spec["array_main"])
         return
     if "math_call" in spec:
         check_math_calls(folder, asm, whirl, spec)
@@ -332,8 +371,9 @@ def check_lowering(folder, source, spec):
 
 def check_execution(folder, source, spec):
     """Run a common entry point against separate Open64 and GCC objects.
-    Array fixtures supply their own main. Retain generated loop lists and
-    test callees for the other families. Only GCC needs min/max definitions.
+    Array fixtures supply their own main and use the same source dialect
+    for both builds. Retain loop lists and test callees for the other
+    families. Only GCC needs min/max definitions.
     """
     abi = spec["abi"]
     gcc = os.environ["OPEN64_RV64_GCC14"]
@@ -386,6 +426,8 @@ def check_execution(folder, source, spec):
         defines = [f"-DINDEX_CASE={spec['index_case']}", f"-DMASKED={int(spec['masked'])}"]
     shutil.copyfile(driver, folder / driver)
     source_flags = ["-fno-stack-protector", "-I."] if "array_main" in spec else []
+    if spec.get("array_main") == "product":
+        source_flags.append("-std=gnu99")
     run(folder, "gcc", [gcc, *options, *source_flags, "-S", source, "-o", "gcc.s"])
     # The freestanding caller has no libc stack protector runtime.
     run(folder, "caller", [gcc, *options, "-fno-stack-protector", *defines,

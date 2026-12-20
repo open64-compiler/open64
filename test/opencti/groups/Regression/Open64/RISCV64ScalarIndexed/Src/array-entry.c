@@ -17,6 +17,21 @@ void scalar_assert_fail(int line)
     finish(line % 255 + 1);
 }
 
+/* Route __builtin_abort failures from the original arithmetic loops to QEMU. */
+void abort(void)
+{
+    finish(1);
+}
+
+/* Provide the byte fill emitted for automatic arrays in freestanding builds. */
+void *memset(void *dst, int value, __SIZE_TYPE__ count)
+{
+    unsigned char *bytes = dst;
+    for (__SIZE_TYPE__ i = 0; i < count; ++i)
+        bytes[i] = (unsigned char)value;
+    return dst;
+}
+
 /* Enter the original main with the kernel-supplied stack. */
 void _start(void)
 {
