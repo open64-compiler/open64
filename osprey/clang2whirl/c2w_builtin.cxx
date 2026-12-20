@@ -31,9 +31,11 @@
 #include "c2w_expr.h"
 #include "c2w_builder.h"
 #include "c2w_tracer.h"
+#include "c2w_utils.h"
 
 // clang header files
 #include "clanginc.h"
+#include "clang_compat.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/TargetBuiltins.h"
 
@@ -260,6 +262,8 @@ WhirlExprBuilder::GenerateCall(const char* fname, TY_IDX rtype, INT parm_cnt, co
   return Result::nwNode(ret, rtype);
 }
 
+// Convert arguments once, then append a typed call or expression. A used
+// call result is captured with the existing return-preg sequence.
 Result
 WhirlExprBuilder::GenerateIntrinsic(const CallExpr *expr, TY_IDX rtype, INTRINSIC iopc, BOOL is_op, BOOL retv) {
   WN* kids[MAX_PARM_CNT];
@@ -281,6 +285,9 @@ WhirlExprBuilder::GenerateIntrinsic(const CallExpr *expr, TY_IDX rtype, INTRINSI
 
     kids[i] = WGEN_CreateParm(Mtype_comparison(TY_mtype(kid_ty)),
                               kid_wn, kid_ty);
+    // Preserve the memory reference independently of the pointer's C type.
+    if (iopc == INTRN_RISCV_CV_ELW)
+      WN_Set_Parm_Dereference(kids[i]);
   }
   // fix param 1 for BI__atomic_test_and_set
   if (iopc == INTRN_LOCK_TEST_AND_SET_I1) {
@@ -341,9 +348,125 @@ WhirlExprBuilder::EvaluateBuiltinNaN(QualType type, const Expr *arg0, bool snan)
   return Result::nwNode(WN_CreateConst(OPR_CONST, TY_mtype(ty), MTYPE_V, st), ty);
 }
 
-// Translate admitted Clang builtins into typed WHIRL expressions or calls.
-// Convert supported Clang builtin calls to WHIRL without truncating
-// the source width of RV64 legacy atomic operands.
+// Share Clang's evaluation between admission and emission. Restrict it to
+// binary16 constructors so no ordinary call or dynamic payload is folded.
+// Reading the APFloat bits directly preserves the signaling bit and payload.
+bool
+C2W_Binary16_Builtin(const CallExpr *call, UINT64 &bits)
+{
+#if LLVM_VERSION_MAJOR >= 19
+  const FunctionDecl *callee = call->getDirectCallee();
+  if (!callee || !call->getType()->isFloat16Type())
+    return false;
+  switch (callee->getBuiltinID()) {
+  case Builtin::BI__builtin_huge_valf16:
+  case Builtin::BI__builtin_inff16:
+  case Builtin::BI__builtin_nanf16:
+  case Builtin::BI__builtin_nansf16:
+    break;
+  default:
+    return false;
+  }
+  Expr::EvalResult result;
+  if (!call->EvaluateAsRValue(result, callee->getASTContext()) ||
+      result.HasSideEffects || !result.Val.isFloat())
+    return false;
+  bits = result.Val.getFloat().bitcastToAPInt().getZExtValue();
+  return true;
+#else
+  // The Clang 11 builtin table has no binary16 constant constructors.
+  return false;
+#endif
+}
+
+#ifdef TARG_RISCV64
+// Share the fallback signature check between admission and symbol creation.
+// An ordinary declaration, definition or different prototype keeps its name.
+bool
+C2W_Is_Half_Rounding_Prototype(const FunctionDecl *decl)
+{
+#if LLVM_VERSION_MAJOR >= 19
+  if (!decl || !decl->getIdentifier() || decl->getBuiltinID() ||
+      decl->doesThisDeclarationHaveABody() || !decl->isExternC() ||
+      !decl->hasPrototype() || decl->isVariadic() || decl->getNumParams() != 1 ||
+      !decl->getParamDecl(0)->getType()->isFloat16Type())
+    return false;
+  llvm::StringRef spelling = decl->getName();
+#define C2W_HALF_ROUNDING(name, result, kind) \
+  if (spelling == "__builtin_" #name) \
+    return decl->getReturnType()->isSpecificBuiltinType(BuiltinType::kind);
+#include "c2w_half_rounding.def"
+#undef C2W_HALF_ROUNDING
+#endif
+  return false;
+}
+
+// Admission and expression lowering must agree on the two half builtins.
+// Use Clang's identity so an ordinary function never acquires builtin semantics.
+OPERATOR
+C2W_binary16_minmax(const CallExpr *call)
+{
+#if LLVM_VERSION_MAJOR >= 19
+  if (call->getNumArgs() == 2 && call->getType()->isHalfType()) {
+    switch (call->getBuiltinCallee()) {
+    case Builtin::BI__builtin_fminf16: return OPR_MIN;
+    case Builtin::BI__builtin_fmaxf16: return OPR_MAX;
+    }
+  }
+#endif
+  return OPERATOR_UNKNOWN;
+}
+
+// Match Clang library IDs and arity, leaving operand validation to the
+// visitor. Like their float and double siblings these use ordinary calls.
+bool
+C2W_Is_Binary16_Library_Call(const CallExpr *call)
+{
+#if LLVM_VERSION_MAJOR >= 19
+  if (!call || !call->getType()->isHalfType())
+    return false;
+  switch (call->getBuiltinCallee()) {
+  case Builtin::BI__builtin_copysignf16:
+    return call->getNumArgs() == 2;
+  case Builtin::BI__builtin_fabsf16:
+  case Builtin::BI__builtin_sqrtf16:
+  case Builtin::BI__builtin_ceilf16:
+  case Builtin::BI__builtin_floorf16:
+  case Builtin::BI__builtin_rintf16:
+  case Builtin::BI__builtin_roundf16:
+  case Builtin::BI__builtin_roundevenf16:
+  case Builtin::BI__builtin_truncf16:
+    return call->getNumArgs() == 1;
+  }
+#endif
+  return false;
+}
+
+// Obtain the exact binary16 payload of a floating literal argument, e.g.
+// the magnitude in copysignf16(1.0, x). Never discard a dynamic conversion.
+bool
+C2W_Binary16_Exact_Argument(const Expr *arg, UINT64 &bits)
+{
+  const auto *cast = dyn_cast<ImplicitCastExpr>(arg);
+  if (!cast || !cast->getType()->isHalfType() || cast->getCastKind() != CK_FloatingCast)
+    return false;
+  const auto *literal = dyn_cast<FloatingLiteral>(cast->getSubExpr()->IgnoreParens());
+  if (!literal)
+    return false;
+  llvm::APFloat value = literal->getValue();
+  bool loses_info = false;
+  if (value.convert(llvm::APFloat::IEEEhalf(), llvm::APFloat::rmNearestTiesToEven,
+                    &loses_info) != llvm::APFloat::opOK || loses_info)
+    return false;
+  bits = value.bitcastToAPInt().getZExtValue();
+  return true;
+}
+#endif
+
+// Translate Clang builtins to WHIRL. Half constants use the literal payload
+// until ABI lowering. Leave named half library calls to ConvertCallExpr
+// before generic expression promotion. Preserve RV64 legacy atomic widths.
+// Represent unwind initialization as a side effect owned by shared CG.
 Result
 WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *decl,
                                      unsigned builtin_id, BOOL retv) {
@@ -352,8 +475,26 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
   if (builtin_id >= Builtin::FirstTSBuiltin)
     return ConvertTargetBuiltinExpr(expr, decl, builtin_id);
 
+#ifdef TARG_RISCV64
+  if (C2W_Is_Binary16_Library_Call(expr))
+    return Result::nwNone();
+#endif
   TY_IDX ty = _builder->TB().ConvertType(expr->getType());
   TYPE_ID ret_mtype = TY_mtype(ty);
+
+#ifdef TARG_RISCV64
+  UINT64 bits;
+  if (C2W_Binary16_Builtin(expr, bits))
+    return Result::nwNode(WN_Intconst(MTYPE_U4, bits), ty);
+
+  if (builtin_id == Builtin::BI__builtin_lrint || builtin_id == Builtin::BI__builtin_lrintf) {
+    WN *value = ConvertToNode(expr->getArg(0));
+    // Unlike a source cast, lrint uses the current FP rounding direction.
+    WN *rounded = WN_Create(OPR_CVT, ret_mtype, WN_rtype(value), 1);
+    WN_kid0(rounded) = value;
+    return Result::nwNode(rounded, ty);
+  }
+#endif
 
   // look up the table at first
   INTRINSIC iopc = BuiltinTable[builtin_id];
@@ -701,6 +842,9 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
     return Result::nwNone();
 
   case Builtin::BI__builtin_unwind_init:
+#ifdef TARG_RISCV64
+    return GenerateIntrinsic(expr, ty, INTRN_UNWIND_INIT, FALSE, retv);
+#endif
   case Builtin::BI__builtin_eh_return_data_regno:
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();
@@ -771,8 +915,23 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
       WN *addr = ConvertToNode(expr->getArg(0));
       Is_True(addr && OPERATOR_is_expression(WN_operator(addr)),
               ("wrong prefetch address"));
-      // TODO: handle prefetch flags
-      WN *wn = WN_CreatePrefetch(0, 0, addr);
+      UINT32 flags = 0;
+#ifdef TARG_RISCV64
+      if (_builder->Context()->getTargetInfo().hasFeature("zicbop")) {
+        Expr::EvalResult intent;
+        if (expr->getNumArgs() > 1 &&
+            expr->getArg(1)->EvaluateAsInt(intent, *_builder->Context()) &&
+            !intent.Val.getInt().isZero()) {
+          PF_SET_WRITE(flags);
+        }
+        // The RV64 hint has no locality field. Use the shared L1 and
+        // confidence flags to select the explicit address and access kind.
+        PF_SET_STRIDE_1L(flags, 1);
+        PF_SET_CONFIDENCE(flags, 3);
+        PF_SET_KEEP_ANYWAY(flags);
+      }
+#endif
+      WN *wn = WN_CreatePrefetch(0, flags, addr);
       WN_Set_Linenum(wn, GetSrcPos());
       return Result::nwNode(wn, 0);
     }
@@ -1087,6 +1246,282 @@ WhirlExprBuilder::ConvertTargetBuiltinExpr(const CallExpr *expr, const FunctionD
   return Result::nwNone();
 }
 
+#ifdef TARG_RISCV64
+// Map scalar CORE-V calls to typed intrinsics after validating source
+// immediates. A diagnosed call has a dummy expression only while the
+// frontend collects further errors. The failed WHIRL image is discarded.
+Result
+WhirlExprBuilder::Convert_CORE_V_Builtin(const CallExpr *expr,
+                                         const FunctionDecl *decl, BOOL retv)
+{
+  enum { Unary, Binary, Clip, Normalize, Accumulate, MultiplyShift, AccumulateShift };
+  static const struct {
+    const char *name;
+    INTRINSIC intrinsic;
+    const char *feature;
+    int form;
+  } builtins[] = {
+#define CORE_V_BUILTIN(isa, id, suffix, result, params, kind, form, top, alternate) \
+    {#suffix, INTRN_RISCV_CV_##id, #isa, form},
+#include "RISCV64/corev_builtins.def"
+#undef CORE_V_BUILTIN
+    {"elw_elw", INTRN_RISCV_CV_ELW, "xcvelw", Unary},
+  };
+  llvm::StringRef suffix = decl->getName();
+  if (!suffix.consume_front("__open64_corev_") &&
+      !suffix.consume_front("__builtin_riscv_cv_")) {
+    return Result::nwNone();
+  }
+  for (const auto &builtin : builtins) {
+    if (suffix != builtin.name) continue;
+    const std::string name = "__builtin_riscv_cv_" + suffix.str();
+    DiagnosticsEngine &diagnostics = _builder->DiagEngine();
+    const TY_IDX type = _builder->TB().ConvertType(expr->getType());
+    const bool needs_shift = builtin.form == MultiplyShift || builtin.form == AccumulateShift;
+    const unsigned shift_index = builtin.form == AccumulateShift ? 3 : 2;
+    if (!Is_Target_32bit() || !_builder->Context()->getTargetInfo().hasFeature(builtin.feature)) {
+      const unsigned error = diagnostics.getCustomDiagID(DiagnosticsEngine::Error,
+          "builtin '%0' requires the RV32 %1 extension");
+      diagnostics.Report(expr->getExprLoc(), error) << name << builtin.feature;
+      return Result::nwNode(WN_Intconst(TY_mtype(type), 0), type);
+    }
+    if (builtin.intrinsic == INTRN_RISCV_CV_ELW &&
+        (expr->getNumArgs() != 1 || !expr->getArg(0)->getType()->isPointerType() ||
+         TY_mtype(type) != MTYPE_U4)) {
+      const unsigned error = diagnostics.getCustomDiagID(DiagnosticsEngine::Error,
+          "builtin '%0' requires one pointer argument and an unsigned int result");
+      diagnostics.Report(expr->getExprLoc(), error) << name;
+      return Result::nwNode(WN_Intconst(MTYPE_U4, 0), MTYPE_To_TY(MTYPE_U4));
+    }
+    if (needs_shift && expr->getNumArgs() > shift_index) {
+      const Expr *shift_expr = expr->getArg(shift_index);
+      llvm::APSInt shift;
+      if (!evaluateAsInt(shift_expr, shift, _builder->Context()) || shift.getLimitedValue() > 31) {
+        const unsigned error = diagnostics.getCustomDiagID(DiagnosticsEngine::Error,
+            "invalid argument to built-in function '%0': shift must be a constant from 0 to 31");
+        diagnostics.Report(shift_expr->getExprLoc(), error) << name;
+        return Result::nwNode(WN_Intconst(TY_mtype(type), 0), type);
+      }
+    }
+    return GenerateIntrinsic(expr, retv ? type : MTYPE_To_TY(MTYPE_V),
+                             builtin.intrinsic, FALSE, retv);
+  }
+  return Result::nwNone();
+}
+
+// The RISC-V GNU argument record stores the original stack pointer, then
+// a0-a7 in XLEN-sized slots. The double-float ABI aligns fa0-fa7 to eight
+// bytes and uses eight-byte slots independently of XLEN.
+// Construct ordinary WHIRL arguments and a temporary stack copy. The shared
+// call lowerer assigns each bank, and the usual frame restores the stack.
+// A used result is stored in the ABI-specific automatic capsule before
+// restoring the stack. No source function signature is assumed.
+Result
+WhirlExprBuilder::Convert_RV64_Apply(const CallExpr *expr, BOOL retv)
+{
+  const SRCPOS position = SetSrcPos(getLocation(expr));
+  const TY_IDX pointer_ty = _builder->TB().ConvertType(expr->getType());
+  const INT word_size = Pointer_Size;
+  const TYPE_ID word_mtype = Is_Target_32bit() ? MTYPE_U4 : MTYPE_U8;
+  const TY_IDX word_ty = MTYPE_To_TY(word_mtype);
+  const TY_IDX real_ty = MTYPE_To_TY(MTYPE_F8);
+  const bool hard_float = RISCV_Hard_Float_ABI();
+  const INT integer_count = MAX_NUMBER_OF_INT_REGISTER_PARAMETERS;
+  const INT fp_count = hard_float ? MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS : 0;
+  const INT count = integer_count + fp_count;
+  const INT fp_base = (word_size * (1 + integer_count) + 7) & ~7;
+
+  WN *block = WhirlBlockUtil::nwBlock();
+  auto append = [&](WN *wn) {
+    WN_Set_Linenum(wn, position);
+    WN_INSERT_BlockLast(block, wn);
+  };
+  auto capture = [&](WN *value, TY_IDX ty, const char *name) {
+    WN *store = WGEN_StidTemp(ty, value, name);
+    append(store);
+    return WN_Ldid(TY_mtype(ty), WN_offset(store), WN_st(store), ty);
+  };
+  WN *callee = capture(ConvertToNode(expr->getArg(0)), pointer_ty, ".apply.callee");
+  WN *args = capture(ConvertToNode(expr->getArg(1)), pointer_ty, ".apply.args");
+  WN *size = capture(ConvertToNode(expr->getArg(2)), word_ty, ".apply.size");
+
+  // Allocate the outgoing stack copy using the same ALLOCA/DEALLOCA
+  // protocol used by variable-sized objects and the older APPLY lowering.
+  Set_PU_has_alloca(Get_Current_PU());
+  WN *saved_sp = capture(WN_CreateAlloca(WN_Intconst(MTYPE_I4, 0)),
+                         pointer_ty, ".apply.sp");
+  WN *allocation = capture(WN_CreateAlloca(WN_COPY_Tree(size)),
+                           pointer_ty, ".apply.stack");
+  WN *incoming = WN_Iload(Pointer_Mtype, 0, pointer_ty, WN_COPY_Tree(args));
+  TY_IDX byte_ptr = Make_Pointer_Type(MTYPE_To_TY(MTYPE_U1));
+  WN *bytes = WN_CreateMload(0, byte_ptr, incoming, WN_COPY_Tree(size));
+  append(WN_CreateMstore(0, byte_ptr, bytes,
+                         WN_LdidPreg(Pointer_Mtype, Stack_Pointer_Preg_Offset),
+                         size));
+
+  // A fixed prototype models the two independent physical argument banks.
+  // The stack operands were copied above because their count is dynamic.
+  TY_IDX signature;
+  TY_Init(New_TY(signature), 0, KIND_FUNCTION, MTYPE_UNKNOWN, STR_IDX_ZERO);
+  Set_TY_align(signature, 1);
+  Set_TY_has_prototype(signature);
+  TYLIST_IDX list;
+  Set_TYLIST_type(New_TYLIST(list), MTYPE_To_TY(MTYPE_V));
+  Set_TY_tylist(signature, list);
+  for (INT i = 0; i < count; ++i)
+    Set_TYLIST_type(New_TYLIST(list), i < integer_count ? word_ty : real_ty);
+  Set_TYLIST_type(New_TYLIST(list), 0);
+  WN *call = WN_Icall(MTYPE_V, MTYPE_V, count + 1, signature);
+  WN_Set_Call_Default_Flags(call);
+  for (INT i = 0; i < count; ++i) {
+    const TY_IDX ty = i < integer_count ? word_ty : real_ty;
+    const INT offset = i < integer_count ? word_size * (1 + i) :
+                       fp_base + 8 * (i - integer_count);
+    WN *value = WN_Iload(TY_mtype(ty), offset, ty, WN_COPY_Tree(args));
+    WN_kid(call, i) = WGEN_CreateParm(TY_mtype(ty), value, ty);
+  }
+  WN_Delete(args);
+  WN_kid(call, count) = callee;
+  append(call);
+
+  ST *result = NULL;
+  if (retv) {
+    TY_IDX record;
+    // GCC RV32 stores a0 and, for ILP32D, fa0 at offset eight.
+    // Preserve the established RV64 result capsule for existing callers.
+    const INT integer_results = Is_Target_32bit() ? 1 : 2;
+    const INT fp_results = hard_float ? integer_results : 0;
+    const INT fp_result_base = (integer_results * word_size + 7) & ~7;
+    const INT result_size = fp_results ? fp_result_base + 8 * fp_results :
+                            integer_results * word_size;
+    TY_Init(New_TY(record), result_size, KIND_STRUCT, MTYPE_M, Save_Str(".apply.result"));
+    Set_TY_align(record, hard_float ? 8 : word_size);
+    result = Create_tmp_sym(record, ".apply.result", position);
+    Set_ST_addr_saved(result);
+    // Read the dedicated return PREGs before any further call.
+    for (INT i = 0; i < integer_results + fp_results; ++i) {
+      const TY_IDX ty = i < integer_results ? word_ty : real_ty;
+      const PREG_NUM preg = i < integer_results ? First_Int_Preg_Return_Offset + i :
+                                   First_Float_Preg_Return_Offset + i - integer_results;
+      const INT offset = i < integer_results ? word_size * i :
+                         fp_result_base + 8 * (i - integer_results);
+      append(WN_Stid(TY_mtype(ty), offset, result, ty,
+                     WN_LdidPreg(TY_mtype(ty), preg)));
+    }
+  }
+  WN *restore = WN_CreateDealloca(2);
+  WN_kid0(restore) = saved_sp;
+  WN_kid1(restore) = allocation;
+  append(restore);
+  WhirlBlockUtil::popCurrentBlock();
+  if (!retv)
+    return Result::nwNode(block, pointer_ty);
+  return Result::nwNode(WGEN_CreateComma(Pointer_Mtype, block,
+                        WN_Lda(Pointer_Mtype, 0, result)), pointer_ty);
+}
+
+// Map reserved GNU/RISC-V spellings to ordinary WHIRL calls, conversions
+// or typed intrinsic OPs. The historical integer prefetch spelling returns
+// zero because the native prefetch instruction has no value.
+Result
+WhirlExprBuilder::Convert_RV64_Compatibility_Builtin(const CallExpr *expr,
+                                           const FunctionDecl *decl, BOOL retv)
+{
+  const llvm::StringRef name = decl->getName();
+  if (name == "__builtin_apply")
+    return Convert_RV64_Apply(expr, retv);
+  Result corev = Convert_CORE_V_Builtin(expr, decl, retv);
+  if (corev.isNode()) return corev;
+  if (name == "__builtin_iround" || name == "__builtin_iroundf") {
+    // NINT is the existing high-level ties-away operation. Its value
+    // operand is the same form constructed by the Fortran frontend.
+    const INTRINSIC intrinsic = name == "__builtin_iroundf" ?
+                                INTRN_I4F4NINT : INTRN_I4F8IDNINT;
+    const TY_IDX type = _builder->TB().ConvertType(expr->getType());
+    return GenerateIntrinsic(expr, type, intrinsic, TRUE, retv);
+  }
+  OPERATOR rounding = OPERATOR_UNKNOWN;
+  if (name == "__builtin_iceil" || name == "__builtin_iceilf" ||
+      name == "__builtin_lceil" || name == "__builtin_lceilf" ||
+      name == "__builtin_llceil" || name == "__builtin_llceilf") {
+    rounding = OPR_CEIL;
+  } else if (name == "__builtin_ifloor" || name == "__builtin_ifloorf" ||
+             name == "__builtin_lfloor" || name == "__builtin_lfloorf" ||
+             name == "__builtin_llfloor" || name == "__builtin_llfloorf") {
+    rounding = OPR_FLOOR;
+  } else if (name == "__builtin_irint" || name == "__builtin_irintf") {
+    // The current FP rounding mode is part of rint semantics.
+    rounding = OPR_CVT;
+  }
+  if (rounding != OPERATOR_UNKNOWN) {
+    const TY_IDX type = _builder->TB().ConvertType(expr->getType());
+    WN *value = ConvertToNode(expr->getArg(0));
+    WN *rounded = WN_Create(rounding, TY_mtype(type), WN_rtype(value), 1);
+    WN_kid0(rounded) = value;
+    return Result::nwNode(rounded, type);
+  }
+  // Sema has already converted both operands to XLEN. The target OP
+  // owns the element widths and the sign extension of packw.
+  INTRINSIC pack = INTRINSIC_NONE;
+  if (name == "__builtin_riscv_pack")
+    pack = INTRN_RISCV_PACK;
+  else if (name == "__builtin_riscv_packh")
+    pack = INTRN_RISCV_PACKH;
+  else if (name == "__builtin_riscv_packw")
+    pack = INTRN_RISCV_PACKW;
+  if (pack != INTRINSIC_NONE)
+    return GenerateIntrinsic(expr, _builder->TB().ConvertType(expr->getType()), pack, TRUE, retv);
+
+  INTRINSIC intrinsic = INTRINSIC_NONE;
+  if (name == "__builtin_riscv_zicbom_cbo_clean")
+    intrinsic = INTRN_RISCV_CBO_CLEAN;
+  else if (name == "__builtin_riscv_zicbom_cbo_flush")
+    intrinsic = INTRN_RISCV_CBO_FLUSH;
+  else if (name == "__builtin_riscv_zicbom_cbo_inval")
+    intrinsic = INTRN_RISCV_CBO_INVAL;
+  else if (name == "__builtin_riscv_zicboz_cbo_zero")
+    intrinsic = INTRN_RISCV_CBO_ZERO;
+  else if (name == "__builtin_riscv_zicbop_cbo_prefetchi")
+    intrinsic = INTRN_RISCV_PREFETCH_I;
+  else
+    return Result::nwNone();
+
+  Result call = GenerateIntrinsic(expr, MTYPE_To_TY(MTYPE_V), intrinsic, FALSE, FALSE);
+  if (intrinsic != INTRN_RISCV_PREFETCH_I || !retv)
+    return call;
+
+  WN *block = WN_CreateBlock();
+  WN_INSERT_BlockLast(block, call.Node());
+  return Result::nwNode(WGEN_CreateComma(MTYPE_I4, block, WN_Intconst(MTYPE_I4, 0)),
+                        MTYPE_To_TY(MTYPE_I4));
+}
+#endif
+
+// Share the five-operand strong CAS between explicit compare-exchange and
+// implicit updates. The caller owns retry or writeback and must save the
+// result before issuing another call. Each supplied tree is consumed once.
+WN *
+WhirlExprBuilder::Emit_Ordered_Cas(WN *block, INTRINSIC intrinsic, TY_IDX value_ty,
+                                   WN *address, TY_IDX ptr_ty, WN *expected, WN *desired,
+                                   WN *success_order, TY_IDX success_ty,
+                                   WN *failure_order, TY_IDX failure_ty, SRCPOS position)
+{
+  const TYPE_ID mtype = TY_mtype(value_ty);
+  const TYPE_ID reg = Mtype_comparison(mtype);
+  WN *parms[] = {
+    WGEN_CreateParm(WN_rtype(address), address, ptr_ty),
+    WGEN_CreateParm(reg, expected, value_ty),
+    WGEN_CreateParm(reg, desired, value_ty),
+    WGEN_CreateParm(WN_rtype(success_order), success_order, success_ty),
+    WGEN_CreateParm(WN_rtype(failure_order), failure_order, failure_ty)
+  };
+  WN *call = WN_Create_Intrinsic(OPR_INTRINSIC_CALL, reg, MTYPE_V,
+                                 intrinsic, sizeof(parms) / sizeof(parms[0]), parms);
+  WN_Set_Linenum(call, position);
+  WN_INSERT_BlockLast(block, call);
+  return WN_Ldid(mtype, -1, Return_Val_Preg, value_ty);
+}
+
 // Capture the arguments before dereferencing them. The value-returning CAS
 // implements a strong comparison, so equality with the saved expected value
 // determines success. The failure store uses the value from that same CAS.
@@ -1140,20 +1575,10 @@ WhirlExprBuilder::Convert_Ordered_Compare_Exchange(const AtomicExpr *expr, TY_ID
     const TY_IDX pointed_ty = TY_pointed(desired_ty);
     desired = WN_Iload(TY_mtype(pointed_ty), 0, pointed_ty, desired);
   }
-  WN *parms[] = {
-    WGEN_CreateParm(WN_rtype(address), address, ptr_ty),
-    WGEN_CreateParm(register_type, WN_COPY_Tree(expected), value_ty),
-    WGEN_CreateParm(register_type, desired, value_ty),
-    WGEN_CreateParm(WN_rtype(success_order), success_order, success_order_ty),
-    WGEN_CreateParm(WN_rtype(failure_order), failure_order, failure_order_ty)
-  };
-  WN *call = WN_Create_Intrinsic(OPR_INTRINSIC_CALL, register_type, MTYPE_V,
-                                 intrinsic, sizeof(parms) / sizeof(parms[0]), parms);
-  WN_Set_Linenum(call, position);
-  WN_INSERT_BlockLast(block, call);
-
-  WN *observed = save(WN_Ldid(mtype, -1, Return_Val_Preg, value_ty),
-                      value_ty, ".cas.observed");
+  WN *result = Emit_Ordered_Cas(block, intrinsic, value_ty, address, ptr_ty,
+                                WN_COPY_Tree(expected), desired, success_order,
+                                success_order_ty, failure_order, failure_order_ty, position);
+  WN *observed = save(result, value_ty, ".cas.observed");
   WN *success = WN_EQ(register_type, expected, WN_COPY_Tree(observed));
   if (retv)
     success = save(success, bool_ty, ".cas.success");

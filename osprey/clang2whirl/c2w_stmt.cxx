@@ -43,6 +43,7 @@ using namespace clang;
 #include "open64inc.h"
 #ifdef TARG_RISCV64
 #include "clang/Basic/TargetInfo.h"
+#include "targ_sim.h"
 #endif
 
 std::set<ST_IDX> eh_cleanup_set; // set of ST_IDX for EH cleanups
@@ -386,16 +387,34 @@ Append_label(LABEL_IDX label_idx, SRCPOS spos) {
 }
 
 #ifdef TARG_RISCV64
+// Translate a Clang-validated register alias to the existing dedicated WHIRL
+// pseudo-register space. The shared ASM expander consumes this IDNAME.
+static WN *
+Create_RV64_Asm_Clobber(const TargetInfo &target, llvm::StringRef name)
+{
+  const llvm::StringRef canonical = target.getNormalizedGCCRegisterName(name, true);
+  unsigned index;
+  if (canonical.size() < 2 || canonical.drop_front().getAsInteger(10, index) || index >= 32)
+    return NULL;
+  if (canonical.front() == 'x')
+    return WN_CreateIdname(Int_Preg_Min_Offset + index, Int_Preg);
+  if (canonical.front() == 'f')
+    return WN_CreateIdname(Float_Preg_Min_Offset + index, Float_Preg);
+  return NULL;
+}
+
 // Check the RV64 operands before constructing an asm block. Return false
 // after a source diagnostic when the shared mapper cannot carry the constraints.
+// Keep the constraint spelling alive through validation and diagnostics.
 static bool
 Check_RV64_Asm(const GCCAsmStmt *stmt, ASTContext &context, DiagnosticsEngine &diags)
 {
   SourceLocation location = stmt->getAsmLoc();
   if (!stmt->isAsmGoto() && stmt->getNumOutputs() + stmt->getNumInputs() < MAX_ASM_OPERANDS) {
     for (unsigned index = 0; index < stmt->getNumOutputs(); ++index) {
-      const llvm::StringRef constraint = stmt->getOutputConstraint(index);
-      if (constraint != "=r" && constraint != "=&r" && constraint != "+r") {
+      const auto constraint = stmt->getOutputConstraint(index);
+      if (constraint != "=r" && constraint != "=&r" && constraint != "+r" &&
+          constraint != "=f" && constraint != "=&f" && constraint != "+f") {
         const unsigned id = diags.getCustomDiagID(DiagnosticsEngine::Error,
             "unsupported RISC-V WHIRL asm output constraint '%0'");
         diags.Report(stmt->getOutputExpr(index)->getExprLoc(), id) << constraint;
@@ -403,9 +422,10 @@ Check_RV64_Asm(const GCCAsmStmt *stmt, ASTContext &context, DiagnosticsEngine &d
       }
     }
     for (unsigned index = 0; index < stmt->getNumInputs(); ++index) {
-      const llvm::StringRef constraint = stmt->getInputConstraint(index);
+      const auto constraint = stmt->getInputConstraint(index);
       const Expr *input = stmt->getInputExpr(index);
-      if (constraint != "i" && constraint != "n" && constraint != "r" && constraint != "s") {
+      if (constraint != "i" && constraint != "n" && constraint != "r" &&
+          constraint != "f" && constraint != "s") {
         const unsigned id = diags.getCustomDiagID(DiagnosticsEngine::Error,
             "unsupported RISC-V WHIRL asm input constraint '%0'");
         diags.Report(input->getExprLoc(), id) << constraint;
@@ -437,8 +457,9 @@ Check_RV64_Asm(const GCCAsmStmt *stmt, ASTContext &context, DiagnosticsEngine &d
 }
 #endif
 
-// Encode GNU asm in the existing WHIRL form. RV64 retains named register
-// clobbers as pragmas until its code generator has a register-clobber map.
+// Encode GNU asm in existing WHIRL form and preserve source operand
+// positions, including outputs with a synthesized matching input.
+// RV64 clobbers use dedicated PREGs for the allocator's ABI handling.
 WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
   TRACE_FUNC();
   SRCPOS spos = SetSrcPos(getLocation(stmt));
@@ -493,8 +514,7 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
   for (i = 0; i < stmt->getNumClobbers(); ++i) {
     std::string str = llvm::StringRef(stmt->getClobber(i)).str();
 #ifdef TARG_RISCV64
-    // The shared decoder uses the x86 register table. Keep the original
-    // Clang-validated RISC-V register names in the mapped clobber pragmas.
+    // Decode register names using the RISC-V target below.
     const INT reg = str == "memory" ? ASM_CLOBBER_MEMORY :
                     str == "cc" ? ASM_CLOBBER_CC : ASM_CLOBBER_REG;
 #else
@@ -515,7 +535,15 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
 
       WN *pragma = NULL;
       WN *idname = NULL;
-#ifndef TARG_RISCV64
+#ifdef TARG_RISCV64
+      idname = Create_RV64_Asm_Clobber(_builder->Context()->getTargetInfo(), str);
+      if (!idname) {
+        DiagnosticsEngine &diags = _builder->DiagEngine();
+        const unsigned id = diags.getCustomDiagID(DiagnosticsEngine::Error,
+            "unsupported RISC-V assembly clobber '%0'");
+        diags.Report(stmt->getAsmLoc(), id) << str;
+      }
+#else
       idname = CreateIdnameFromReg(reg);
 #endif
       if (idname) {
@@ -565,7 +593,6 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
     ++param_index;
   }
   // handle constraint list
-  param_index = 0;
   INT nonmem_opnd_index = 0;
   static PREG_NUM asm_neg_preg = -2;
   WN *constraint_block = WN_CreateBlock();
@@ -594,9 +621,8 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
         WN *wn = out.GetRValue();
         Is_True(wn && OPERATOR_is_expression(WN_operator(wn)),
                 ("bad expr"));
-        WN_kid(asm_wn, input_index) = WN_CreateAsm_Input(input_cons, param_index, wn);
+        WN_kid(asm_wn, input_index) = WN_CreateAsm_Input(input_cons, i, wn);
         ++input_index;
-        ++param_index;
       }
       ++ nonmem_opnd_index;
       // create asm constraint for ouput
@@ -608,7 +634,7 @@ WN *WhirlStmtBuilder::ConvertGCCAsmStmt(const GCCAsmStmt *stmt) {
                                    ST_st_idx(preg_st),
                                    ST_st_idx(cons_st),
                                    asm_neg_preg,
-                                   param_index);
+                                   i);
       WN_INSERT_BlockLast(constraint_block, pragma);
       WN_Set_Linenum(pragma, spos);
       --asm_neg_preg;
@@ -2371,7 +2397,8 @@ WN *WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
   return NULL;
 }
 
-// Initialize VarDecl
+// Initialize a variable in its declared representation. A half call
+// returns ABI bits, so extract its payload just as for an assignment.
 WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
   WN *ret = NULL;
   const Expr *init = decl->getInit();
@@ -2504,6 +2531,10 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
                     (TY_kind(ty_idx) == KIND_ARRAY || r.IsRef())
                         ? WN_Ldid(TY_mtype(ty_idx), 0, r.Sym(), ty_idx)
                         : r.GetRValue();
+#ifdef TARG_RISCV64
+      if (decl->getType()->isFloat16Type() && isa<CallExpr>(init->IgnoreParens()))
+        init_wn = RV64_Binary16_Payload(init_wn);
+#endif
 
       if (isa<StringLiteral>(init) && TY_kind(ty_idx) == KIND_ARRAY) {
         WN *addr_wn = WN_Lda(Pointer_Mtype, 0, st);
@@ -2861,6 +2892,7 @@ void WhirlStmtBuilder::HandleConditionVar(const Decl *decl) {
   }
 }
 
+// Lower the predicate once, before entering either branch's statement block.
 WN *WhirlStmtBuilder::ConvertIfStmt(const IfStmt *stmt) {
   TRACE_FUNC();
   TY_IDX cond_ty, then_ty, else_ty;
@@ -2872,7 +2904,7 @@ WN *WhirlStmtBuilder::ConvertIfStmt(const IfStmt *stmt) {
     HandleConditionVar(stmt->getConditionVariable());
   }
   WhirlExprBuilder expr_bldr(_builder);
-  WN *cond_wn = expr_bldr.ConvertToNode(stmt->getCond());
+  WN *cond_wn = expr_bldr.Convert_condition(stmt->getCond());
   Is_True(cond_wn != NULL, ("Child 0 of IF can not be NULL!"));
 
   WN *then_block = WhirlBlockUtil::nwBlock();
@@ -2885,7 +2917,6 @@ WN *WhirlStmtBuilder::ConvertIfStmt(const IfStmt *stmt) {
     AppendStmt(stmt->getElse());
   }
   WhirlBlockUtil::popCurrentBlock();
-  cond_wn = Handle_cond_wn(cond_wn);
   if_stmt = WN_CreateIf(cond_wn, then_block, else_block);
   WN_Set_Linenum(if_stmt, SetSrcPos(getLocation(stmt)));
   return if_stmt;
@@ -2927,7 +2958,8 @@ WhirlStmtBuilder::ConvertLabelStmt(const LabelStmt *stmt) {
 // Build the return and cleanup. RV64 binary16 literals use the ABI carrier
 // selected for the procedure. Admitted arithmetic shares the F4 expression
 // path with assignments and narrows at the binary16 return boundary.
-// Direct LP64 real forwarding exposes the result to shared return lowering.
+// Constant builtins yield payloads for normal boxing. Only real calls
+// forward a call block and result read to shared return lowering.
 WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
   TRACE_FUNC();
   WN *ret = NULL;
@@ -2973,8 +3005,13 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
           retw = RV64_Emit_Binary16_Conversion(retw, half_ty, false, GetSrcPos());
       }
     }
+    const Expr *literal = value;
+    if (const auto *sign = dyn_cast<UnaryOperator>(value)) {
+      if (sign->getOpcode() == UO_Plus || sign->getOpcode() == UO_Minus)
+        literal = sign->getSubExpr()->IgnoreParenImpCasts();
+    }
     if (!retw && retv->getType()->isFloat16Type() &&
-        isa<FloatingLiteral, IntegerLiteral, UnaryOperator>(value)) {
+        isa<FloatingLiteral, IntegerLiteral>(literal)) {
       Expr::EvalResult evaluated;
       FmtAssert(retv->EvaluateAsRValue(evaluated, *_builder->Context()) &&
                 !evaluated.HasSideEffects && evaluated.Val.isFloat(),
@@ -3007,7 +3044,8 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
     }
     const bool lp64_real = _builder->Context()->getTargetInfo().getABI() == "lp64" &&
                            (TY_mtype(ret_ty) == MTYPE_F4 || TY_mtype(ret_ty) == MTYPE_F8);
-    if (retv->getType()->isFloat16Type() && isa<CallExpr>(value)) {
+    if (retv->getType()->isFloat16Type() && isa<CallExpr>(value) &&
+        !cast<CallExpr>(value)->getBuiltinCallee()) {
       FmtAssert(retw && WN_operator(retw) == OPR_COMMA,
                 ("RV64 binary16 forwarding must produce a call and result read"));
     }

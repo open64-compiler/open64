@@ -43,6 +43,12 @@ else
     if [ -n "$expected" ]; then
         grep -Fq -- "$expected" backend-command.txt
     fi
+    if [ "$mode" = accept-gcv ]; then
+        : > input.c
+        "$driver" -### -clang -O0 -S -fno-inline "$@" input.c > frontend-phase.log 2>&1
+        grep -E '"/[^"]*/mapclang"' frontend-phase.log > frontend-command.txt
+        grep -Fq -- '"-target-feature" "+v"' frontend-command.txt
+    fi
     test ! -e input.s
 fi
 printf 'PASS %s\n' "$case_name"

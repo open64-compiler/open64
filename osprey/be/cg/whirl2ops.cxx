@@ -1765,7 +1765,8 @@ Handle_Call_Site (WN *call, OPERATOR call_opr)
 
 
 /*
- * Determine the Exp_OP variant for a memory operation.
+ * Determine the Exp_OP variant for a memory operation. For scalar indirect
+ * accesses, the guaranteed alignment includes the load or store displacement.
  */
 VARIANT Memop_Variant(WN *memop)
 {
@@ -1816,10 +1817,9 @@ VARIANT Memop_Variant(WN *memop)
 	if (TY_kind(ty) == KIND_POINTER) ty = TY_pointed(ty);
 	ty_align = TY_align(ty);
 	offset = WN_load_offset(memop);
-	if (offset) {
-	  INT offset_align = offset % required_alignment;
-	  if (offset_align) ty_align = MIN(ty_align, offset_align);
-	}
+        const INT residue = offset % required_alignment;
+        if (residue)
+          ty_align = MIN(ty_align, 1 << (ffs(residue) - 1));
       }
       break;
     case OPR_ISTORE:
@@ -1829,6 +1829,13 @@ VARIANT Memop_Variant(WN *memop)
 	if (TY_kind(ty) == KIND_POINTER) ty = TY_pointed(ty);
 	ty_align = TY_align(ty);
 	offset = WN_store_offset(memop);
+        const TYPE_ID type = WN_desc(memop);
+        if (!MTYPE_is_vector(type) &&
+            (MTYPE_is_integral(type) || MTYPE_is_float(type) || type == MTYPE_A8)) {
+          const INT residue = offset % required_alignment;
+          if (residue)
+            ty_align = MIN(ty_align, 1 << (ffs(residue) - 1));
+        }
       }
       break;
     default:
@@ -3983,7 +3990,7 @@ Handle_INTRINSIC_OP (WN *expr, TN *result)
   Exp_Intrinsic_Op (id, result, kid0, kid1, kid2, mtype, &New_OPs);
 #else
   const TYPE_ID mtype = WN_rtype( WN_kid0(expr) );
-  Exp_Intrinsic_Op (id, result, kid0, kid1, mtype, &New_OPs);
+  Exp_Intrinsic_Op (id, result, kid0, kid1, mtype, &New_OPs, expr);
 #endif
 
   return result;
@@ -4900,7 +4907,8 @@ Handle_Fms_Operation(WN* expr,
 
 
 /* Expand a WHIRL expression into a sequence of OPs. Return the result
- * TN. The caller can specify a 'result' TN if already known.
+ * TN. The caller can specify a 'result' TN if already known. Type
+ * assertions use the physical banks of ABI-assigned TNs for bit copies.
  *
  * The 'parent' WHIRL node for the expression is passed for cases where
  * the context is needed for expansion. Currently, this is used for
@@ -5574,6 +5582,26 @@ Expand_Expr (WN *expr, WN *parent, TN *result)
   Last_Mem_OP = OPS_last(&New_OPs);
   if (num_opnds > 3) {
     ErrMsg (EC_Unimplemented, "Expand_Expr: cannot handle more than 3 opnds");
+  }
+  if (opr == OPR_TAS && top != TOP_UNDEFINED && num_opnds == 1 &&
+      TN_is_register(result) && TN_is_register(opnd_tn[0]) &&
+      !TN_is_float(result) && TN_register_class(result) == TN_register_class(opnd_tn[0])) {
+    // ABI lowering can place a semantic FP value in a GPR. When both
+    // values already use the same bank, a selected cross-bank move
+    // becomes an ordinary copy of the payload.
+    const ISA_OPERAND_INFO *info = ISA_OPERAND_Info(top);
+    const ISA_OPERAND_VALTYP *from = ISA_OPERAND_INFO_Operand(info, 0);
+    const ISA_OPERAND_VALTYP *to = ISA_OPERAND_INFO_Result(info, 0);
+    if (ISA_OPERAND_VALTYP_Is_Register(from) &&
+        ISA_OPERAND_VALTYP_Is_Register(to) &&
+        ISA_OPERAND_VALTYP_Register_Class(from) != ISA_OPERAND_VALTYP_Register_Class(to) &&
+        (ISA_OPERAND_VALTYP_Register_Class(from) == TN_register_class(result) ||
+         ISA_OPERAND_VALTYP_Register_Class(to) == TN_register_class(result))) {
+      Exp_COPY(result, opnd_tn[0], &New_OPs);
+      Reset_TN_is_fpu_int(result);
+      Set_OP_To_WN_Map(expr);
+      return result;
+    }
   }
   if (top != TOP_UNDEFINED) {
     // Build_OP uses OP_opnds to determine # operands, 
@@ -6837,6 +6865,30 @@ Find_Preg_Type ( ST_IDX st_idx )
   return MTYPE_I4;
 }
 #endif
+#if defined(KEY) && !defined(TARG_NVISA)
+// Add a dedicated register to the PU's existing spill list once. Assembly
+// clobbers and unwind initialization share the entry/exit save machinery.
+static void
+Require_Callee_Save(ISA_REGISTER_CLASS rclass, REGISTER reg)
+{
+  extern STACK<SAVE_REG_LOC> Saved_Callee_Saved_Regs;
+  SAVE_REG_LOC sr;
+  sr.ded_tn = Build_Dedicated_TN(rclass, reg, 0);
+  DevAssert(sr.ded_tn, ("Missing dedicated TN for callee-saved register %s",
+                        REGISTER_name(rclass, reg)));
+  if (!Is_Unique_Callee_Saved_Reg(sr.ded_tn)) return;
+#ifdef TARG_X8664
+  if (CG_push_pop_int_saved_regs && !Gen_Frame_Pointer &&
+      rclass == ISA_REGISTER_CLASS_integer)
+    sr.temp = NULL;
+  else
+#endif
+    sr.temp = CGSPILL_Get_TN_Spill_Location(sr.ded_tn, CGSPILL_LCL);
+  sr.user_allocated = TRUE;
+  Saved_Callee_Saved_Regs.Push(sr);
+}
+#endif
+
 // This function handles ASM statements using the newly built support
 // for OPs with variable numbers of results and operands. Unlike
 // Handle_Asm, which allocates registers for ASM operands very early,
@@ -6885,7 +6937,7 @@ Handle_ASM (const WN* asm_wn)
       WN* idname = WN_kid0(clobber_pragma);
       Is_True(WN_operator(idname) == OPR_IDNAME,
               ("Wrong kid operator for ASM clobber PREG"));
-#if !defined(TARG_NVISA)
+#if defined(KEY) && !defined(TARG_NVISA)
       // bug 4583: keep track of asm clobbered callee-saved registers, we
       // will generate save/restore of these later.
       {
@@ -6894,26 +6946,7 @@ Handle_ASM (const WN* asm_wn)
 	REGISTER reg;
 	CGTARG_Preg_Register_And_Class(preg, &rclass, &reg);
 	if (ABI_PROPERTY_Is_callee(rclass, preg-REGISTER_MIN))
-	{
-	  SAVE_REG_LOC sr;
-	  extern STACK<SAVE_REG_LOC> Saved_Callee_Saved_Regs;
-	  sr.ded_tn = Build_Dedicated_TN(rclass, reg, 0);
-	  DevAssert(sr.ded_tn, 
-	            ("Missing dedicated TN for callee-saved register %s",
-		     REGISTER_name(rclass, reg)));
-	  if (Is_Unique_Callee_Saved_Reg (sr.ded_tn))
-	  {
-#ifdef TARG_X8664
-	    if (CG_push_pop_int_saved_regs && ! Gen_Frame_Pointer &&
-	        rclass == ISA_REGISTER_CLASS_integer)
-	      sr.temp = NULL;
-	    else
-#endif
-	    sr.temp = CGSPILL_Get_TN_Spill_Location (sr.ded_tn, CGSPILL_LCL);
-	    sr.user_allocated = TRUE;
-	    Saved_Callee_Saved_Regs.Push(sr);
-          }
-	}
+          Require_Callee_Save(rclass, reg);
       }
 #endif // KEY
       TN* tn = PREG_To_TN(WN_st(idname), WN_offset(idname));
@@ -7536,12 +7569,15 @@ static void Expand_Statement (WN *stmt)
 }
 
 
+// Expand an intrinsic statement and return the next unconsumed sibling.
+// An unwind request records the ABI save set for the PU before entry and
+// exit generation. The frame and return address retain their own handling.
 WN *
 Handle_INTRINSIC_CALL (WN *intrncall)
 {
   enum {max_intrinsic_opnds = 8};
   TN *result;
-  TN *opnd_tn[max_intrinsic_opnds];
+  TN *opnd_tn[max_intrinsic_opnds] = {};
   INT i;
   LABEL_IDX label = LABEL_IDX_ZERO;
   OPS loop_ops;
@@ -7557,6 +7593,20 @@ Handle_INTRINSIC_CALL (WN *intrncall)
 
   WN *next_stmt = WN_next(intrncall);
   INTRINSIC id = (INTRINSIC) WN_intrinsic (intrncall);
+
+#if defined(KEY) && !defined(TARG_NVISA)
+  if (id == INTRN_UNWIND_INIT) {
+    FmtAssert(WN_num_actuals(intrncall) == 0, ("unexpected unwind_init arguments"));
+    ISA_REGISTER_CLASS cl;
+    FOR_ALL_ISA_REGISTER_CLASS(cl) {
+      REGISTER_SET saved = REGISTER_CLASS_callee_saves(cl);
+      for (REGISTER reg = REGISTER_SET_Choose(saved); reg != REGISTER_UNDEFINED;
+           reg = REGISTER_SET_Choose_Next(saved, reg))
+        Require_Callee_Save(cl, reg);
+    }
+    return next_stmt;
+  }
+#endif
 
 #ifdef TARG_X8664
   switch( id ){
@@ -7590,10 +7640,6 @@ Handle_INTRINSIC_CALL (WN *intrncall)
   }
 #endif
 
-#ifdef KEY
-  opnd_tn[0] = opnd_tn[1] = opnd_tn[2] = NULL;
-#endif
-
 #if defined(TARG_SL)
   if ((id >= INTRN_SL_INTRN_BGN) && (id <= INTRN_SL_INTRN_END) || 
   	(id >= INTRN_C3_INTRINSIC_BEGIN && id <= INTRN_C3_INTRINSIC_END)) {
@@ -7616,7 +7662,7 @@ Handle_INTRINSIC_CALL (WN *intrncall)
   OPS_Init(&loop_ops);
   current_srcpos = WN_Get_Linenum (intrncall);
   result = Exp_Intrinsic_Call (id, 
-	opnd_tn[0], opnd_tn[1], opnd_tn[2], &New_OPs, &label, &loop_ops);
+        opnd_tn[0], opnd_tn[1], opnd_tn[2], &New_OPs, &label, &loop_ops, intrncall, opnd_tn);
 
 #ifdef KEY
   last_op_from_intrn_call = OPS_last(&New_OPs);

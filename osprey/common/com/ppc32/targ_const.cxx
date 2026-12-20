@@ -601,8 +601,9 @@ TCON_ty(op0)=type
  *
  * Targ_WhirlOp
  *
- * Given an SGIR operator (arithmetic) and one or two constant
- * operands, produce a constant expression result.  Some operators,
+ * Given a WHIRL operator and one or two constant operands, produce
+ * a constant result. TAS preserves the operand bits using the host
+ * layout of TCON, independent of target byte order. Some operators,
  * which can't always fold (e.g. division where the divisor might be
  * zero), will return an indicator in "folded" of whether they
  * succeeded; they generally take assertion failures if folded is NULL
@@ -1521,20 +1522,23 @@ Targ_WhirlOp ( OPCODE op, TCON c0, TCON c1, BOOL *folded )
 
     case OPC_U4TAS:
     case OPC_I4TAS:
-      /* Need to move the bits if the source is an F4 */
+#if HOST_IS_BIG_ENDIAN
+      /* Only big-endian hosts overlay fval with v1 instead of v0. */
       if (TCON_ty(c0) == MTYPE_F4) {
-	 TCON_v0(c0) = TCON_v1(c0);
-	 TCON_v1(c0) = 0;
+        TCON_v0(c0) = TCON_v1(c0);
+        TCON_v1(c0) = 0;
       }
+#endif
       TCON_ty(c0) = OPCODE_rtype(op);
       break;
 
     case OPC_F4TAS:
-      /* Need to move the bits if the source is not an F4 */
+#if HOST_IS_BIG_ENDIAN
       if (TCON_ty(c0) != MTYPE_F4) {
-	 TCON_v1(c0) = TCON_v0(c0);
-	 TCON_v0(c0) = 0;
+        TCON_v1(c0) = TCON_v0(c0);
+        TCON_v0(c0) = 0;
       }
+#endif
       TCON_ty(c0) = MTYPE_F4;
       break;
 
@@ -5456,7 +5460,25 @@ TCON Targ_IntrinsicOp ( UINT32 intrinsic, TCON c[], BOOL *folded)
       break;
 
     case INTRN_I4F4NINT:
-      c0 = Targ_WhirlOp(OPC_I4F4RND,c[0],c[0],folded);
+    case INTRN_I4F8IDNINT:
+      {
+        // Split the original value exactly before applying the ties-away
+        // rule. Adding 0.5 to a value just below a half can round to the
+        // next integer in host arithmetic. Leave unrepresentable results
+        // for runtime lowering instead of performing an invalid host cast.
+        const double value = intrinsic == INTRN_I4F4NINT ?
+                             (double)TCON_R4(c[0]) : TCON_R8(c[0]);
+        double integral;
+        const double fraction = modf(value, &integral);
+        if (fraction >= 0.5)
+          integral += 1.0;
+        else if (fraction <= -0.5)
+          integral -= 1.0;
+        if (integral >= -2147483648.0 && integral <= 2147483647.0)
+          c0 = Host_To_Targ(MTYPE_I4, (INT64)integral);
+        else
+          *folded = FALSE;
+      }
       break;
 
     case INTRN_I8F4NINT:
@@ -5465,10 +5487,6 @@ TCON Targ_IntrinsicOp ( UINT32 intrinsic, TCON c[], BOOL *folded)
 
     case INTRN_I2F8IDNINT:
       c0 = Targ_Conv(MTYPE_I2,Targ_WhirlOp(OPC_I4F8RND,c[0],c[0],folded));
-      break;
-
-    case INTRN_I4F8IDNINT:
-      c0 = Targ_WhirlOp(OPC_I4F8RND,c[0],c[0],folded);
       break;
 
     case INTRN_I8F8IDNINT:

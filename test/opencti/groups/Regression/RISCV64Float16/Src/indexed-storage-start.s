@@ -26,6 +26,8 @@ _start:
     la a1,right
     li a2,1
     call half_volatile_copy
+    li t0,17
+    bne a0,t0,.Lfail
 
     la t0,out
     lhu t1,2(t0)

@@ -4,15 +4,22 @@
 #include "topcode.h"
 #include "isa_print_gen.h"
 #include "rv64_ops.h"
+#include "corev_ops.h"
 
 // TOP identifiers use underscores where the assembler expects dots.
 static const char *RV64_Asm_Name(TOP top)
 {
   switch (top) {
+#define CORE_V_ASM(name, bits) case TOP_cv_##name: return "cv." #name;
+    XCVALU_OPS(CORE_V_ASM)
+    XCVMAC_OPS(CORE_V_ASM)
+    XCVELW_OPS(CORE_V_ASM)
+#undef CORE_V_ASM
     case TOP_jal_call: return "jal";
     case TOP_auipc_pcrel: case TOP_auipc_got: return "auipc";
     case TOP_addi_pcrel: return "addi";
     case TOP_ld_pcrel: return "ld";
+    case TOP_lw_pcrel: return "lw";
     case TOP_jalr_call:
     case TOP_ret: return "jalr";
 #define RV64_AMO_ASM(op, width) \
@@ -38,6 +45,13 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_fence_r_rw: return "fence r,rw";
     case TOP_fence_rw_w: return "fence rw,w";
     case TOP_fence_tso: return "fence.tso";
+    case TOP_cbo_inval: return "cbo.inval";
+    case TOP_cbo_clean: return "cbo.clean";
+    case TOP_cbo_flush: return "cbo.flush";
+    case TOP_cbo_zero: return "cbo.zero";
+    case TOP_prefetch_i: return "prefetch.i";
+    case TOP_prefetch_r: return "prefetch.r";
+    case TOP_prefetch_w: return "prefetch.w";
     case TOP_fadd_s: return "fadd.s";
     case TOP_fadd_d: return "fadd.d";
     case TOP_fsub_s: return "fsub.s";
@@ -46,11 +60,16 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_fmul_d: return "fmul.d";
     case TOP_fdiv_s: return "fdiv.s";
     case TOP_fdiv_d: return "fdiv.d";
+    case TOP_fmin_s: return "fmin.s";
+    case TOP_fmax_s: return "fmax.s";
     case TOP_fsgnj_s: return "fsgnj.s";
     case TOP_fsgnj_d: return "fsgnj.d";
     case TOP_feq_s: return "feq.s";
     case TOP_flt_s: return "flt.s";
     case TOP_fle_s: return "fle.s";
+    case TOP_feq_d: return "feq.d";
+    case TOP_flt_d: return "flt.d";
+    case TOP_fle_d: return "fle.d";
     case TOP_fmv_w_x: return "fmv.w.x";
     case TOP_fmv_d_x: return "fmv.d.x";
     case TOP_fmv_x_w: return "fmv.x.w";
@@ -61,10 +80,15 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_fcvt_s_wu: return "fcvt.s.wu";
     case TOP_fcvt_s_l: return "fcvt.s.l";
     case TOP_fcvt_s_lu: return "fcvt.s.lu";
-    case TOP_fcvt_w_s: return "fcvt.w.s";
-    case TOP_fcvt_wu_s: return "fcvt.wu.s";
-    case TOP_fcvt_l_s: return "fcvt.l.s";
-    case TOP_fcvt_lu_s: return "fcvt.lu.s";
+    case TOP_fcvt_d_w: return "fcvt.d.w";
+    case TOP_fcvt_d_wu: return "fcvt.d.wu";
+    case TOP_fcvt_d_l: return "fcvt.d.l";
+    case TOP_fcvt_d_lu: return "fcvt.d.lu";
+#define RV64_FP_INT_ASM_NAME(unused, op, dst, src, bits) \
+    case TOP_fcvt_##op: case TOP_fcvt_##op##_rne: case TOP_fcvt_##op##_rdn: \
+    case TOP_fcvt_##op##_rup: case TOP_fcvt_##op##_rmm: case TOP_fcvt_##op##_dyn: return "fcvt." #dst "." #src;
+    RV64_FP_INT_MODES(RV64_FP_INT_ASM_NAME, unused)
+#undef RV64_FP_INT_ASM_NAME
     case TOP_fcvt_d_s: return "fcvt.d.s";
     case TOP_fcvt_s_d: return "fcvt.s.d";
     case TOP_vsetvli_e32m1:
@@ -99,16 +123,30 @@ int main()
   Result(0);
   Operand(0);
   Operand(1);
-  Instruction_Print_Group(alu, RV64_R(RV64_TOP) RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
+  Instruction_Print_Group(alu, RV64_R(RV64_TOP) RV64_ZBKB_PACK(RV64_TOP) RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
                           RV64_FP_NEGATE(RV64_TOP) RV64_I(RV64_TOP) TOP_vadd_vv,
-                          RV64_SHIFT6(RV64_TOP) RV64_SHIFT5(RV64_TOP) TOP_UNDEFINED);
+                          RV64_SHIFT6(RV64_TOP) RV64_SHIFT5(RV64_TOP)
+                          XCVALU_BINARY(CORE_V_TOP) XCVALU_CLIP_IMMEDIATE(CORE_V_TOP)
+                          XCVALU_NORMALIZE_REGISTER(CORE_V_TOP) XCVMAC_REGISTER(CORE_V_TOP)
+                          TOP_UNDEFINED);
 
-  ISA_PRINT_TYPE convert = ISA_Print_Type_Create("unary floating-point conversion or bit copy", "%s %s,%s");
+  ISA_PRINT_TYPE unary = ISA_Print_Type_Create("unary register operation", "%s %s,%s");
   Name();
   Result(0);
   Operand(0);
-  Instruction_Print_Group(convert, RV64_FP_FROM_INT(RV64_TOP) RV64_FP_CONVERT(RV64_TOP)
-                          RV64_FP_MOVES(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Print_Group(unary, RV64_FP_FROM_INT(RV64_TOP) RV64_FP_CONVERT(RV64_TOP)
+                          RV64_FP_MOVES(RV64_TOP) RV64_ZBB_CTZ(RV64_TOP)
+                          XCVALU_UNARY(CORE_V_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE corev_normalize = ISA_Print_Type_Create("CORE-V normalize", "%s %s,%s,%s,%s");
+  Name();
+  Result(0);
+  Operand(0);
+  Operand(1);
+  Operand(2);
+  Instruction_Print_Group(corev_normalize, XCVALU_NORMALIZE_IMMEDIATE(CORE_V_TOP)
+                          XCVMAC_MULTIPLY_IMMEDIATE(CORE_V_TOP)
+                          XCVMAC_ACCUMULATE_IMMEDIATE(CORE_V_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE truncate = ISA_Print_Type_Create("floating-point truncation", "%s %s,%s,rtz");
   Name();
@@ -116,12 +154,26 @@ int main()
   Operand(0);
   Instruction_Print_Group(truncate, RV64_FP_TRUNC_INT(RV64_TOP) TOP_UNDEFINED);
 
+#define RV64_PRINT_FP_INT_MODE(kind, form, mode) \
+  ISA_PRINT_TYPE kind = ISA_Print_Type_Create("floating-point conversion " mode, "%s %s,%s," mode); \
+  Name(); \
+  Result(0); \
+  Operand(0); \
+  Instruction_Print_Group(kind, form TOP_UNDEFINED);
+  RV64_PRINT_FP_INT_MODE(round_nearest, RV64_FP_INT_MODES(RV64_FP_INT_RNE, RV64_TOP), "rne")
+  RV64_PRINT_FP_INT_MODE(round_down, RV64_FP_INT_MODES(RV64_FP_INT_RDN, RV64_TOP), "rdn")
+  RV64_PRINT_FP_INT_MODE(round_up, RV64_FP_INT_MODES(RV64_FP_INT_RUP, RV64_TOP), "rup")
+  RV64_PRINT_FP_INT_MODE(round_away, RV64_FP_INT_MODES(RV64_FP_INT_RMM, RV64_TOP), "rmm")
+  RV64_PRINT_FP_INT_MODE(round_dynamic, RV64_FP_DYNAMIC_INT(RV64_TOP), "dyn")
+#undef RV64_PRINT_FP_INT_MODE
+
   ISA_PRINT_TYPE load = ISA_Print_Type_Create("load", "%s %s,%s(%s)");
   Name();
   Result(0);
   Operand(1);
   Operand(0);
   Instruction_Print_Group(load, RV64_LOAD(RV64_TOP) RV64_FP_LOAD(RV64_TOP)
+                          XCVELW_OPS(CORE_V_TOP)
                           RV64_JR(RV64_TOP) RV64_CALL_INDIRECT(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE ret = ISA_Print_Type_Create("return", "%s zero,0(%s)");
@@ -239,7 +291,18 @@ int main()
   Result(0);
   Operand(1);
   Operand(0);
-  Instruction_Print_Group(pcrel_load, TOP_ld_pcrel, TOP_UNDEFINED);
+  Instruction_Print_Group(pcrel_load, TOP_ld_pcrel, TOP_lw_pcrel, TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE cache_block = ISA_Print_Type_Create("cache block management", "%s (%s)");
+  Name();
+  Operand(0);
+  Instruction_Print_Group(cache_block, RV64_CACHE_BLOCK(RV64_TOP) TOP_UNDEFINED);
+
+  ISA_PRINT_TYPE prefetch = ISA_Print_Type_Create("cache block prefetch", "%s %s(%s)");
+  Name();
+  Operand(1);
+  Operand(0);
+  Instruction_Print_Group(prefetch, RV64_ZICBOP(RV64_TOP) TOP_UNDEFINED);
 
   ISA_PRINT_TYPE fixed = ISA_Print_Type_Create("fixed", "%s");
   Name();

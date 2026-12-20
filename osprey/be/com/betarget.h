@@ -76,11 +76,20 @@ extern "C" {
 extern TOP TAS_To_TOP(WN *tas_wn);
 extern INT Copy_Quantum_Ratio(void);
 
+// Return the effective CG decision for a borrowed intrinsic expression.
+// A target may override the table default in either direction. Call
+// discovery and lowering must agree, so this query must not mutate the tree.
+extern BOOL Targ_CG_Intrinsic_Op(const WN *tree, BOOL cg_default);
+
 // largest offset possible in small-frame stack model
 extern INT Max_Small_Frame_Offset;
 
 extern BOOL Targ_Lower_Float_To_Unsigned;
 extern BOOL Targ_Lower_Unsigned_To_Float;
+
+// Select a runtime routine for a variable integer multiply of the given
+// machine type, or return NULL when normal instruction selection owns it.
+extern const char *Targ_Runtime_Multiply(TYPE_ID mtype);
 
 /* return whether DIV will be translated into shifts */
 extern  BOOL Can_Do_Fast_Divide (TYPE_ID mtype, INT64 dividend);

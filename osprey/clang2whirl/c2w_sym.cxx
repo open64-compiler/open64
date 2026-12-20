@@ -33,6 +33,7 @@
 #include "c2w_builder.h"
 #include "c2w_tracer.h"
 #include "c2w_target.h"
+#include "c2w_utils.h"
 #include <stdio.h>
 
 #include <clang/AST/VTableBuilder.h>
@@ -150,6 +151,9 @@ WhirlSymBuilder::ExportClass(const FunctionDecl *decl) {
   }
 }
 
+// Allocate the PU and function symbol in the builder's tables. Preserve
+// explicit names and use library linkage for typed builtin fallbacks just as
+// for native builtins. The borrowed declaration retains its source spelling.
 ST_IDX
 WhirlSymBuilder::ConvertFunction(const FunctionDecl *decl,
                                  STR_IDX mangled_name, FUNC_KIND kind) {
@@ -164,7 +168,16 @@ WhirlSymBuilder::ConvertFunction(const FunctionDecl *decl,
     str_idx = mangled_name;
   } else {
     llvm::StringRef name = getDeclName(decl);
-    if (decl->getBuiltinID() && name.take_front(sizeof("__builtin_") - 1) == "__builtin_")
+    bool builtin = decl->getBuiltinID() != 0;
+#ifdef TARG_RISCV64
+    builtin = builtin || C2W_Is_Half_Rounding_Prototype(decl) ||
+              (name == "__builtin_exit" && decl->isExternC() && decl->isNoReturn() &&
+               !decl->doesThisDeclarationHaveABody() && decl->hasPrototype() &&
+               !decl->isVariadic() && decl->getNumParams() == 1 &&
+               decl->getReturnType()->isVoidType() &&
+               decl->getParamDecl(0)->getType()->isSpecificBuiltinType(BuiltinType::Int));
+#endif
+    if (builtin && name.take_front(sizeof("__builtin_") - 1) == "__builtin_")
       name = name.slice(sizeof("__builtin_") - 1, StringRef::npos);
     str_idx = _builder->DeclBuilder().ConvertName(decl, name);
   }

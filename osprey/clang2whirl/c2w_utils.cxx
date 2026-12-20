@@ -200,13 +200,13 @@ Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty) 
   return st;
 }
 
-// Recognize literals and implicit integer-literal conversions whose values
-// are exact in binary16, so the arithmetic may consume them directly in F4.
+// Accept exact binary16 literals, including implicit integer conversions
+// to the __fp16 parameter type Clang uses for its half builtins.
 bool
 C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value)
 {
   const clang::Expr *source = expr->IgnoreParens();
-  if (!source->getType()->isFloat16Type())
+  if (!source->getType()->isFloat16Type() && !source->getType()->isHalfType())
     return false;
   if (const auto *literal = llvm::dyn_cast<clang::FloatingLiteral>(source)) {
     llvm::APFloat converted = literal->getValue();
@@ -220,12 +220,24 @@ C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value)
   const auto *cast = llvm::dyn_cast<clang::ImplicitCastExpr>(source);
   if (!cast || cast->getCastKind() != clang::CK_IntegralToFloating)
     return false;
-  const auto *literal = llvm::dyn_cast<clang::IntegerLiteral>(cast->getSubExpr()->IgnoreParens());
-  if (!literal)
+  const clang::Expr *operand = cast->getSubExpr()->IgnoreParens();
+  const auto *sign = llvm::dyn_cast<clang::UnaryOperator>(operand);
+  if (sign && sign->getOpcode() != clang::UO_Plus && sign->getOpcode() != clang::UO_Minus)
     return false;
+  const auto *literal = llvm::dyn_cast<clang::IntegerLiteral>(
+      sign ? sign->getSubExpr()->IgnoreParens() : operand);
+  if (!literal || literal->getType() != operand->getType())
+    return false;
+  llvm::APInt integer = literal->getValue();
+  const bool is_signed = operand->getType()->isSignedIntegerType();
+  if (sign && sign->getOpcode() == clang::UO_Minus) {
+    if (is_signed && integer.isMinSignedValue())
+      return false;
+    integer = -integer;
+  }
+
   llvm::APFloat converted(llvm::APFloat::IEEEhalf());
-  if (converted.convertFromAPInt(literal->getValue(),
-                                 literal->getType()->isSignedIntegerType(),
+  if (converted.convertFromAPInt(integer, is_signed,
                                  llvm::APFloat::rmNearestTiesToEven) != llvm::APFloat::opOK)
     return false;
   bool loses_info = false;
@@ -235,28 +247,52 @@ C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value)
   return true;
 }
 
+// A sign on a half literal or constant builtin changes only its sign bit.
+// Keep arithmetic and ordinary function calls on their own lowering paths.
+bool
+C2W_Is_Binary16_Literal(const clang::Expr *expr)
+{
+  const clang::Expr *literal = expr->IgnoreParens();
+  if (const auto *sign = llvm::dyn_cast<clang::UnaryOperator>(literal)) {
+    if (sign->getOpcode() != clang::UO_Plus && sign->getOpcode() != clang::UO_Minus)
+      return false;
+    literal = sign->getSubExpr()->IgnoreParens();
+  }
+  if (const auto *call = llvm::dyn_cast<clang::CallExpr>(literal)) {
+    UINT64 bits;
+    return C2W_Binary16_Builtin(call, bits);
+  }
+  return llvm::isa<clang::FloatingLiteral>(literal) && literal->getType()->isFloat16Type();
+}
+
 #ifdef TARG_RISCV64
 // Append a fixed-prototype conversion and read its ABI result. The half
-// carrier preserves either the LP64 payload or the LP64D NaN box.
+// carrier preserves either the LP64 payload or the LP64D NaN box. Double
+// inputs use their own rounding operation to avoid double rounding.
 WN *
 RV64_Emit_Binary16_Conversion(WN *argument, TY_IDX half_ty, bool widen, SRCPOS position)
 {
   static ST *extend = NULL;
-  static ST *truncate = NULL;
-  ST *&helper = widen ? extend : truncate;
+  static ST *truncate_float = NULL;
+  static ST *truncate_double = NULL;
+  const bool from_double = !widen && WN_rtype(argument) == MTYPE_F8;
+  ST *&helper = widen ? extend : (from_double ? truncate_double : truncate_float);
   const bool integer_abi = TY_mtype(half_ty) == MTYPE_U4;
-  const TY_IDX float_ty = MTYPE_To_TY(integer_abi ? MTYPE_U4 : MTYPE_F4);
+  const TYPE_ID real_type = from_double ? MTYPE_F8 : MTYPE_F4;
+  const TYPE_ID integer_type = from_double ? MTYPE_U8 : MTYPE_U4;
+  const TY_IDX float_ty = MTYPE_To_TY(integer_abi ? integer_type : real_type);
   const TY_IDX result_ty = widen ? float_ty : half_ty;
   const TY_IDX argument_ty = widen ? half_ty : float_ty;
   if (!widen && integer_abi) {
-    // The LP64 helper receives its float argument as 32 payload bits.
-    argument = WN_Tas(MTYPE_U4, argument_ty, argument);
+    // An LP64 helper receives the FP argument as integer payload bits.
+    argument = WN_Tas(integer_type, argument_ty, argument);
   }
   const TYPE_ID result_type = TY_mtype(result_ty);
   const TYPE_ID argument_type = TY_mtype(argument_ty);
   if (!helper) {
-    helper = Create_function(widen ? "__extendhfsf2" : "__truncsfhf2",
-                             result_ty, argument_ty, TY_IDX_ZERO);
+    const char *name = widen ? "__extendhfsf2" :
+                       from_double ? "__truncdfhf2" : "__truncsfhf2";
+    helper = Create_function(name, result_ty, argument_ty, TY_IDX_ZERO);
     Set_TY_has_prototype(ST_pu_type(helper));
   }
   WN *call = WN_Create(OPR_CALL, result_type, MTYPE_V, 1);
@@ -748,20 +784,35 @@ createTconFromValue(TY_IDX ty_idx, long double value) {
   return tcon_idx;
 }
 
+// Intern same-width IEEE values before promoting the numeric side-table
+// copy. Routing a signaling NaN through host long double quiets it. Leave
+// actual width conversions to the existing type-directed constructor.
 TCON_IDX
-Convert_float_to_tcon(TY_IDX ty_idx, const llvm::APFloat init) {
+Convert_float_to_tcon(TY_IDX ty_idx, const llvm::APFloat init)
+{
   Is_True(ty_idx != (TY_IDX)0, ("invalid ty idx"));
 
-  if (&init.getSemantics() == &llvm::APFloat::IEEEsingle() ||
-      &init.getSemantics() == &llvm::APFloat::IEEEdouble()) {
-    bool is_double = &init.getSemantics() == &llvm::APFloat::IEEEdouble();
-    double value = is_double? init.convertToDouble() : init.convertToFloat();
-    return createTconFromValue(ty_idx, value);
+  if (&init.getSemantics() == &llvm::APFloat::IEEEsingle()) {
+    const float value = init.convertToFloat();
+    if (TY_mtype(ty_idx) != MTYPE_F4)
+      return createTconFromValue(ty_idx, value);
+    const TCON_IDX idx = Enter_tcon(Host_To_Targ_Float_4(MTYPE_F4, value));
+    _tcon_value_map[idx] = value;
+    return idx;
+  }
+  if (&init.getSemantics() == &llvm::APFloat::IEEEdouble()) {
+    const double value = init.convertToDouble();
+    if (TY_mtype(ty_idx) != MTYPE_F8)
+      return createTconFromValue(ty_idx, value);
+    const TCON_IDX idx = Enter_tcon(Host_To_Targ_Float(MTYPE_F8, value));
+    _tcon_value_map[idx] = value;
+    return idx;
   }
 
   return createTconFromValue(ty_idx, convertToLongDouble(init));
 }
 
+// Intern the two evaluated components in the TCON format for their precision.
 TCON_IDX
 Convert_complex_float_to_tcon(TY_IDX ty_idx, const llvm::APFloat real, const llvm::APFloat imag) {
   Is_True(ty_idx != (TY_IDX)0, ("invalid ty idx"));
@@ -777,7 +828,7 @@ Convert_complex_float_to_tcon(TY_IDX ty_idx, const llvm::APFloat real, const llv
     Is_True(&real.getSemantics() == &llvm::APFloat::IEEEdouble() &&
             &imag.getSemantics() == &llvm::APFloat::IEEEdouble(),
            ("not IEEE double"));
-    tcon = Host_To_Targ_Complex(MTYPE_C8, real.convertToDouble(), real.convertToDouble());
+    tcon = Host_To_Targ_Complex(MTYPE_C8, real.convertToDouble(), imag.convertToDouble());
     break;
   case 24:
   case 32:

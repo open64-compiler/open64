@@ -2438,7 +2438,7 @@ Clear_Defreach(
 
 
 
-// Detect TNs that should be renamed in the <bb>. 
+// Rename independent definitions in the BB while preserving tied operands.
 void 
 Rename_TNs_For_BB (BB *bb, GTN_SET *multiple_defined_set
 #ifdef KEY
@@ -2465,7 +2465,8 @@ Rename_TNs_For_BB (BB *bb, GTN_SET *multiple_defined_set
 #ifdef TARG_X8664
           TN_is_norename(tn) || OP_res_norename(op) || 
 #endif
-          OP_same_res(op)) continue;
+          OP_same_res(op) ||
+          (OP_code(op) == TOP_asm && OP_Refs_TN(op, tn))) continue;
 
       OP *last_def = (OP *) TN_MAP_Get (op_for_tn, tn);
 #ifdef TARG_LOONGSON

@@ -843,6 +843,16 @@ static INT
 check_elf_header (char* baseaddr, Elf64_Word size, const ELF& tag)
 {
     typename ELF::Elf_Ehdr* ehdr = (typename ELF::Elf_Ehdr*) baseaddr;
+#ifdef TARG_RISCV64
+    const bool elf64 = tag.Elf_class() == ELFCLASS64;
+    const RV64_WHIRL_HEADER_STATUS status = RV64_WHIRL_Check_Header(*ehdr, elf64);
+    if (status == RV64_WHIRL_WRONG_FILE_TYPE) {
+        errno = EINVAL;
+        return ERROR_RETURN;
+    }
+    if (status == RV64_WHIRL_WRONG_TARGET)
+        return ABI_MISMATCH;
+#endif
     if (ehdr->e_ident[EI_VERSION] != EV_CURRENT ||
 	ehdr->e_version != EV_CURRENT)
 	return ERROR_RETURN;
@@ -855,7 +865,13 @@ check_elf_header (char* baseaddr, Elf64_Word size, const ELF& tag)
 	return ABI_MISMATCH;
     BOOL is_64bit;
     INT isa;
-    Config_Target_From_ELF (ehdr->e_flags, &is_64bit, &isa);
+#ifdef TARG_RISCV64
+    // The RISC-V target hook resolves the ABI from ELF class and flags.
+    if (!elf64)
+        RISCV_Config_Target_From_ELF32(ehdr->e_flags, &is_64bit, &isa);
+    else
+#endif
+        Config_Target_From_ELF (ehdr->e_flags, &is_64bit, &isa);
     if ( ! Set_Target_ABI (is_64bit, isa))
 	return ABI_MISMATCH;
     if (ehdr->e_shstrndx >= ehdr->e_shnum)
@@ -879,36 +895,27 @@ check_elf_header (char* baseaddr, Elf64_Word size, const ELF& tag)
 }
 
 
-// Select the image layout after size and magic checks. RV64 validates its
-// fixed tuple before typed header processing can interpret section offsets.
+// Select the typed image layout after checking magic and minimum size.
 static INT
 check_elf_header (char *baseaddr, Elf64_Word size)
 {
-    if (size < sizeof(Elf64_Ehdr))
-	return ERROR_RETURN;
-    Elf64_Ehdr* ehdr = (Elf64_Ehdr *) baseaddr;
-    
-    if (!IS_ELF (*ehdr))
-	return ERROR_RETURN;
-
-#ifdef TARG_RISCV64
-    const RV64_WHIRL_HEADER_STATUS status = RV64_WHIRL_Check_Header(*ehdr);
-    if (status == RV64_WHIRL_WRONG_FILE_TYPE) {
-        errno = EINVAL;
+    if (size < EI_NIDENT)
         return ERROR_RETURN;
-    }
-    if (status == RV64_WHIRL_WRONG_TARGET)
+    const Elf64_Ehdr *ehdr = (const Elf64_Ehdr *) baseaddr;
+    if (!IS_ELF (*ehdr))
+        return ERROR_RETURN;
+
+    if (ehdr->e_ident[EI_CLASS] == ELFCLASS64 && size >= sizeof(Elf64_Ehdr))
+        return check_elf_header (baseaddr, size, ELF64());
+#ifndef __ALWAYS_USE_64BIT_ELF__
+    if (ehdr->e_ident[EI_CLASS] == ELFCLASS32 && size >= sizeof(Elf32_Ehdr))
+        return check_elf_header (baseaddr, size, ELF32());
+#endif
+#ifdef TARG_RISCV64
+    if (ehdr->e_ident[EI_CLASS] != ELFCLASS64 && ehdr->e_ident[EI_CLASS] != ELFCLASS32)
         return ABI_MISMATCH;
 #endif
-
-    if (ehdr->e_ident[EI_CLASS] == ELFCLASS64)
-	return check_elf_header (baseaddr, size, ELF64());
-#ifndef __ALWAYS_USE_64BIT_ELF__
-    else if (ehdr->e_ident[EI_CLASS] == ELFCLASS32)
-	return check_elf_header (baseaddr, size, ELF32());
-#endif
-    else
-	return ERROR_RETURN;
+    return ERROR_RETURN;
 } /* check_elf_header */
 
 
@@ -1753,7 +1760,7 @@ open_specified_input (char *input_file,
 	ErrMsg ( EC_IR_Revision, file_revision, *ir_input);
     } else if (*fhandle == (void*) ABI_MISMATCH) {
 #ifdef TARG_RISCV64
-        ErrMsg(EC_IR_Revision, "expected an ELF64 little-endian WHIRL image for the selected RV64 ABI",
+        ErrMsg(EC_IR_Revision, "expected a little-endian RISC-V WHIRL image for the selected ABI",
                *ir_input);
 #else
 	ErrMsg ( EC_IR_Revision,

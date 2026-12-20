@@ -105,6 +105,29 @@ typedef enum {
   ISA_RV64GCV    = 24,
   ISA_RV64IMAFDC = 25,
   ISA_RV64GZK    = 26,
+  ISA_RV64GC_ZICBOM = 27,
+  ISA_RV64GC_ZICBOP = 28,
+  ISA_RV64GC_ZICBOZ = 29,
+  ISA_RV64GC_ZBB = 30,
+  ISA_RV32I      = 31,
+  ISA_RV32I_XCVALU = 32,
+  ISA_RV32I_XCVMAC = 33,
+  ISA_RV32I_XCVELW = 34,
+  ISA_RV64IMAC = 35,
+  ISA_RV64GC_ZBKB = 36,
+  ISA_RV64GC_ZTSO = 37,
+  ISA_RV32IMAC = 38,
+  ISA_RV32GC = 39,
+  ISA_RV32GC_ZICBOM = 40,
+  ISA_RV32GC_ZICBOP = 41,
+  ISA_RV32GC_ZICBOZ = 42,
+  ISA_RV32GC_ZBKB = 43,
+  ISA_RV32GC_ZKND = 44,
+  ISA_RV32GC_ZKNE = 45,
+  ISA_RV32GC_ZKSED = 46,
+  ISA_RV64GC_ZKND = 47,
+  ISA_RV64GC_ZKNE = 48,
+  ISA_RV64GC_ZKSED = 49,
 #ifdef TARG_LOONGSON /* add support for 2e,2f and 3 decoding*/
   ISA_LOONGSON2e =14,
   ISA_LOONGSON2f =15,
@@ -159,6 +182,13 @@ extern void Set_RISCV_Scalar_Alignment(boolean strict);
 extern const char *RISCV_Scalar_Alignment_Flag(void);
 extern char *RISCV_ABI_Option(void);
 extern boolean RISCV_Has_Zihintntl(void);
+extern boolean RISCV_Is_RV32(void);
+extern boolean RISCV_Has_M(void);
+extern boolean RISCV_Has_A(void);
+extern boolean RISCV_Has_FD(void);
+extern boolean RISCV_Has_C(void);
+extern const char *RISCV_CoreV_Feature(void);
+extern const char *RISCV_GC_Extension_Feature(void);
 #endif
 
 /* process -F option (different for Fortran and C++) */

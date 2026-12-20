@@ -279,7 +279,7 @@ void
 WhirlBuilder::Initialize(const char *infile, const char *outfile) {
   TRACE_FUNC();
 #ifdef TARG_RISCV64
-  TARGET_64BIT = TRUE;
+  TARGET_64BIT = Context()->getTargetInfo().getTriple().getArch() == llvm::Triple::riscv64;
 #else
   // The default address space determines the ordinary source pointer ABI.
 #if LLVM_VERSION_MAJOR >= 23
@@ -329,11 +329,62 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
   Irb_File_Name = (char *) outfile;
 
 #ifdef TARG_RISCV64
-  ISA_Name = "rv64gc";
-  if (Context()->getTargetInfo().getABI() == "lp64") {
-    ABI_Name = "lp64";
+  if (!TARGET_64BIT) {
+    const auto &target = Context()->getTargetInfo();
+    if (target.hasFeature("xcvalu")) {
+      ISA_Name = "rv32i_xcvalu";
+    } else if (target.hasFeature("xcvmac")) {
+      ISA_Name = "rv32i_xcvmac";
+    } else if (target.hasFeature("xcvelw")) {
+      ISA_Name = "rv32i_xcvelw";
+    } else if (target.hasFeature("zicbom")) {
+      ISA_Name = "rv32gc_zicbom";
+    } else if (target.hasFeature("zicbop")) {
+      ISA_Name = "rv32gc_zicbop";
+    } else if (target.hasFeature("zicboz")) {
+      ISA_Name = "rv32gc_zicboz";
+    } else if (target.hasFeature("zbkb")) {
+      ISA_Name = "rv32gc_zbkb";
+    } else if (target.hasFeature("zknd")) {
+      ISA_Name = "rv32gc_zknd";
+    } else if (target.hasFeature("zkne")) {
+      ISA_Name = "rv32gc_zkne";
+    } else if (target.hasFeature("zksed")) {
+      ISA_Name = "rv32gc_zksed";
+    } else if (target.hasFeature("f") && target.hasFeature("d")) {
+      ISA_Name = "rv32gc";
+    } else if (target.hasFeature("m") && target.hasFeature("a") && target.hasFeature("c")) {
+      ISA_Name = "rv32imac";
+    } else {
+      ISA_Name = "rv32i";
+    }
+    if (target.getABI() == "ilp32d")
+      ABI_Name = "ilp32d";
+    else
+      ABI_Name = "ilp32";
   } else {
-    ABI_Name = "lp64d";
+    const auto &target = Context()->getTargetInfo();
+    // Match the admitted frontend features; the ABI tag in mapped
+    // WHIRL stays independent of the instruction set.
+    if (target.hasFeature("zbkb"))
+      ISA_Name = "rv64gc_zbkb";
+    else if (target.hasFeature("zknd"))
+      ISA_Name = "rv64gc_zknd";
+    else if (target.hasFeature("zkne"))
+      ISA_Name = "rv64gc_zkne";
+    else if (target.hasFeature("zksed"))
+      ISA_Name = "rv64gc_zksed";
+    else if (target.hasFeature("ztso"))
+      ISA_Name = "rv64gc_ztso";
+    else if (!target.hasFeature("f") && !target.hasFeature("d"))
+      ISA_Name = "rv64imac";
+    else
+      ISA_Name = "rv64gc";
+    if (target.getABI() == "lp64") {
+      ABI_Name = "lp64";
+    } else {
+      ABI_Name = "lp64d";
+    }
   }
 #endif
 

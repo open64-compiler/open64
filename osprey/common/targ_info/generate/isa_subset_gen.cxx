@@ -179,12 +179,10 @@ void Instruction_Group( ISA_SUBSET subset, ... )
 
   va_start(ap,subset);
   while ( (opcode = static_cast<TOP>(va_arg(ap,int))) != TOP_UNDEFINED ) {
-    ISA_SUBSET ss;
     int byte_index = ((unsigned int) opcode) / 8;
     int bit_index = ((unsigned int) opcode) % 8;
 
-    for ( ss = subset; ss != NULL; ss = ss->superset )
-      ss->members[byte_index] |= (1 << bit_index);
+    subset->members[byte_index] |= (1 << bit_index);
 
     if ( opcode_subset[opcode] != NULL ) {
       fprintf(stderr,"### attempting to add %s to ISA subset %s but "
@@ -195,6 +193,26 @@ void Instruction_Group( ISA_SUBSET subset, ... )
       exit(EXIT_FAILURE);
     }
     opcode_subset[opcode] = subset;
+  }
+  va_end(ap);
+}
+
+// Admit an already declared opcode in a disjoint profile without changing
+// its primary owner or the existing duplicate-primary diagnostic.
+void Instruction_Group_Additional(ISA_SUBSET subset, ...)
+{
+  va_list ap;
+  va_start(ap, subset);
+  TOP opcode;
+  while ((opcode = static_cast<TOP>(va_arg(ap, int))) != TOP_UNDEFINED) {
+    if (opcode_subset[opcode] == NULL) {
+      fprintf(stderr, "### additional ISA membership requires a primary opcode group: %s\n",
+              TOP_Name(opcode));
+      exit(EXIT_FAILURE);
+    }
+    unsigned byte = static_cast<unsigned>(opcode) / 8;
+    unsigned bit = static_cast<unsigned>(opcode) % 8;
+    subset->members[byte] |= (1 << bit);
   }
   va_end(ap);
 }
@@ -274,7 +292,7 @@ void ISA_Subset_End(void)
         TOP top = (TOP) ((i * 8) + j);
         ISA_SUBSET ss;
         for (ss = subset; ss != NULL ; ss = ss->superset) {
-          if (opcode_subset[top] == ss) {
+          if (top < TOP_count && (ss->members[i] & (1 << j))) {
             members |= 1 << j;
             break;
           }

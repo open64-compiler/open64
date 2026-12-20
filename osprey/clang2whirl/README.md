@@ -108,6 +108,24 @@ RVV values and intrinsics before WHIRL emission.
   $ opencc -clang -show -keep hello.c
   This command will invoke clang front end, inline, backend, as and linker to generate the executable
 
+### WHIRL construction options
+
+Use `opencc -clang -O0 -keep -show -OPT:wn_simp=off hello.c` to inspect
+WHIRL with the simplifier disabled. The driver sends each `-OPT:` group
+in order to both `mapclang -cc1` and the backend. A direct invocation of
+`mapclang -cc1` accepts the same groups. The mapper selects
+`wn_simplify` (abbreviated `wn_simp`) and leaves other group members
+to their owning phases. The last setting wins, including within a
+colon-separated group. The default remains on.
+
+This switch controls Open64's WN simplifier. Clang still evaluates
+language-required constants. To inspect the difference, save each
+`.B` separately and run `ir_b2a -st -src` with the original source
+available. For example, with the RV64 iround builtin the disabled
+form retains a floating operand and an NINT intrinsic for shared CG.
+A later backend invocation cannot recover a tree already folded in
+the frontend.
+
 6. Internal
   This front end does Clang AST to WHIRL, NOT LLVM IR to WHIRL. The implementation is we keep the interface for Clang CodeGen (which converts Clang AST to LLVM IR) unchanged but reimplement it to do Clang AST to WHIRL. Refer dummy_gen.cxx for the implementation. dummy_gen.cxx implements the Clang
 CodeGen interface and invoke WhirlGenConsumer to do the real conversion.
@@ -215,6 +233,18 @@ preserve the 48 high NaN-box bits. The shared parameter and return classifier
 assigns the ABI registers. The RV64 target hooks emit the required register
 moves and width-specific memory operations.
 
+Constant procedure statics use the same evaluated initializer path as
+file-scope data. Direct dereferences of scalar half pointer parameters
+load and store halfwords. A named complex binary16 object supports
+`__real__` and `__imag__` component lvalues through the existing record
+fields. Executable complex binary16 arithmetic and by-value calls
+receive separate diagnostics.
+
+The admitted scalar casts widen a halfword read to `float`, or narrow
+`float` and `double` expressions directly to halfword storage. They use
+the corresponding LLVM compiler-rt conversion at the cast so a double
+input is rounded directly to binary16.
+
 Admitted scalar arithmetic widens binary16 operands to `F4`, uses the common
 WHIRL arithmetic and comparisons, and narrows an arithmetic result once.
 Baseline RV64GC uses LLVM compiler-rt conversion helpers. The OpenCTI
@@ -257,3 +287,30 @@ restores the default. The last option applies. Explicit `common` and
 Clang completes tentative definitions after parsing the translation unit.
 The mapper then selects the WHIRL storage class and retains initialized
 definitions, local bindings, thread-local storage and named sections.
+
+Clang C integer-conversion compatibility
+---------------------------------------
+
+Open64 implies `-Wno-error=int-conversion` in clang2whirl. An implicit
+pointer-to-integer or integer-to-pointer conversion diagnosed by that
+warning group is therefore accepted with a warning by default. The
+driver still forwards user options. Use `-Wf,-Werror=int-conversion` to
+restore the error or specify `-Werror=int-conversion` on a direct cc1
+invocation. This policy applies across Clang frontend targets.
+
+RV64 scalar legacy builtins
+---------------------------
+
+RV64IMAC/LP64 admits the integer profile without F/D. RV64GC_Zbkb selects
+generated native pack, packh and packw entries. RV64GC_Ztso retains the
+existing atomic A-extension lowering with its conservative ordering.
+
+For GNU C `__builtin_apply`, an argument block supplied by a compatible
+RV64 caller contains the incoming stack address, a0-a7 and, in LP64D,
+fa0-fa7. The size operand counts stack argument bytes. The mapper
+creates the usual WHIRL dynamic allocation, byte copy and an indirect
+call using both register banks through shared parameter lowering. A
+used result is an automatic temporary containing a0/a1 followed by
+fa0/fa1 on LP64D. It is valid during the enclosing activation. This
+path implements the application of an existing argument block.
+`__builtin_apply_args` and `__builtin_return` remain separate features.

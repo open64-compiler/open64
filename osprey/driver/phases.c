@@ -368,6 +368,8 @@ add_implied_string (string_list_t *list, int iflag, int flag, phases_t phase)
 	}
 }
 
+/* Copy applicable options in order. Both WHIRL producers consume OPT
+ * groups, while the separate GNU parser only accepts its own switches. */
 static void
 copy_phase_options (string_list_t *phase_list, phases_t phase)
 {
@@ -384,24 +386,18 @@ copy_phase_options (string_list_t *phase_list, phases_t phase)
 			 * Make sure it matches both parent and implied lang.
 			 * Also, don't add object options. */
 
-                        // Hack to filter out -OPT: options to spin_cc1,
-			// which takes all front-end options except -OPT:.  Bug
-			// 10209.  (Why is -OPT classified as a front-end
-			// option in the first place?)
-			//
-			// Pass -OPT: options to wgen for bug 10262.
-			if (gnu_major_version == 4 &&
-			    !strcmp("-OPT:", get_option_name(iflag))) {
-			  if (phase == P_spin_cc1 ||
-			      phase == P_spin_cc1plus)
-			    continue;
-// java
-			  else if (phase == P_wgen)
-			    matches_phase = TRUE;
-			  else
-			    matches_phase = option_matches_phase(iflag, phase);
-			} else
-			matches_phase = option_matches_phase(iflag, phase);
+                        /* mapclang combines parsing and WHIRL construction.
+                         * Its phase mask overlaps the GNU parsers, so route
+                         * the group here and leave member selection to it. */
+                        if (iflag == O_OPT_ &&
+                            (phase == P_clangfe ||
+                             (gnu_major_version == 4 && phase == P_wgen)))
+                            matches_phase = TRUE;
+                        else if (iflag == O_OPT_ && gnu_major_version == 4 &&
+                                 (phase == P_spin_cc1 || phase == P_spin_cc1plus))
+                            continue;
+                        else
+                            matches_phase = option_matches_phase(iflag, phase);
 
 			if (matches_phase
 			    && option_matches_language(flag, source_lang)
@@ -867,8 +863,7 @@ clang_target_cpu_name(const char *cpu) {
   return cpu;
 }
 
-// Like add_file_args but add args that must precede options specified on the
-// command line.
+// Add phase defaults before user options, including the selected Clang ISA.
 static void
 add_file_args_first (string_list_t *args, phases_t index)
 {
@@ -924,25 +919,42 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, "-emit-llvm");
       add_string(args, "-triple");
 #ifdef TARG_RISCV64
-      add_string(args, "riscv64-unknown-linux-gnu");
+      const boolean rv32 = RISCV_Is_RV32();
+      add_string(args, rv32 ? "riscv32-unknown-linux-gnu"
+                                        : "riscv64-unknown-linux-gnu");
       add_string(args, "-target-abi");
       add_string(args, RISCV_ABI_Option());
-      add_string(args, "-target-feature");
-      add_string(args, "+m");
-      if (isa != ISA_RV64IM) {
+      if (RISCV_Has_M()) {
+        add_string(args, "-target-feature");
+        add_string(args, "+m");
+      }
+      if (RISCV_Has_A()) {
         add_string(args, "-target-feature");
         add_string(args, "+a");
       }
-      const boolean has_c = isa == ISA_RV64IMAFDC || isa == ISA_RV64GC || isa == ISA_RV64GCV;
-      if (has_c || isa == ISA_RV64GZK) {
+      const char *corev = RISCV_CoreV_Feature();
+      if (corev) {
+        add_string(args, "-target-feature");
+        add_string(args, (char *)corev);
+      }
+      const char *extension_feature = RISCV_GC_Extension_Feature();
+      if (RISCV_Has_FD()) {
         add_string(args, "-target-feature");
         add_string(args, "+f");
         add_string(args, "-target-feature");
         add_string(args, "+d");
       }
-      if (has_c) {
+      if (RISCV_Has_C()) {
         add_string(args, "-target-feature");
         add_string(args, "+c");
+      }
+      if (isa == ISA_RV64GCV) {
+        add_string(args, "-target-feature");
+        add_string(args, "+v");
+      }
+      if (extension_feature != NULL) {
+        add_string(args, "-target-feature");
+        add_string(args, (char *)extension_feature);
       }
       if (isa == ISA_RV64IMAFDC) {
         // Match the exact extension set before forwarding user macro options.
@@ -3824,7 +3836,7 @@ run_xfa(void)
 	run_phase(ldphase, ldpath, args);
 }
 
-/* Run the selected phase pipeline for one input. Reject unsupported RV64
+/* Run the selected phase pipeline for one input. Reject unsupported RISC-V
  * compiler output modes before checking or launching external tools. */
 void
 run_compiler (int argc, char *argv[])
@@ -3842,7 +3854,9 @@ run_compiler (int argc, char *argv[])
     if (!xfa_flag && last_phase >= P_any_as) {
         for (i = 0; phase_order[i] != P_NONE; ++i) {
             if (phase_order[i] == P_be || phase_order[i] == P_ipl) {
-                error("RV64 driver does not produce object files from compiler input; use -S");
+                error(RISCV_Is_RV32()
+                      ? "RV32 driver does not produce object files from compiler input; use -S"
+                      : "RV64 driver does not produce object files from compiler input; use -S");
                 return;
             }
         }

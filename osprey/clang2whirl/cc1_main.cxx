@@ -42,6 +42,7 @@
 #include "clang/FrontendTool/Utils.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/Config/llvm-config.h"
+#include "llvm/Support/MemoryBuffer.h"
 
 #ifndef CLANG_2_WHIRL
 #include "llvm/LinkAllPasses.h"
@@ -61,6 +62,9 @@
 #include "llvm/Support/Timer.h"
 #include "llvm/Support/raw_ostream.h"
 #include <cstdio>
+
+#include "defs.h"
+#include "flags.h"
 
 #ifdef TARG_RISCV64
 #include "clang/Basic/TargetOptions.h"
@@ -248,14 +252,181 @@ Add_RV64_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihi
     macros.insert(macros.begin(), std::make_pair("__riscv_zihintntl=1000000", false));
   }
 }
+
+// Declare GCC-compatible scalar call and enabled RISC-V builtin spellings for Sema.
+// Half rounding fallbacks use typed external calls. Native Clang declarations
+// take precedence and the other compatibility names retain their own lowering.
+static void
+Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
+{
+  const auto &features = clang.getTargetOpts().FeaturesAsWritten;
+  auto enabled = [&](llvm::StringRef name) {
+    for (auto feature = features.rbegin(); feature != features.rend(); ++feature) {
+      llvm::StringRef flag(*feature);
+      if (flag.size() > 1 && flag.drop_front() == name)
+        return flag.front() == '+';
+    }
+    return false;
+  };
+  std::string declarations =
+      "#if !__has_builtin(__builtin_apply)\n"
+      "void *__builtin_apply(void *, void *, unsigned long);\n"
+      "#endif\n";
+  if (!rv32) {
+    declarations +=
+        "#if !__has_builtin(__builtin_exit)\n"
+        "void __builtin_exit(int) __attribute__((__noreturn__));\n"
+        "#endif\n"
+        "int __builtin_iceil(double);\n"
+        "int __builtin_iceilf(float);\n"
+        "long __builtin_lceil(double);\n"
+        "long __builtin_lceilf(float);\n"
+        "long long __builtin_llceil(double);\n"
+        "long long __builtin_llceilf(float);\n"
+        "int __builtin_ifloor(double);\n"
+        "int __builtin_ifloorf(float);\n"
+        "long __builtin_lfloor(double);\n"
+        "long __builtin_lfloorf(float);\n"
+        "long long __builtin_llfloor(double);\n"
+        "long long __builtin_llfloorf(float);\n"
+        "int __builtin_irint(double);\n"
+        "int __builtin_irintf(float);\n"
+        "int __builtin_iround(double);\n"
+        "int __builtin_iroundf(float);\n";
+#if LLVM_VERSION_MAJOR >= 19
+    // Give Sema the real parameter and result types before it sees any use.
+    // In particular, implicit int and default argument promotions lose the ABI.
+#define C2W_HALF_ROUNDING(name, result, kind) \
+    declarations += "#if defined(__FLT16_MANT_DIG__) && !__has_builtin(__builtin_" #name ")\n" \
+                    #result " __builtin_" #name "(_Float16);\n#endif\n";
+#include "c2w_half_rounding.def"
+#undef C2W_HALF_ROUNDING
+#endif
+  }
+  // The pack and CMO operand types are XLEN or pointers on either width.
+  if (enabled("zbkb")) {
+    declarations +=
+        "unsigned long __builtin_riscv_pack(unsigned long, unsigned long);\n"
+        "unsigned long __builtin_riscv_packh(unsigned long, unsigned long);\n";
+    if (!rv32)
+      declarations += "unsigned long __builtin_riscv_packw(unsigned long, unsigned long);\n";
+  }
+  if (enabled("zicbom"))
+    declarations +=
+        "void __builtin_riscv_zicbom_cbo_clean(const volatile void *);\n"
+        "void __builtin_riscv_zicbom_cbo_flush(const volatile void *);\n"
+        "void __builtin_riscv_zicbom_cbo_inval(const volatile void *);\n";
+  if (enabled("zicboz"))
+    declarations += "void __builtin_riscv_zicboz_cbo_zero(volatile void *);\n";
+  if (enabled("zicbop"))
+    declarations += "int __builtin_riscv_zicbop_cbo_prefetchi(unsigned long);\n";
+  if (rv32) {
+    // Clang provides part of XCValu with different prototypes. Use private
+    // names so Sema type-checks both families using the same GCC-compatible
+    // types. A missing ISA feature leaves the private name undeclared.
+    const bool xcvalu = enabled("xcvalu");
+    const bool xcvmac = enabled("xcvmac");
+#define CORE_V_BUILTIN(isa, id, suffix, result, params, kind, form, top, alternate) \
+    declarations += "#define __builtin_riscv_cv_" #suffix " __open64_corev_" #suffix "\n"; \
+    if (isa) declarations += #result " __open64_corev_" #suffix #params ";\n";
+#include "RISCV64/corev_builtins.def"
+#undef CORE_V_BUILTIN
+    // Sema applies normal object-pointer conversions to the GCC prototype.
+    if (enabled("xcvelw"))
+      declarations +=
+          "#define __builtin_riscv_cv_elw_elw __open64_corev_elw_elw\n"
+          "unsigned int __open64_corev_elw_elw(void *);\n";
+  }
+  if (declarations.empty()) return;
+  const char *header = "/__open64_riscv_compat_builtins.h";
+  auto &opts = clang.getPreprocessorOpts();
+  if (clang.getLangOpts().CPlusPlus)
+    declarations = "extern \"C\" {\n" + declarations + "}\n";
+  opts.addRemappedFile(header, llvm::MemoryBuffer::getMemBufferCopy(declarations, header).release());
+  opts.Includes.insert(opts.Includes.begin(), header);
+}
 #endif
 
-// Parse Clang cc1 arguments and run the frontend. RV64 first translates
-// frontend-owned GCC options and supplies compatible builtin defaults,
-// including the RV64 scalar alignment predefine.
+// Apply only the construction-time switch. Keep the original value and
+// occurrence order so the shared OPT parser owns Boolean and override rules.
+static void
+Process_whirl_options(llvm::StringRef members)
+{
+  while (!members.empty()) {
+    auto part = members.split(':');
+    members = part.second;
+    std::string name = part.first.split('=').first.lower();
+    if (name.size() >= sizeof("wn_simp") - 1 &&
+        llvm::StringRef("wn_simplify").take_front(name.size()) == name) {
+      std::string option = "OPT:" + part.first.str();
+      Process_Command_Line_Group(&option[0], Common_Option_Groups);
+    }
+  }
+}
+
+// Clang sees -OPT: as a joined -O argument. Use its cc1 option boundaries
+// to distinguish real groups from values such as an output path after -o.
+// Borrow the original strings and leave all Clang diagnostics to cc1.
+static ArrayRef<const char *>
+Separate_whirl_options(ArrayRef<const char *> args,
+                       llvm::SmallVectorImpl<const char *> &remaining)
+{
+  if (!llvm::any_of(args, [](const char *arg) {
+        return llvm::StringRef(arg).take_front(5) == "-OPT:";
+      }))
+    return args;
+
+  unsigned missing_index, missing_count;
+#if LLVM_VERSION_MAJOR >= 23
+  namespace opts = clang::options;
+  const OptTable &table = clang::getDriverOptTable();
+#else
+  namespace opts = clang::driver::options;
+#if LLVM_VERSION_MAJOR >= 11
+  const OptTable &table = clang::driver::getDriverOptTable();
+#else
+  std::unique_ptr<OptTable> owner(clang::driver::createDriverOptTable());
+  const OptTable &table = *owner;
+#endif
+#endif
+#if LLVM_VERSION_MAJOR >= 18
+  auto parsed = table.ParseArgs(args, missing_index, missing_count,
+                                llvm::opt::Visibility(opts::CC1Option));
+#else
+  auto parsed = table.ParseArgs(args, missing_index, missing_count, opts::CC1Option);
+#endif
+  unsigned begin = 0;
+  for (const auto *arg : parsed) {
+    unsigned index = arg->getIndex();
+    llvm::StringRef option(args[index]);
+    if (option == "--")
+      break;
+    if (arg->getOption().matches(opts::OPT_O) && option.consume_front("-OPT:")) {
+      remaining.append(args.begin() + begin, args.begin() + index);
+      Process_whirl_options(option);
+      begin = index + 1;
+    }
+  }
+  remaining.append(args.begin() + begin, args.end());
+  return remaining;
+}
+
+// Separate Open64 options before Clang validates cc1 arguments, then run
+// the frontend with the selected WHIRL construction and warning policy on all targets.
 int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   ensureSufficientStack();
-  
+
+  llvm::SmallVector<const char *, 32> remaining;
+  Argv = Separate_whirl_options(Argv, remaining);
+
+  // Open64's C compatibility default accepts implicit pointer/integer
+  // conversions with a diagnostic. Place the default before user options
+  // so an explicit -Werror=int-conversion restores strict checking.
+  llvm::SmallVector<const char *, 32> compatibility_args;
+  compatibility_args.push_back("-Wno-error=int-conversion");
+  compatibility_args.append(Argv.begin(), Argv.end());
+  Argv = compatibility_args;
+
   std::unique_ptr<CompilerInstance> Clang(new CompilerInstance());
   IntrusiveRefCntPtr<DiagnosticIDs> DiagID(new DiagnosticIDs());
 
@@ -365,11 +536,14 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
     if (zihintntl || !isa_spec.empty()) {
       Add_RV64_Version_Macros(*Clang, isa_spec, zihintntl);
     }
+    Add_RISCV_Compatibility_Builtins(*Clang, false);
     auto &model = Clang->getTargetOpts().CodeModel;
     if (Clang->getLangOpts().PICLevel != 0 && (model == "default" || model == "small")) {
       // GCC reports its position-independent code model as medany.
       model = "medium";
     }
+  } else if (Success && triple.getArch() == llvm::Triple::riscv32) {
+    Add_RISCV_Compatibility_Builtins(*Clang, true);
   }
 #endif
   // Infer the builtin include path if unspecified.

@@ -1,4 +1,4 @@
-// Generate the scalar RV64 ABI's register signatures, names, and roles.
+// Generate the scalar RISC-V ABIs' register signatures, names, and roles.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include "targ_isa_registers.h"
@@ -19,14 +19,17 @@ int main()
   ABI_PROPERTY global_ptr = Create_Reg_Property("global_ptr");
   ABI_PROPERTY thread_ptr = Create_Reg_Property("thread_ptr");
 
-  // Both ABIs have identical integer register roles. LP64D additionally
-  // uses independent floating argument registers and preserves fs0-fs11.
-  for (int hard_float = 0; hard_float <= 1; ++hard_float) {
-    Begin_ABI(hard_float ? "lp64d" : "lp64");
+  // Share GPR roles across the scalar ABIs. The selected ISA supplies XLEN.
+  // The D ABIs also use independent floating arguments and preserves fs0-fs11.
+  const char *abis[] = {"lp64", "lp64d", "ilp32", "ilp32d"};
+  for (unsigned abi = 0; abi < sizeof(abis) / sizeof(abis[0]); ++abi) {
+    const bool hard_float = abi == 1 || abi == 3;
+    const bool vector_abi = abi == 1;
+    Begin_ABI(abis[abi]);
     const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
-    // x0 through x4 have dedicated roles. x8 can be allocated when no frame
-    // pointer is required; the backend must reserve it when a frame uses it.
-    Reg_Property_Range(allocatable, gpr, 5, 31);
+    // x0 through x4 have dedicated roles. Late assembly branch expansion
+    // uses x31 (t6) across a taken edge. x8 is available without a frame pointer.
+    Reg_Property_Range(allocatable, gpr, 5, 30);
     Reg_Property(callee, gpr, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, -1);
     Reg_Property(caller, gpr, 1, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17,
                  28, 29, 30, 31, -1);
@@ -58,8 +61,10 @@ int main()
       // The standard scalar ABI treats RVV registers as caller-saved. Leave
       // v0 unavailable to allocation so mask uses have a separate register.
       const ISA_REGISTER_CLASS vr = ISA_REGISTER_CLASS_vector;
-      Reg_Property_Range(allocatable, vr, 1, 31);
-      Reg_Property_Range(caller, vr, 0, 31);
+      if (vector_abi) {
+        Reg_Property_Range(allocatable, vr, 1, 31);
+        Reg_Property_Range(caller, vr, 0, 31);
+      }
     } else {
       Reg_Property_Range(caller, fpr, 0, 31);
     }

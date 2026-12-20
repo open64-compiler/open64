@@ -9,7 +9,7 @@ case "${1##*/}" in
     lp64d-scalar.case) exec ./lp64d-scalar-check.sh "$1" ;;
     lp64d-hosted.case) exec ./lp64d-hosted-check.sh "$1" ;;
     lp64d-frontend.case) exec ./lp64d-frontend-check.sh "$1" ;;
-    frontend-accept-lp64d.case|frontend-reject-*.case) exec ./frontend-abi-check.sh "$1" ;;
+    frontend-accept-lp64d.case|frontend-accept-ilp32d.case|frontend-reject-*.case) exec ./frontend-abi-check.sh "$1" ;;
     asm-rvv-*.case|qemu-rvv-*.case|reject-rvv-*.case) exec ./rvv-array-check.sh "$1" ;;
     opt-rv64-*.case) exec ./optimized-native-check.sh "$1" ;;
     asm-add64-formals.case|asm-add64-locals.case)
@@ -22,8 +22,12 @@ case "${1##*/}" in
     asm-div64.case|qemu-div64.case|asm-udiv64.case|qemu-udiv64.case|\
     asm-rem64.case|qemu-rem64.case|asm-urem64.case|qemu-urem64.case)
         exec ./scalar-leaf-check.sh "$1" ;;
+    asm-unaligned-load.case|asm-unaligned-store.case|\
     asm-offset-load.case|asm-offset-store.case|qemu-offset-load.case|qemu-offset-store.case)
         exec ./memory-offset-check.sh "$1" ;;
+    asm-complex-globals.case|qemu-complex-globals.case) exec sh ./complex-globals-check.sh "$1" ;;
+    qemu-zbb-ctz-*.case) exec sh ./zbb-ctz-check.sh "$1" ;;
+    qemu-scalar-semantics.case) exec sh ./scalar-semantics-check.sh "$1" ;;
     asm-large-constant.case|qemu-large-constant.case|asm-stack-spill.case|qemu-stack-spill.case)
         exec ./stack-constant-check.sh "$1" ;;
     asm-scalar-call.case|qemu-scalar-call.case) exec ./scalar-call-check.sh "$1" ;;

@@ -1,0 +1,7 @@
+// Scalar libm fallbacks missing from Clang's builtin table. Keep Sema's
+// return spelling and the AST result check together. All take one _Float16.
+C2W_HALF_ROUNDING(lrintf16, long, Long)
+C2W_HALF_ROUNDING(llrintf16, long long, LongLong)
+C2W_HALF_ROUNDING(lroundf16, long, Long)
+C2W_HALF_ROUNDING(llroundf16, long long, LongLong)
+C2W_HALF_ROUNDING(nearbyintf16, _Float16, Float16)

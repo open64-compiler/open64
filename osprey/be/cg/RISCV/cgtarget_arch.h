@@ -4,10 +4,19 @@
 #ifndef RISCV64_CGTARGET_ARCH_INCLUDED
 #define RISCV64_CGTARGET_ARCH_INCLUDED
 
+#include "config_targ.h"
+
 #define INST_BYTES 4
 #define DEFAULT_LONG_BRANCH_LIMIT 4092
 #define DEFAULT_BRP_BRANCH_LIMIT DEFAULT_LONG_BRANCH_LIMIT
 #define MIN_BRANCH_DISP 4096
+
+// Local branch encodings are legalized by the target assembly emitter
+// after allocation and BB layout.
+#define CGTARG_HAS_ASM_BRANCH_RELAXATION 1
+
+// RISC-V uses PC-relative GOT references. The psABI reserves gp across calls.
+#define CGTARG_NEEDS_GP_PROLOG 0
 
 // The generic processor model has a single issue slot.
 inline INT32 CGTARG_Issue_Width() { return 1; }
@@ -39,14 +48,16 @@ inline TOP CGTARG_Simulated_Top(OP *op, ISA_EXEC_UNIT_PROPERTY)
   return OP_code(op);
 }
 
-// Preserve ordering at barriers and at the vector-state configuration operation.
+// Preserve ordering at barriers, including the admitted empty volatile asm,
+// cache block management, and vector-state configuration operations.
 inline BOOL CGTARG_Is_OP_Barrier(OP *op)
 {
   const TOP top = OP_code(op);
-  return top == TOP_fwd_bar || top == TOP_bwd_bar || top == TOP_fence_rw_rw ||
+  return top == TOP_asm || top == TOP_fwd_bar || top == TOP_bwd_bar ||
+         top == TOP_fence_rw_rw ||
          top == TOP_fence_r_rw || top == TOP_fence_rw_w || top == TOP_fence_tso ||
          top == TOP_vsetvli_e32m1 || top == TOP_vsetvli_e64m1 ||
-         TOP_is_atomic_rmw(top) || top == TOP_ecall || top == TOP_ebreak;
+         TOP_is_cache_block(top) || TOP_is_atomic_rmw(top) || TOP_is_atomic_reservation(top) || top == TOP_ecall || top == TOP_ebreak;
 }
 
 // The intrinsic-call pseudo remains distinguishable from real instructions.
@@ -65,10 +76,10 @@ inline BOOL CGTARG_Is_OP_Addr_Incr(OP *op)
          OP_result(op, 0) == OP_opnd(op, 0);
 }
 
-// With a zero second operand, ADD copies XLEN and ADDW sign-extends a word.
+// ADD copies XLEN; RV64 ADDW also canonicalizes a 32-bit value.
 inline TOP CGTARG_Copy_Op(UINT8 size, BOOL is_float)
 {
-  return is_float ? TOP_UNDEFINED : (size == 4 ? TOP_addw : TOP_add);
+  return is_float ? TOP_UNDEFINED : (size == 4 && Is_Target_64bit() ? TOP_addw : TOP_add);
 }
 
 // A conditional branch has no ISA-level prediction hint.

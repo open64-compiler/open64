@@ -1,0 +1,380 @@
+{
+  "cmo-zicbom-2": {
+    "source": "cmo-zicbom-2.c",
+    "sha256": "935daf6052b926dc0384e9eea6e3825caf626968474ed1208c91992ee4ff6d3d",
+    "options": [
+      "-march=rv32gc_zicbom",
+      "-mabi=ilp32"
+    ],
+    "errors": [],
+    "scans": {
+      "cbo.clean": 3,
+      "cbo.flush": 3,
+      "cbo.inval": 3
+    }
+  },
+  "cmo-zicbop-2": {
+    "source": "cmo-zicbop-2.c",
+    "sha256": "0d2452c0e17f6713aa769e75d6f0783b90b497b7f0a761dcccc033fc11e78a01",
+    "options": [
+      "-march=rv32gc_zicbop",
+      "-mabi=ilp32"
+    ],
+    "errors": [],
+    "scans": {
+      "prefetch.i": 1,
+      "prefetch.r": 4,
+      "prefetch.w": 4
+    }
+  },
+  "cmo-zicboz-2": {
+    "source": "cmo-zicboz-2.c",
+    "sha256": "733ff208ca0fbd9f3066d7b1a00332c280303c38514575766efecc86d3ec99c3",
+    "options": [
+      "-march=rv32gc_zicboz",
+      "-mabi=ilp32"
+    ],
+    "errors": [],
+    "scans": {
+      "cbo.zero": 3
+    }
+  },
+  "pr114639-3": {
+    "source": "pr114639-3.c",
+    "sha256": "9dad13555bc36c161466a35da60a205a687aeacd394dcf28f67627b328da785c",
+    "options": [
+      "-march=rv32gc",
+      "-mabi=ilp32d",
+      "-std=gnu89"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "pr114639-4": {
+    "source": "pr114639-4.c",
+    "sha256": "cd9941983c6102b6c763f9603748062a139b8500a1b4f4cb2ac3897cb2cae931",
+    "options": [
+      "-march=rv32imac",
+      "-mabi=ilp32",
+      "-std=gnu89"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "zbkb32": {
+    "source": "zbkb32.c",
+    "sha256": "41a8ad0bab7540457664f16619fa5c5c8f24acf00bc56fe453c4ba3854eb02d3",
+    "options": [
+      "-march=rv32gc_zbkb",
+      "-mabi=ilp32"
+    ],
+    "errors": [],
+    "scans": {
+      "pack": 1,
+      "packh": 1
+    },
+    "run_pack": true
+  },
+  "zknd32": {
+    "source": "zknd32.c",
+    "sha256": "65357ca91974e7b9b85453795428644fa55b124ecbfe0e53c9786ec8399f78ab",
+    "options": [
+      "-march=rv32gc_zknd",
+      "-mabi=ilp32d"
+    ],
+    "errors": [
+      {
+        "line": 9,
+        "gcc": "invalid argument to built-in function",
+        "open64": "must be a constant integer"
+      },
+      {
+        "line": 14,
+        "gcc": "invalid argument to built-in function",
+        "open64": "must be a constant integer"
+      },
+      {
+        "line": 19,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 24,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 29,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 34,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      }
+    ],
+    "scans": {}
+  },
+  "zkne32": {
+    "source": "zkne32.c",
+    "sha256": "f41f002661fa84c30f05693c94ba2ff32d7e8a86f9846ff50d46ec62bfeee949",
+    "options": [
+      "-march=rv32gc_zkne",
+      "-mabi=ilp32d"
+    ],
+    "errors": [
+      {
+        "line": 9,
+        "gcc": "invalid argument to built-in function",
+        "open64": "must be a constant integer"
+      },
+      {
+        "line": 14,
+        "gcc": "invalid argument to built-in function",
+        "open64": "must be a constant integer"
+      },
+      {
+        "line": 19,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 24,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 29,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 34,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      }
+    ],
+    "scans": {}
+  },
+  "zksed32": {
+    "source": "zksed32.c",
+    "sha256": "e87c47186cdeee550970b8fc7ba9da4afcd113c0f6ef86298f47fb6fd8a00523",
+    "options": [
+      "-march=rv32gc_zksed",
+      "-mabi=ilp32"
+    ],
+    "errors": [
+      {
+        "line": 9,
+        "gcc": "invalid argument to built-in function",
+        "open64": "must be a constant integer"
+      },
+      {
+        "line": 14,
+        "gcc": "invalid argument to built-in function",
+        "open64": "must be a constant integer"
+      },
+      {
+        "line": 19,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 24,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 29,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 34,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      }
+    ],
+    "scans": {}
+  },
+  "target-attr-bad-04": {
+    "source": "target-attr-bad-04.c",
+    "sha256": "14a223f2a65b49efd3c00080ea714baca5e78b341b1e2888a332bfe90ba3977c",
+    "options": [
+      "-march=rv64gc",
+      "-mabi=lp64"
+    ],
+    "errors": [
+      {
+        "line": 6,
+        "gcc": "argument not a string",
+        "open64": "expected string literal.*target.*attribute"
+      }
+    ],
+    "scans": {}
+  },
+  "target-attr-bad-08": {
+    "source": "target-attr-bad-08.c",
+    "sha256": "92fed62d72ec798331cd9144375e2a40419635767016e35120254acb5a064578",
+    "options": [
+      "-march=rv64gc",
+      "-mabi=lp64"
+    ],
+    "errors": [
+      {
+        "line": 5,
+        "gcc": "arch appears more than once",
+        "open64": "duplicate 'arch='.*target.*attribute"
+      }
+    ],
+    "scans": {}
+  },
+  "target-attr-bad-09": {
+    "source": "target-attr-bad-09.c",
+    "sha256": "b24e6b8aecc1a29e914e9286bc6658e005bd62706bb284dfac5da1a1db34dfbc",
+    "options": [
+      "-march=rv64gc",
+      "-mabi=lp64"
+    ],
+    "errors": [
+      {
+        "line": 5,
+        "gcc": "cpu appears more than once",
+        "open64": "duplicate 'cpu='.*target.*attribute"
+      }
+    ],
+    "scans": {}
+  },
+  "target-attr-bad-10": {
+    "source": "target-attr-bad-10.c",
+    "sha256": "88e846eb3b25dbae0bc75144d14287e6615dcd80f5625ea61919f0303d1f26a1",
+    "options": [
+      "-march=rv64gc",
+      "-mabi=lp64"
+    ],
+    "errors": [
+      {
+        "line": 5,
+        "gcc": "tune appears more than once",
+        "open64": "duplicate 'tune='.*target.*attribute"
+      }
+    ],
+    "scans": {}
+  },
+  "zknd64": {
+    "source": "zknd64.c",
+    "sha256": "91c24284d432ae16f34592191dbe62cfdfa09e40de668d431f65dabab2135c23",
+    "options": [
+      "-march=rv64gc_zknd",
+      "-mabi=lp64"
+    ],
+    "errors": [
+      {
+        "line": 9,
+        "gcc": "invalid argument to built-in function",
+        "open64": "must be a constant integer"
+      },
+      {
+        "line": 14,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 10\\]"
+      },
+      {
+        "line": 19,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 10\\]"
+      }
+    ],
+    "scans": {}
+  },
+  "zkne64": {
+    "source": "zkne64.c",
+    "sha256": "42eb4cc960d3c3a8be29a7571cd66d090011132cc61a1804d9d5bedf849c2c19",
+    "options": [
+      "-march=rv64gc_zkne",
+      "-mabi=lp64"
+    ],
+    "errors": [
+      {
+        "line": 9,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 10\\]"
+      },
+      {
+        "line": 14,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 10\\]"
+      },
+      {
+        "line": 19,
+        "gcc": "invalid argument to built-in function",
+        "open64": "must be a constant integer"
+      }
+    ],
+    "scans": {}
+  },
+  "zksed64": {
+    "source": "zksed64.c",
+    "sha256": "60fe166aac6bfebefcc14b6d4276050cc2cf2cfdff9f8ccea6319d1c27530d04",
+    "options": [
+      "-march=rv64gc_zksed",
+      "-mabi=lp64"
+    ],
+    "errors": [
+      {
+        "line": 9,
+        "gcc": "invalid argument to built-in function",
+        "open64": "must be a constant integer"
+      },
+      {
+        "line": 14,
+        "gcc": "invalid argument to built-in function",
+        "open64": "must be a constant integer"
+      },
+      {
+        "line": 19,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 24,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 29,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      },
+      {
+        "line": 34,
+        "gcc": "invalid argument to built-in function",
+        "open64": "outside the valid range \\[0, 3\\]"
+      }
+    ],
+    "scans": {}
+  },
+  "apply-probe-ilp32": {
+    "source": "apply-probe.c",
+    "local": true,
+    "options": [
+      "-march=rv32imac",
+      "-mabi=ilp32"
+    ],
+    "errors": [],
+    "scans": {},
+    "run_apply": true
+  },
+  "apply-probe-ilp32d": {
+    "source": "apply-probe.c",
+    "local": true,
+    "options": [
+      "-march=rv32gc",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {},
+    "run_apply": true
+  }
+}

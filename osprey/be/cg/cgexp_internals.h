@@ -104,11 +104,8 @@ extern void Expand_Convert_Length (TN *dest, TN *src, TN *length, TYPE_ID mtype,
 #if defined(TARG_NVISA) || defined(TARG_UWASM)
 extern void Expand_Convert (TN *result, TYPE_ID rtype, TN *src, TYPE_ID stype, OPS *ops);
 #endif
-#if defined(TARG_X8664) || defined(TARG_MIPS) || defined(TARG_PPC32) || defined(TARG_LOONGSON) || defined(TARG_UWASM)
+// Append the conversion from WHIRL desc to rtype to the caller's OPS.
 extern void Expand_Float_To_Float (TN *dest, TN *src, TYPE_ID rtype, TYPE_ID desc, OPS *ops);
-#else
-extern void Expand_Float_To_Float (TN *dest, TN *src, TYPE_ID mtype, OPS *ops);
-#endif
 extern void Expand_Int_To_Float (TN *dest, TN *src, TYPE_ID imtype, TYPE_ID fmtype, OPS *ops);
 extern void Expand_Float_To_Int_Cvt (TN *dest, TN *src, TYPE_ID imtype, TYPE_ID fmtype, OPS *ops);
 extern void Expand_Float_To_Int_Round (TN *dest, TN *src, TYPE_ID imtype, TYPE_ID fmtype, OPS *ops);
@@ -171,6 +168,16 @@ extern BOOL Expand_Special_And_Immed(TN *dest, TN *src1, INT64 imm, OPS *ops);
 /* enumerate the different kinds of shifts */
 typedef enum {shift_left, shift_aright, shift_lright} SHIFT_DIRECTION;
 extern void Expand_Shift (TN *result, TN *src1, TN *src2, TYPE_ID mtype, SHIFT_DIRECTION kind, OPS *ops);
+
+// Emit one shift for a single-bit integer factor within the result width.
+// Leave the caller's result and OP list untouched if the factor is ineligible.
+extern BOOL CG_Expand_Power_Of_Two_Multiply(TN *result, TN *source, UINT64 factor,
+                                           TYPE_ID mtype, OPS *ops);
+
+// Define result with the low word of source times factor using target hooks.
+// Source is already evaluated in a register. A non-word type emits no OPs.
+extern BOOL CG_Expand_Word_Constant_Multiply(TN *result, TN *source, UINT32 factor,
+                                             TYPE_ID mtype, OPS *ops);
 #ifdef TARG_X8664
 extern void Expand_Rrotate (TN *result, TN *src1, TN *src2, TYPE_ID rtype, TYPE_ID desc, OPS *ops);
 extern void Expand_Left_Rotate (TN *result, TN *src1, TN *src2, TYPE_ID rtype, TYPE_ID desc, OPS *ops);

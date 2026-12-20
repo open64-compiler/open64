@@ -6,6 +6,7 @@
 #include "targ_isa_registers.h"
 #include "isa_operands_gen.h"
 #include "rv64_ops.h"
+#include "corev_ops.h"
 
 // Describe explicit operands, including mixed register classes for FP
 // comparisons and dependencies on the fixed RVV predicate.
@@ -15,6 +16,9 @@ int main()
   const OPERAND_VALUE_TYPE gpr = ISA_Reg_Opnd_Type_Create(
     "gpr", ISA_REGISTER_CLASS_integer, ISA_REGISTER_SUBCLASS_UNDEFINED,
     64, SIGNED, INVALID);
+  const OPERAND_VALUE_TYPE gpr32 = ISA_Reg_Opnd_Type_Create(
+    "gpr32", ISA_REGISTER_CLASS_integer, ISA_REGISTER_SUBCLASS_UNDEFINED,
+    32, SIGNED, INVALID);
   const OPERAND_VALUE_TYPE fpr = ISA_Reg_Opnd_Type_Create(
     "fpr", ISA_REGISTER_CLASS_float, ISA_REGISTER_SUBCLASS_UNDEFINED,
     64, SIGNED, INVALID);
@@ -46,10 +50,53 @@ int main()
   Create_Operand_Use("postincr");
   const OPERAND_USE_TYPE predicate = Create_Operand_Use("predicate");
 
-  Instruction_Group("register ALU", RV64_R(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("register ALU", RV64_R(RV64_TOP) RV64_ZBKB_PACK(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, gpr, opnd1);
   Operand(1, gpr, opnd2);
+
+  Instruction_Group("CORE-V unary", XCVALU_UNARY(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+
+  Instruction_Group("CORE-V binary", XCVALU_BINARY(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+  Operand(1, gpr32, opnd2);
+
+  Instruction_Group("CORE-V clip immediate", XCVALU_CLIP_IMMEDIATE(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+  Operand(1, shamt5, opnd2);
+
+  Instruction_Group("CORE-V normalize and multiply immediate",
+                    XCVALU_NORMALIZE_IMMEDIATE(CORE_V_TOP)
+                    XCVMAC_MULTIPLY_IMMEDIATE(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+  Operand(1, gpr32, opnd2);
+  Operand(2, shamt5);
+
+  // The last operand is the read side of rd. Only the result encodes rd.
+  Instruction_Group("CORE-V read/write destination",
+                    XCVALU_NORMALIZE_REGISTER(CORE_V_TOP)
+                    XCVMAC_REGISTER(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+  Operand(1, gpr32, opnd2);
+  Operand(2, gpr32);
+
+  Instruction_Group("CORE-V accumulate and normalize",
+                    XCVMAC_ACCUMULATE_IMMEDIATE(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, opnd1);
+  Operand(1, gpr32, opnd2);
+  Operand(2, shamt5);
+  Operand(3, gpr32);
+
+  Instruction_Group("integer bit count", RV64_ZBB_CTZ(RV64_TOP) TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, opnd1);
 
   Instruction_Group("floating-point ALU", RV64_FP(RV64_TOP) RV64_FP_NEGATE(RV64_TOP) TOP_UNDEFINED);
   Result(0, fpr);
@@ -75,13 +122,19 @@ int main()
   Result(0, gpr);
   Operand(0, fpr, opnd1);
 
-  Instruction_Group("truncate floating-point to integer", RV64_FP_TRUNC_INT(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("floating-point to integer", RV64_FP_TO_INT(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, fpr, opnd1);
 
   Instruction_Group("floating-point conversion", RV64_FP_CONVERT(RV64_TOP) TOP_UNDEFINED);
   Result(0, fpr);
   Operand(0, fpr, opnd1);
+
+  // The symbolic displacement is resolved before any instruction is emitted.
+  Instruction_Group("frame address", TOP_frame_addr, TOP_UNDEFINED);
+  Result(0, gpr);
+  Operand(0, gpr, base);
+  Operand(1, simm12, offset);
 
   Instruction_Group("immediate ALU", RV64_I(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
@@ -97,6 +150,11 @@ int main()
   Result(0, gpr);
   Operand(0, gpr, opnd1);
   Operand(1, shamt5, opnd2);
+
+  Instruction_Group("CORE-V event load", XCVELW_OPS(CORE_V_TOP) TOP_UNDEFINED);
+  Result(0, gpr32);
+  Operand(0, gpr32, base);
+  Operand(1, simm12, offset);
 
   Instruction_Group("load", RV64_LOAD(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
@@ -188,7 +246,7 @@ int main()
   Operand(0, uimm20, offset);
   Relocatable(0);
 
-  Instruction_Group("PC-relative low address", RV64_PCREL_LO(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("PC-relative low address", RV64_PCREL_LO(RV64_TOP) RV32_PCREL_LOAD(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, gpr, base);
   Operand(1, simm12, offset);
@@ -215,6 +273,48 @@ int main()
   Result(0, gpr);
   Operand(0, gpr, opnd1);
   Operand(1, simm12, opnd2);
+
+  // Two unique results hold the observed value and the SC retry status.
+  Instruction_Group("compare-exchange reservation",
+                    TOP_cmpxchg_rmw_w, TOP_cmpxchg_rmw_d, TOP_UNDEFINED);
+  Result(0, gpr);
+  Result(1, gpr);
+  Operand(0, gpr, base);
+  Operand(1, gpr, opnd1);
+  Operand(2, gpr, storeval);
+  Operand(3, simm12, offset);
+
+  Instruction_Group("masked compare-exchange reservation", TOP_cmpxchg_masked_w, TOP_UNDEFINED);
+  Result(0, gpr);
+  Result(1, gpr);
+  Operand(0, gpr, base);
+  Operand(1, gpr, opnd1);
+  Operand(2, gpr, storeval);
+  Operand(3, gpr, opnd2);
+  Operand(4, simm12, offset);
+
+  Instruction_Group("masked read-modify-write reservation", TOP_atomic_masked_rmw_w, TOP_UNDEFINED);
+  Result(0, gpr);
+  Result(1, gpr);
+  Operand(0, gpr, base);
+  Operand(1, gpr, storeval);
+  Operand(2, gpr, opnd2);
+  Operand(3, simm12, offset);
+  Operand(4, simm12, opnd1);
+
+  Instruction_Group("NAND reservation", TOP_atomic_nand_w, TOP_atomic_nand_d, TOP_UNDEFINED);
+  Result(0, gpr);
+  Result(1, gpr);
+  Operand(0, gpr, base);
+  Operand(1, gpr, storeval);
+  Operand(2, simm12, offset);
+
+  Instruction_Group("cache block management", RV64_CACHE_BLOCK(RV64_TOP) TOP_UNDEFINED);
+  Operand(0, gpr, base);
+
+  Instruction_Group("cache block prefetch", RV64_ZICBOP(RV64_TOP) TOP_UNDEFINED);
+  Operand(0, gpr, base);
+  Operand(1, simm12, offset);
 
   Instruction_Group("fixed and dummy", RV64_FIXED(RV64_TOP) RV64_FENCE(RV64_TOP)
                     RV64_DUMMY_OPS(RV64_TOP) RV64_FIXED_SIMULATED_OPS(RV64_TOP) TOP_UNDEFINED);

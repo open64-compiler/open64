@@ -36,18 +36,10 @@ case "$mode" in
     aggregate)
         diagnostic='RV64 CG does not support aggregate or wide calling conventions'
         marker='Variable of type Payload .*KIND_STRUCT' ;;
-    inline-asm)
-        diagnostic='RV64 CG does not support inline assembly'
-        marker='ASM_STMT .*nop' ;;
-    unaligned-load|unaligned-store)
-        diagnostic='RV64 CG requires a naturally aligned scalar memory access'
-        source="rv64-$mode.c"
-        fixture="--offset-${mode#unaligned-}"
-        case "$mode" in
-            unaligned-load) marker='U8U8ILOAD 1 ' ;;
-            unaligned-store) marker='U8ISTORE 1 ' ;;
-        esac
-        ;;
+    asm-operand)
+        source=rv64-invalid-asm-operand.c
+        diagnostic="invalid 'asm': invalid operand reference"
+        marker='ASM_STMT .*#%A0' ;;
     object|backend-object|debug)
         fixture=
         source=rv64-leaf.c
@@ -56,11 +48,20 @@ case "$mode" in
 esac
 cp "$test_root/$source" "$source"
 case "$mode" in
-    unaligned-*) set -- "$fixture" 8 1 ;;
-    object|backend-object|debug) set -- ;;
-    *) set -- "$fixture" ;;
+    asm-operand)
+        mapclang=${OPEN64_RV64_CLANG_FRONTEND:-mapclang}
+        run_stage frontend.log "$mapclang" -cc1 -triple riscv64-unknown-linux-gnu -target-abi lp64d \
+            -target-feature +m -target-feature +a -target-feature +f -target-feature +d -target-feature +c \
+            -O0 -emit-llvm -o reject.B.pending "$PWD/$source"
+        ;;
+    *)
+        case "$mode" in
+            object|backend-object|debug) set -- ;;
+            *) set -- "$fixture" ;;
+        esac
+        run_stage writer.log "$bin_dir/riscv64_whirl_fixture" "$@" "$PWD/$source" reject.B.pending
+        ;;
 esac
-run_stage writer.log "$bin_dir/riscv64_whirl_fixture" "$@" "$PWD/$source" reject.B.pending
 mv reject.B.pending reject.B
 # Unlike a normal stage, a rejection succeeds only on the documented error path.
 require_rejection()
@@ -97,6 +98,17 @@ case "$mode" in
             "-Yb,$phase_dir" reject.B -o no-debug.s
         grep -Fq 'jalr zero,0(ra)' no-debug.s
         ;;
+    asm-operand)
+        # Keep any assembly prefix written before CG reports the error.
+        require_rejection driver.log 2 "$diagnostic" reject.s \
+            "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" -march=rv64gc -mabi=lp64d \
+            -Wb,-tt41:2 reject.B -o reject.s.pending
+        grep -Fq ",[1:4],Error,$diagnostic" driver.log
+        if [ -f reject.s.pending ] && grep -Eq '^[[:space:]]*#%A0[[:space:]]*$' reject.s.pending; then
+            printf 'Invalid asm reached assembly output\n' >&2
+            exit 1
+        fi
+        ;;
     *)
         require_rejection driver.log 2 "$diagnostic" reject.s \
             "$driver" -O0 -S -fno-inline -x whirl "-Yb,$phase_dir" ${arch:+"-march=$arch"} reject.B -o reject.s
@@ -104,15 +116,10 @@ case "$mode" in
             "$phase_dir/be" -O0 -S -tr11 -tt14:0xffffffff ${arch:+"-TARG:isa=$arch"} \
             -fs,reject.trace.s -ft,reject.admission.t -fB,reject.B "$source"
         grep -Fq 'Driver dump after IR_READ' reject.admission.t
-        case "$mode" in
-            unaligned-*) grep -Fq 'driver, after lowering' reject.admission.t ;;
-            *)
-                if grep -Fq 'driver, after lowering' reject.admission.t; then
-                    printf 'Unexpected lowering before rejection of %s\n' "$case_name" >&2
-                    exit 1
-                fi
-                ;;
-        esac
+        if grep -Fq 'driver, after lowering' reject.admission.t; then
+            printf 'Unexpected lowering before rejection of %s\n' "$case_name" >&2
+            exit 1
+        fi
         ;;
 esac
 inspect_rv64_whirl reject inspector.log

@@ -166,11 +166,14 @@ extern INT Simulated_Op_Real_Inst_Words (const OP *op);
 
 /* Initial expansion of intrinsic call (may not be complete lowering).
  * return result TN (if set).
- * if creates a loop, then returns loop ops and label for new bb.
+ * If it creates a loop, return loop ops and a label for the new BB.
+ * The legacy three TN arguments mirror the first three entries of operands.
+ * The caller owns the WHIRL call and the array. Both are available during
+ * expansion for typed parameters and intrinsics with additional operands.
  */
 extern TN * Exp_Intrinsic_Call (
   INTRINSIC id, TN *op0, TN *op1, TN *op2, OPS *ops, 
-  LABEL_IDX *label, OPS *loop_ops);
+  LABEL_IDX *label, OPS *loop_ops, const WN *call, TN *const *operands);
 
 #if defined(TARG_SL) || defined(TARG_PPC32)
 /* Expansion of co-processor instructions */
@@ -194,7 +197,7 @@ extern void Exp_Intrinsic_Op (INTRINSIC id, TN *result, TN *op0, TN *op1, TN *op
 extern void Exp_Intrinsic_Op (INTRINSIC id, TN *result, TN *op0, TN *op1, OPS *ops);
 #else
 /* expand intrinsic op */
-extern void Exp_Intrinsic_Op (INTRINSIC id, TN *result, TN *op0, TN *op1, TYPE_ID mtype, OPS *ops);
+extern void Exp_Intrinsic_Op (INTRINSIC id, TN *result, TN *op0, TN *op1, TYPE_ID mtype, OPS *ops, const WN *expr);
 #endif // TARG_X8664
 
 /* Expand TN(const) into a sequence of ops (used in prolog)

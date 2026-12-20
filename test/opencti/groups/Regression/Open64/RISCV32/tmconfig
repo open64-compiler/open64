@@ -1,0 +1,8 @@
+UNIT_DRIVER=script-driver.pl
+SCRIPT_TEST_COLLECTION_HOOK=collect-riscv.sh
+SCRIPT_TEST_INVOKER=./check.sh
+TEST_AUXFILES=check.sh rv32-scalar.cxx rv32-caller.c rv32-start.s rv32-multiply.c rv32-index-scale.cxx rv32-index-driver.c rv32-index-stride.cxx rv32-word-products.cxx rv32-constant-driver.c rv32-divide.c rv32-variable-products.cxx rv32-variable-driver.c rv32-runtime-alignment.s rv32-wide-multiply.c
+RUN_TESTS_CHECK_EXIT=true
+OUTPUT_COMPARE=true
+MASTER_FILE_PATH=../Masters
+TIME_LIMIT=30

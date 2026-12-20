@@ -2,12 +2,17 @@
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include "defs.h"
+#include "annotations.h"
 #include "cgtarget.h"
 #include "cg_dep_graph.h"
 #include "targ_isa_lits.h"
 #include "targ_sim.h"
 #include "cgexp.h"
+#include "config_targ.h"
 #include "erglob.h"
+#include "expand_riscv.h"
+#include "wn.h"
+#include <ctype.h>
 
 UINT32 CGTARG_branch_taken_penalty;
 BOOL CGTARG_branch_taken_penalty_overridden = FALSE;
@@ -120,8 +125,8 @@ BOOL CGTARG_Is_OP_Check_Load(OP *)
   return FALSE;
 }
 
-// Return the scalar memory width for dependence analysis. The initial RVV
-// block keeps its VL-sized accesses outside fixed-width dependence queries.
+// Return the scalar memory width, including event loads, for dependence
+// analysis. RVV VL-sized accesses are outside fixed-width dependence queries.
 UINT32 CGTARG_Mem_Ref_Bytes(const OP *op)
 {
   const TOP top = OP_code(op);
@@ -136,7 +141,9 @@ UINT32 CGTARG_Mem_Ref_Bytes(const OP *op)
     case TOP_lhu:
     case TOP_sh: return 2;
     case TOP_lw:
+    case TOP_lw_pcrel:
     case TOP_lwu:
+    case TOP_cv_elw:
     case TOP_sw: return 4;
     case TOP_ld:
     case TOP_ld_pcrel:
@@ -255,20 +262,77 @@ void CGTARG_Handle_Errata_Hazard(OP *, INT, INT)
   FmtAssert(FALSE, ("generic RV64 model has no target errata hazard"));
 }
 
-void CGTARG_Init_Asm_Constraints() {}
+static TN *asm_operand_tns[2 * ASM_OP_size];
+static INT asm_operand_count;
 
-// This callback also covers inline assembly with no operands.
-void CGTARG_Postprocess_Asm_String(char *)
+// Reset matching-constraint state for the next shared ASM statement.
+void CGTARG_Init_Asm_Constraints()
 {
-  ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support inline assembly");
+  asm_operand_count = 0;
 }
 
-// The generic processor has no target-specific hardware workaround.
-void Hardware_Workarounds() {}
-
-TN *CGTARG_TN_For_Asm_Operand(const char *, const WN *, TN *,
-                             ISA_REGISTER_SUBCLASS *, const WN *, TY_IDX)
+// After shared operand substitution, diagnose unresolved references before
+// unescaping literal percent signs. The caller supplies the source line.
+void CGTARG_Postprocess_Asm_String(char *text)
 {
-  ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support inline assembly");
-  return NULL;
+  char *out = text;
+  for (const char *scan = text; *scan; ++scan) {
+    if (*scan == '%') {
+      const unsigned char next = scan[1];
+      if (next == '%') {
+        ++scan;
+      } else if (isdigit(next) ||
+                 (isalpha(next) && isdigit(static_cast<unsigned char>(scan[2])))) {
+        ErrMsg(EC_Misc_User_Abort, "invalid 'asm': invalid operand reference");
+        return;
+      }
+    }
+    *out++ = *scan;
+  }
+  *out = '\0';
+}
+
+// Shared emission calls this target fixup after allocation and frame layout,
+// before determining label and branch distances.
+void Hardware_Workarounds()
+{
+  RV64_Legalize_Frame_Addresses();
+}
+
+// Select an integer or floating-point register TN or an immediate for shared
+// ASM expansion. Matching inputs reuse an output TN, and unsupported forms
+// report an error before returning a placeholder for the caller.
+TN *CGTARG_TN_For_Asm_Operand(const char *constraint, const WN *value, TN *preferred,
+                             ISA_REGISTER_SUBCLASS *subclass, const WN *, TY_IDX type)
+{
+  while (*constraint == '=' || *constraint == '&' || *constraint == '%')
+    ++constraint;
+
+  *subclass = ISA_REGISTER_SUBCLASS_UNDEFINED;
+  TN *operand = NULL;
+  if (*constraint == 'r' && constraint[1] == '\0') {
+    const TYPE_ID mtype = value ? WN_rtype(value) : type;
+    if (MTYPE_is_integral(mtype) || mtype == MTYPE_A8)
+      operand = preferred ? preferred : Build_TN_Of_Mtype(mtype);
+  } else if (*constraint == 'f' && constraint[1] == '\0') {
+    const TYPE_ID mtype = value ? WN_rtype(value) : type;
+    if (RV64_Has_FD(Target_ISA) && (mtype == MTYPE_F4 || mtype == MTYPE_F8))
+      operand = preferred ? preferred : Build_TN_Of_Mtype(mtype);
+  } else if ((*constraint == 'i' || *constraint == 'n') && constraint[1] == '\0') {
+    if (value && WN_operator(value) == OPR_INTCONST)
+      operand = Gen_Literal_TN(WN_const_val(value), MTYPE_byte_size(WN_rtype(value)));
+  } else if (isdigit(static_cast<unsigned char>(*constraint))) {
+    char *end = NULL;
+    const long index = strtol(constraint, &end, 10);
+    if (*end == '\0' && index >= 0 && index < asm_operand_count)
+      operand = asm_operand_tns[index];
+  }
+
+  if (!operand) {
+    ErrMsg(EC_Misc_User_Abort, "unsupported RV64 inline assembly operand constraint or value");
+    operand = Build_TN_Of_Mtype(MTYPE_I8);
+  }
+  FmtAssert(asm_operand_count < 2 * ASM_OP_size, ("too many RV64 ASM operands"));
+  asm_operand_tns[asm_operand_count++] = operand;
+  return operand;
 }

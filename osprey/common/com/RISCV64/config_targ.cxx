@@ -1,4 +1,4 @@
-// Resolve the ISA and ABI for shared RV64 compiler phases.
+// Resolve the ISA and ABI for shared RISC-V compiler phases.
 // Scope and validation are defined in doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
 
 #include <string.h>
@@ -46,6 +46,8 @@ BOOL WHIRL_Return_Info_On = TRUE;
 const char *Abi_Name(TARGET_ABI abi)
 {
   switch (abi) {
+    case ABI_ilp32: return "ilp32";
+    case ABI_ilp32d: return "ilp32d";
     case ABI_lp64: return "lp64";
     case ABI_lp64d: return "lp64d";
     default: return "undefined";
@@ -56,12 +58,35 @@ const char *Abi_Name(TARGET_ABI abi)
 const char *Isa_Name(TARGET_ISA isa)
 {
   switch (isa) {
+    case TARGET_ISA_rv32i: return "rv32i";
+    case TARGET_ISA_rv32i_xcvalu: return "rv32i_xcvalu";
+    case TARGET_ISA_rv32i_xcvmac: return "rv32i_xcvmac";
+    case TARGET_ISA_rv32i_xcvelw: return "rv32i_xcvelw";
     case TARGET_ISA_rv64im: return "rv64im";
     case TARGET_ISA_rv64ima: return "rv64ima";
+    case TARGET_ISA_rv64imac: return "rv64imac";
     case TARGET_ISA_rv64imafdc: return "rv64imafdc";
     case TARGET_ISA_rv64gc: return "rv64gc";
     case TARGET_ISA_rv64gcv: return "rv64gcv";
     case TARGET_ISA_rv64gzk: return "rv64gzk";
+    case TARGET_ISA_rv64gc_zicbom: return "rv64gc_zicbom";
+    case TARGET_ISA_rv64gc_zicbop: return "rv64gc_zicbop";
+    case TARGET_ISA_rv64gc_zicboz: return "rv64gc_zicboz";
+    case TARGET_ISA_rv64gc_zbb: return "rv64gc_zbb";
+    case TARGET_ISA_rv64gc_zbkb: return "rv64gc_zbkb";
+    case TARGET_ISA_rv64gc_ztso: return "rv64gc_ztso";
+    case TARGET_ISA_rv32imac: return "rv32imac";
+    case TARGET_ISA_rv32gc: return "rv32gc";
+    case TARGET_ISA_rv32gc_zicbom: return "rv32gc_zicbom";
+    case TARGET_ISA_rv32gc_zicbop: return "rv32gc_zicbop";
+    case TARGET_ISA_rv32gc_zicboz: return "rv32gc_zicboz";
+    case TARGET_ISA_rv32gc_zbkb: return "rv32gc_zbkb";
+    case TARGET_ISA_rv32gc_zknd: return "rv32gc_zknd";
+    case TARGET_ISA_rv32gc_zkne: return "rv32gc_zkne";
+    case TARGET_ISA_rv32gc_zksed: return "rv32gc_zksed";
+    case TARGET_ISA_rv64gc_zknd: return "rv64gc_zknd";
+    case TARGET_ISA_rv64gc_zkne: return "rv64gc_zkne";
+    case TARGET_ISA_rv64gc_zksed: return "rv64gc_zksed";
     default: return "undefined";
   }
 }
@@ -81,18 +106,21 @@ void Preconfigure_Target(void)
 // Determine the default ABI for callers that select only an ISA.
 static TARGET_ABI Default_ABI(INT isa)
 {
+  if (RISCV_Is_RV32_ISA(isa)) return RV64_Has_FD(isa) ? ABI_ilp32d : ABI_ilp32;
   return RV64_Has_FD(isa) ? ABI_lp64d : ABI_lp64;
 }
 
-// Commit a supported profile atomically. F/D spill types depend on the
+// Commit the ABI, pointer model and spill widths together. F/D spills depend on the
 // instruction set, independently of the ABI register convention.
 static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
 {
   const bool has_fd = RV64_Has_FD(isa);
+  const bool rv32 = RISCV_Is_RV32_ISA(isa);
   const bool supported = abi == Default_ABI(isa) ||
-                         (has_fd && isa != TARGET_ISA_rv64gcv && abi == ABI_lp64);
-  if (!is_64bit || !supported ||
-      (isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima && !has_fd) ||
+      (has_fd && isa != TARGET_ISA_rv64gcv && abi == (rv32 ? ABI_ilp32 : ABI_lp64));
+  if (is_64bit == rv32 || !supported ||
+      (!rv32 && isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima &&
+       isa != TARGET_ISA_rv64imac && !has_fd) ||
       (Target_ABI != ABI_UNDEF && Target_ABI != abi) ||
       (Target_ISA != TARGET_ISA_UNDEF && Target_ISA != isa)) {
     return FALSE;
@@ -101,7 +129,13 @@ static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
   Target_ISA = static_cast<TARGET_ISA>(isa);
   Target = TARGET_generic;
   Preconfigure_Target();
-  Pointer_Mtype = Pointer_type = WHIRL_Mtype_A_On ? MTYPE_A8 : MTYPE_U8;
+  Use_32_Bit_Pointers = rv32;
+  Pointer_Size = rv32 ? 4 : 8;
+  Pointer_Mtype = Pointer_type = rv32
+      ? (WHIRL_Mtype_A_On ? MTYPE_A4 : MTYPE_U4)
+      : (WHIRL_Mtype_A_On ? MTYPE_A8 : MTYPE_U8);
+  Pointer_Mtype2 = Pointer_type2 = Pointer_Mtype;
+  Spill_Int_Mtype = rv32 ? MTYPE_I4 : MTYPE_I8;
   Spill_Float_Mtype = has_fd ? MTYPE_F8 : MTYPE_UNKNOWN;
   Spill_Float32_Mtype = has_fd ? MTYPE_F4 : MTYPE_UNKNOWN;
   return TRUE;
@@ -118,12 +152,58 @@ BOOL Set_Target_ABI(BOOL is_64bit, INT isa)
 void Configure_Target(void)
 {
   TARGET_ISA isa = TARGET_ISA_rv64im;
-  if (ISA_Name != NULL && strcmp(ISA_Name, "rv64ima") == 0) {
+  if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i") == 0) {
+    isa = TARGET_ISA_rv32i;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i_xcvalu") == 0) {
+    isa = TARGET_ISA_rv32i_xcvalu;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i_xcvmac") == 0) {
+    isa = TARGET_ISA_rv32i_xcvmac;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i_xcvelw") == 0) {
+    isa = TARGET_ISA_rv32i_xcvelw;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32imac") == 0) {
+    isa = TARGET_ISA_rv32imac;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc") == 0) {
+    isa = TARGET_ISA_rv32gc;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zicbom") == 0) {
+    isa = TARGET_ISA_rv32gc_zicbom;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zicbop") == 0) {
+    isa = TARGET_ISA_rv32gc_zicbop;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zicboz") == 0) {
+    isa = TARGET_ISA_rv32gc_zicboz;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zbkb") == 0) {
+    isa = TARGET_ISA_rv32gc_zbkb;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zknd") == 0) {
+    isa = TARGET_ISA_rv32gc_zknd;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zkne") == 0) {
+    isa = TARGET_ISA_rv32gc_zkne;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zksed") == 0) {
+    isa = TARGET_ISA_rv32gc_zksed;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zknd") == 0) {
+    isa = TARGET_ISA_rv64gc_zknd;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zkne") == 0) {
+    isa = TARGET_ISA_rv64gc_zkne;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zksed") == 0) {
+    isa = TARGET_ISA_rv64gc_zksed;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64ima") == 0) {
     isa = TARGET_ISA_rv64ima;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64imac") == 0) {
+    isa = TARGET_ISA_rv64imac;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64imafdc") == 0) {
     isa = TARGET_ISA_rv64imafdc;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc") == 0) {
     isa = TARGET_ISA_rv64gc;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zicbom") == 0) {
+    isa = TARGET_ISA_rv64gc_zicbom;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zicbop") == 0) {
+    isa = TARGET_ISA_rv64gc_zicbop;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zicboz") == 0) {
+    isa = TARGET_ISA_rv64gc_zicboz;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zbb") == 0) {
+    isa = TARGET_ISA_rv64gc_zbb;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zbkb") == 0) {
+    isa = TARGET_ISA_rv64gc_zbkb;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_ztso") == 0) {
+    isa = TARGET_ISA_rv64gc_ztso;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gcv") == 0) {
     isa = TARGET_ISA_rv64gcv;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gzk") == 0) {
@@ -133,7 +213,11 @@ void Configure_Target(void)
   }
   TARGET_ABI abi = Default_ABI(isa);
   if (ABI_Name != NULL) {
-    if (strcmp(ABI_Name, "lp64") == 0) {
+    if (strcmp(ABI_Name, "ilp32") == 0) {
+      abi = ABI_ilp32;
+    } else if (strcmp(ABI_Name, "ilp32d") == 0) {
+      abi = ABI_ilp32d;
+    } else if (strcmp(ABI_Name, "lp64") == 0) {
       abi = ABI_lp64;
     } else if (strcmp(ABI_Name, "lp64d") == 0) {
       abi = ABI_lp64d;
@@ -144,7 +228,7 @@ void Configure_Target(void)
   }
   if (Processor_Name != NULL && strcmp(Processor_Name, "generic") != 0)
     ErrMsg(EC_Inv_TARG, "processor", Processor_Name);
-  if (!Select_Target_Profile(TRUE, isa, abi)) {
+  if (!Select_Target_Profile(!RISCV_Is_RV32_ISA(isa), isa, abi)) {
     ErrMsg(EC_Inv_TARG, "abi", Abi_Name(abi));
   }
 }

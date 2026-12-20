@@ -734,6 +734,8 @@ WhirlFuncBuilder::EmitVTableFieldInitialization(WN *blk, const CXXRecordDecl *de
   }
 }
 
+// Build the PU for a function definition and lower Clang's implicit return
+// semantics as part of the function body.
 PU_Info *
 WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
   const FunctionDecl *decl = cast<FunctionDecl>(gd.getDecl());
@@ -1139,12 +1141,22 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
     if (dtor_blk) WN_INSERT_BlockLast(body, dtor_blk);
     WhirlBlockUtil::popCurrentBlock();
   }
-  // Insert a RETURN if it does not exist
+  // Supply the result prescribed by Clang for a fall-through function
+  // such as hosted main. Explicit returns are already in the body.
   WN *wn = WN_last(body);
-  if (wn == NULL || WN_operator(wn) != OPR_RETURN &&
-      WN_operator(wn) != OPR_RETURN_VAL) {
-    WN_INSERT_BlockLast(body,
-                        WGEN_CreateReturn(SetSrcPos(getEndLocation(decl))));
+  if (wn == NULL || (WN_operator(wn) != OPR_RETURN &&
+                     WN_operator(wn) != OPR_RETURN_VAL)) {
+    const SRCPOS end = SetSrcPos(getEndLocation(decl));
+    WN *ret;
+    if (decl->hasImplicitReturnZero() && decl->getReturnType()->isIntegerType()) {
+      const TY_IDX return_ty = _builder->TB().ConvertType(decl->getReturnType());
+      const TYPE_ID mtype = Mtype_comparison(TY_mtype(return_ty));
+      ret = WN_CreateReturn_Val(OPR_RETURN_VAL, mtype, MTYPE_V, WN_Intconst(mtype, 0));
+      WN_Set_Linenum(ret, end);
+    } else {
+      ret = WGEN_CreateReturn(end);
+    }
+    WN_INSERT_BlockLast(body, ret);
   }
 
   if (_builder->Lang_CPP()) {

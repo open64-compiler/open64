@@ -98,19 +98,29 @@ CodeGenAction::CreateASTConsumer(CompilerInstance &CI,
   TRACE_FUNC();
 #ifdef TARG_RISCV64
   const TargetInfo &target = CI.getTarget();
-  const bool lp64_fd = target.getABI() == "lp64" &&
-                      target.hasFeature("f") && target.hasFeature("d");
+  // Admit LP64 with the existing hardware-real profiles or the integer
+  // IMAC profile. Native floating operations still require F/D in CG.
+  const bool lp64 = target.getABI() == "lp64" &&
+      ((target.hasFeature("f") && target.hasFeature("d")) ||
+       (target.hasFeature("m") && target.hasFeature("a") && target.hasFeature("c") &&
+        !target.hasFeature("f") && !target.hasFeature("d")));
 #if LLVM_VERSION_MAJOR >= 19
   const auto pointer_width = target.getPointerWidth(LangAS::Default);
 #else
   const auto pointer_width = target.getPointerWidth(0);
 #endif
-  if (target.getTriple().getArch() != llvm::Triple::riscv64 ||
-      pointer_width != 64 || (target.getABI() != "lp64d" && !lp64_fd)) {
+  const bool rv32 = target.getTriple().getArch() == llvm::Triple::riscv32 &&
+                    pointer_width == 32 && (target.getABI() == "ilp32" ||
+                    (target.getABI() == "ilp32d" && target.hasFeature("f") && target.hasFeature("d")));
+  const bool rv64 = target.getTriple().getArch() == llvm::Triple::riscv64 &&
+                    pointer_width == 64 && (target.getABI() == "lp64d" || lp64);
+  if (!rv32 && !rv64) {
     DiagnosticsEngine &diags = CI.getDiagnostics();
-    const unsigned diag_id = diags.getCustomDiagID(
-        DiagnosticsEngine::Error,
-        "RISC-V clang2whirl requires a riscv64 LP64D target or LP64 with F and D (got '%0', ABI '%1')");
+    const unsigned diag_id = target.getTriple().getArch() == llvm::Triple::riscv32
+        ? diags.getCustomDiagID(DiagnosticsEngine::Error,
+                               "RISC-V clang2whirl requires riscv32 ILP32 or ILP32D with F/D (got '%0', ABI '%1')")
+        : diags.getCustomDiagID(DiagnosticsEngine::Error,
+                               "RISC-V clang2whirl requires a riscv64 LP64D target or LP64 with F and D or IMAC (got '%0', ABI '%1')");
     diags.Report(diag_id) << target.getTriple().str() << target.getABI();
     return nullptr;
   }

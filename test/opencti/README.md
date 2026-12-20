@@ -36,7 +36,7 @@ scalar check to its stable case ID.
 | `target-options-rv64ima-targ-group.case` | `-TARG:isa=rv64ima:abi=lp64` selects the same ISA and ABI through the standard target option group. |
 | `target-options-rv64gc.case` | `-march=rv64gc -mabi=lp64d` selects the hosted profile and preserves an unrelated optimizer option. |
 | `target-options-rv64gc-lp64.case` | The driver forwards RV64GC with the explicitly selected LP64 integer calling convention and preserves an unrelated optimizer option. |
-| `target-options-rv64gcv.case` | The driver forwards the explicit RV64GCV/LP64D tuple and preserves an unrelated optimizer option. |
+| `target-options-rv64gcv.case` | The driver enables V in Clang, forwards the RV64GCV/LP64D tuple to the backend, and preserves an unrelated optimizer option. |
 | `target-options-rv64gcv-lp64-rejected.case` | The driver diagnoses an incompatible soft-float ABI selection with RV64GCV. |
 | `target-options-rv32-rejected.case` | The driver rejects `-march=rv32im`. |
 | `target-options-extension-rejected.case` | The driver rejects `-march=rv64im_zba`. |
@@ -49,8 +49,8 @@ scalar check to its stable case ID.
 | `lp64d-scalar.case` | An independent GCC caller checks F8 addition and F4 division, including signed zero, dynamic rounding, and exception flags, under QEMU at all four Open64 optimization levels. It checks the mapped ABI flag and the LP64/LP64D mismatch diagnostic. |
 | `lp64d-hosted.case` | A GCC Linux process loads the Open64 DSO and checks mixed calls, a preempted GOT symbol, two TLS instances, concurrent fetch-and-add, fetch-and-XOR, the full barrier, and unwind across Open64. The ELF evidence checks C encoding, call relaxation, PLT, GOT and TLS relocations, and DWARF line and frame records. |
 | `lp64d-frontend.case` | Native RISC-V Clang produces an LP64D mapped WHIRL image from C. The test retains the source AST, inspection listing, and native code-generation trace, then uses GNU tools to assemble and link a hosted test that executes in QEMU. |
-| `frontend-reject-lp64.case`, `frontend-reject-lp64f.case`, `frontend-reject-ilp32d.case` | At `-O0`, the RISC-V Clang-to-WHIRL frontend reports the requested target and ABI, exits with status 1, and creates no mapped output. |
-| `frontend-accept-lp64d.case` | At `-O0`, the same source produces a mapped image whose `ir_b2a -st -src` trace shows the original addition and `F8ADD`. |
+| `frontend-reject-lp64.case`, `frontend-reject-lp64f.case`, `frontend-reject-ilp32f.case` | At `-O0`, the RISC-V Clang-to-WHIRL frontend reports the requested target and ABI, exits with status 1, and creates no mapped output. |
+| `frontend-accept-lp64d.case`, `frontend-accept-ilp32d.case` | At `-O0`, the same source produces a mapped image whose `ir_b2a -st -src` trace shows the original addition and `F8ADD`. |
 | `asm-rvv-add-u32.case` | The source frontend feeds a scalar counted loop to native CG. The assembly and disassembly show hardware VL, unmasked vector loads/add/store, and VL-based address increments. RV64GC diagnoses the same vector leaf before publishing assembly. |
 | `qemu-rvv-add-u32.case` | The GNU-linked RVV 1.0 executable runs at confirmed VLEN 128 and VLEN 256. A scalar GCC oracle checks zero length, uneven tails, unsigned lane wraparound, aliasing of the two inputs, and all guard elements. |
 | `reject-rvv-unqualified-destination.case` | Native CG diagnoses a missing `restrict` destination before publishing assembly. |
@@ -97,15 +97,16 @@ scalar check to its stable case ID.
 | `lp64-interop-hidden-*.case` | Each direction returns a three-word aggregate through a caller-provided address. The probe checks both adjacent guard words. |
 | `asm-indirect-call.case` and `qemu-indirect-call.case` | Check reserved gp/tp, typed ICALL, the relocation-free register call and return, pointer preservation across argument setup, and matched frame saves and restores. QEMU selects two compiled callees, checks wraparound and stack alignment, and verifies that the caller returns with its stack and saved register restored. |
 | `asm-pcrel-data.case` and `qemu-pcrel-data.case` | Check compiler emission of one initialized data word, HI20 references to its symbol, LO12_I references to their AUIPC labels, and the linked instruction pairs on both sides of the symbol. QEMU verifies that both compiled loads return the full 64-bit word before and after it changes. |
-| `asm-branch-near.case`, `asm-branch-far.case`, and `asm-branch-jal-limit.case` | Inspect the final aligned B-type displacement (4092), the first farther target (4096), and the final aligned JAL displacement (1048572). Verify the inverted comparison, local skip, and unlinked JAL where needed. |
-| `asm-branch-out-of-range.case` | Require the CG diagnostic at the first unsupported aligned JAL displacement (1048576) and check that no assembly was published. |
-| `qemu-branch-near.case`, `qemu-branch-far.case`, and `qemu-branch-jal-limit.case` | Execute both branch outcomes for each admitted span, including equality and full-width unsigned results from the unrolled fallthrough. |
+| `asm-branch-near.case`, `asm-branch-far.case`, and `asm-branch-jal-limit.case` | Check a direct conditional at 4,092 bytes and the inverted condition with `jal` at 4,096 and 1,048,568 bytes, measured from the transfer instruction. |
+| `asm-branch-out-of-range.case` | At 1,048,584 bytes, verify the inverted condition over a PC-relative `auipc`/`jalr` pair and inspect the paired relocations. |
+| `qemu-branch-near.case`, `qemu-branch-far.case`, `qemu-branch-jal-limit.case`, and `qemu-branch-out-of-range.case` | Execute both branch outcomes for each span, including equality and full-width unsigned results from the unrolled fallthrough. |
 | `reject-fp-return.case`, `reject-fp-expression.case` | Require the floating-point diagnostic for a function signature and for an intermediate expression in an integer function. |
 | `reject-atomic-rmw.case`, `reject-atomic-fence.case` | Reject the legacy sync read-modify-write and the C/C++ atomic fence before lowering. |
 | `reject-variadic.case`, `reject-variadic-call.case`, `reject-aggregate.case` | Diagnose a variadic definition, a call to a variadic declaration, and a by-value aggregate argument. |
-| `reject-inline-asm.case` | Diagnose the mapped inline assembly statement before lowering. |
 | `reject-object.case`, `reject-backend-object.case`, `reject-debug.case` | Require distinct errors from the driver object path, the direct backend object path, and CG debug output. Also check that `-g0` still emits assembly. |
-| `reject-unaligned-load.case`, `reject-unaligned-store.case` | Require an alignment diagnostic for a 64-bit access one byte past an aligned base after shared lowering. |
+| `asm-unaligned-load.case`, `asm-unaligned-store.case` | Require eight byte accesses for a 64-bit access one byte past an aligned base after shared lowering. |
+| `asm-complex-globals.case`, `qemu-complex-globals.case` | Check C4/C8 global component bits and symbol sizes at `-O0`, including read-only C8 data and LP64D accessor returns. |
+| `qemu-scalar-semantics.case` | Verify RV64 float-to-integer rounding modes, quiet FP comparisons and exception flags, a 16-bit byte swap, and scalar inline assembly through mapped WHIRL and QEMU. |
 | `reject-pcrel-anchor.case`, `reject-pcrel-range.case` | Require GNU ld to reject a misplaced low-relocation anchor and a target beyond medany reach. |
 | `reject-elf-abi.case` | Run the valid freestanding leaf, then require the ELF check to reject a copy that claims the floating-point ABI before running QEMU. |
 
@@ -186,3 +187,16 @@ table replay can use `OPEN64_RV64_TABLES_A` and `OPEN64_RV64_TABLES_B` for
 two previously generated build directories. The optional
 `OPEN64_RV64_TEST_CPPFLAGS` and `OPEN64_RV64_TEST_LIB` apply only to the
 local probe compile and link.
+
+### RV32 scalar profile and expected-diagnostic checks
+
+The `Regression/Open64/RISCVScalarProfiles` unit uses the unmodified
+GCC fixtures from `OPEN64_SCALAR_PROFILE_TESTSUITE` (a directory containing
+the original source basenames). It uses the same RV32 driver, frontend,
+LLVM tools and GCC oracle settings as `RISCV32CoreV`, plus
+`OPEN64_GCC_RISCV_COMPAT_INCLUDE` and `OPEN64_QEMU_RISCV32`.
+The unit compares expected diagnostic source locations and categories,
+checks exact cache-management and pack mnemonics, assembles ELF32 objects,
+reopens mapped WHIRL with `ir_b2a -st -src`, and exercises defined RV32
+packing and GNU apply calls on ILP32 and ILP32D under QEMU.
+The separate RV64 crypto negative cases use their original ISA/ABI profiles.

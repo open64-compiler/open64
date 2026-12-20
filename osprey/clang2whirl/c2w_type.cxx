@@ -137,8 +137,9 @@ WhirlTypeBuilder::ConvertAtomicType(const AtomicType *type) {
     llvm::report_fatal_error("RISC-V clang2whirl does not support atomic objects wider than 64 bits",
                             /*gen_crash_diag=*/false);
   }
-#endif
+#else
   TRACE_WARN(("AtomicType is not supported, discard atomic"));
+#endif
   return ConvertType(value_type);
 }
 
@@ -352,12 +353,14 @@ WhirlTypeBuilder::ConvertEnumType(const EnumType *type) {
   //return llvm::Type::getInt32Ty(_builder->Context());
 }
 
+// Describe the synthesized C++ global initializer with its two fixed int formals.
 TY_IDX
 WhirlTypeBuilder::EmitGlobalInitializerType() {
   TY_IDX ty_idx;
   TY &func = New_TY(ty_idx);
   TY_Init(func, 0, KIND_FUNCTION, MTYPE_UNKNOWN, 0);
   Set_TY_align(ty_idx, 1);
+  Set_TY_has_prototype(ty_idx);
   // void return type
   TYLIST tylist_idx;
   TY_IDX rty = MTYPE_To_TY(MTYPE_V);
@@ -397,14 +400,14 @@ WhirlTypeBuilder::NeedFakeParm(QualType type) {
   return false;
 }
 
-// Select the scalar binary16 carrier at a validated call boundary. LP64D
-// uses boxed FPR bits. LP64 carries the payload in the low 16 bits of a GPR.
-// The object type remains a two-byte payload.
+// Select the same binary16 carrier for _Float16 and Clang's __fp16
+// builtin signatures. LP64D uses boxed FPR bits and LP64 the low 16 bits
+// of a GPR. Keep object layout and ordinary expression promotion separate.
 TY_IDX
 WhirlTypeBuilder::Convert_abi_value_type(QualType type)
 {
 #ifdef TARG_RISCV64
-  if (type->isFloat16Type()) {
+  if (type->isFloat16Type() || type->isHalfType()) {
     const bool integer_abi = _builder->Context()->getTargetInfo().getABI() == "lp64";
     return MTYPE_To_TY(integer_abi ? MTYPE_U4 : MTYPE_F8);
   }

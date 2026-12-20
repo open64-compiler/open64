@@ -88,6 +88,8 @@
 #include "cgexp.h"
 #include "cgexp_internals.h"
 #include "w2op.h"
+#include "cg_atomic.h"
+#include "wn.h"
 
 BOOL Trace_Exp = FALSE;	/* General code expansion trace */
 
@@ -100,6 +102,92 @@ static BOOL Separate_FP_Expansion = FALSE;
 // fp ops go thru different path from int ops
 static BOOL Separate_FP_Expansion = TRUE;
 #endif
+
+// The caller supplies an evaluated source and the factor's value in the
+// product type. Use the target shift hook to write the caller's result TN.
+BOOL
+CG_Expand_Power_Of_Two_Multiply(TN *result, TN *source, UINT64 factor,
+                               TYPE_ID mtype, OPS *ops)
+{
+  if (!MTYPE_is_integral(mtype) || factor == 0 || (factor & (factor - 1)) != 0)
+    return FALSE;
+
+  INT count = 0;
+  for (; factor > 1; factor >>= 1)
+    ++count;
+  if (count >= MTYPE_bit_size(mtype))
+    return FALSE;
+
+  Expand_Shift(result, source, Gen_Literal_TN(count, 4), mtype, shift_left, ops);
+  return TRUE;
+}
+
+// Legalize the low 32-bit product of an evaluated register and a literal.
+// Reject other types before changing the caller's result or OP list.
+BOOL
+CG_Expand_Word_Constant_Multiply(TN *result, TN *source, UINT32 factor,
+                                 TYPE_ID mtype, OPS *ops)
+{
+  if (!MTYPE_is_integral(mtype) || MTYPE_bit_size(mtype) != 32)
+    return FALSE;
+
+  if (factor == 0) {
+    Exp_Immediate(result, Gen_Literal_TN(0, 4), FALSE, ops);
+    return TRUE;
+  }
+  if (factor == 1) {
+    Expand_Copy(result, source, mtype, ops);
+    return TRUE;
+  }
+  if (CG_Expand_Power_Of_Two_Multiply(result, source, factor, mtype, ops))
+    return TRUE;
+
+  // Preserve the simple sum of two powers, including 3 = 2 + 1.
+  // For denser factors, represent runs of ones with signed digits.
+  // The carry into bit 32 contributes zero to the low word.
+  const UINT32 without_low_bit = factor & (factor - 1);
+  const BOOL use_signed_digits = (without_low_bit & (without_low_bit - 1)) != 0;
+  UINT64 remaining = factor;
+  INT8 digits[32];
+  INT highest = 0;
+  for (INT bit = 0; bit < 32; ++bit) {
+    INT8 digit = remaining & 1;
+    if (use_signed_digits && (remaining & 3) == 3) {
+      digit = -1;
+      ++remaining;
+    }
+    digits[bit] = digit;
+    if (digit != 0)
+      highest = bit;
+    remaining >>= 1;
+  }
+
+  // Evaluate from the highest digit down. Reserve result for the last
+  // write so it can alias source without clobbering a later addend.
+  TN *accumulator = source;
+  if (digits[highest] < 0) {
+    accumulator = highest == 0 ? result : Build_TN_Like(result);
+    Expand_Neg(accumulator, source, mtype, ops);
+  }
+  INT previous = highest;
+  for (INT bit = highest - 1; bit >= 0; --bit) {
+    if (digits[bit] == 0)
+      continue;
+    TN *shifted = Build_TN_Like(result);
+    Expand_Shift(shifted, accumulator, Gen_Literal_TN(previous - bit, 4), mtype,
+                 shift_left, ops);
+    accumulator = bit == 0 ? result : Build_TN_Like(result);
+    if (digits[bit] > 0)
+      Expand_Add(accumulator, shifted, source, mtype, ops);
+    else
+      Expand_Sub(accumulator, shifted, source, mtype, ops);
+    previous = bit;
+  }
+  if (previous != 0)
+    Expand_Shift(result, accumulator, Gen_Literal_TN(previous, 4), mtype,
+                 shift_left, ops);
+  return TRUE;
+}
 
 /* ====================================================================
  *
@@ -366,11 +454,8 @@ Expand_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant
 	Expand_Convert(result, rtype, op1, desc, ops);
 #else
 	if (MTYPE_is_float(rtype) && MTYPE_is_float(desc)) {
-#if defined(TARG_X8664) || defined(TARG_SL) || defined(TARG_MIPS) || defined(TARG_PPC32) || defined(TARG_LOONGSON)
-		Expand_Float_To_Float (result, op1, rtype, desc, ops);
-#else
-		Expand_Float_To_Float (result, op1, rtype, ops);
-#endif
+                // A dedicated TN can be wider than the value it carries.
+                Expand_Float_To_Float (result, op1, rtype, desc, ops);
 	}
 	else if (MTYPE_is_float(rtype)) {
 		// desc is int
@@ -652,5 +737,75 @@ Exp_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant, O
 		  	}
 		}
 	}
+  }
+}
+
+// Validate the source order independently of the target instruction mapping.
+// Callers limiting their native path to constants receive a clean diagnostic
+// for a dynamic operand.
+bool CG_Read_Atomic_Order(const WN *node, INT index, CG_ATOMIC_ORDER &order,
+                         CG_ATOMIC_ORDER_USE use)
+{
+  if (index < 0 || index >= WN_kid_count(node)) {
+    ErrMsg(EC_Misc_User_Abort, "atomic operation has no memory-order operand");
+    return false;
+  }
+  const WN *value = WN_kid(node, index);
+  if (WN_operator(value) == OPR_PARM)
+    value = WN_kid0(value);
+  if (WN_operator(value) != OPR_INTCONST) {
+    ErrMsg(EC_Misc_User_Abort, "native atomic expansion requires a constant memory order");
+    return false;
+  }
+  const INT64 number = WN_const_val(value);
+  const bool valid = number >= CG_ATOMIC_RELAXED && number <= CG_ATOMIC_SEQ_CST &&
+      (use == CG_ATOMIC_ORDER_GENERAL || number != CG_ATOMIC_ACQ_REL) &&
+      ((use != CG_ATOMIC_ORDER_LOAD && use != CG_ATOMIC_ORDER_FAILURE) ||
+       number != CG_ATOMIC_RELEASE) &&
+      (use != CG_ATOMIC_ORDER_STORE ||
+       (number != CG_ATOMIC_CONSUME && number != CG_ATOMIC_ACQUIRE));
+  if (!valid) {
+    const char *message = "atomic operation has an invalid memory order";
+    switch (use) {
+      case CG_ATOMIC_ORDER_LOAD: message = "atomic load has an invalid memory order"; break;
+      case CG_ATOMIC_ORDER_STORE: message = "atomic store has an invalid memory order"; break;
+      case CG_ATOMIC_ORDER_FAILURE: message = "compare-exchange has an invalid failure memory order"; break;
+      case CG_ATOMIC_ORDER_GENERAL: break;
+    }
+    ErrMsg(EC_Misc_User_Abort, message);
+    return false;
+  }
+  order = static_cast<CG_ATOMIC_ORDER>(number);
+  return true;
+}
+
+// Select an order that preserves the requirements of both outcomes.
+CG_ATOMIC_ORDER CG_Atomic_CAS_Order(CG_ATOMIC_ORDER success, CG_ATOMIC_ORDER failure)
+{
+  if (success == CG_ATOMIC_SEQ_CST || failure == CG_ATOMIC_SEQ_CST)
+    return CG_ATOMIC_SEQ_CST;
+  if (CG_Atomic_Has_Acquire(failure) && !CG_Atomic_Has_Acquire(success))
+    return CG_Atomic_Has_Release(success) ? CG_ATOMIC_ACQ_REL : CG_ATOMIC_ACQUIRE;
+  return success;
+}
+
+// Reuse the ordinary arithmetic expansion for the post-update result.
+// The observed old value is supplied by the atomic OP, with no second load.
+void CG_Expand_Atomic_New_Value(ATOMIC_RMW_OPERATOR operation, TYPE_ID type,
+                                TN *result, TN *old, TN *operand, OPS *ops)
+{
+  switch (operation) {
+    case ATOMIC_RMW_ADD: Expand_Add(result, old, operand, type, ops); break;
+    case ATOMIC_RMW_SUBTRACT: Expand_Sub(result, old, operand, type, ops); break;
+    case ATOMIC_RMW_AND: Expand_Binary_And(result, old, operand, type, ops); break;
+    case ATOMIC_RMW_OR: Expand_Binary_Or(result, old, operand, type, ops); break;
+    case ATOMIC_RMW_XOR: Expand_Binary_Xor(result, old, operand, type, ops); break;
+    case ATOMIC_RMW_NAND: {
+      TN *both = Build_TN_Of_Mtype(type);
+      Expand_Binary_And(both, old, operand, type, ops);
+      Expand_Binary_Complement(result, both, type, ops);
+      break;
+    }
+    case ATOMIC_RMW_EXCHANGE: Expand_Copy(result, operand, type, ops); break;
   }
 }

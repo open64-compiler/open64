@@ -473,7 +473,62 @@ data or masks, other operations and predicate forms, general
 vectorization, scalable spilling, and the vector calling-convention
 variant remain later work.
 
+## RV32I/ILP32 scalar checkpoint
+
+The existing RISC-V driver selects `rv32i/ilp32` and invokes clang2whirl
+with the RV32 source ABI. The existing mapped WHIRL writer emits ELF32.
+The backend selects the generated ILP32/RV32I/generic tuple, then uses
+shared procedure initialization, expansion, CFG, allocation, stack layout,
+assembly emission and finalization. Four-byte address initializers retain
+the common storage and initializer traversal. PIC uses PC-relative GOT
+references, with four-byte GOT loads and no per-procedure GP setup.
+
+The freestanding `-O0` gate covers word-sized scalar integer and pointer
+operations, signed and unsigned branches, loops, direct and indirect
+calls, narrow scalar returns, arguments beyond the eight register slots,
+and GCC interoperability. Software arithmetic helpers, multi-register and
+aggregate passing, and exception handling remain future scalar gates.
+XCValu and XCVmac can proceed on this base. XCVelw has a separate memory
+and event contract. All vector implementation stays deferred.
+
+## Scalar CORE-V on RV32/ILP32
+
+The `rv32i_xcvalu` and `rv32i_xcvmac` profiles use the existing shared
+RV32/ILP32 backend. A single extension is selected per profile. The processor
+tuple selects a conservative scheduling table for that subset. The source
+interface follows the OpenHW builtin contract and GCC 14.3's observed
+types and instruction selection. Reserved spellings map to private
+frontend declarations to avoid conflicts with Clang's partial implementation.
+
+The mapper uses existing typed WHIRL intrinsic call and parameter nodes.
+It appends intrinsic IDs and retains the existing ELF32 image layout. The
+backend uses the phase-selected ISA to interpret the target intrinsics.
+Shared WHIRL-to-OP expansion evaluates arguments and retains constants
+through the existing target immediate hook. XCValu normalized add/subtract
+selects an immediate or register shift form. XCVmac normalized operations
+require a five-bit constant. A tied accumulator is an explicit input and
+result with one TN, so shared allocation and spilling preserve the read and
+write in the same register. The assembler prints that register once.
+
+The `-O0` gate checks the 21 original scalar XCValu and XCVmac fixtures
+against pinned GCC 14.3.0. Positive cases retain `ir_b2a -st -src`, allocation
+traces, assembly, and LLVM-assembled ELF32 objects. Diagnostic cases check
+the source line and error or warning category. The installed RV32 QEMU
+does not execute these CORE-V instructions. Native runtime verification
+remains pending. XCVelw and all vector work keep their separate scope.
+
+[OpenHW builtin contract](https://github.com/openhwfoundation/core-v-sw/blob/master/specifications/corev-builtin-spec.md)
+· [OpenHW instruction encodings](https://github.com/openhwfoundation/cv32e40p/blob/master/docs/source/instruction_set_extensions.rst)
+
 ## Next Steps After the First RVV Gate
+
+**Current priority decision.** Defer all new vector implementation,
+including fixed-size vectors, scalable RVV, shuffle, vector ABI variants,
+auto-vectorization, and CORE-V packed SIMD. The steps below describe the
+later RVV work. During the deferral, qualify CORE-V fixtures separately at
+their declared RV32/ILP32 profile using GCC as the external reference.
+Review the [fixed-size vector WHIRL and shared CG proposal](OPEN64-RISCV-FIXED-VECTOR-DESIGN.md)
+before starting vector implementation.
 
 1. Qualify the admitted cases on RVV 1.0 hardware. Run the same OpenCTI
    correctness oracles at the board's advertised VLEN. Collect the CPU
