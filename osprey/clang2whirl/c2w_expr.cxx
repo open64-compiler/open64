@@ -4059,8 +4059,8 @@ RV64_Half_Promotion(WN *block, WN *value, TYPE_ID target)
 // truncating toward zero. Real-to-half casts round directly from their
 // original width. A named half call may supply a payload directly or
 // widen to F4 inside its own arm. Half reads widen exactly via F4 to F8.
-// Runtime calls stay inside the cast expression with their return-register
-// loads visible to shared COMMA lowering.
+// Keep the integer conversion's return-register load directly under
+// COMMA so shared VHO can save it before lowering other call arguments.
 Result
 WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
   TRACE_FUNC();
@@ -4089,6 +4089,7 @@ WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
   CastKind kind = expr->getCastKind();
 #ifdef TARG_RISCV64
   if (kind == CK_IntegralToFloating && expr->getType()->isFloat16Type()) {
+    WN *block = WhirlBlockUtil::nwBlock();
     WN *value = ConvertToNode(sub);
     // Keep the existing F4 path for narrow integers and exact literals.
     // Wider inputs need F8 to preserve all bits until binary16 rounding.
@@ -4098,7 +4099,10 @@ WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
     const TYPE_ID real = exact ? MTYPE_F4 : MTYPE_F8;
     WN *widened = WN_Cvt(WN_rtype(value), real, value);
     const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(expr->getType());
-    return Result::nwNode(RV64_Narrow_To_Half_Storage(widened, half_ty, spos), to_ty);
+    WN *result = RV64_Emit_Binary16_Conversion(widened, half_ty, false, spos);
+    WhirlBlockUtil::popCurrentBlock();
+    WN *carrier = WGEN_CreateComma(WN_rtype(result), block, result);
+    return Result::nwNode(RV64_Binary16_Payload(carrier), to_ty);
   }
   if (kind == CK_FloatingCast &&
       (expr->getType()->isFloat16Type() || sub->getType()->isFloat16Type())) {

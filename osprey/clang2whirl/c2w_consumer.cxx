@@ -256,17 +256,40 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     return true;
   }
 
-  // Validate fixed half calls against the direct callee's semantic type.
+  // A named half argument must fit the same register bank at both ends.
+  // Use the visible C definition for storage functions, without assuming
+  // anything about the body or stripping qualifiers from the declaration.
+  bool
+  Is_half_storage_function(const FunctionDecl *fn) const
+  {
+    if (!fn || !fn->doesThisDeclarationHaveABody() || !fn->hasPrototype() ||
+        fn->isVariadic() || fn->getType()->castAs<clang::FunctionType>()->getCallConv() != CC_C ||
+        !(fn->getReturnType()->isVoidType() || fn->getReturnType()->isScalarType()) ||
+        !Has_register_formals(fn, true))
+      return false;
+    for (const auto *attr : fn->attrs())
+      if (!isa<NoInlineAttr>(attr))
+        return false;
+    return true;
+  }
+
+  // Validate fixed calls against the direct callee's semantic type.
   // Clang can supply a parameter list from a visible K&R definition while
-  // the call expression still has a non-prototype function type.
+  // the call expression still has a non-prototype function type. Named
+  // half arguments use the existing conversion and ABI carrier builders.
   bool
   Check_fixed_half_call(CallExpr *expr)
   {
     const FunctionDecl *callee = expr->getDirectCallee();
-    if (!callee || callee->isVariadic() || !Is_abi_function(callee) ||
+    if (!callee || callee->isVariadic() ||
         expr->getNumArgs() != callee->getNumParams())
       return false;
-    const auto *prototype = callee->getType()->castAs<FunctionProtoType>();
+    if (callee->getReturnType()->isFloat16Type() ? !Is_abi_function(callee)
+                                                : !Is_half_storage_function(callee))
+      return false;
+    const auto *prototype = callee->getType()->getAs<FunctionProtoType>();
+    if (!prototype)
+      return false;
     for (unsigned index = 0; index < expr->getNumArgs(); ++index) {
       Expr *arg = expr->getArg(index);
       // The argument node already includes Clang's default promotions for
@@ -274,7 +297,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
       if (!_context.hasSameUnqualifiedType(arg->getType(), prototype->getParamType(index)))
         return false;
       if (arg->getType()->isFloat16Type()) {
-        if (!Check_half_argument(arg))
+        if (!Check_half_argument(arg) &&
+            !Check_integer_to_half(dyn_cast<CastExpr>(arg->IgnoreParens())))
           return false;
       } else if (!TraverseStmt(arg)) {
         return false;
@@ -504,27 +528,17 @@ public:
     return valid;
   }
 
-  // Pointers address two-byte objects. A named half value in an ordinary
-  // C definition uses the existing register ABI. Validate its signature
-  // separately from the reads that the body is allowed to perform.
+  // Pointers address two-byte objects. Apply the same register and
+  // signature checks to a named half formal as to its direct callers.
   bool
   TraverseParmVarDecl(ParmVarDecl *decl)
   {
     const auto *pointer = decl->getType()->getAs<clang::PointerType>();
     if (_allow_half_store && pointer && pointer->getPointeeType()->isFloat16Type())
       return true;
-    if (_allow_half_store && decl->getType()->isFloat16Type()) {
-      const auto *fn = dyn_cast<FunctionDecl>(decl->getDeclContext());
-      if (!fn || !fn->doesThisDeclarationHaveABody() || !fn->hasPrototype() ||
-          fn->isVariadic() || fn->getType()->castAs<clang::FunctionType>()->getCallConv() != CC_C ||
-          !(fn->getReturnType()->isVoidType() || fn->getReturnType()->isScalarType()) ||
-          !Has_register_formals(fn, true))
-        return Reject(decl->getLocation());
-      for (const auto *attr : fn->attrs())
-        if (!isa<NoInlineAttr>(attr))
-          return Reject(decl->getLocation());
-      return true;
-    }
+    if (_allow_half_store && decl->getType()->isFloat16Type())
+      return Is_half_storage_function(dyn_cast<FunctionDecl>(decl->getDeclContext())) ||
+             Reject(decl->getLocation());
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseParmVarDecl(decl);
   }
 
@@ -587,13 +601,15 @@ public:
            (Read_parameter(expr) || Check_half_storage_read(expr));
   }
 
-  // Validate half arithmetic in stores, conditional arms and comparisons.
-  // A same-type explicit cast around arithmetic is a rounding boundary.
-  // Validate its operand here but keep the cast in the AST for the mapper.
+  // Validate half arithmetic in initializers, stores, arms and comparisons.
+  // Explicit integer conversions and same-type casts around arithmetic
+  // are rounding boundaries. Leave both in the AST for the mapper.
   bool
   Check_half_store_value(Expr *expr, bool arithmetic_operand = false)
   {
     if (auto *cast = dyn_cast<CStyleCastExpr>(expr->IgnoreParens())) {
+      if (cast->getCastKind() == CK_IntegralToFloating)
+        return Check_integer_to_half(cast);
       if (cast->getCastKind() == CK_NoOp && cast->getType()->isFloat16Type() &&
           isa<BinaryOperator>(cast->getSubExpr()->IgnoreParens()))
         return Check_half_store_value(cast->getSubExpr(), true);
@@ -627,9 +643,9 @@ public:
            (_variadic_scalar_body && Check_half_argument(expr));
   }
 
-  // Validate named half arguments here too when the result is discarded
-  // and no enclosing cast checked them. Min/max uses F4 promotion for half
-  // reads and exact literals. Sema checks the va_start anchor.
+  // Check direct calls with named half arguments even when no half result
+  // leads the visitor here. Keep the variadic and builtin rules separate.
+  // Min/max uses F4 promotion. Sema checks the va_start anchor.
   bool
   TraverseCallExpr(CallExpr *expr)
   {
@@ -661,6 +677,12 @@ public:
           if (arg->getType()->isFloat16Type())
             return Check_variadic_call(expr) || Reject(arg->getExprLoc());
         }
+      }
+      if (_allow_half_store && !callee->isVariadic() && !callee->getBuiltinID() &&
+          !expr->getType()->isFloat16Type()) {
+        for (const Expr *arg : expr->arguments())
+          if (arg->getType()->isFloat16Type())
+            return Check_fixed_half_call(expr) || Reject(arg->getExprLoc());
       }
       switch (callee->getBuiltinID()) {
       case Builtin::BI__builtin_va_start:
@@ -846,8 +868,9 @@ public:
     return true;
   }
 
-  // Automatic scalars and fixed-size half arrays use the ordinary
-  // declaration mapper. Static initializer checks are unchanged.
+  // Check a local scalar initializer as a store to the declared object.
+  // The ordinary declaration mapper owns evaluation and storage. Array
+  // lists and static initializers keep their separate checks.
   bool TraverseVarDecl(VarDecl *decl) {
     const QualType type = decl->getType();
     ASTContext &context = decl->getASTContext();
@@ -864,10 +887,7 @@ public:
       if (half_pair && !decl->hasInit())
         return true;
       if (half_scalar) {
-        return !decl->hasInit() || Check_half_storage_read(decl->getInit()) ||
-               C2W_Is_Binary16_Literal(decl->getInit()) ||
-               Check_half_narrowing_cast(decl->getInit()) ||
-               (_variadic_scalar_body && Check_half_argument(decl->getInit())) ||
+        return !decl->hasInit() || Check_half_store_value(decl->getInit()) ||
                Reject(decl->getInit()->getExprLoc());
       }
     }

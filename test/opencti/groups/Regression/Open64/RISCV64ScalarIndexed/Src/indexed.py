@@ -313,6 +313,31 @@ def check_array_main(folder, source, asm, whirl, form):
     assert "__truncdfhf2" in asm and re.search(r"(?m)^\s*sh\s", asm)
 
 
+def check_local_choice(asm, whirl, spec):
+    """Follow the selected half through its local slot and the caller's use."""
+    functions = whirl.split("FUNC_ENTRY ")[1:]
+    main, = [body for body in functions if ",main>" in body.splitlines()[0]]
+    assert "feq.s" in asm and re.search(r"(?m)^\s*sh\s", asm)
+    if spec["array_main"] == "local-check":
+        choose, = [body for body in functions if ",choose>" in body.splitlines()[0]]
+        assert re.search(r"U4CSELECT\s+U2STID 0 <[^>]+,value>", choose)
+        assert main.count(",choose>") == 2 and choose.count("U4CSELECT") == 1
+        # VHO must see the helper's return preg before payload extraction.
+        carrier = "U4" if spec["abi"] == "lp64" else "F8"
+        assert re.search(r"CALL .*?,__truncdfhf2>.*\n\s*END_BLOCK\s+"
+                         + carrier * 2 + r"LDID -1 .*?\.preg_return_val>.*\n\s*"
+                         + carrier + r"COMMA\b", main)
+        return
+    check_conditional(asm, whirl, spec)
+    loops = re.findall(r"VCALL [^\n]*?,test__Float16_\w+>(.*?)VCALL [^\n]*?,abort>",
+                       main, re.S)
+    assert len(loops) == (4 if spec["conditional"] == "arith" else 2)
+    for loop in loops:
+        slot = re.search(r"U4CSELECT\s+U2STID 0 (<[^>]+,expected>)", loop)
+        assert slot and re.search(r"U[48]U2LDID 0 " + re.escape(slot[1]) + r".*?I4F4NE",
+                                  loop[slot.end():], re.S)
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
@@ -320,11 +345,14 @@ def check_lowering(folder, source, spec):
     if spec.get("array_main") in ("indexed", "masked"):
         shutil.copyfile("array-assert.h", folder / "assert.h")
         extra = ["-I."]
-    elif spec.get("array_main") == "product":
+    elif spec.get("array_main") in ("product", "local"):
         # The upstream memory barrier uses the GNU spelling of asm.
         extra = ["-std=gnu99"]
     asm, whirl = compile_open64(folder, source, abi, extra_flags=extra)
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if spec.get("array_main") in ("local", "local-check"):
+        check_local_choice(asm, whirl, spec)
+        return
     if "array_main" in spec:
         check_array_main(folder, source, asm, whirl, spec["array_main"])
         return
@@ -426,7 +454,7 @@ def check_execution(folder, source, spec):
         defines = [f"-DINDEX_CASE={spec['index_case']}", f"-DMASKED={int(spec['masked'])}"]
     shutil.copyfile(driver, folder / driver)
     source_flags = ["-fno-stack-protector", "-I."] if "array_main" in spec else []
-    if spec.get("array_main") == "product":
+    if spec.get("array_main") in ("product", "local"):
         source_flags.append("-std=gnu99")
     run(folder, "gcc", [gcc, *options, *source_flags, "-S", source, "-o", "gcc.s"])
     # The freestanding caller has no libc stack protector runtime.

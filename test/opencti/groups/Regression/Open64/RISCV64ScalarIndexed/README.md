@@ -30,6 +30,20 @@ again. It distinguishes a sum of 2049 in single precision from the
 explicit half cast that rounds it to 2048. The freestanding entry point
 provides byte filling and exits with failure if the program calls `abort`.
 
+Nineteen more GCC programs run the original conditional arithmetic checks
+on LP64 and LP64D. They include `cond_arith_run-{1,3,5,7,8,9,10}.c`,
+`cond_fma_fnma_run-{1..6}.c` and `cond_fms_fnms_run-{1..6}.c`. The test
+follows each half kernel call into the caller's verification loop, from
+`U4CSELECT` through a two-byte local store and reload to the F4 comparison.
+Both compilers use GNU C99 for the memory barriers. These are scalar
+RV64GC executions. The vector and optimization directives remain deferred.
+
+`local-choice` passes a null pointer to the unselected arm and checks
+the index increments in both arms. It distinguishes rounding 2049 to
+2048 before arithmetic from rounding only the final result. It also
+checks that a conversion helper's return is protected while the caller
+sets up earlier arguments on the same register bank.
+
 Twelve more GCC files pass a half scalar by value to an array loop.
 The eight variable-length files share four templates in `binop`. The
 four files in `vls` use ordinary C loops with fixed bounds. All twelve
@@ -107,16 +121,17 @@ An update with a float right operand calls for a different computation
 type. Both must produce a frontend diagnostic and leave no image or
 assembly until those forms have typed lowering. Two more cases per ABI
 check that a ninth half argument and a write to the formal itself still
-receive a diagnostic. Two checks reject the inexact integer
-argument 2049 until the mapper can round it to half before selection.
+receive a diagnostic. Two checks reject the inexact integer argument
+2049 to the half minimum builtin until it supports rounded arguments.
 Two more reject conversion of a half value to a 128-bit integer.
 Four check that passing 2049 to `__builtin_ceilf16` or 2049.0
 to `__builtin_copysignf16` still requires a real conversion.
 Four more require a diagnostic when a discarded call would narrow an
 inexact argument or consume a nested half call without a supported cast.
 Two reject a 64-bit integer source for a half store. Two more reject
-that input after a valid first array initializer. F8 cannot represent
-every integer of that width exactly.
+that input after a valid first array initializer. Four more cover
+64-bit integer conversions in a conditional initializer and a named
+half argument. F8 cannot represent every integer of that width exactly.
 
 ## Running the unit
 
@@ -128,7 +143,7 @@ helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop,ternop}`. The 139
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop,ternop}`. The 158
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM

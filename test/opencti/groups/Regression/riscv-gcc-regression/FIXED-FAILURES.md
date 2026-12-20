@@ -865,6 +865,54 @@ the explicit cast from an uncast intermediate sum.
 See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
 under `artifacts/review/riscv/shared-cg/rv64-half-zero-o0/sha256-1c4a062d730dffc521264ea49abd0a1856aa0400e9d7a90075568565ece573bb`.
 
+## RV64 conditional half initializers and calls at `-O0`
+
+On parent `ac22be7c6e`, GCC 14.3.0 compiled 19 distinct programs that
+Open64 rejected before producing WHIRL on both LP64 and LP64D. Seven
+are `cond_arith_run-{1,3,5,7,8,9,10}.c`. The other twelve are
+`cond_fma_fnma_run-{1..6}.c` and `cond_fms_fnms_run-{1..6}.c`.
+All initialize a local half named `expected` in the caller and compare
+it with the kernel output. Only the original programs count as recoveries.
+
+| Symptom | Root cause | Resolution |
+|---|---|---|
+| Five programs stopped at the conditional initializer. Removing the kernel call from diagnostic copies of the other 14 still left a frontend rejection. | The declaration visitor accepted fewer expressions than a store to the same automatic object. | Reuse `Check_half_store_value` at declaration time. Keep the ordinary declaration mapper and conditional lowering. Verify `U4CSELECT`, a two-byte store and reload of the same symbol, and `I4F4NE` in each half loop. |
+| Two callers passed `z[0]` and `z[1]` to a void kernel. Twelve passed an integer factor and also cast that factor to half inside the checking expression. | The visitor checked named half formals in the definition but the fixed-call path expected a half return. The arithmetic operand validator rejected explicit integer-to-half casts. | Use the same visible definition, prototype, type and register checks at each end of a direct call. Validate integer inputs up to 32 bits with the existing conversion checker and keep the rounding operation before multiplication. |
+| The new side-effect and rounding control exited 2 on LP64 after the frontend began admitting the call. LP64D passed. | Payload extraction obscured the conversion helper's return preg. Setting up the first argument overwrote `a0` before the seventh argument read its half payload. | Keep the call and direct return load inside `COMMA` and extract the payload outside. Shared VHO now protects the result. The LP64 assembly copies `a0` to `a6` before loading the output pointer into `a0`. Both arms execute exactly once when chosen. |
+
+**Shared lowering and SimpLight.** The RV64 Clang visitor has no
+SimpLight counterpart. `ConvertCastExpr` uses the existing WHIRL form
+consumed by `vho_lower_comma`. Shared conditional lowering keeps
+side effects in the chosen arm. CG uses normal expansion, allocation,
+frame layout and emission. The corresponding SL and MIPS hooks are
+`Exp_Call`, `Expand_Flop` and `Expand_Store`. No target CG changes.
+
+**New checks** — 44/44 OpenCTI and 80/80 QEMU executions. Each ABI
+ran 19 unmodified programs and a control under both Open64 and GCC,
+plus two expected rejections of 64-bit integer conversions. Across the
+two ABIs the original verification loops cover 102,364 element comparisons
+per compiler, including 10,512 for half. The runs use RV64GC and GNU C99
+for the original inline memory barriers. LLVM compiler-rt supplies the
+conversion helpers. RVV, vector scans and fast math remain deferred.
+
+**Combined rerun** — 405/405 OpenCTI checks, including 375 positive
+cases and 30 expected rejections. All 683 QEMU executions passed.
+LP64 contributed 174 checks and 320 executions. LP64D contributed
+231 checks and 363 executions. Six executions cover additional
+register and storage controls. All 335 prior positive disassemblies
+matched their baselines. All 465 validation images reopened with
+byte-identical `ir_b2a -st -src` output.
+
+**Outside the recovery count.** The LP64D screen also found seven
+conditional add or multiply programs with casts from floating literals
+and eight min/max programs blocked by missing target math headers.
+The latter need a qualified header environment before compiler triage.
+Twenty scatter programs already passed. Four include-only wrappers
+were excluded. No full campaign or vector result is implied.
+
+See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
+under `artifacts/review/riscv/shared-cg/rv64-half-local-o0/sha256-b5c87cebea9b3d69b9cf10c2fde0dd5ec745a6afc70a3be16d4737c4bd2dae98`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |
