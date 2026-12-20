@@ -1883,3 +1883,34 @@ mapped WHIRL; their retained option diagnostics are the before evidence.
 Reviewable sources, phase logs, mapped WHIRL, ELF objects, diagnostic oracles,
 per-case OpenCTI results and the generated-table audit are at
 `artifacts/review/riscv/shared-cg/rv32-scalar-profile-o0/sha256-d3157ae4eaa60bf224f23c2442b16849fa93b1f8ef39b6de2c5db145585e4cdc`.
+
+## Scalar binary16 frontend admission at -O1
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| 26 scalar `_Float16` C/C++ fixtures were rejected at `-O1` although the same projected RV64GC/LP64D inputs passed at `-O0`. | `WhirlGenConsumer::HandleTopLevelDecl` passed the binary16 visitor an ABI-admission flag which required `CodeGenOpts.OptimizationLevel == 0`. The supported type and ABI uses themselves have no optimization-level dependency. | Remove that predicate and update the diagnostic and contracts. Reuse the existing binary16 storage, F4 operations, ABI carriers, mandatory lowering and shared CG. All 26 original cases now compile under the frozen RV64GC/LP64D `-O1` recipe. SimpLight has no equivalent binary16-specific frontend admission gate. |
+
+The full 935-case scalar OpenCTI rerun used the unchanged frozen GCC 13.3.0
+`-O1` baseline (GCC 14.3.0 source suite) and identical source hashes, input
+packets and compile arguments. Mutual passes increased from 779 to 805, and
+GCC-pass/Open64-fail decreased from 86 to 60. `be`, `be.so`, `cg.so`, and
+`ir_b2a` are byte-identical to the original phases. All 55 profile-qualified
+checks reproduced their prior verdicts, leaving nine compiler failures and
+eleven instruction-count differences after 40 qualified passes.
+
+| Remaining symptom | Root cause | Proposed resolution |
+| --- | --- | --- |
+| Four double MIN/MAX expansion failures. | VHO selects F8 MIN/MAX from conditional selects, while RV64 expansion covers F4 only. NaN and signed-zero legality also matters. | Preserve shared VHO semantics and implement legal F8 instruction selection through existing hooks. |
+| Two qualified prefetch scheduler failures. | The shared memory operand query uses the three-operand prefetch layout, while RV64 prefetch has two operands. | Provide the correct target memory operand contract. |
+| Two qualified floating-point memory-width assertions. | The RV64 memory-width hook omits fixed-width FP loads/stores, so shared EBO and scheduler dependence analysis cannot determine their width. | Complete the existing target width hook. |
+| One aggregate argument-register-class failure. | VHO scalarizes an aggregate to an integer payload despite shared call lowering classifying its FP field into a floating register. | Preserve the aggregate ABI classification through the common lowering pipeline. |
+| Eleven CORE-V instruction-count differences. | The current mnemonic-count oracle compares optimized zero-shift, extension and constant expression selections against a distinct sequence. | Qualify the -O1 instruction oracle and prove semantic equivalence before changing selection. |
+
+Three source families on LP64 and LP64D passed all 12 Open64 and 12 GCC
+QEMU executions at `-O0` and `-O1`. Six mapped WHIRL pairs match apart from
+source paths. All 24 mapper-only invocations at `-O0` through `-O3` produced
+the same source-interleaved WHIRL within each source/ABI family. Native
+Zfh/Zhinx/Zfa and LP64F qualification and vector work remain deferred.
+
+Reviewable evidence and the per-case ledger are retained at
+`artifacts/review/riscv/shared-cg/scalar-binary16-o1/sha256-736a7be820b39c4e219812f94377fc91344d05ff767fd5792f2b0f02c323da54`.
