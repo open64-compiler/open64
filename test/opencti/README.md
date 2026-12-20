@@ -49,8 +49,8 @@ scalar check to its stable case ID.
 | `lp64d-scalar.case` | An independent GCC caller checks F8 addition and F4 division, including signed zero, dynamic rounding, and exception flags, under QEMU at all four Open64 optimization levels. It checks the mapped ABI flag and the LP64/LP64D mismatch diagnostic. |
 | `lp64d-hosted.case` | A GCC Linux process loads the Open64 DSO and checks mixed calls, a preempted GOT symbol, two TLS instances, concurrent fetch-and-add, fetch-and-XOR, the full barrier, and unwind across Open64. The ELF evidence checks C encoding, call relaxation, PLT, GOT and TLS relocations, and DWARF line and frame records. |
 | `lp64d-frontend.case` | Native RISC-V Clang produces an LP64D mapped WHIRL image from C. The test retains the source AST, inspection listing, and native code-generation trace, then uses GNU tools to assemble and link a hosted test that executes in QEMU. |
-| `frontend-reject-lp64.case`, `frontend-reject-lp64f.case`, `frontend-reject-ilp32d.case` | At `-O0`, the RISC-V Clang-to-WHIRL frontend reports the requested target and ABI, exits with status 1, and creates no mapped output. |
-| `frontend-accept-lp64d.case` | At `-O0`, the same source produces a mapped image whose `ir_b2a -st -src` trace shows the original addition and `F8ADD`. |
+| `frontend-reject-lp64.case`, `frontend-reject-lp64f.case`, `frontend-reject-ilp32f.case` | At `-O0`, the RISC-V Clang-to-WHIRL frontend reports the requested target and ABI, exits with status 1, and creates no mapped output. |
+| `frontend-accept-lp64d.case`, `frontend-accept-ilp32d.case` | At `-O0`, the same source produces a mapped image whose `ir_b2a -st -src` trace shows the original addition and `F8ADD`. |
 | `asm-rvv-add-u32.case` | The source frontend feeds a scalar counted loop to native CG. The assembly and disassembly show hardware VL, unmasked vector loads/add/store, and VL-based address increments. RV64GC diagnoses the same vector leaf before publishing assembly. |
 | `qemu-rvv-add-u32.case` | The GNU-linked RVV 1.0 executable runs at confirmed VLEN 128 and VLEN 256. A scalar GCC oracle checks zero length, uneven tails, unsigned lane wraparound, aliasing of the two inputs, and all guard elements. |
 | `reject-rvv-unqualified-destination.case` | Native CG diagnoses a missing `restrict` destination before publishing assembly. |
@@ -187,3 +187,16 @@ table replay can use `OPEN64_RV64_TABLES_A` and `OPEN64_RV64_TABLES_B` for
 two previously generated build directories. The optional
 `OPEN64_RV64_TEST_CPPFLAGS` and `OPEN64_RV64_TEST_LIB` apply only to the
 local probe compile and link.
+
+### RV32 scalar profile and expected-diagnostic checks
+
+The `Regression/Open64/RISCVScalarProfiles` unit uses the unmodified
+GCC fixtures from `OPEN64_SCALAR_PROFILE_TESTSUITE` (a directory containing
+the original source basenames). It uses the same RV32 driver, frontend,
+LLVM tools and GCC oracle settings as `RISCV32CoreV`, plus
+`OPEN64_GCC_RISCV_COMPAT_INCLUDE` and `OPEN64_QEMU_RISCV32`.
+The unit compares expected diagnostic source locations and categories,
+checks exact cache-management and pack mnemonics, assembles ELF32 objects,
+reopens mapped WHIRL with `ir_b2a -st -src`, and exercises defined RV32
+packing and GNU apply calls on ILP32 and ILP32D under QEMU.
+The separate RV64 crypto negative cases use their original ISA/ABI profiles.

@@ -47,6 +47,7 @@ const char *Abi_Name(TARGET_ABI abi)
 {
   switch (abi) {
     case ABI_ilp32: return "ilp32";
+    case ABI_ilp32d: return "ilp32d";
     case ABI_lp64: return "lp64";
     case ABI_lp64d: return "lp64d";
     default: return "undefined";
@@ -74,6 +75,18 @@ const char *Isa_Name(TARGET_ISA isa)
     case TARGET_ISA_rv64gc_zbb: return "rv64gc_zbb";
     case TARGET_ISA_rv64gc_zbkb: return "rv64gc_zbkb";
     case TARGET_ISA_rv64gc_ztso: return "rv64gc_ztso";
+    case TARGET_ISA_rv32imac: return "rv32imac";
+    case TARGET_ISA_rv32gc: return "rv32gc";
+    case TARGET_ISA_rv32gc_zicbom: return "rv32gc_zicbom";
+    case TARGET_ISA_rv32gc_zicbop: return "rv32gc_zicbop";
+    case TARGET_ISA_rv32gc_zicboz: return "rv32gc_zicboz";
+    case TARGET_ISA_rv32gc_zbkb: return "rv32gc_zbkb";
+    case TARGET_ISA_rv32gc_zknd: return "rv32gc_zknd";
+    case TARGET_ISA_rv32gc_zkne: return "rv32gc_zkne";
+    case TARGET_ISA_rv32gc_zksed: return "rv32gc_zksed";
+    case TARGET_ISA_rv64gc_zknd: return "rv64gc_zknd";
+    case TARGET_ISA_rv64gc_zkne: return "rv64gc_zkne";
+    case TARGET_ISA_rv64gc_zksed: return "rv64gc_zksed";
     default: return "undefined";
   }
 }
@@ -93,7 +106,7 @@ void Preconfigure_Target(void)
 // Determine the default ABI for callers that select only an ISA.
 static TARGET_ABI Default_ABI(INT isa)
 {
-  if (RISCV_Is_RV32_ISA(isa)) return ABI_ilp32;
+  if (RISCV_Is_RV32_ISA(isa)) return RV64_Has_FD(isa) ? ABI_ilp32d : ABI_ilp32;
   return RV64_Has_FD(isa) ? ABI_lp64d : ABI_lp64;
 }
 
@@ -102,9 +115,9 @@ static TARGET_ABI Default_ABI(INT isa)
 static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
 {
   const bool has_fd = RV64_Has_FD(isa);
-  const bool supported = abi == Default_ABI(isa) ||
-                         (has_fd && isa != TARGET_ISA_rv64gcv && abi == ABI_lp64);
   const bool rv32 = RISCV_Is_RV32_ISA(isa);
+  const bool supported = abi == Default_ABI(isa) ||
+      (has_fd && isa != TARGET_ISA_rv64gcv && abi == (rv32 ? ABI_ilp32 : ABI_lp64));
   if (is_64bit == rv32 || !supported ||
       (!rv32 && isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima &&
        isa != TARGET_ISA_rv64imac && !has_fd) ||
@@ -147,6 +160,30 @@ void Configure_Target(void)
     isa = TARGET_ISA_rv32i_xcvmac;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i_xcvelw") == 0) {
     isa = TARGET_ISA_rv32i_xcvelw;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32imac") == 0) {
+    isa = TARGET_ISA_rv32imac;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc") == 0) {
+    isa = TARGET_ISA_rv32gc;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zicbom") == 0) {
+    isa = TARGET_ISA_rv32gc_zicbom;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zicbop") == 0) {
+    isa = TARGET_ISA_rv32gc_zicbop;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zicboz") == 0) {
+    isa = TARGET_ISA_rv32gc_zicboz;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zbkb") == 0) {
+    isa = TARGET_ISA_rv32gc_zbkb;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zknd") == 0) {
+    isa = TARGET_ISA_rv32gc_zknd;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zkne") == 0) {
+    isa = TARGET_ISA_rv32gc_zkne;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32gc_zksed") == 0) {
+    isa = TARGET_ISA_rv32gc_zksed;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zknd") == 0) {
+    isa = TARGET_ISA_rv64gc_zknd;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zkne") == 0) {
+    isa = TARGET_ISA_rv64gc_zkne;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zksed") == 0) {
+    isa = TARGET_ISA_rv64gc_zksed;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64ima") == 0) {
     isa = TARGET_ISA_rv64ima;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64imac") == 0) {
@@ -178,6 +215,8 @@ void Configure_Target(void)
   if (ABI_Name != NULL) {
     if (strcmp(ABI_Name, "ilp32") == 0) {
       abi = ABI_ilp32;
+    } else if (strcmp(ABI_Name, "ilp32d") == 0) {
+      abi = ABI_ilp32d;
     } else if (strcmp(ABI_Name, "lp64") == 0) {
       abi = ABI_lp64;
     } else if (strcmp(ABI_Name, "lp64d") == 0) {

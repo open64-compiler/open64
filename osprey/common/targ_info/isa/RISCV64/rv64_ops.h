@@ -17,10 +17,12 @@
   X(addw, 0x0000003b) X(subw, 0x4000003b) \
   X(sllw, 0x0000103b) X(srlw, 0x0000503b) X(sraw, 0x4000503b)
 
-#define RV64_M_R(X) \
+#define RISCV_M_R(X) \
   X(mul, 0x02000033) X(mulh, 0x02001033) X(mulhsu, 0x02002033) \
   X(mulhu, 0x02003033) X(div, 0x02004033) X(divu, 0x02005033) \
-  X(rem, 0x02006033) X(remu, 0x02007033) X(mulw, 0x0200003b) \
+  X(rem, 0x02006033) X(remu, 0x02007033)
+#define RV64_M_R(X) RISCV_M_R(X) \
+  X(mulw, 0x0200003b) \
   X(divw, 0x0200403b) X(divuw, 0x0200503b) X(remw, 0x0200603b) \
   X(remuw, 0x0200703b)
 
@@ -116,6 +118,9 @@
   X(fle_s, 0xa0000053) \
   X(feq_d, 0xa2002053) X(flt_d, 0xa2001053) X(fle_d, 0xa2000053)
 // Bits 14:12 select the rounding mode for each FP-to-integer operation.
+#define RISCV_FP_INT_WORD_MODES(F, X) \
+  F(X, w_s, w, s, 0xc0000053) F(X, wu_s, wu, s, 0xc0100053) \
+  F(X, w_d, w, d, 0xc2000053) F(X, wu_d, wu, d, 0xc2100053)
 #define RV64_FP_INT_MODES(F, X) \
   F(X, w_s, w, s, 0xc0000053) F(X, wu_s, wu, s, 0xc0100053) \
   F(X, l_s, l, s, 0xc0200053) F(X, lu_s, lu, s, 0xc0300053) \
@@ -132,6 +137,10 @@
 #define RV64_FP_TO_INT(X) RV64_FP_TRUNC_INT(X) RV64_FP_DYNAMIC_INT(X) \
   RV64_FP_INT_MODES(RV64_FP_INT_RNE, X) RV64_FP_INT_MODES(RV64_FP_INT_RDN, X) \
   RV64_FP_INT_MODES(RV64_FP_INT_RUP, X) RV64_FP_INT_MODES(RV64_FP_INT_RMM, X)
+#define RISCV_FP_TO_INT_WORD(X) \
+  RISCV_FP_INT_WORD_MODES(RV64_FP_INT_RTZ, X) RISCV_FP_INT_WORD_MODES(RV64_FP_INT_DYN, X) \
+  RISCV_FP_INT_WORD_MODES(RV64_FP_INT_RNE, X) RISCV_FP_INT_WORD_MODES(RV64_FP_INT_RDN, X) \
+  RISCV_FP_INT_WORD_MODES(RV64_FP_INT_RUP, X) RISCV_FP_INT_WORD_MODES(RV64_FP_INT_RMM, X)
 #define RV64_FP_FROM_INT(X) \
   X(fcvt_s_w, 0xd0007053) X(fcvt_s_wu, 0xd0107053) \
   X(fcvt_s_l, 0xd0207053) X(fcvt_s_lu, 0xd0307053) \
@@ -202,7 +211,8 @@
   X(prefetch_i, 0x00006013) X(prefetch_r, 0x00106013) X(prefetch_w, 0x00306013)
 #define RV64_CACHE_BLOCK(X) RV64_ZICBOM(X) RV64_ZICBOZ(X)
 
-#define RV64_ZBKB_PACK(X) X(pack, 0x08004033) X(packh, 0x08007033) X(packw, 0x0800403b)
+#define RISCV_ZBKB_PACK(X) X(pack, 0x08004033) X(packh, 0x08007033)
+#define RV64_ZBKB_PACK(X) RISCV_ZBKB_PACK(X) X(packw, 0x0800403b)
 
 #define RV64_ZBB_CTZ(X) X(ctz, 0x60101013) X(ctzw, 0x6010101b)
 

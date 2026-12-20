@@ -924,11 +924,11 @@ add_file_args_first (string_list_t *args, phases_t index)
                                         : "riscv64-unknown-linux-gnu");
       add_string(args, "-target-abi");
       add_string(args, RISCV_ABI_Option());
-      if (!rv32) {
+      if (RISCV_Has_M()) {
         add_string(args, "-target-feature");
         add_string(args, "+m");
       }
-      if (!rv32 && isa != ISA_RV64IM) {
+      if (RISCV_Has_A()) {
         add_string(args, "-target-feature");
         add_string(args, "+a");
       }
@@ -938,15 +938,13 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, (char *)corev);
       }
       const char *extension_feature = RISCV_GC_Extension_Feature();
-      const boolean has_c = isa == ISA_RV64IMAFDC || isa == ISA_RV64GC ||
-                            isa == ISA_RV64GCV || extension_feature != NULL;
-      if (has_c || isa == ISA_RV64GZK) {
+      if (RISCV_Has_FD()) {
         add_string(args, "-target-feature");
         add_string(args, "+f");
         add_string(args, "-target-feature");
         add_string(args, "+d");
       }
-      if (has_c || isa == ISA_RV64IMAC) {
+      if (RISCV_Has_C()) {
         add_string(args, "-target-feature");
         add_string(args, "+c");
       }

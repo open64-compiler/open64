@@ -2154,7 +2154,8 @@ RV64_ABI_Value_Rejection(TY_IDX type, bool argument = false, bool outgoing = fal
   if (RV64_Floating_Mtype(TY_mtype(type)) && !RV64_Real_Registers_Enabled(TY_mtype(type))) {
     return "RV64 CG does not support floating-point or complex values";
   }
-  if (Is_Target_32bit() && (!Is_Simple_Type(Ty_Table[type]) || TY_size(type) > 4)) {
+  if (Is_Target_32bit() && (!Is_Simple_Type(Ty_Table[type]) ||
+      (TY_size(type) > 4 && !RV64_LP64D_Real(TY_mtype(type))))) {
     return "RV32I CG does not yet support aggregate or multi-register arguments and returns";
   }
   if ((outgoing && RV64_Indirect_Aggregate(type)) ||

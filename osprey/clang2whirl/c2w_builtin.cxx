@@ -1309,23 +1309,27 @@ WhirlExprBuilder::Convert_CORE_V_Builtin(const CallExpr *expr,
   return Result::nwNone();
 }
 
-// The RV64 GNU argument record stores the original stack pointer, then
-// a0-a7 and (for the hard-float ABI) fa0-fa7, all in XLEN-sized slots.
+// The RISC-V GNU argument record stores the original stack pointer, then
+// a0-a7 in XLEN-sized slots. The double-float ABI aligns fa0-fa7 to eight
+// bytes and uses eight-byte slots independently of XLEN.
 // Construct ordinary WHIRL arguments and a temporary stack copy. The shared
 // call lowerer assigns each bank, and the usual frame restores the stack.
-// The result block preserves both candidate return banks for builtin_return
-// in a GCC-compatible consumer. No source function signature is assumed.
+// A used result is stored in the ABI-specific automatic capsule before
+// restoring the stack. No source function signature is assumed.
 Result
 WhirlExprBuilder::Convert_RV64_Apply(const CallExpr *expr, BOOL retv)
 {
   const SRCPOS position = SetSrcPos(getLocation(expr));
   const TY_IDX pointer_ty = _builder->TB().ConvertType(expr->getType());
-  const TY_IDX word_ty = MTYPE_To_TY(MTYPE_U8);
+  const INT word_size = Pointer_Size;
+  const TYPE_ID word_mtype = Is_Target_32bit() ? MTYPE_U4 : MTYPE_U8;
+  const TY_IDX word_ty = MTYPE_To_TY(word_mtype);
   const TY_IDX real_ty = MTYPE_To_TY(MTYPE_F8);
-  const bool hard_float = Target_ABI == ABI_lp64d;
+  const bool hard_float = RISCV_Hard_Float_ABI();
   const INT integer_count = MAX_NUMBER_OF_INT_REGISTER_PARAMETERS;
   const INT fp_count = hard_float ? MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS : 0;
   const INT count = integer_count + fp_count;
+  const INT fp_base = (word_size * (1 + integer_count) + 7) & ~7;
 
   WN *block = WhirlBlockUtil::nwBlock();
   auto append = [&](WN *wn) {
@@ -1371,7 +1375,9 @@ WhirlExprBuilder::Convert_RV64_Apply(const CallExpr *expr, BOOL retv)
   WN_Set_Call_Default_Flags(call);
   for (INT i = 0; i < count; ++i) {
     const TY_IDX ty = i < integer_count ? word_ty : real_ty;
-    WN *value = WN_Iload(TY_mtype(ty), 8 * (1 + i), ty, WN_COPY_Tree(args));
+    const INT offset = i < integer_count ? word_size * (1 + i) :
+                       fp_base + 8 * (i - integer_count);
+    WN *value = WN_Iload(TY_mtype(ty), offset, ty, WN_COPY_Tree(args));
     WN_kid(call, i) = WGEN_CreateParm(TY_mtype(ty), value, ty);
   }
   WN_Delete(args);
@@ -1381,18 +1387,25 @@ WhirlExprBuilder::Convert_RV64_Apply(const CallExpr *expr, BOOL retv)
   ST *result = NULL;
   if (retv) {
     TY_IDX record;
-    TY_Init(New_TY(record), hard_float ? 32 : 16, KIND_STRUCT, MTYPE_M,
-            Save_Str(".apply.result"));
-    Set_TY_align(record, 8);
+    // GCC RV32 stores a0 and, for ILP32D, fa0 at offset eight.
+    // Preserve the established RV64 result capsule for existing callers.
+    const INT integer_results = Is_Target_32bit() ? 1 : 2;
+    const INT fp_results = hard_float ? integer_results : 0;
+    const INT fp_result_base = (integer_results * word_size + 7) & ~7;
+    const INT result_size = fp_results ? fp_result_base + 8 * fp_results :
+                            integer_results * word_size;
+    TY_Init(New_TY(record), result_size, KIND_STRUCT, MTYPE_M, Save_Str(".apply.result"));
+    Set_TY_align(record, hard_float ? 8 : word_size);
     result = Create_tmp_sym(record, ".apply.result", position);
     Set_ST_addr_saved(result);
-    // The capsule has a0/a1 followed by fa0/fa1 when the ABI uses FPRs.
-    // These dedicated PREGs are read before any further call.
-    for (INT i = 0; i < (hard_float ? 4 : 2); ++i) {
-      const TY_IDX ty = i < 2 ? word_ty : real_ty;
-      const PREG_NUM preg = i < 2 ? First_Int_Preg_Return_Offset + i :
-                                   First_Float_Preg_Return_Offset + i - 2;
-      append(WN_Stid(TY_mtype(ty), 8 * i, result, ty,
+    // Read the dedicated return PREGs before any further call.
+    for (INT i = 0; i < integer_results + fp_results; ++i) {
+      const TY_IDX ty = i < integer_results ? word_ty : real_ty;
+      const PREG_NUM preg = i < integer_results ? First_Int_Preg_Return_Offset + i :
+                                   First_Float_Preg_Return_Offset + i - integer_results;
+      const INT offset = i < integer_results ? word_size * i :
+                         fp_result_base + 8 * (i - integer_results);
+      append(WN_Stid(TY_mtype(ty), offset, result, ty,
                      WN_LdidPreg(TY_mtype(ty), preg)));
     }
   }

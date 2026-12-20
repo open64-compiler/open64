@@ -268,12 +268,12 @@ Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
     }
     return false;
   };
-  std::string declarations;
+  std::string declarations =
+      "#if !__has_builtin(__builtin_apply)\n"
+      "void *__builtin_apply(void *, void *, unsigned long);\n"
+      "#endif\n";
   if (!rv32) {
-    declarations =
-        "#if !__has_builtin(__builtin_apply)\n"
-        "void *__builtin_apply(void *, void *, unsigned long);\n"
-        "#endif\n"
+    declarations +=
         "#if !__has_builtin(__builtin_exit)\n"
         "void __builtin_exit(int) __attribute__((__noreturn__));\n"
         "#endif\n"
@@ -302,21 +302,24 @@ Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
 #include "c2w_half_rounding.def"
 #undef C2W_HALF_ROUNDING
 #endif
-    if (enabled("zbkb"))
-      declarations +=
-          "unsigned long __builtin_riscv_pack(unsigned long, unsigned long);\n"
-          "unsigned long __builtin_riscv_packh(unsigned long, unsigned long);\n"
-          "unsigned long __builtin_riscv_packw(unsigned long, unsigned long);\n";
-    if (enabled("zicbom"))
-      declarations +=
-          "void __builtin_riscv_zicbom_cbo_clean(const volatile void *);\n"
-          "void __builtin_riscv_zicbom_cbo_flush(const volatile void *);\n"
-          "void __builtin_riscv_zicbom_cbo_inval(const volatile void *);\n";
-    if (enabled("zicboz"))
-      declarations += "void __builtin_riscv_zicboz_cbo_zero(volatile void *);\n";
-    if (enabled("zicbop"))
-      declarations += "int __builtin_riscv_zicbop_cbo_prefetchi(unsigned long);\n";
   }
+  // The pack and CMO operand types are XLEN or pointers on either width.
+  if (enabled("zbkb")) {
+    declarations +=
+        "unsigned long __builtin_riscv_pack(unsigned long, unsigned long);\n"
+        "unsigned long __builtin_riscv_packh(unsigned long, unsigned long);\n";
+    if (!rv32)
+      declarations += "unsigned long __builtin_riscv_packw(unsigned long, unsigned long);\n";
+  }
+  if (enabled("zicbom"))
+    declarations +=
+        "void __builtin_riscv_zicbom_cbo_clean(const volatile void *);\n"
+        "void __builtin_riscv_zicbom_cbo_flush(const volatile void *);\n"
+        "void __builtin_riscv_zicbom_cbo_inval(const volatile void *);\n";
+  if (enabled("zicboz"))
+    declarations += "void __builtin_riscv_zicboz_cbo_zero(volatile void *);\n";
+  if (enabled("zicbop"))
+    declarations += "int __builtin_riscv_zicbop_cbo_prefetchi(unsigned long);\n";
   if (rv32) {
     // Clang provides part of XCValu with different prototypes. Use private
     // names so Sema type-checks both families using the same GCC-compatible

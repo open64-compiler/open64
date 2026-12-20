@@ -1843,3 +1843,43 @@ raises that count to 21 per ABI.
 | Symptom | Root cause | Required support |
 | --- | --- | --- |
 | `pr111935.c`, `scalar_move-10.c`, and `vlmul_ext-2.c` fail before producing WHIRL. | The baseline Clang 11 resource directory lacks the RVV intrinsic header. The Clang 19 mapper can parse the intrinsics with LLVM headers, then rejects scalable vector lowering. | Define a compatible scalable-vector WHIRL representation for the existing RVV load, lane extraction, LMUL extension, vector signatures and gather requirements before connecting the newer frontend to CG. |
+
+## RV32 scalar profiles and intentional diagnostics at `-O0`
+
+The PR #316 OpenCTI handoff projected 41 RV32 scalar sources onto
+RV64GC/LP64D. All 32 scalar CORE-V inputs match the existing GCC 14.3
+qualification sources byte for byte. The remaining nine inputs require
+RV32 extension and ABI admission. Seven separate P1 fixtures intentionally
+reject compilation. Their original frozen screen scores remain historical
+evidence.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| 32 scalar CORE-V cases reported unknown or unavailable builtins in the RV64 screen. | The run selected RV64GC/LP64D instead of RV32 XCValu, XCVmac, XCVelw, or the negative RV32I profile. | Reuse the existing scalar CORE-V implementations and the enrolled checks at the saved RV32/ILP32 profiles. All 32 pass, including 52 expected diagnostic locations and 22 conversion-warning locations. |
+| `cmo-zicbom-2.c`, `cmo-zicbop-2.c`, and `cmo-zicboz-2.c` stopped at driver ISA admission. | The driver and generated instruction tables described only RV64 cache-management profiles. The expansion used a fixed U8 address carrier. | Admit the RV32 GC profiles, forward their features, and reuse the existing cache and prefetch expansion with the target pointer machine type. Both compilers produce ELF32 objects and match all 21 requested CMO instruction occurrences. |
+| `zbkb32.c` stopped at the RV32 Zbkb ISA option. | Zbkb pack/packh declarations and generated ISA membership were RV64-only. | Share the two XLEN-independent TOPs and native operand declarations. Packw remains RV64-only. Both objects contain one pack and one packh and the defined bit-pattern checks pass under QEMU. |
+| `pr114639-3.c` and `pr114639-4.c` failed driver and frontend ABI admission. | The RV32 profile list omitted IMAC, GC and ILP32D. The existing GNU apply builder used eight-byte integer slots independently of XLEN. | Resolve ISA, pointer model and double-float ABI independently through the existing target tables. Use four-byte integer argument slots, eight-byte aligned FP slots (first at offset 40), and a native RV32 result capsule. Shared call lowering assigns the GPR/FPR banks and frame. Both original GNU89 fixtures compile; defined apply probes run on ILP32 and ILP32D against GCC. |
+| `zknd32.c`, `zkne32.c`, `zksed32.c` failed before the intended operand errors. | The driver did not admit the individually requested crypto extensions or ILP32D; the fixed RV64 screen expected compilation success. | Forward the exact extension and ABI to Clang, and use explicit source-line diagnostic oracles. All 18 intended errors match GCC's source locations and Clang's constant/range categories. Positive crypto instruction lowering remains outside this diagnostic batch. |
+| `target-attr-bad-04.c`, `-08.c`, `-09.c`, and `-10.c` were recorded as compile errors. | They deliberately violate the string and unique-attribute contract, and the screen required compiler success. | Use explicit expected-error oracles on RV64GC/LP64. All four intended source locations pass. |
+| `zknd64.c`, `zkne64.c`, and `zksed64.c` were recorded as compile errors and their exact ISA spellings were previously rejected. | The old screen checked compiler exit success and the driver admitted only a combined crypto profile. | Admit the individual RV64 GC extension spellings and forward their Clang feature. All 12 required operand errors are checked on the original profiles at -O0. |
+| The shared subset generator assigned a TOP to only one ISA branch. | RV32 and RV64 profiles share many opcodes but the generator could only inherit from a single parent. | Extend the common generator with explicit additional membership for a previously declared TOP. Preserve all 13 legacy subset memberships and TOP numbering. Six new RV32 subsets contain only valid shared-width operations and the requested extensions. |
+
+The final qualification passed 111 OpenCTI checks: 38 CORE-V, 18 scalar
+profile checks (nine P2, seven P1, and two defined ABI probes), five frontend
+ABI admission checks, and 50 existing RV64 scalar legacy checks. All 41
+P2 inputs pass their intended rules (21 successful compilations and 20 expected
+rejections); 70 error locations and 22 warning locations match. All seven P1
+inputs pass at their exact profiles, matching 16 error locations. All 96
+QEMU executions passed. Cache fixtures contain absolute addresses and are
+compile-only. CORE-V instructions, especially XCVelw, require hardware/event-unit
+runtime qualification beyond current QEMU support. Vector work remains deferred.
+
+The complete mapped RV32 ILP32D apply trace shows U4 loads at offsets 4–32,
+F8 loads at offsets 40–96, the indirect call and stack restoration. The
+RV64 GNU89 apply control has identical reopened WHIRL and assembly before
+and after the change. The original RV32 profiles stopped before producing
+mapped WHIRL; their retained option diagnostics are the before evidence.
+
+Reviewable sources, phase logs, mapped WHIRL, ELF objects, diagnostic oracles,
+per-case OpenCTI results and the generated-table audit are at
+`artifacts/review/riscv/shared-cg/rv32-scalar-profile-o0/sha256-d3157ae4eaa60bf224f23c2442b16849fa93b1f8ef39b6de2c5db145585e4cdc`.

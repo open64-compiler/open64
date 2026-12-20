@@ -39,6 +39,29 @@ int main()
                     RV64_FP_MEMORY(RV64_TOP) RV64_FP_CONVERSIONS(RV64_TOP)
                     RV64_FP_MOVES(RV64_TOP) RV64_FP_NEGATE(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(rv64gcv, RV64_VECTOR(RV64_TOP) TOP_UNDEFINED);
+  // RV32 profiles inherit the base integer TOPs with a 32-bit GPR class.
+  // Reuse only instructions that are valid on both XLENs.
+  ISA_SUBSET rv32imac = ISA_Subset_Create(rv32i, "rv32imac");
+  ISA_SUBSET rv32gc = ISA_Subset_Create(rv32imac, "rv32gc");
+  ISA_SUBSET rv32zicbom = ISA_Subset_Create(rv32gc, "rv32gc_zicbom");
+  ISA_SUBSET rv32zicbop = ISA_Subset_Create(rv32gc, "rv32gc_zicbop");
+  ISA_SUBSET rv32zicboz = ISA_Subset_Create(rv32gc, "rv32gc_zicboz");
+  ISA_SUBSET rv32zbkb = ISA_Subset_Create(rv32gc, "rv32gc_zbkb");
+  Instruction_Group_Additional(rv32imac, RISCV_M_R(RV64_TOP)
+      RV64_ATOMIC_WORD(RV64_TOP) TOP_lr_w, TOP_lr_w_aq, TOP_lr_w_aqrl,
+      TOP_sc_w, TOP_sc_w_rl, RV64_FENCE(RV64_TOP)
+      TOP_cmpxchg_rmw_w, TOP_cmpxchg_masked_w, TOP_atomic_masked_rmw_w,
+      TOP_atomic_nand_w, TOP_UNDEFINED);
+  Instruction_Group_Additional(rv32gc, RV64_FP(RV64_TOP)
+      RV64_FP_COMPARE(RV64_TOP) RV64_FP_MEMORY(RV64_TOP)
+      RV64_FP_NEGATE(RV64_TOP) RV64_FP_CONVERT(RV64_TOP)
+      RISCV_FP_TO_INT_WORD(RV64_TOP) TOP_fmv_w_x, TOP_fmv_x_w,
+      TOP_fcvt_s_w, TOP_fcvt_s_wu, TOP_fcvt_d_w, TOP_fcvt_d_wu,
+      TOP_UNDEFINED);
+  Instruction_Group_Additional(rv32zicbom, RV64_ZICBOM(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group_Additional(rv32zicbop, RV64_ZICBOP(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group_Additional(rv32zicboz, RV64_ZICBOZ(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group_Additional(rv32zbkb, RISCV_ZBKB_PACK(RV64_TOP) TOP_UNDEFINED);
   ISA_Subset_End();
   return 0;
 }

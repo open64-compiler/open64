@@ -15,22 +15,22 @@
 #define RV64_LAST_FPR_PREG 64
 #define RV64_FIRST_FP_PARAM_PREG (RV64_FIRST_FPR_PREG + 10)
 #define RV64_LAST_FP_PARAM_PREG (RV64_FIRST_FPR_PREG + 17)
-#define Float_Preg_Min_Offset (Target_ABI == ABI_lp64d ? RV64_FIRST_FPR_PREG : 1)
-#define Float_Preg_Max_Offset (Target_ABI == ABI_lp64d ? RV64_LAST_FPR_PREG : 0)
+#define Float_Preg_Min_Offset (RISCV_Hard_Float_ABI() ? RV64_FIRST_FPR_PREG : 1)
+#define Float_Preg_Max_Offset (RISCV_Hard_Float_ABI() ? RV64_LAST_FPR_PREG : 0)
 #define Branch_Preg_Min_Offset 1
 #define Branch_Preg_Max_Offset 0
 #define Fcc_Preg_Min_Offset 1
 #define Fcc_Preg_Max_Offset 0
-#define Last_Dedicated_Preg_Offset (Target_ABI == ABI_lp64d ? RV64_LAST_FPR_PREG : Int_Preg_Max_Offset)
+#define Last_Dedicated_Preg_Offset (RISCV_Hard_Float_ABI() ? RV64_LAST_FPR_PREG : Int_Preg_Max_Offset)
 
 #define First_Int_Preg_Return_Offset 11
 #define Last_Int_Preg_Return_Offset 12
 #define First_Int_Preg_Param_Offset 11
 #define Last_Int_Preg_Param_Offset 18
-#define First_Float_Preg_Return_Offset (Target_ABI == ABI_lp64d ? RV64_FIRST_FP_PARAM_PREG : 1)
-#define Last_Float_Preg_Return_Offset (Target_ABI == ABI_lp64d ? RV64_FIRST_FP_PARAM_PREG + 1 : 0)
-#define First_Float_Preg_Param_Offset (Target_ABI == ABI_lp64d ? RV64_FIRST_FP_PARAM_PREG : 1)
-#define Last_Float_Preg_Param_Offset (Target_ABI == ABI_lp64d ? RV64_LAST_FP_PARAM_PREG : 0)
+#define First_Float_Preg_Return_Offset (RISCV_Hard_Float_ABI() ? RV64_FIRST_FP_PARAM_PREG : 1)
+#define Last_Float_Preg_Return_Offset (RISCV_Hard_Float_ABI() ? RV64_FIRST_FP_PARAM_PREG + 1 : 0)
+#define First_Float_Preg_Param_Offset (RISCV_Hard_Float_ABI() ? RV64_FIRST_FP_PARAM_PREG : 1)
+#define Last_Float_Preg_Param_Offset (RISCV_Hard_Float_ABI() ? RV64_LAST_FP_PARAM_PREG : 0)
 #define Stack_Pointer_Preg_Offset 3
 #define Frame_Pointer_Preg_Offset 9
 // The ABI reserves x4 for the current thread's TLS pointer.
@@ -52,10 +52,10 @@ static inline BOOL RV64_Real_Registers_Enabled(TYPE_ID mtype)
     return RV64_Has_FD(Target_ISA) && (mtype == MTYPE_F4 || mtype == MTYPE_F8);
 }
 
-// The implemented hard-float scalar widths fit the LP64D ABI_FLEN.
+// Both double-float ABIs provide 64-bit ABI_FLEN for named reals.
 static inline BOOL RV64_LP64D_Real(TYPE_ID mtype)
 {
-    return Target_ABI == ABI_lp64d && (mtype == MTYPE_F4 || mtype == MTYPE_F8);
+    return RISCV_Hard_Float_ABI() && (mtype == MTYPE_F4 || mtype == MTYPE_F8);
 }
 
 // A named single-precision complex formal uses two consecutive FP argument

@@ -15,6 +15,10 @@ int main()
   const int ilp32_profile = (1 << ISA_SUBSET_rv32i) |
       (1 << ISA_SUBSET_rv32i_xcvalu) | (1 << ISA_SUBSET_rv32i_xcvmac) |
       (1 << ISA_SUBSET_rv32i_xcvelw);
+  const int rv32_fd_profiles = (1 << ISA_SUBSET_rv32gc) |
+      (1 << ISA_SUBSET_rv32gc_zicbom) | (1 << ISA_SUBSET_rv32gc_zicbop) |
+      (1 << ISA_SUBSET_rv32gc_zicboz) | (1 << ISA_SUBSET_rv32gc_zbkb);
+  const int rv32_integer_profiles = ilp32_profile | (1 << ISA_SUBSET_rv32imac);
   const int integer_profiles = (1 << ISA_SUBSET_rv64im) | (1 << ISA_SUBSET_rv64ima);
   const int fd_profiles = (1 << ISA_SUBSET_rv64gc) | (1 << ISA_SUBSET_rv64gc_zicbom) |
                           (1 << ISA_SUBSET_rv64gc_zicbop) | (1 << ISA_SUBSET_rv64gc_zicboz) |
@@ -24,10 +28,10 @@ int main()
   const ISA_REGISTER_CLASS fpr = ISA_Register_Class_Create("float", 64, true, false);
   const ISA_REGISTER_CLASS vr = ISA_Register_Class_Create("vector", 128, true, false);
   ISA_Register_Set(gpr, 0, 31, "x%d", NULL, integer_profiles | fd_profiles | vector_profile);
-  ISA_Register_Set(gpr, 0, 31, "x%d", NULL, ilp32_profile, 32);
-  ISA_Register_Set(fpr, 0, 0, "f%d", NULL, integer_profiles | ilp32_profile);
-  ISA_Register_Set(fpr, 0, 31, "f%d", NULL, fd_profiles | vector_profile);
-  ISA_Register_Set(vr, 0, 0, "v%d", NULL, ilp32_profile | integer_profiles | fd_profiles);
+  ISA_Register_Set(gpr, 0, 31, "x%d", NULL, rv32_integer_profiles | rv32_fd_profiles, 32);
+  ISA_Register_Set(fpr, 0, 0, "f%d", NULL, integer_profiles | rv32_integer_profiles);
+  ISA_Register_Set(fpr, 0, 31, "f%d", NULL, fd_profiles | rv32_fd_profiles | vector_profile);
+  ISA_Register_Set(vr, 0, 0, "v%d", NULL, rv32_integer_profiles | rv32_fd_profiles | integer_profiles | fd_profiles);
   ISA_Register_Set(vr, 0, 31, "v%d", NULL, vector_profile);
   const int mask_reg[] = {0};
   ISA_Register_Subclass_Create("v0", vr, 1, mask_reg, NULL);

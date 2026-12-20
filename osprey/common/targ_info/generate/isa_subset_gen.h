@@ -62,7 +62,11 @@
 //  void Instruction_Group( ISA_SUBSET subset, ... )
 //      Lists the instructions the given <subset>.  Subsequent arguments are
 //      TOPs, terminating in TOP_UNDEFINED.  These instructions are also
-//      added to all supersets of <subset>.
+//      inherited by descendants of <subset>.
+//
+//  void Instruction_Group_Additional(ISA_SUBSET subset, ...)
+//      Admit existing TOPs in an additional ISA branch. List TOPs after
+//      their primary Instruction_Group; descendants inherit membership.
 //
 //  void ISA_Subset_End(void)
 //      Complete processing.
@@ -94,6 +98,7 @@ typedef struct isa_subset *ISA_SUBSET;
 ISA_SUBSET ISA_Subset_Create( ISA_SUBSET subset, const char* name );
 void ISA_Subset_Create_Only_One( const char* name );
 void Instruction_Group( ISA_SUBSET isa_subset, ... );
+void Instruction_Group_Additional(ISA_SUBSET subset, ...);
 void ISA_Subset_End(void);
 
 #ifdef __cplusplus

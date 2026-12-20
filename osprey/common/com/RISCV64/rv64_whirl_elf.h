@@ -5,6 +5,7 @@
 #define OPEN64_RV64_WHIRL_ELF_H
 
 #include <stdint.h>
+#include "defs.h"
 #include "elf_stuff.h"
 
 enum {
@@ -13,6 +14,10 @@ enum {
   RV64_WHIRL_FLAGS = 0,
   RV64_WHIRL_LP64D_FLAGS = 0x4
 };
+
+// Resolve ELF32 using the configured ABI, or a compatible standalone default.
+// An ABI mismatch returns an undefined ISA for the shared reader to reject.
+extern void RISCV_Config_Target_From_ELF32(Elf64_Word flags, BOOL *is_64bit, INT *isa);
 
 enum RV64_WHIRL_HEADER_STATUS {
   RV64_WHIRL_HEADER_VALID,
@@ -24,7 +29,7 @@ enum RV64_WHIRL_HEADER_STATUS {
 // The shared mapped image uses ET_IR. Read fields in the validated byte order.
 template <class ELF_HEADER>
 inline RV64_WHIRL_HEADER_STATUS RV64_WHIRL_Check_Header(const ELF_HEADER &header,
-                                                      bool elf64)
+                                                      bool /* elf64 */)
 {
   if (header.e_ident[EI_DATA] != ELFDATA2LSB) {
     return RV64_WHIRL_WRONG_TARGET;
@@ -34,7 +39,7 @@ inline RV64_WHIRL_HEADER_STATUS RV64_WHIRL_Check_Header(const ELF_HEADER &header
   }
   if (header.e_machine != RV64_WHIRL_MACHINE ||
       (header.e_flags != RV64_WHIRL_FLAGS &&
-       (!elf64 || header.e_flags != RV64_WHIRL_LP64D_FLAGS))) {
+       header.e_flags != RV64_WHIRL_LP64D_FLAGS)) {
     return RV64_WHIRL_WRONG_TARGET;
   }
   return RV64_WHIRL_HEADER_VALID;

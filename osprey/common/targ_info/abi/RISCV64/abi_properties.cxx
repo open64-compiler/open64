@@ -19,12 +19,12 @@ int main()
   ABI_PROPERTY global_ptr = Create_Reg_Property("global_ptr");
   ABI_PROPERTY thread_ptr = Create_Reg_Property("thread_ptr");
 
-  // Share GPR roles across the three ABIs. The selected ISA supplies XLEN.
-  // LP64D also uses independent floating arguments and preserves fs0-fs11.
-  const char *abis[] = {"lp64", "lp64d", "ilp32"};
+  // Share GPR roles across the scalar ABIs. The selected ISA supplies XLEN.
+  // The D ABIs also use independent floating arguments and preserves fs0-fs11.
+  const char *abis[] = {"lp64", "lp64d", "ilp32", "ilp32d"};
   for (unsigned abi = 0; abi < sizeof(abis) / sizeof(abis[0]); ++abi) {
-    const bool hard_float = abi == 1;
-    const bool ilp32 = abi == 2;
+    const bool hard_float = abi == 1 || abi == 3;
+    const bool vector_abi = abi == 1;
     Begin_ABI(abis[abi]);
     const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
     // x0 through x4 have dedicated roles. Late assembly branch expansion
@@ -51,7 +51,7 @@ int main()
     // F/D instructions can use scratch FPRs with the integer ABI on
     // an F/D ISA. ISA/subset admission still controls instruction availability.
     const ISA_REGISTER_CLASS fpr = ISA_REGISTER_CLASS_float;
-    if (!ilp32) Reg_Property_Range(allocatable, fpr, 0, 31);
+    Reg_Property_Range(allocatable, fpr, 0, 31);
     if (hard_float) {
       Reg_Property(callee, fpr, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, -1);
       Reg_Property(caller, fpr, 0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17,
@@ -61,9 +61,11 @@ int main()
       // The standard scalar ABI treats RVV registers as caller-saved. Leave
       // v0 unavailable to allocation so mask uses have a separate register.
       const ISA_REGISTER_CLASS vr = ISA_REGISTER_CLASS_vector;
-      Reg_Property_Range(allocatable, vr, 1, 31);
-      Reg_Property_Range(caller, vr, 0, 31);
-    } else if (!ilp32) {
+      if (vector_abi) {
+        Reg_Property_Range(allocatable, vr, 1, 31);
+        Reg_Property_Range(caller, vr, 0, 31);
+      }
+    } else {
       Reg_Property_Range(caller, fpr, 0, 31);
     }
     const char *float_names[] = {

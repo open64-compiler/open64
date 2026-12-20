@@ -36,6 +36,16 @@ SIM SIM_Info[] = {
         MTYPE_I4, MTYPE_V, MTYPE_V,
         0, 32, 0,
         0, 0, 0, 0
+    },
+    {
+        SIM_LINEAR_VARARGS | SIM_SEPARATE_REGISTER_HOMES,
+        {First_Int_Preg_Param_Offset, Last_Int_Preg_Param_Offset, 1},
+        {RV64_FIRST_FP_PARAM_PREG, RV64_LAST_FP_PARAM_PREG, 1}, {1, 0, 1},
+        {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1},
+        {RV64_FIRST_FP_PARAM_PREG, RV64_FIRST_FP_PARAM_PREG + 1, 1}, {1, 0, 1},
+        MTYPE_I4, MTYPE_F8, MTYPE_V,
+        0, 32, 0,
+        0, 0, 0, 0
     }
 };
 
@@ -73,7 +83,7 @@ BOOL Is_Int_Output_Preg(PREG_NUM preg)
     return preg >= First_Int_Preg_Param_Offset && preg <= Last_Int_Preg_Param_Offset;
 }
 
-// Recognize the fa0-fa7 argument pseudos only when LP64D is active.
+// Recognize the fa0-fa7 argument pseudos only when a double-float ABI is active.
 BOOL Is_Fp_Output_Preg(PREG_NUM preg)
 {
     return preg >= First_Float_Preg_Param_Offset && preg <= Last_Float_Preg_Param_Offset;
@@ -84,10 +94,10 @@ static BOOL Is_RISCV_Scalar(TY_IDX type)
 {
     return (TY_kind(type) == KIND_SCALAR || TY_kind(type) == KIND_POINTER) &&
            (MTYPE_is_integral(Fix_TY_mtype(type)) || RV64_Real_Registers_Enabled(TY_mtype(type))) &&
-           TY_size(type) <= Pointer_Size;
+           (TY_size(type) <= Pointer_Size || RV64_LP64D_Real(TY_mtype(type)));
 }
 
-// Return a real scalar in fa0 under LP64D and a0 under LP64.
+// Return a named real scalar in fa0 under a double-float ABI.
 // Large records use the shared hidden-result convention. Small integer
 // aggregates use a0/a1. A naturally split LP64D result uses a0 and fa0
 // in memory-slot order.
@@ -160,7 +170,7 @@ static PLOC Setup_Parameter_Locations(TY_IDX type)
     return PLOC();
 }
 
-// Named LP64D reals use fa0-fa7 independently of the integer slots.
+// Named double-float ABI reals use fa0-fa7 independently of integer slots.
 // Complex formals use a pair in the same bank. Shared complex lowering
 // splits the incoming pseudo into its real and imaginary components.
 // Reserve both pieces of a flattened pair together. If either bank lacks

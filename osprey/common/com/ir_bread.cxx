@@ -866,13 +866,10 @@ check_elf_header (char* baseaddr, Elf64_Word size, const ELF& tag)
     BOOL is_64bit;
     INT isa;
 #ifdef TARG_RISCV64
-    // RISC-V uses the same soft-float flag in ELF32 and ELF64.
-    // The backend's configured RV32 subset owns instruction selection.
-    // Standalone readers default to RV32I because the ELF header encodes no subset.
-    if (!elf64) {
-        is_64bit = FALSE;
-        isa = RISCV_Is_RV32_ISA(Target_ISA) ? Target_ISA : TARGET_ISA_rv32i;
-    } else
+    // The RISC-V target hook resolves the ABI from ELF class and flags.
+    if (!elf64)
+        RISCV_Config_Target_From_ELF32(ehdr->e_flags, &is_64bit, &isa);
+    else
 #endif
         Config_Target_From_ELF (ehdr->e_flags, &is_64bit, &isa);
     if ( ! Set_Target_ABI (is_64bit, isa))

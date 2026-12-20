@@ -23,14 +23,29 @@ void Config_Target_From_ELF(Elf64_Word flags, BOOL *is_64bit, INT *isa)
   }
 }
 
+// ELF32 uses the same float-ABI flags as ELF64. The configured phase
+// supplies the selected subset; standalone tools use the ABI's base ISA.
+void RISCV_Config_Target_From_ELF32(Elf64_Word flags, BOOL *is_64bit, INT *isa)
+{
+  *is_64bit = FALSE;
+  const TARGET_ABI abi = flags == RV64_WHIRL_FLAGS ? ABI_ilp32 :
+      flags == RV64_WHIRL_LP64D_FLAGS ? ABI_ilp32d : ABI_UNDEF;
+  if (abi == ABI_UNDEF || (Target_ABI != ABI_UNDEF && Target_ABI != abi)) {
+    *isa = TARGET_ISA_UNDEF;
+  } else {
+    *isa = RISCV_Is_RV32_ISA(Target_ISA) ? Target_ISA :
+        abi == ABI_ilp32d ? TARGET_ISA_rv32gc : TARGET_ISA_rv32i;
+  }
+}
+
 // The existing mapped-image writer owns EI_CLASS and the section layout.
 // Encode the register convention independently of the available instructions.
 Elf32_Word Config_ELF_From_Target(BOOL is_64bit, BOOL old_abi, INT isa)
 {
   if (!is_64bit) {
-    FmtAssert(!old_abi && RISCV_Is_RV32_ISA(isa) && Target_ABI == ABI_ilp32,
-              ("ELF32 RISC-V WHIRL requires an RV32 ILP32 profile"));
-    return RV64_WHIRL_FLAGS;
+    FmtAssert(!old_abi && RISCV_Is_RV32_ISA(isa) && Is_Target_32bit(),
+              ("ELF32 RISC-V WHIRL requires an RV32 ILP32/ILP32D profile"));
+    return Target_ABI == ABI_ilp32d ? RV64_WHIRL_LP64D_FLAGS : RV64_WHIRL_FLAGS;
   }
   FmtAssert(!old_abi && (isa == TARGET_ISA_rv64im || isa == TARGET_ISA_rv64ima ||
                                    isa == TARGET_ISA_rv64imac ||

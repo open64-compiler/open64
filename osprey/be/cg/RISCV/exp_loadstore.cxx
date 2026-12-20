@@ -386,7 +386,7 @@ void Expand_Lda_Label(TN *, TN *, OPS *)
   ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support addresses of local labels");
 }
 
-// The generic RV64 model offers no nonfaulting prefetch instruction.
+// Only an ISA with Zicbop can emit native prefetch instructions.
 // Select the access direction from the shared WHIRL prefetch flags. Use
 // the encoded displacement only if the low five bits are zero. Otherwise
 // form the address in a register and use a zero displacement.
@@ -397,12 +397,12 @@ void Exp_Prefetch(TOP, TN *base, TN *offset, VARIANT variant, OPS *ops)
     return;
   if (!TN_has_value(offset) || !ISA_LC_Value_In_Class(TN_value(offset), LC_simm12) ||
       (TN_value(offset) & 31) != 0) {
-    TN *address = Build_TN_Of_Mtype(MTYPE_U8);
-    Expand_Add(address, base, offset, MTYPE_U8, ops);
+    TN *address = Build_TN_Of_Mtype(Pointer_Mtype);
+    Expand_Add(address, base, offset, Pointer_Mtype, ops);
     base = address;
     offset = Gen_Literal_TN(0, 4);
   }
-  Build_OP(top, RV64_Integral_Operand(base, MTYPE_U8, ops), offset, ops);
+  Build_OP(top, RV64_Integral_Operand(base, Pointer_Mtype, ops), offset, ops);
 }
 
 // Translate the typed address consumed by a shared intrinsic call. Cache
@@ -426,7 +426,7 @@ BOOL RV64_Expand_Cache_Intrinsic(INTRINSIC id, TN *address, OPS *ops)
     ErrMsg(EC_Misc_User_Abort, "RV64 cache management intrinsic requires an address");
     return TRUE;
   }
-  TN *base = RV64_Integral_Operand(address, MTYPE_U8, ops);
+  TN *base = RV64_Integral_Operand(address, Pointer_Mtype, ops);
   if (top == TOP_prefetch_i)
     Build_OP(top, base, Gen_Literal_TN(0, 4), ops);
   else
