@@ -1279,6 +1279,56 @@ See `call-path.md`, `lowering.csv`, `scalar-screen.csv`, `opencti-all.csv`
 and `qemu-all.csv` under
 `artifacts/review/riscv/shared-cg/rv64-scalar-record-abi-o0/sha256-363d69e6ba3dd355541d01d2ea3e08090d4ca34ef5d2301edaf0b5c3f3d7e8b8`.
 
+## RV64 scalar operations and source profiles at `-O0`
+
+The remaining four sources in the 168-source screen failed on both
+ABIs at `b52e92a147`. GCC 14.3 compiled all eight combinations. The
+screen uses the original C inputs with RV64GC and `-O0`. The upstream
+optimization and instruction scans use different options.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `pr116308.c` rejected the named `_Atomic _Float16` local and its postfix increment. | The half checker had no atomic update form. An integer fetch-add would add to the encoded bits. | Admit named C atomic halves without initializers and their unary updates. Load once, widen, add or subtract one, narrow and compare-exchange the two-byte representation. Retry with the observed bits. Prefix yields the new value and postfix the successful old value. Share the ordered CAS builder with explicit failure writeback. |
+| `xtheadbb-ff1.c` stopped at intrinsic expansion. | The frontend uses `CLZ32` even for the 64-bit `clzl` operand. The RV64GC hook left the operation for a missing native expansion. | Use the existing common zero-count lowering and the by-value operand width. Left-align narrow CLZ inputs in 64 bits, then call `__clzdi2`. Keep native Zbb CTZ selection. |
+| `xtheadbb-rev.c` rejected both byte swaps. | The native intrinsic entries lacked runtime names and the 64-bit result was described as U4. | Supply `__bswapsi2` and `__bswapdi2`, preserve the U8 result and use ordinary shared call lowering. Link the tests with LLVM compiler-rt. |
+| `zba-shNadd-10.c` rejected `__builtin_exit(0)`. | Clang lacked this GCC spelling. An implicit call would name the wrong external function. | Supply a typed non-returning declaration when absent. Bind the matching C prototype to `exit` and retain the normal call and its status argument. |
+| Strict WHIRL verification rejected the same source's bit-field store. | The verifier compared the BS access marker to the underlying U4 storage type before shared bit-field lowering. | Require a resolved, nonempty integer bit-field for BS. Both ABIs accept the original image and reject a deliberately malformed BS store to plain U4. |
+
+OpenCTI passed 895 checks (419 LP64, 476 LP64D), including 22 expected
+diagnostics. The 1,665 QEMU executions passed (811 LP64, 854 LP64D).
+The 14 new checks account for 24 executions. `pr116308.c` reads an
+uninitialized local and stops at object inspection. Defined atomic peers
+exercise opposite lanes, signed zero, a rounding tie, both update forms,
+a forced compare-exchange retry and explicit failure writeback. The
+tests assume default floating-point behavior. Exception flags after
+a failed attempt remain unqualified.
+
+The separate LP64D screen improved from 164 to 168 sources emitting
+assembly. LP64 also emitted 168. LLVM assembled 166 per ABI for RV64GC.
+`gather_load_run-12.c` and `strided_load_run-1.c` contain literal
+`vsetivli` inline assembly. Both stay deferred with vectors.
+
+### Separate 29-case OpenCTI handoff from the PR 314 merge
+
+All 29 packet digests matched. The qualification checks include
+expected diagnostics. They are separate from the 895 checks above.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Two original sources failed in the older screen. | Atomic half updates and the missing exit spelling. | The unchanged `pr116308.c` and `zba-shNadd-10.c` now produce RV64GC objects. |
+| Twenty A.6 and Ztso inputs failed at the second argument of `__atomic_add_fetch`. | The input passes a pointer for an integer value. GCC silently accepts it and Clang rejects it by default. | Preserve the diagnostic. All 20 typed controls and all 20 originals with explicit `-Wf,-Wno-error=int-conversion` produce word AMO or subword LR/SC operations. This checks RV64GC, without claiming Ztso scans. |
+| `predef-6.c` sees medlow and three cache tests reject builtins. | The projection omits PIC or selects the wrong ISA and ABI. | Restoring `-fpic` or the requested Zicbom, Zicbop and Zicboz extension with LP64 produces four objects. Check the cache instruction counts. |
+| `pr114639-{1,2}.c` reject implicit parameter types. | GNU89 exposes a separate missing `__builtin_apply` mapping. The second source also requests unsupported RV64IMAC. | Open. Both request `-O3`. A correct implementation must forward the captured stack and register arguments. No substitution with an ordinary call. |
+| `zbkb64.c` rejects the pack builtins. | Plain RV64GC lacks Zbkb and the driver does not admit the requested extension. | Open. The source requests `-O2` with RV64GC_Zbkb and LP64. GCC 14.3 emits `pack`, `packh` and `packw` on that ISA at `-O0`. |
+
+SimpLight and MIPS use the same WHIRL lowerer, verifier and intrinsic
+dispatch. Their `expand.cxx` hooks do not supply these binary16
+operations. The RV64 changes reuse the installed subword CAS and
+normal call, allocation and emission path. See `call-path.md`,
+`lowering.csv`, `scalar-screen.csv`, `screen-objects.log`, `review-29.csv`,
+`opencti-all.csv` and `qemu-all.csv` under
+`artifacts/review/riscv/shared-cg/rv64-scalar-ops-o0/sha256-daec5c59536cb70d2d9b831852aadeb49ec5b5727dbe1b3628bd07b0c8db230f`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

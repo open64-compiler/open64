@@ -253,7 +253,7 @@ Add_RV64_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihi
   }
 }
 
-// Declare GCC's scalar rounding and enabled RISC-V builtin spellings for Sema.
+// Declare GCC's exit, scalar rounding and enabled RISC-V builtin spellings for Sema.
 // Half rounding fallbacks use typed external calls. Native Clang declarations
 // take precedence and the other compatibility names retain their own lowering.
 static void
@@ -271,6 +271,9 @@ Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
   std::string declarations;
   if (!rv32) {
     declarations =
+        "#if !__has_builtin(__builtin_exit)\n"
+        "void __builtin_exit(int) __attribute__((__noreturn__));\n"
+        "#endif\n"
         "int __builtin_iceil(double);\n"
         "int __builtin_iceilf(float);\n"
         "long __builtin_lceil(double);\n"

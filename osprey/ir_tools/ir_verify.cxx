@@ -62,6 +62,9 @@ static multimap<string, int> var_lines;
 static int currLine = -1;
 static bool skip_func = false;
 
+// Check the destination type without changing the mapped tree. Before
+// lower_bit_field_id, BS denotes a bit-field access, not its storage type.
+// Require a real, nonempty integer bit-field for that descriptor.
 static BOOL STID_check_type(WN *wn) {
   OPCODE   opc = WN_opcode(wn);
   OPERATOR opr = OPCODE_operator(opc);
@@ -78,11 +81,14 @@ static BOOL STID_check_type(WN *wn) {
                                         cur_field_id);
       if (!fld.Is_Null()) {
         wn_type = FLD_type(fld);
+        if (desc_mtype == MTYPE_BS && FLD_is_bit_field(fld) &&
+            FLD_bsize(fld) != 0 && MTYPE_is_integral(TY_mtype(wn_type)))
+          return TRUE;
       }
     }
 
     TYPE_ID wn_mtype = TY_mtype(Ty_Table[wn_type]);
-    if(wn_mtype != desc_mtype) {
+    if (wn_mtype != desc_mtype || desc_mtype == MTYPE_BS) {
       Fail_FmtAssertion("%s (STID_check_type): STID whirl mtype [%s] != wn desc mtype[%s]", ERROR_PREFIX,  Mtype_Name(wn_mtype), Mtype_Name(desc_mtype));
       return false;
     }

@@ -414,7 +414,23 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
            _context.getTypeSize(target) <= 64;
   }
 
-  // Validate half leaves, signed constants, arithmetic and direct calls.
+  // Only a named C atomic object supplies the naturally aligned two-byte
+  // storage used by the existing subword load and compare-exchange path.
+  static bool Is_atomic_half(QualType type)
+  {
+    const auto *atomic = type->getAs<AtomicType>();
+    return atomic && atomic->getValueType()->isFloat16Type();
+  }
+
+  bool Is_atomic_half_update(Expr *value) const
+  {
+    const auto *op = dyn_cast<UnaryOperator>(value->IgnoreParens());
+    return _allow_half_store && op && op->isIncrementDecrementOp() &&
+           Is_atomic_half(op->getSubExpr()->getType()) &&
+           isa<DeclRefExpr>(op->getSubExpr()->IgnoreParens());
+  }
+
+  // Validate half leaves, atomic updates, signed constants, arithmetic and direct calls.
   // The return builder selects the ABI carrier after expression lowering.
   bool
   Is_abi_return(const FunctionDecl *decl, Expr *value)
@@ -423,7 +439,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
       return false;
     if (const ParmVarDecl *parm = Read_parameter(value))
       return parm->getDeclContext() == decl && parm->getType()->isFloat16Type();
-    if (Check_half_storage_read(value) || C2W_Is_Binary16_Literal(value))
+    if (Is_atomic_half_update(value) || Check_half_storage_read(value) ||
+        C2W_Is_Binary16_Literal(value))
       return true;
     if (auto *binary = dyn_cast<BinaryOperator>(value->IgnoreParens())) {
       const auto op = binary->getOpcode();
@@ -900,12 +917,23 @@ public:
     return true;
   }
 
+  // The update owns its atomic lvalue. Do not visit it again as a plain load.
+  bool TraverseUnaryOperator(UnaryOperator *expr) {
+    return Is_atomic_half_update(expr) ||
+           RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseUnaryOperator(expr);
+  }
+
   // Check a local scalar initializer as a store to the declared object.
+  // Uninitialized atomic declarations require no plain half assignment.
   // The ordinary declaration mapper owns evaluation and storage. Array
   // lists and static initializers keep their separate checks.
   bool TraverseVarDecl(VarDecl *decl) {
     const QualType type = decl->getType();
     ASTContext &context = decl->getASTContext();
+    if (Is_atomic_half(type))
+      return (_allow_abi && !context.getLangOpts().CPlusPlus && !decl->hasInit() &&
+              !isa<ParmVarDecl>(decl) && decl->getTLSKind() == VarDecl::TLS_None) ||
+             Reject(decl->getLocation());
     const bool half_pair = Is_complex_binary16(type);
     const bool half_array = context.getAsConstantArrayType(type) &&
                             context.getBaseElementType(type)->isFloat16Type();
@@ -980,7 +1008,7 @@ public:
       return true;
     if (Is_complex_binary16(type))
       return Reject_complex(expr->getExprLoc(), false);
-    if (type->isFloat16Type())
+    if (type->isFloat16Type() || Is_atomic_half(type))
       return Reject(expr->getExprLoc());
     return true;
   }

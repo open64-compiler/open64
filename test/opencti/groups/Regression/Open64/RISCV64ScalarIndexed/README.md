@@ -269,15 +269,34 @@ Separate defined controls exercise a 44-byte result and repeated
 `__builtin_unwind_init` under QEMU. Each executable check runs the same
 caller with an Open64 object and a GCC reference object.
 
+### Scalar atomic updates, exit and integer intrinsics
+
+The 14 scalar checks run four GCC sources and three controls on each ABI.
+They test RV64GC at `-O0`. The original optimization and extension scans
+for Zba and XTheadBb are outside this screen. The bit-field store in
+`zba-shNadd-10.c` also goes through `ir_b2a -st -src -verify`.
+The count tests cover all single-bit inputs of both widths and an all-ones
+word. The swap tests include an input with only the high bit set.
+
+`pr116308.c` increments an uninitialized automatic object. Stop at object
+inspection for this fixture. The defined C peers in `Src/scalar-ops.c`
+place two initialized atomic halves in adjacent lanes, exercise prefix
+and postfix updates, and force one retry by wrapping the widening helper
+at link time. A separate control checks explicit CAS failure writeback.
+Both Open64 and GCC objects run with the same GCC caller. These probes
+assume default floating-point behavior and do not test exception flags.
+
+### External inputs and runtime
+
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/` including the `rvv/autovec/struct` directory. The 276
+`gcc.target/riscv/` including the `rvv/autovec/struct` directory. The 280
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM
 compiler-rt objects `extendhfsf2.o`, `truncsfhf2.o` and `truncdfhf2.o` under
 `OPEN64_RV64_LP64_COMPILER_RT` for LP64 and `OPEN64_RV64_COMPILER_RT`
-for LP64D. The trailing-zero checks also require `ctzdi2.o`, `ctzsi2.o`,
-`ffsdi2.o` and `popcountdi2.o` in the matching directories. Build those
+for LP64D. The integer checks require the following additional objects
+in the matching directories. Build those
 test runtime objects once from LLVM 23.1.7 before starting the workers.
 Use `clang` from that distribution and set `LLVM_PROJECT` to its source root.
 
@@ -285,9 +304,9 @@ Use `clang` from that distribution and set `LLVM_PROJECT` to its source root.
 for abi in lp64 lp64d; do
     dest=$OPEN64_RV64_COMPILER_RT
     if [ "$abi" = lp64 ]; then dest=$OPEN64_RV64_LP64_COMPILER_RT; fi
-    for name in ctzdi2 ctzsi2 ffsdi2 popcountdi2; do
+    for name in ctzdi2 ctzsi2 ffsdi2 popcountdi2 clzdi2 clzsi2 bswapsi2 bswapdi2; do
         clang --target=riscv64-unknown-elf -march=rv64gc -mabi="$abi" \
-            -O2 -ffreestanding -fno-stack-protector \
+            -O2 -ffreestanding -fno-builtin -fno-stack-protector \
             -c "$LLVM_PROJECT/compiler-rt/lib/builtins/$name.c" -o "$dest/$name.o"
     done
 done

@@ -1374,6 +1374,31 @@ WhirlExprBuilder::Convert_RV64_Compatibility_Builtin(const CallExpr *expr,
 }
 #endif
 
+// Share the five-operand strong CAS between explicit compare-exchange and
+// implicit updates. The caller owns retry or writeback and must save the
+// result before issuing another call. Each supplied tree is consumed once.
+WN *
+WhirlExprBuilder::Emit_Ordered_Cas(WN *block, INTRINSIC intrinsic, TY_IDX value_ty,
+                                   WN *address, TY_IDX ptr_ty, WN *expected, WN *desired,
+                                   WN *success_order, TY_IDX success_ty,
+                                   WN *failure_order, TY_IDX failure_ty, SRCPOS position)
+{
+  const TYPE_ID mtype = TY_mtype(value_ty);
+  const TYPE_ID reg = Mtype_comparison(mtype);
+  WN *parms[] = {
+    WGEN_CreateParm(WN_rtype(address), address, ptr_ty),
+    WGEN_CreateParm(reg, expected, value_ty),
+    WGEN_CreateParm(reg, desired, value_ty),
+    WGEN_CreateParm(WN_rtype(success_order), success_order, success_ty),
+    WGEN_CreateParm(WN_rtype(failure_order), failure_order, failure_ty)
+  };
+  WN *call = WN_Create_Intrinsic(OPR_INTRINSIC_CALL, reg, MTYPE_V,
+                                 intrinsic, sizeof(parms) / sizeof(parms[0]), parms);
+  WN_Set_Linenum(call, position);
+  WN_INSERT_BlockLast(block, call);
+  return WN_Ldid(mtype, -1, Return_Val_Preg, value_ty);
+}
+
 // Capture the arguments before dereferencing them. The value-returning CAS
 // implements a strong comparison, so equality with the saved expected value
 // determines success. The failure store uses the value from that same CAS.
@@ -1427,20 +1452,10 @@ WhirlExprBuilder::Convert_Ordered_Compare_Exchange(const AtomicExpr *expr, TY_ID
     const TY_IDX pointed_ty = TY_pointed(desired_ty);
     desired = WN_Iload(TY_mtype(pointed_ty), 0, pointed_ty, desired);
   }
-  WN *parms[] = {
-    WGEN_CreateParm(WN_rtype(address), address, ptr_ty),
-    WGEN_CreateParm(register_type, WN_COPY_Tree(expected), value_ty),
-    WGEN_CreateParm(register_type, desired, value_ty),
-    WGEN_CreateParm(WN_rtype(success_order), success_order, success_order_ty),
-    WGEN_CreateParm(WN_rtype(failure_order), failure_order, failure_order_ty)
-  };
-  WN *call = WN_Create_Intrinsic(OPR_INTRINSIC_CALL, register_type, MTYPE_V,
-                                 intrinsic, sizeof(parms) / sizeof(parms[0]), parms);
-  WN_Set_Linenum(call, position);
-  WN_INSERT_BlockLast(block, call);
-
-  WN *observed = save(WN_Ldid(mtype, -1, Return_Val_Preg, value_ty),
-                      value_ty, ".cas.observed");
+  WN *result = Emit_Ordered_Cas(block, intrinsic, value_ty, address, ptr_ty,
+                                WN_COPY_Tree(expected), desired, success_order,
+                                success_order_ty, failure_order, failure_order_ty, position);
+  WN *observed = save(result, value_ty, ".cas.observed");
   WN *success = WN_EQ(register_type, expected, WN_COPY_Tree(observed));
   if (retv)
     success = save(success, bool_ty, ".cas.success");

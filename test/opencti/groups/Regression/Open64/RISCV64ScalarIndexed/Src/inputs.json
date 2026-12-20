@@ -7242,5 +7242,83 @@
     "source": "record-probe.c",
     "record": "BOUNDARY",
     "abi": "lp64d"
+  },
+  "pr116308-lp64": {
+    "source": "gcc.target/riscv/pr116308.c",
+    "sha256": "f31f4a0b0e79c53fb7134286ca9d24f751f2d93e7a2d3e6040a0a8122f872e2f",
+    "scalar_op": "LOCAL",
+    "abi": "lp64"
+  },
+  "pr116308-lp64d": {
+    "source": "gcc.target/riscv/pr116308.c",
+    "sha256": "f31f4a0b0e79c53fb7134286ca9d24f751f2d93e7a2d3e6040a0a8122f872e2f",
+    "scalar_op": "LOCAL",
+    "abi": "lp64d"
+  },
+  "xtheadbb-ff1-lp64": {
+    "source": "gcc.target/riscv/xtheadbb-ff1.c",
+    "sha256": "eb89033788dc5f740216905f46938dc7dff9e65be4a683d86a54319153956a59",
+    "scalar_op": "COUNT",
+    "abi": "lp64"
+  },
+  "xtheadbb-ff1-lp64d": {
+    "source": "gcc.target/riscv/xtheadbb-ff1.c",
+    "sha256": "eb89033788dc5f740216905f46938dc7dff9e65be4a683d86a54319153956a59",
+    "scalar_op": "COUNT",
+    "abi": "lp64d"
+  },
+  "xtheadbb-rev-lp64": {
+    "source": "gcc.target/riscv/xtheadbb-rev.c",
+    "sha256": "8e435a59cb00000be8c5fcafc088e5ebc4fc3fe0dbcb0b7827bd2945cc48bdf8",
+    "scalar_op": "SWAP",
+    "abi": "lp64"
+  },
+  "xtheadbb-rev-lp64d": {
+    "source": "gcc.target/riscv/xtheadbb-rev.c",
+    "sha256": "8e435a59cb00000be8c5fcafc088e5ebc4fc3fe0dbcb0b7827bd2945cc48bdf8",
+    "scalar_op": "SWAP",
+    "abi": "lp64d"
+  },
+  "zba-shNadd-10-lp64": {
+    "source": "gcc.target/riscv/zba-shNadd-10.c",
+    "sha256": "0b0fff8147da131e77f7e0d84391528102550a5a66075fd49804a434c962c13f",
+    "scalar_op": "EXIT",
+    "abi": "lp64"
+  },
+  "zba-shNadd-10-lp64d": {
+    "source": "gcc.target/riscv/zba-shNadd-10.c",
+    "sha256": "0b0fff8147da131e77f7e0d84391528102550a5a66075fd49804a434c962c13f",
+    "scalar_op": "EXIT",
+    "abi": "lp64d"
+  },
+  "scalar-clz-word-lp64": {
+    "source": "scalar-ops.c",
+    "scalar_op": "WORD",
+    "abi": "lp64"
+  },
+  "scalar-clz-word-lp64d": {
+    "source": "scalar-ops.c",
+    "scalar_op": "WORD",
+    "abi": "lp64d"
+  },
+  "scalar-atomic-half-lp64": {
+    "source": "scalar-ops.c",
+    "scalar_op": "UPDATE",
+    "abi": "lp64"
+  },
+  "scalar-atomic-half-lp64d": {
+    "source": "scalar-ops.c",
+    "scalar_op": "UPDATE",
+    "abi": "lp64d"
+  },
+  "scalar-ordered-cas-lp64": {
+    "source": "scalar-ops.c",
+    "scalar_op": "CAS",
+    "abi": "lp64"
+  },
+  "scalar-ordered-cas-lp64d": {
+    "source": "scalar-ops.c",
+    "scalar_op": "CAS",
+    "abi": "lp64d"
   }
 }

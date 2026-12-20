@@ -1113,6 +1113,59 @@ WhirlExprBuilder::Convert_RV64_Binary16_Expr(const Expr *expr, TY_IDX half_ty, S
 #endif
 
 #ifdef TARG_RISCV64
+// Evaluate the object address once. Compare the binary16 representations
+// (including NaNs and signed zeros) and retry with the observed bits on
+// failure. Only the successful attempt supplies the source expression value.
+Result
+WhirlExprBuilder::Convert_Atomic_Half_Update(const UnaryOperator *expr, BOOL retv)
+{
+  const SRCPOS position = SetSrcPos(getLocation(expr));
+  const TY_IDX payload_ty = _builder->TB().ConvertType(expr->getType());
+  const TY_IDX carrier = _builder->TB().Convert_abi_value_type(expr->getType());
+  const TY_IDX ptr_ty = Make_Pointer_Type(payload_ty);
+  const TY_IDX word_ty = MTYPE_To_TY(MTYPE_U4);
+  const TY_IDX order_ty = MTYPE_To_TY(MTYPE_I4);
+  WN *block = WhirlBlockUtil::nwBlock();
+  Result object = ConvertExpr(expr->getSubExpr());
+  WN *address = RV64_Save_Half_Operand(object.GetLValue(), ptr_ty, position, ".atomic.address");
+  auto order = []() { return WN_Intconst(MTYPE_I4, 5); };  // C11 seq_cst
+  WN *args[] = { WGEN_CreateParm(Pointer_Mtype, WN_COPY_Tree(address), ptr_ty),
+                 WGEN_CreateParm(MTYPE_I4, order(), order_ty) };
+  WN *load = WN_Create_Intrinsic(OPR_INTRINSIC_OP, MTYPE_U4, MTYPE_V,
+                                 INTRN_ATOM_LOAD_N, 2, args);
+  WN_Set_Linenum(load, position);
+  WN *observed = RV64_Save_Half_Operand(load, word_ty, position, ".atomic.observed");
+
+  // Keep both conversion calls inside the retry loop and outside the
+  // target's reservation sequence. Narrow once before the integer CAS.
+  WN *body = WhirlBlockUtil::nwBlock();
+  WN *old = RV64_Save_Half_Operand(WN_COPY_Tree(observed), word_ty, position, ".atomic.old");
+  WN *boxed = RV64_Binary16_Carrier(WN_COPY_Tree(old), carrier);
+  WN *wide = RV64_Emit_Binary16_Conversion(boxed, carrier, true, position);
+  WN *one = WN_Floatconst(MTYPE_F4, 1.0);
+  WN *sum = expr->isIncrementOp() ? WN_Add(MTYPE_F4, wide, one) : WN_Sub(MTYPE_F4, wide, one);
+  WN *next = RV64_Save_Half_Operand(RV64_Narrow_To_Half_Storage(sum, carrier, position),
+                                    word_ty, position, ".atomic.next");
+  WN *result = Emit_Ordered_Cas(body, INTRN_COMPARE_AND_SWAP_I2, payload_ty,
+                                address, ptr_ty, WN_COPY_Tree(old), WN_COPY_Tree(next),
+                                order(), order_ty, order(), order_ty, position);
+  WN *update = WN_Stid(MTYPE_U4, WN_offset(observed), WN_st(observed), word_ty, result);
+  WN_Set_Linenum(update, position);
+  WN_INSERT_BlockLast(body, update);
+  WhirlBlockUtil::popCurrentBlock();
+  WN *loop = WN_CreateDoWhile(WN_NE(MTYPE_U4, observed, WN_COPY_Tree(old)), body);
+  WN_Set_Linenum(loop, position);
+  WN_INSERT_BlockLast(block, loop);
+  WhirlBlockUtil::popCurrentBlock();
+  WN *value = expr->isPostfix() ? old : next;
+  WN_Delete(expr->isPostfix() ? next : old);
+  if (!retv) {
+    WN_Delete(value);
+    return Result::nwNode(block, payload_ty);
+  }
+  return Result::nwNode(WGEN_CreateComma(MTYPE_U4, block, value), payload_ty);
+}
+
 // Use the source lvalue as an address exactly once. Clang gives ordinary
 // C11 loads, assignments and updates sequentially consistent ordering.
 Result
@@ -5845,6 +5898,8 @@ WhirlExprBuilder::ConvertUnaryOperator(const UnaryOperator *expr, BOOL retv) {
       expr->getOpcode() == UO_PreDec) {
 #ifdef TARG_RISCV64
     if (expr->getSubExpr()->getType()->isAtomicType()) {
+      if (expr->getType()->isFloat16Type())
+        return Convert_Atomic_Half_Update(expr, GetRV(expr, retv) != R_NVALUE);
       INTRINSIC operation;
       switch (expr->getOpcode()) {
         case UO_PostInc: operation = INTRN_FETCH_AND_ADD_I1; break;

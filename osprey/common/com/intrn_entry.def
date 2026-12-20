@@ -8135,15 +8135,15 @@ DEF_INTRN_ENTRY(INTRN_BSWAP16, "BUILTIN_BSWAP16", BYVAL, PURE, NO_SIDEEFFECTS,
                 DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE,
                 IRETURN_U4, "BSWAP16", NULL, NULL)
 
-/* btyeswap32 */
+/* Native targets retain CG selection. The runtime names are for targets
+ * that request shared call lowering for these width-preserving intrinsics. */
 DEF_INTRN_ENTRY(INTRN_BSWAP32, "BUILTIN_BSWAP32", BYVAL, PURE, NO_SIDEEFFECTS,
                 DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE,
-                IRETURN_U4, "BSWAP32", NULL, NULL)
+                IRETURN_U4, "BSWAP32", NULL, "__bswapsi2")
 
-/* btyeswap64 */
 DEF_INTRN_ENTRY(INTRN_BSWAP64, "BUILTIN_BSWAP64", BYVAL, PURE, NO_SIDEEFFECTS,
                 DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE,
-                IRETURN_U4, "BSWAP64", NULL, NULL)
+                IRETURN_U8, "BSWAP64", NULL, "__bswapdi2")
 
 /* below is java language intrinsic */
 /* start id : 1646 */
