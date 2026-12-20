@@ -7128,5 +7128,119 @@
     "address": "WRITE_ONCE",
     "operation": "div",
     "abi": "lp64d"
+  },
+  "flattened-struct-abi-1-lp64": {
+    "source": "gcc.target/riscv/flattened-struct-abi-1.c",
+    "sha256": "628dbea0b807944afb184d4d94021f16c12bf2a59b1a4a13b180891e164803d0",
+    "record": "MIXED",
+    "abi": "lp64"
+  },
+  "flattened-struct-abi-1-lp64d": {
+    "source": "gcc.target/riscv/flattened-struct-abi-1.c",
+    "sha256": "628dbea0b807944afb184d4d94021f16c12bf2a59b1a4a13b180891e164803d0",
+    "record": "MIXED",
+    "abi": "lp64d"
+  },
+  "flattened-struct-abi-2-lp64": {
+    "source": "gcc.target/riscv/flattened-struct-abi-2.c",
+    "sha256": "1a53b4a3db8195778253823486e606cabe5774b3a327199a150a78299121b5d3",
+    "record": "PAIR",
+    "abi": "lp64"
+  },
+  "flattened-struct-abi-2-lp64d": {
+    "source": "gcc.target/riscv/flattened-struct-abi-2.c",
+    "sha256": "1a53b4a3db8195778253823486e606cabe5774b3a327199a150a78299121b5d3",
+    "record": "PAIR",
+    "abi": "lp64d"
+  },
+  "pr116720-lp64": {
+    "source": "gcc.target/riscv/pr116720.c",
+    "sha256": "9237c94679a769ffad9ee5d0bfc6e42ce1ffa0088f35d403b9a2cb4797f90dbe",
+    "record": "BITFIELD",
+    "abi": "lp64"
+  },
+  "pr116720-lp64d": {
+    "source": "gcc.target/riscv/pr116720.c",
+    "sha256": "9237c94679a769ffad9ee5d0bfc6e42ce1ffa0088f35d403b9a2cb4797f90dbe",
+    "record": "BITFIELD",
+    "abi": "lp64d"
+  },
+  "pr98777-lp64": {
+    "source": "gcc.target/riscv/pr98777.c",
+    "sha256": "9d6a2ba35ef4290158303b3fa8300d67589029f4f73fc1d422184d2077be0210",
+    "record": "COPIES",
+    "abi": "lp64"
+  },
+  "pr98777-lp64d": {
+    "source": "gcc.target/riscv/pr98777.c",
+    "sha256": "9d6a2ba35ef4290158303b3fa8300d67589029f4f73fc1d422184d2077be0210",
+    "record": "COPIES",
+    "abi": "lp64d"
+  },
+  "bug-8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/bug-8.c",
+    "sha256": "dca191eb6ec526a04f5b8830de7077b97626c9d09735d5f851291a0dbbfddccd",
+    "record": "UNION",
+    "abi": "lp64"
+  },
+  "bug-8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/bug-8.c",
+    "sha256": "dca191eb6ec526a04f5b8830de7077b97626c9d09735d5f851291a0dbbfddccd",
+    "record": "UNION",
+    "abi": "lp64d"
+  },
+  "zcmp_push_fpr-lp64": {
+    "source": "gcc.target/riscv/zcmp_push_fpr.c",
+    "sha256": "ce1efc0c8a34154773f4f5b07fb310835e7233dfdd51e7e07b84436b0b0543b5",
+    "record": "ZCMP",
+    "abi": "lp64"
+  },
+  "zcmp_push_fpr-lp64d": {
+    "source": "gcc.target/riscv/zcmp_push_fpr.c",
+    "sha256": "ce1efc0c8a34154773f4f5b07fb310835e7233dfdd51e7e07b84436b0b0543b5",
+    "record": "ZCMP",
+    "abi": "lp64d"
+  },
+  "zero-extend-4-lp64": {
+    "source": "gcc.target/riscv/zero-extend-4.c",
+    "sha256": "3e806d1cf42249b96839e69d3d3e22c1f7f3cb0a2989f0d0db31d06d5982535d",
+    "record": "LOOP",
+    "abi": "lp64"
+  },
+  "zero-extend-4-lp64d": {
+    "source": "gcc.target/riscv/zero-extend-4.c",
+    "sha256": "3e806d1cf42249b96839e69d3d3e22c1f7f3cb0a2989f0d0db31d06d5982535d",
+    "record": "LOOP",
+    "abi": "lp64d"
+  },
+  "record-return-lp64": {
+    "source": "record-probe.c",
+    "record": "RETURN",
+    "abi": "lp64"
+  },
+  "record-return-lp64d": {
+    "source": "record-probe.c",
+    "record": "RETURN",
+    "abi": "lp64d"
+  },
+  "record-unwind-lp64": {
+    "source": "record-probe.c",
+    "record": "UNWIND",
+    "abi": "lp64"
+  },
+  "record-unwind-lp64d": {
+    "source": "record-probe.c",
+    "record": "UNWIND",
+    "abi": "lp64d"
+  },
+  "record-boundary-lp64": {
+    "source": "record-probe.c",
+    "record": "BOUNDARY",
+    "abi": "lp64"
+  },
+  "record-boundary-lp64d": {
+    "source": "record-probe.c",
+    "record": "BOUNDARY",
+    "abi": "lp64d"
   }
 }

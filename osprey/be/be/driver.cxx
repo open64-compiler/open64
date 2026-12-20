@@ -2145,9 +2145,11 @@ RV64_Floating_Mtype(TYPE_ID mtype)
   return MTYPE_is_float(mtype) || MTYPE_is_complex(mtype);
 }
 
-// Diagnose types outside the scalar and aggregate subset of the selected ABI.
+// Reject unsupported carriers before lowering. Only outgoing aggregate
+// arguments may request a caller-owned copy. The return path separately
+// selects a hidden result address through Get_Return_Info.
 static const char *
-RV64_ABI_Value_Rejection(TY_IDX type, bool argument = false)
+RV64_ABI_Value_Rejection(TY_IDX type, bool argument = false, bool outgoing = false)
 {
   if (RV64_Floating_Mtype(TY_mtype(type)) && !RV64_Real_Registers_Enabled(TY_mtype(type))) {
     return "RV64 CG does not support floating-point or complex values";
@@ -2155,12 +2157,8 @@ RV64_ABI_Value_Rejection(TY_IDX type, bool argument = false)
   if (Is_Target_32bit() && (!Is_Simple_Type(Ty_Table[type]) || TY_size(type) > 4)) {
     return "RV32I CG does not yet support aggregate or multi-register arguments and returns";
   }
-  const INT words = RV64_LP64_Integer_Struct_Words(type);
-  if (words == 1 || words == 2) {
-    return NULL;
-  }
-  UINT64 offset = 0;
-  if (argument && RV64_LP64D_Real_Record_Argument(type, offset) != MTYPE_UNKNOWN) {
+  if ((outgoing && RV64_Indirect_Aggregate(type)) ||
+      (argument ? RV64_Aggregate_Argument_Words(type) : RV64_LP64_Integer_Struct_Words(type))) {
     return NULL;
   }
   if (!Is_Simple_Type(Ty_Table[type]) || TY_size(type) > 8) {
@@ -2169,10 +2167,9 @@ RV64_ABI_Value_Rejection(TY_IDX type, bool argument = false)
   return NULL;
 }
 
-// Validate scalar variadic and fixed ABI signatures before shared lowering.
-// LP64D entries can receive a complex float in the named FP register bank.
-// A null call node checks a definition. A direct unprototyped call with
-// no actuals can use the ordinary ABI for a supported result type.
+// Validate signatures before shared lowering. A null call denotes a
+// definition. Direct unprototyped calls can also carry indirect record
+// copies, whose addresses require no default argument promotions.
 static const char *
 RV64_Prototype_Rejection(TY_IDX type, const WN *call)
 {
@@ -2186,15 +2183,20 @@ RV64_Prototype_Rejection(TY_IDX type, const WN *call)
   }
   const TY_IDX result = TY_ret_type(type);
   if (call && !TY_has_prototype(type)) {
-    if (WN_operator(call) != OPR_CALL || WN_num_actuals(call) != 0 ||
-        Tylist_Table[TY_parms(type)] != 0) {
+    if (WN_operator(call) != OPR_CALL || Tylist_Table[TY_parms(type)] != 0) {
       return "RV64 CG requires fixed, prototyped scalar calls";
+    }
+    for (INT i = 0; i < WN_num_actuals(call); ++i) {
+      const WN *parm = WN_actual(call, i);
+      if (WN_operator(parm) != OPR_PARM || !WN_Parm_By_Value(parm) ||
+          !RV64_Indirect_Aggregate(WN_ty(parm)))
+        return "RV64 CG requires fixed, prototyped scalar calls";
     }
   }
   if (TY_return_to_param(type) || TY_return_in_mem(result)) {
     return "RV64 CG does not support aggregate or wide calling conventions";
   }
-  if (Is_Target_32bit() || (RV64_LP64_Integer_Struct_Words(result) != 3 &&
+  if (Is_Target_32bit() || (!RV64_Indirect_Aggregate(result) &&
                            RV64_LP64D_Mixed_Return_FP_Slot(result) < 0)) {
     if (const char *reason = RV64_ABI_Value_Rejection(result)) {
       return reason;
@@ -2209,10 +2211,17 @@ RV64_Prototype_Rejection(TY_IDX type, const WN *call)
     if (!call && RV64_LP64D_Complex_Formal(mtype)) {
       float_params += 2;
     } else {
-      if (const char *reason = RV64_ABI_Value_Rejection(Tylist_Table[parm], true)) {
+      if (const char *reason = RV64_ABI_Value_Rejection(Tylist_Table[parm], true, call != NULL)) {
         return reason;
       }
       UINT64 offset = 0;
+      BOOL first_fp;
+      const INT pair = Target_ABI == ABI_lp64d
+          ? RV64_Record_Pair(Tylist_Table[parm], first_fp) : 0;
+      // Account for pairs before checking later scalar FP formals. Pairs
+      // that cannot fit as a unit fall back to the integer convention.
+      if (pair && float_params + pair <= MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS)
+        float_params += pair;
       if (RV64_LP64D_Real(mtype) ||
           (float_params < MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS &&
            RV64_LP64D_Real_Record_Argument(Tylist_Table[parm], offset) != MTYPE_UNKNOWN))
@@ -2301,7 +2310,7 @@ RV64_Node_Rejection(const WN *wn)
       return RV64_Prototype_Rejection(type, wn);
     }
     case OPR_PARM:
-      return RV64_ABI_Value_Rejection(WN_ty(wn), true);
+      return RV64_ABI_Value_Rejection(WN_ty(wn), true, WN_Parm_By_Value(wn));
     case OPR_IDNAME:
       if (ST_sclass(WN_st(wn)) == SCLASS_FORMAL_REF) {
         return "RV64 CG does not support by-reference formal parameters";

@@ -43,6 +43,7 @@
 #define MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS 8
 
 #include "stab.h"
+#define ABI_INDIRECT_AGGREGATE_ACTUAL(ty) RV64_Indirect_Aggregate(ty)
 #include "targ_sim_core.h"
 
 // F/D arithmetic depends on the ISA, independently of the calling convention.
@@ -118,17 +119,54 @@ static inline BOOL RV64_Find_Single_Real_Field(TY_IDX type, UINT64 base,
     return TRUE;
 }
 
-// Classify fixed-argument single-real records with an integer fallback that
-// the shared aggregate mover can copy exactly if the FP bank is exhausted.
+// Classify a fixed-argument single-real record from its field layout,
+// irrespective of stronger alignment on a compiler-created local home.
 static inline TYPE_ID RV64_LP64D_Real_Record_Argument(TY_IDX type, UINT64 &offset)
 {
     const UINT64 size = TY_size(type);
     TYPE_ID real = MTYPE_UNKNOWN;
     if (Target_ABI == ABI_lp64d && TY_kind(type) == KIND_STRUCT &&
-        (size == 4 || size == 8 || size == 16) && TY_align(type) <= 8 &&
+        (size == 4 || size == 8 || size == 16) &&
         RV64_Find_Single_Real_Field(type, 0, real, offset) && real != MTYPE_UNKNOWN &&
         offset <= size && MTYPE_byte_size(real) <= size - offset) return real;
     return MTYPE_UNKNOWN;
+}
+
+// Classify complete, naturally aligned records wider than two XLENs. A
+// caller owns a private argument copy or provides the result buffer.
+static inline BOOL RV64_Indirect_Aggregate(TY_IDX type)
+{
+    return !Is_Target_32bit() && TY_kind(type) == KIND_STRUCT &&
+           !TY_is_incomplete(type) && !TY_is_volatile(type) &&
+           TY_size(type) > 16 && TY_size(type) <= INT32_MAX && TY_align(type) <= 8;
+}
+
+// Two adjacent four-byte fields consume two FP registers or one register
+// in each bank. Ignore zero-width fields and any extra alignment on a
+// local copy. Return the FP count and the class of the first piece.
+static inline INT RV64_Record_Pair(TY_IDX type, BOOL &first_fp)
+{
+    first_fp = FALSE;
+    if (Is_Target_32bit() || TY_kind(type) != KIND_STRUCT || TY_is_union(type) ||
+        TY_is_volatile(type) || TY_is_incomplete(type) || TY_size(type) != 8 ||
+        TY_align(type) < 4) return 0;
+    INT count = 0;
+    INT reals = 0;
+    for (FLD_HANDLE field = TY_fld(type); !field.Is_Null(); field = FLD_next(field)) {
+        if (FLD_is_bit_field(field) && FLD_bsize(field) == 0) continue;
+        const TY_IDX member = FLD_type(field);
+        if (count == 2 || FLD_is_bit_field(field) || TY_kind(member) != KIND_SCALAR ||
+            TY_size(member) != 4 || TY_is_volatile(member) ||
+            FLD_ofst(field) != UINT64(count) * 4) return 0;
+        if (TY_mtype(member) == MTYPE_F4) {
+            if (count == 0) first_fp = TRUE;
+            ++reals;
+        } else if (!MTYPE_is_integral(TY_mtype(member))) {
+            return 0;
+        }
+        ++count;
+    }
+    return count == 2 ? reals : 0;
 }
 
 // Integer-only fields use the ordinary integer aggregate convention even
@@ -152,37 +190,35 @@ static inline BOOL RV64_Integer_Aggregate_Fields(TY_IDX type)
 }
 
 // Return the number of XLEN storage slots supported by the integer ABI.
-// One- and two-slot records use the shared aggregate transport, which can
-// copy a final byte, halfword, or word without touching neighboring data.
-// The established three-word return case retains its stricter field contract.
+// Full-word union results use integer transport. Wider objects use the
+// separate indirect convention. Odd tails are admitted for arguments only.
 static inline INT RV64_LP64_Integer_Struct_Words(TY_IDX type)
 {
     const UINT64 size = TY_size(type);
     if (TY_kind(type) != KIND_STRUCT || TY_mtype(type) != MTYPE_M ||
-        TY_is_union(type) || TY_is_volatile(type) || TY_align(type) > 8 ||
-        size == 0 || size > 24) {
+        TY_is_incomplete(type) || TY_is_volatile(type) || TY_align(type) > 8 ||
+        size == 0 || size > 16) {
         return 0;
     }
-    if (size <= 16) {
-        const UINT64 tail = size % 8;
-        if (tail != 0 && tail != 1 && tail != 2 && tail != 4)
-            return 0;
-        return RV64_Integer_Aggregate_Fields(type) ? (size + 7) / 8 : 0;
-    }
-    if (size != 24 || TY_align(type) != 8)
-        return 0;
-    INT words = 0;
-    for (FLD_HANDLE field = TY_fld(type); !field.Is_Null(); field = FLD_next(field)) {
-        const TY_IDX field_type = FLD_type(field);
-        const TYPE_ID mtype = TY_mtype(field_type);
-        if (FLD_is_bit_field(field) || FLD_ofst(field) != UINT64(words) * 8 ||
-            TY_kind(field_type) != KIND_SCALAR || TY_is_volatile(field_type) ||
-            TY_size(field_type) != 8 || (mtype != MTYPE_I8 && mtype != MTYPE_U8)) {
-            return 0;
-        }
-        ++words;
-    }
-    return UINT64(words) * 8 == TY_size(type) ? words : 0;
+    const UINT64 tail = size % 8;
+    if (tail != 0 && tail != 1 && tail != 2 && tail != 4) return 0;
+    if (TY_is_union(type)) return tail == 0 ? size / 8 : 0;
+    return RV64_Integer_Aggregate_Fields(type) ? (size + 7) / 8 : 0;
+}
+
+// Count integer transport slots, including fallback for flattened records
+// and partial final slots for arguments. No classification mutates a TY.
+static inline INT RV64_Aggregate_Argument_Words(TY_IDX type)
+{
+    if (Is_Target_32bit() || TY_kind(type) != KIND_STRUCT) return 0;
+    BOOL first_fp;
+    UINT64 offset;
+    if (RV64_Record_Pair(type, first_fp) ||
+        RV64_LP64D_Real_Record_Argument(type, offset) != MTYPE_UNKNOWN ||
+        (!TY_is_incomplete(type) && TY_size(type) && TY_size(type) <= 16 &&
+         !TY_is_volatile(type) && (TY_is_union(type) || RV64_Integer_Aggregate_Fields(type))))
+        return (TY_size(type) + 7) / 8;
+    return 0;
 }
 
 #endif

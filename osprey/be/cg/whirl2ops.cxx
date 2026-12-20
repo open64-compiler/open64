@@ -6865,6 +6865,30 @@ Find_Preg_Type ( ST_IDX st_idx )
   return MTYPE_I4;
 }
 #endif
+#if defined(KEY) && !defined(TARG_NVISA)
+// Add a dedicated register to the PU's existing spill list once. Assembly
+// clobbers and unwind initialization share the entry/exit save machinery.
+static void
+Require_Callee_Save(ISA_REGISTER_CLASS rclass, REGISTER reg)
+{
+  extern STACK<SAVE_REG_LOC> Saved_Callee_Saved_Regs;
+  SAVE_REG_LOC sr;
+  sr.ded_tn = Build_Dedicated_TN(rclass, reg, 0);
+  DevAssert(sr.ded_tn, ("Missing dedicated TN for callee-saved register %s",
+                        REGISTER_name(rclass, reg)));
+  if (!Is_Unique_Callee_Saved_Reg(sr.ded_tn)) return;
+#ifdef TARG_X8664
+  if (CG_push_pop_int_saved_regs && !Gen_Frame_Pointer &&
+      rclass == ISA_REGISTER_CLASS_integer)
+    sr.temp = NULL;
+  else
+#endif
+    sr.temp = CGSPILL_Get_TN_Spill_Location(sr.ded_tn, CGSPILL_LCL);
+  sr.user_allocated = TRUE;
+  Saved_Callee_Saved_Regs.Push(sr);
+}
+#endif
+
 // This function handles ASM statements using the newly built support
 // for OPs with variable numbers of results and operands. Unlike
 // Handle_Asm, which allocates registers for ASM operands very early,
@@ -6913,7 +6937,7 @@ Handle_ASM (const WN* asm_wn)
       WN* idname = WN_kid0(clobber_pragma);
       Is_True(WN_operator(idname) == OPR_IDNAME,
               ("Wrong kid operator for ASM clobber PREG"));
-#if !defined(TARG_NVISA)
+#if defined(KEY) && !defined(TARG_NVISA)
       // bug 4583: keep track of asm clobbered callee-saved registers, we
       // will generate save/restore of these later.
       {
@@ -6922,26 +6946,7 @@ Handle_ASM (const WN* asm_wn)
 	REGISTER reg;
 	CGTARG_Preg_Register_And_Class(preg, &rclass, &reg);
 	if (ABI_PROPERTY_Is_callee(rclass, preg-REGISTER_MIN))
-	{
-	  SAVE_REG_LOC sr;
-	  extern STACK<SAVE_REG_LOC> Saved_Callee_Saved_Regs;
-	  sr.ded_tn = Build_Dedicated_TN(rclass, reg, 0);
-	  DevAssert(sr.ded_tn, 
-	            ("Missing dedicated TN for callee-saved register %s",
-		     REGISTER_name(rclass, reg)));
-	  if (Is_Unique_Callee_Saved_Reg (sr.ded_tn))
-	  {
-#ifdef TARG_X8664
-	    if (CG_push_pop_int_saved_regs && ! Gen_Frame_Pointer &&
-	        rclass == ISA_REGISTER_CLASS_integer)
-	      sr.temp = NULL;
-	    else
-#endif
-	    sr.temp = CGSPILL_Get_TN_Spill_Location (sr.ded_tn, CGSPILL_LCL);
-	    sr.user_allocated = TRUE;
-	    Saved_Callee_Saved_Regs.Push(sr);
-          }
-	}
+          Require_Callee_Save(rclass, reg);
       }
 #endif // KEY
       TN* tn = PREG_To_TN(WN_st(idname), WN_offset(idname));
@@ -7564,6 +7569,9 @@ static void Expand_Statement (WN *stmt)
 }
 
 
+// Expand an intrinsic statement and return the next unconsumed sibling.
+// An unwind request records the ABI save set for the PU before entry and
+// exit generation. The frame and return address retain their own handling.
 WN *
 Handle_INTRINSIC_CALL (WN *intrncall)
 {
@@ -7585,6 +7593,20 @@ Handle_INTRINSIC_CALL (WN *intrncall)
 
   WN *next_stmt = WN_next(intrncall);
   INTRINSIC id = (INTRINSIC) WN_intrinsic (intrncall);
+
+#if defined(KEY) && !defined(TARG_NVISA)
+  if (id == INTRN_UNWIND_INIT) {
+    FmtAssert(WN_num_actuals(intrncall) == 0, ("unexpected unwind_init arguments"));
+    ISA_REGISTER_CLASS cl;
+    FOR_ALL_ISA_REGISTER_CLASS(cl) {
+      REGISTER_SET saved = REGISTER_CLASS_callee_saves(cl);
+      for (REGISTER reg = REGISTER_SET_Choose(saved); reg != REGISTER_UNDEFINED;
+           reg = REGISTER_SET_Choose_Next(saved, reg))
+        Require_Callee_Save(cl, reg);
+    }
+    return next_stmt;
+  }
+#endif
 
 #ifdef TARG_X8664
   switch( id ){
