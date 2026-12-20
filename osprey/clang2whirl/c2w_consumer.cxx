@@ -327,13 +327,19 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
             type->isSpecificBuiltinType(BuiltinType::Double)) && TraverseStmt(source);
   }
 
-  // Widen a halfword read to float through the mapper's semantic conversion.
+  // Implicit and explicit casts share ConvertCastExpr. A half read can
+  // widen to F4 or truncate through F4 to an ordinary integer.
   bool
-  Is_half_to_float_cast(const CastExpr *expr) const
+  Is_half_read_cast(const CastExpr *expr) const
   {
-    return _allow_half_store && expr->getCastKind() == CK_FloatingCast &&
-           expr->getType()->isSpecificBuiltinType(BuiltinType::Float) &&
-           expr->getSubExpr()->getType()->isFloat16Type();
+    if (!_allow_half_store || !expr->getSubExpr()->getType()->isFloat16Type())
+      return false;
+    const QualType target = expr->getType();
+    if (expr->getCastKind() == CK_FloatingCast)
+      return target->isSpecificBuiltinType(BuiltinType::Float);
+    return expr->getCastKind() == CK_FloatingToIntegral &&
+           target->isIntegerType() && target->isBuiltinType() &&
+           _context.getTypeSize(target) <= 64;
   }
 
   // Validate half leaves, signed constants, arithmetic and direct calls.
@@ -625,31 +631,37 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseCallExpr(expr);
   }
 
-  // A halfword read can widen to float or convert through float to an
-  // ordinary integer. Preserve the source's original storage boundary.
+  // Admit implicit conversions only from a validated half storage read.
   bool
   TraverseImplicitCastExpr(ImplicitCastExpr *expr)
   {
-    if (Is_half_to_float_cast(expr))
+    if (Is_half_read_cast(expr))
       return Check_half_storage_read(expr->getSubExpr()) || Reject(expr->getExprLoc());
-    const QualType target = expr->getType();
-    if (_allow_half_store && expr->getCastKind() == CK_FloatingToIntegral &&
-        expr->getSubExpr()->getType()->isFloat16Type() &&
-        target->isIntegerType() && target->isBuiltinType() &&
-        _context.getTypeSize(target) <= 64) {
-      return Check_half_storage_read(expr->getSubExpr()) || Reject(expr->getExprLoc());
-    }
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseImplicitCastExpr(expr);
   }
 
-  // The explicit C cast uses the same half-to-float conversion as the
-  // corresponding implicit cast.
+  // Require the same storage and destination checks for an explicit C cast.
   bool
   TraverseCStyleCastExpr(CStyleCastExpr *expr)
   {
-    if (Is_half_to_float_cast(expr))
+    if (Is_half_read_cast(expr))
       return Check_half_storage_read(expr->getSubExpr()) || Reject(expr->getExprLoc());
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseCStyleCastExpr(expr);
+  }
+
+  // ConvertConditionalOperator already widens a half predicate before its
+  // truth test. Validate the read and visit both integer arms normally.
+  bool
+  TraverseConditionalOperator(ConditionalOperator *expr)
+  {
+    Expr *test = expr->getCond();
+    if (_allow_half_store && expr->getType()->isIntegerType() &&
+        test->getType()->isFloat16Type()) {
+      if (!Check_half_read(test))
+        return Reject(test->getExprLoc());
+      return TraverseStmt(expr->getTrueExpr()) && TraverseStmt(expr->getFalseExpr());
+    }
+    return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseConditionalOperator(expr);
   }
 
   // Preserve the va_arg source type and check that it fits the scalar slot.

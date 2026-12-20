@@ -635,6 +635,54 @@ Review `comparisons/fmax_zvfh-1-lp64.before-after.diff`,
 The before image is from the checker-only build. The original
 rejection is recorded in `before-lp64/fmax_zvfh-1/compile.log`.
 
+## RV64 scalar binary16 to integer casts at `-O0`
+
+Ten previously failing GCC sources were replayed unchanged as scalar
+RV64GC loops on LP64 and LP64D. At `55cd42c5f6` GCC 14.3 compiled all
+20 source and ABI pairs. Open64 rejected every pair before emitting a
+mapped image. The two conditional files also exercise the second row.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Assigning `*x` to a long worked, but writing `(long)*x` rejected the same half load. The failure affected signed and unsigned destinations of 8, 16, 32 and 64 bits. | The Clang checker admitted `CK_FloatingToIntegral` on implicit casts. Its C-style cast visitor recognized only widening to float. Both already use the same expression mapper. | Share the cast check and existing storage validation. Retain the 64-bit limit. Reuse widening to F4, WHIRL `TRUNC`, integer narrowing and the typed store. |
+| An integer `pred[i] ? (T)a[i] : b` also failed when the predicate was half. The reduced `*p ? a : b` failed even with two integer operands. | A direct half predicate was recognized in the half-store path. The ordinary integer conditional visitor reached the unsupported half read before the mapper could apply its floating truth test. | Validate the predicate as a half read and visit both arms normally. Existing conditional lowering emits the comparison against zero and keeps the cast on the selected arm. |
+
+The backend driver calls `CG_Generate_Code`. After conditional lowering,
+`Convert_WHIRL_To_OPs`, `Expand_Expr`, `Exp_OP` and `Expand_OP` dispatch
+`OPR_TRUNC` to `Expand_Float_To_Int_Trunc`. SimpLight saves the FP control
+register, sets truncation, converts and restores it in `SL/expand.cxx`.
+MIPS uses `ROUND_CHOP`. RV64 already selects `fcvt.w.s`, `fcvt.wu.s`,
+`fcvt.l.s` or `fcvt.lu.s` with `rtz` in `RISCV/exp_fp.cxx`. The existing
+allocator, frame finalization and emitter handle the result. The checker
+change has no corresponding target-specific CG change.
+
+Both ABIs passed the ten new positive OpenCTI checks and one expected
+error for a cast to `__int128`. Per ABI the GCC caller exercises 9
+variable-bound, 70 fixed-bound and 16 conditional half loops. All 40
+new QEMU executions passed across the Open64 and GCC implementations.
+The callers check truncation, destination guards, signed zeros, quiet NaN
+and subnormal predicates, and a null source on an unselected arm.
+The upstream files live under `rvv/autovec`. Their vector options,
+vectorization scans and full DejaGnu verdicts remain deferred.
+
+The focused scalar rerun passed **229/229 OpenCTI checks** including
+14 expected errors and **363/363 QEMU executions**. LP64 contributed
+86 checks and 160 executions, LP64D contributed 143 and 203. The totals
+include this batch once. The indexed unit supplied 162 checks and 300
+executions, rounding supplied 67 and 57, and register-bank and storage
+controls supplied six further executions. All 195 earlier positive
+disassemblies matched their baselines. All 255 retained validation
+images reopened with identical `ir_b2a -st -src` dumps. The implicit
+and explicit cast controls differ only in source records and comments.
+
+See `before-after.csv`, `opencti-all.csv`, `qemu-all.csv` and
+`comparisons/implicit-explicit-lp64.T.diff` under
+`artifacts/review/riscv/shared-cg/rv64-half-integer-o0/sha256-47768685ce9a34093a3d48f5fe55f8f2c724057dd88320666c43af0f339372d3`.
+An early GCC test caller introduced a link to `__truncdfhf2` when
+creating its inputs. Exact half literals removed that dependency.
+Only the corrected runs are counted. The first link logs are retained
+under `caller-trial`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

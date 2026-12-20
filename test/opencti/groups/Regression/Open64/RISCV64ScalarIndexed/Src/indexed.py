@@ -1,4 +1,4 @@
-"""Verify indexed updates, arithmetic and conditional stores through shared CG and QEMU."""
+"""Verify scalar updates, arithmetic, casts and conditional stores through shared CG and QEMU."""
 import hashlib
 import json
 import os
@@ -118,11 +118,62 @@ def check_minmax(folder, asm, whirl, spec):
         assert "__extendhfsf2" in code and "__truncsfhf2" in code, name
 
 
+def cast_functions(spec):
+    """Enumerate the pinned scalar entry points and bounds for inspection and execution."""
+    form = spec["cast"]
+    if form == "direct":
+        yield "convert", "int64_t", 16
+        return
+    for width in spec["widths"]:
+        for sign in ("", "u"):
+            typ = f"{sign}int{width}_t"
+            name = spec["prefix"] + "__Float16"
+            if form in ("array", "value"):
+                yield name + "_2_" + typ, typ, 16
+            elif form == "variable":
+                yield name + typ, typ, 16
+            else:
+                assert form == "fixed"
+                limit = {8: 4096, 16: 2048, 32: 2048, 64: 512}[width]
+                for count in (4, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096):
+                    if count <= limit:
+                        yield f"{name}{typ}_{count}", typ, count
+
+
+def check_casts(asm, whirl, spec):
+    """Require the signedness, truncation mode and store width of each half loop."""
+    conditional = spec["cast"] in ("array", "value")
+    functions = {body.splitlines()[0].split(">")[0].split(",")[-1]: body
+                 for body in whirl.split("FUNC_ENTRY ")[1:]}
+    expected = {name for name, _, _ in cast_functions(spec)}
+    assert expected == {name for name in functions if "Float16" in name or name == "convert"}
+    for name, typ, _ in cast_functions(spec):
+        body = functions[name]
+        code = asm.split(name + ":", 1)[1].split(".globl", 1)[0]
+        size = int(re.search(r"\d+", typ).group()) // 8
+        unsigned = typ.startswith("u")
+        kind = "U" if unsigned else "I"
+        word = kind + str(max(size, 4))
+        suffix = ("l" if size == 8 else "w") + ("u" if unsigned else "")
+        store = {1: "sb", 2: "sh", 4: "sw", 8: "sd"}[size]
+        assert body.count(word + "F4TRUNC") == 1 and f"{kind}{size}ISTORE" in body, name
+        assert len(re.findall(r"CALL.*__extendhfsf2", body)) == 1 + conditional, name
+        if size < 4:
+            assert word + "CVTL " + str(size * 8) in body, name
+        if conditional:
+            assert "I4F4NE" in body and "CSELECT" in body, name
+        assert re.search(rf"(?m)^\s*fcvt\.{suffix}\.s\s+.*,\s*rtz\b", code), name
+        assert re.search(rf"(?m)^\s*{store}\s", code) and "__truncsfhf2" not in code, name
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
     asm, whirl = compile_open64(folder, source, abi)
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if "cast" in spec:
+        check_casts(asm, whirl, spec)
+        return
     if "minmax" in spec:
         check_minmax(folder, asm, whirl, spec)
         return
@@ -156,7 +207,8 @@ def check_lowering(folder, source, spec):
 
 
 def check_execution(folder, source, spec):
-    """Run a GCC caller against each implementation. Only the GCC reference
+    """Run a GCC caller against each implementation, listing every cast loop
+    in the retained caller header for conversion tests. Only the GCC reference
     may link the Clang definitions for its external half math calls.
     """
     abi = spec["abi"]
@@ -164,7 +216,12 @@ def check_execution(folder, source, spec):
     options = flags(abi) + ["-fno-pic", "-fno-pie", "-msmall-data-limit=0"]
     driver = "update-driver.c"
     defines = []
-    if "minmax" in spec:
+    if "cast" in spec:
+        driver = "cast-driver.c"
+        defines = ["-DCAST_" + spec["cast"].upper()]
+        (folder / "cast-cases.h").write_text("".join(
+            f"CHECK({name}, {typ}, {count})\n" for name, typ, count in cast_functions(spec)))
+    elif "minmax" in spec:
         driver = "minmax-driver.c"
         defines = [f"-DVARIANT={spec['variant']}", f"-DMAXIMUM={int(spec['minmax'] == 'max')}"]
     elif spec.get("conditional") == "lazy":
