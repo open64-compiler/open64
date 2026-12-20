@@ -582,6 +582,59 @@ Review `comparisons/half-lp64d.before-after.diff`, `tas/on/literal.T`,
 The arithmetic before image comes from a checker-only build. The
 earlier commit rejected the expression before a mapped image existed.
 
+## RV64 scalar binary16 minimum and maximum at `-O0`
+
+At `f797596d98`, GCC 14.3.0 compiled all 20 RV64GC combinations and
+Open64 rejected them before writing WHIRL. Ten distinct GCC inputs
+share one builtin boundary. They are `binop/f{min,max}_zvfh-1.c` and
+`cond/cond_f{min,max}_zvfh-{1,2,3,4}.c` under `rvv/autovec`. Only their
+scalar C code was tested at `-O0` on LP64 and LP64D. Vector profiles,
+vector instruction scans and fast math remain deferred. No change to
+the full campaign count is inferred.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| A half store failed for both a direct builtin and a builtin inside `?:`. | Clang declares the two builtins with `__fp16` parameters and result. Its implicit casts crossed the checker's `_Float16` storage boundary. | Identify the two Clang builtin IDs. Accept half reads and exactly representable literals in scalar stores. Keep the diagnostic for 2049, which requires rounding before selection. |
+| Admitting the calls alone produced `F4CALL fminf16` or `F4CALL fmaxf16`. LP64 hit a register-class assertion. LP64D emitted an external call with the wrong argument representation. | Ordinary call handling used the promoted F4 expression type as the library interface. RV64 lacked single-precision min/max selection. | Build ordinary `F4MIN` or `F4MAX`. Reuse shared expansion and the RV64 `Expand_Flop` register handling. Add the two scalar instructions to the generated target descriptions. Leave the enclosing cast and half store in charge of narrowing. |
+| In the first lowering attempt the two-array LP64 loops lost the min/max instruction. | Both widening calls returned through the same ABI register. The two operands could refer to the second result. | Save the first F4 result with the existing half arithmetic helper before widening the second. Keep the whole expression inside its owning block so only the selected arm reads memory or increments an index. |
+
+The shared path is `CG_Generate_Code`, `Convert_WHIRL_To_OPs`,
+`Expand_Expr`, `Exp_OP` and `Expand_OP` through the existing
+`Expand_Min` and `Expand_Max` hooks. SimpLight implements the integer
+cases in `osprey/be/cg/SL/expand.cxx` and uses `Expand_Flop` for FP.
+Its ISA descriptions use the same print, property and packing
+generators. It has no equivalent half builtin mapper. MIPS uses
+comparison and conditional move for FP. The new RV64 F4 path selects
+`fmin.s` or `fmax.s`. Shared conditional lowering, allocation, frame
+layout and emission are unchanged.
+
+The [indexed unit](../Open64/RISCV64ScalarIndexed/README.md) added
+**24/24 passing OpenCTI checks** and **44/44 QEMU executions**.
+Twenty checks cover the GCC source and ABI pairs. Two more exercise
+volatile reads, null unselected pointers and postincrements. Two
+expect the inexact-argument diagnostic. GCC emits external half math
+calls, so the GCC executables alone link Clang-built definitions.
+The caller independently checks the expected bits. Each direct loop
+checks all 289 pairs, including signed zeros, subnormals, infinities
+and quiet NaNs. The tests do not check signaling NaN flags. Open64
+objects contain 28 instructions of each kind across both ABIs and no
+external half min/max relocations.
+
+The complete scalar rerun passed **207/207 OpenCTI checks**, including
+12 expected errors, and **323/323 QEMU executions**. LP64 accounted for
+75 checks and 140 executions, LP64D for 132 and 183. The indexed unit
+contributed 140 checks and 260 executions. Rounding contributed 67 and
+57. Two separate register-bank and four storage executions complete
+the QEMU total. All 173 earlier positive object disassemblies matched
+their baselines. Reopening 269 mapped images with `ir_b2a -st -src`
+reproduced the saved traces. Counts exclude intermediate runs.
+
+Review `comparisons/fmax_zvfh-1-lp64.before-after.diff`,
+`before-after.csv`, `opencti-all.csv` and `qemu-all.csv` under
+`artifacts/review/riscv/shared-cg/rv64-half-minmax-o0/sha256-ad87146c0189701c4dc74bbd92ea212996e2c14cc32ebd89d5d7bbdeb45c0abe`.
+The before image is from the checker-only build. The original
+rejection is recorded in `before-lp64/fmax_zvfh-1/compile.log`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

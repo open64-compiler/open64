@@ -88,6 +88,10 @@ bool C2W_Binary16_Builtin(const clang::CallExpr *call, UINT64 &bits);
 bool C2W_Is_Binary16_Literal(const clang::Expr *expr);
 
 #ifdef TARG_RISCV64
+// Classify Clang's scalar half min/max builtins without evaluating arguments.
+// Other calls return OPERATOR_UNKNOWN and retain their ordinary ABI rules.
+OPERATOR C2W_binary16_minmax(const clang::CallExpr *call);
+
 // Append a binary16 runtime conversion to the current block. The supplied
 // half type describes the ABI carrier. Widening yields F4 and narrowing
 // uses the original F4 or F8 input. The call owns the input expression.

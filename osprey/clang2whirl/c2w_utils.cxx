@@ -200,13 +200,13 @@ Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty) 
   return st;
 }
 
-// Recognize half literals and implicit conversions of optionally signed
-// integer literals. Report only values that can enter F4 as exact half operands.
+// Accept exact binary16 literals, including implicit integer conversions
+// to the __fp16 parameter type Clang uses for its half builtins.
 bool
 C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value)
 {
   const clang::Expr *source = expr->IgnoreParens();
-  if (!source->getType()->isFloat16Type())
+  if (!source->getType()->isFloat16Type() && !source->getType()->isHalfType())
     return false;
   if (const auto *literal = llvm::dyn_cast<clang::FloatingLiteral>(source)) {
     llvm::APFloat converted = literal->getValue();

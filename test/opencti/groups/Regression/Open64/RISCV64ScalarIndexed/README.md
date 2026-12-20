@@ -35,18 +35,30 @@ no claim about fused arithmetic. The two `conditional-lazy` checks
 compare integer, float, double and half selection, exercise signed
 zeros and NaN predicates, and check branch-local effects and rounding.
 
+Ten GCC sources call `__builtin_fminf16` or `__builtin_fmaxf16` directly
+or in a conditional arm. Both ABIs use scalar F4 min/max in WHIRL.
+The two array loops test all 289 pairs of 17 binary16 encodings.
+Eight conditional loops exercise three exact integer limits and both
+outcomes. The caller checks bits independently, including the sign of
+zero, a single quiet NaN and a pair of NaNs. For the GCC 14.3 reference
+only, Clang supplies the external half math definitions. The Open64
+object must use scalar instructions with no math call relocations.
+Two `minmax-lazy` checks pass a null pointer for the unselected arm and
+check that only the selected volatile read advances its index.
+
 The two `half-update` checks use LP64 and LP64D to exercise scalar binary16
 addition, subtraction, multiplication, division and single evaluation of
 an indexed destination. Each positive check runs the same GCC caller against the
 Open64 and GCC implementations in separate freestanding QEMU executables.
 
-Eight expected-error checks cover both ABIs. A compound update used
+Ten expected-error checks cover both ABIs. A compound update used
 as a condition would need floating truth semantics for signed zero.
 An update with a float right operand calls for a different computation
 type. Both must produce a frontend diagnostic and leave no image or
 assembly until those forms have typed lowering. Two more cases per ABI
 check that a ninth half argument and a write to the formal itself still
-receive a diagnostic.
+receive a diagnostic. The last two checks reject the inexact integer
+argument 2049 until the mapper can round it to half before selection.
 
 ## Running the unit
 
@@ -58,7 +70,7 @@ helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond}`. The 61
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond}`. The 71
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM

@@ -469,14 +469,26 @@ void Exp_Select_And_Condition(OPCODE select, TN *r, TN *yes, TN *no,
   Expand_Select(r, condition, yes, no, OPCODE_rtype(select), FALSE, ops);
 }
 
+// Preserve floating zero and NaN semantics with FMIN.S. Integer minima
+// continue to use the existing compare and select sequence.
 void Expand_Min(TN *r, TN *a, TN *b, TYPE_ID t, OPS *ops)
 {
+  if (t == MTYPE_F4) {
+    Expand_Flop(OPC_F4MIN, r, a, b, NULL, ops);
+    return;
+  }
   TN *condition = Build_TN_Of_Mtype(Pointer_Mtype);
   Expand_Int_Less(condition, a, b, t, ops);
   Expand_Select(r, condition, a, b, t, FALSE, ops);
 }
+
+// Use the same FP register-bank handling as other scalar arithmetic.
 void Expand_Max(TN *r, TN *a, TN *b, TYPE_ID t, OPS *ops)
 {
+  if (t == MTYPE_F4) {
+    Expand_Flop(OPC_F4MAX, r, a, b, NULL, ops);
+    return;
+  }
   TN *condition = Build_TN_Of_Mtype(Pointer_Mtype);
   Expand_Int_Less(condition, a, b, t, ops);
   Expand_Select(r, condition, b, a, t, FALSE, ops);

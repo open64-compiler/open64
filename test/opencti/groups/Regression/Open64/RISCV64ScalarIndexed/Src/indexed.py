@@ -99,11 +99,33 @@ def check_conditional(asm, whirl, spec):
             assert ("F4NEG" in body) == (family == "fms_fnms"), name
 
 
+def check_minmax(folder, asm, whirl, spec):
+    """Check scalar selection and stores, ruling out external math relocations."""
+    variant = spec["variant"]
+    names = (["choose_extreme"] if variant == 5 else
+             ["test__Float16_" + suffix for suffix in ("zero", "one", "two")]
+             if variant else ["test__Float16"])
+    operators = ("min", "max") if variant == 5 else (spec["minmax"],)
+    relocations = (folder / "open64-elf.stdout").read_text()
+    assert not re.search(r"\b(?:__builtin_)?f(?:min|max)f16\b", relocations)
+    for name in names:
+        body, = [f for f in whirl.split("FUNC_ENTRY ")[1:] if "," + name + ">" in f.splitlines()[0]]
+        code = asm.split(name + ":", 1)[1].split(".globl", 1)[0]
+        for op in operators:
+            assert body.count("F4" + op.upper()) == 1 and "f" + op + ".s" in code, name
+        assert body.count("F4CSELECT") == int(bool(variant)), name
+        assert body.count("U2ISTORE") == 1 and re.search(r"(?m)^\s*sh\s", code), name
+        assert "__extendhfsf2" in code and "__truncsfhf2" in code, name
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
     asm, whirl = compile_open64(folder, source, abi)
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if "minmax" in spec:
+        check_minmax(folder, asm, whirl, spec)
+        return
     if "conditional" in spec:
         check_conditional(asm, whirl, spec)
         return
@@ -134,13 +156,18 @@ def check_lowering(folder, source, spec):
 
 
 def check_execution(folder, source, spec):
-    """Run one GCC caller against separately linked Open64 and GCC implementations."""
+    """Run a GCC caller against each implementation. Only the GCC reference
+    may link the Clang definitions for its external half math calls.
+    """
     abi = spec["abi"]
     gcc = os.environ["OPEN64_RV64_GCC14"]
     options = flags(abi) + ["-fno-pic", "-fno-pie", "-msmall-data-limit=0"]
     driver = "update-driver.c"
     defines = []
-    if spec.get("conditional") == "lazy":
+    if "minmax" in spec:
+        driver = "minmax-driver.c"
+        defines = [f"-DVARIANT={spec['variant']}", f"-DMAXIMUM={int(spec['minmax'] == 'max')}"]
+    elif spec.get("conditional") == "lazy":
         driver = "conditional-lazy-driver.c"
     elif "conditional" in spec:
         driver = "conditional-driver.c"
@@ -165,12 +192,23 @@ def check_execution(folder, source, spec):
                            "-S", driver, "-o", "caller.s"])
     assemble(folder, "gcc", abi)
     assemble(folder, "caller", abi)
+    reference = []
+    if "minmax" in spec:
+        # GCC 14 emits calls even at -O0 on RV64GC. Keep the test freestanding
+        # and check the answers independently with integer bit comparisons.
+        helper = "minmax-reference.c"
+        shutil.copyfile(helper, folder / helper)
+        run(folder, "reference", [llvm_tool("clang"), "--target=riscv64", *flags(abi),
+                                  "-S", helper, "-o", "reference.s"])
+        assemble(folder, "reference", abi)
+        reference = ["reference.o"]
     runtime = Path(os.environ["OPEN64_RV64_LP64_COMPILER_RT" if abi == "lp64"
                               else "OPEN64_RV64_COMPILER_RT"])
     for label in ("open64", "gcc"):
         run(folder, label + "-link", [
             llvm_tool("ld.lld"), "-m", "elf64lriscv", "--no-relax", "-static",
             "-e", "_start", "-o", label + ".elf", "caller.o", label + ".o",
+            *(reference if label == "gcc" else []),
             runtime / "extendhfsf2.o", runtime / "truncsfhf2.o",
         ])
         run(folder, label + "-qemu", [os.environ["OPEN64_QEMU_RISCV64"], label + ".elf"])

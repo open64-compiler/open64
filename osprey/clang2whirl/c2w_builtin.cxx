@@ -379,6 +379,24 @@ C2W_Binary16_Builtin(const CallExpr *call, UINT64 &bits)
 #endif
 }
 
+#ifdef TARG_RISCV64
+// Admission and expression lowering must agree on the two half builtins.
+// Use Clang's identity so an ordinary function never acquires builtin semantics.
+OPERATOR
+C2W_binary16_minmax(const CallExpr *call)
+{
+#if LLVM_VERSION_MAJOR >= 19
+  if (call->getNumArgs() == 2 && call->getType()->isHalfType()) {
+    switch (call->getBuiltinCallee()) {
+    case Builtin::BI__builtin_fminf16: return OPR_MIN;
+    case Builtin::BI__builtin_fmaxf16: return OPR_MAX;
+    }
+  }
+#endif
+  return OPERATOR_UNKNOWN;
+}
+#endif
+
 // Translate Clang builtins to WHIRL. Half constants use the literal payload
 // until ABI lowering. Preserve the source width of RV64 legacy atomics.
 Result

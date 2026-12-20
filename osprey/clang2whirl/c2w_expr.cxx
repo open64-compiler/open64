@@ -1473,7 +1473,8 @@ WhirlExprBuilder::EmitCallee(const Expr *expr) {
   }
 }
 
-// Map compiler-declared RV64 cache operations before ordinary call handling.
+// Map RV64 half min/max and compatibility builtins before ordinary calls.
+// Half operands and their effects stay in the expression's own block.
 // Pair ordinary calls with a read of the ABI result when requested.
 Result
 WhirlExprBuilder::ConvertCallExpr(const CallExpr *expr, Result dest, BOOL retv) {
@@ -1481,6 +1482,22 @@ WhirlExprBuilder::ConvertCallExpr(const CallExpr *expr, Result dest, BOOL retv) 
   const FunctionDecl *callee = expr->getDirectCallee();
 #ifdef TARG_RISCV64
   if (callee && callee->getIdentifier()) {
+    const OPERATOR op = C2W_binary16_minmax(expr);
+    if (op != OPERATOR_UNKNOWN) {
+      const SRCPOS position = SetSrcPos(getLocation(expr));
+      const TY_IDX ty = _builder->TB().ConvertType(expr->getType());
+      WN *block = WhirlBlockUtil::nwBlock();
+      // The second widening call can overwrite the first ABI return preg.
+      // Save it as for binary arithmetic, inside the selected arm if any.
+      WN *left = ConvertToNode(expr->getArg(0));
+      left = RV64_Save_Half_Operand(left, MTYPE_To_TY(MTYPE_F4), position, ".half.left");
+      WN *right = ConvertToNode(expr->getArg(1));
+      Is_True(TY_mtype(ty) == MTYPE_F4 && WN_rtype(left) == MTYPE_F4 &&
+              WN_rtype(right) == MTYPE_F4, ("expected promoted half min/max operands"));
+      WN *value = WN_Binary(op, MTYPE_F4, left, right);
+      WhirlBlockUtil::popCurrentBlock();
+      return Result::nwNode(WGEN_CreateComma(MTYPE_F4, block, value), ty);
+    }
     Result builtin = Convert_RV64_Compatibility_Builtin(expr, callee, retv);
     if (builtin.isNode())
       return builtin;

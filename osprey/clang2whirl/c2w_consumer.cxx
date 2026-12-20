@@ -308,7 +308,8 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     return Check_half_storage_read(expr) || C2W_Binary16_Literal_Operand(expr, literal);
   }
 
-  // Validate a float or double operand before it is narrowed to half.
+  // Validate a real operand before narrowing to half. Clang declares
+  // fminf16 and fmaxf16 with __fp16 results, represented here by F4.
   bool
   Check_half_narrowing_cast(Expr *expr)
   {
@@ -318,6 +319,10 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
       return false;
     Expr *source = cast->getSubExpr();
     const QualType type = source->getType();
+    if (type->isHalfType()) {
+      auto *call = dyn_cast<CallExpr>(source->IgnoreParens());
+      return call && C2W_binary16_minmax(call) != OPERATOR_UNKNOWN && TraverseStmt(call);
+    }
     return (type->isSpecificBuiltinType(BuiltinType::Float) ||
             type->isSpecificBuiltinType(BuiltinType::Double)) && TraverseStmt(source);
   }
@@ -575,10 +580,26 @@ public:
            (_variadic_scalar_body && Check_half_argument(expr));
   }
 
-  // Sema checks the va_start anchor. Only its cursor operand is evaluated.
+  // Clang inserts __fp16 casts at the min/max boundary. Only half reads
+  // and exactly representable literals can use the existing F4 promotion
+  // without a separate rounding step. Sema checks the va_start anchor.
   bool
   TraverseCallExpr(CallExpr *expr)
   {
+    if (C2W_binary16_minmax(expr) != OPERATOR_UNKNOWN) {
+      if (!_allow_half_store)
+        return Reject(expr->getExprLoc());
+      for (Expr *arg : expr->arguments()) {
+        auto *cast = dyn_cast<ImplicitCastExpr>(arg);
+        if (cast && cast->getCastKind() == CK_FloatingCast &&
+            Check_half_read(cast->getSubExpr()))
+          continue;
+        float literal;
+        if (!C2W_Binary16_Literal_Operand(arg, literal))
+          return Reject(arg->getExprLoc());
+      }
+      return true;
+    }
     if (Has_half_fields(expr->getType()))
       return Reject(expr->getExprLoc());
     for (const Expr *arg : expr->arguments())
