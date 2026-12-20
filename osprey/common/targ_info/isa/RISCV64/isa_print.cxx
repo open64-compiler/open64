@@ -62,6 +62,8 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_fdiv_d: return "fdiv.d";
     case TOP_fmin_s: return "fmin.s";
     case TOP_fmax_s: return "fmax.s";
+    case TOP_fmin_d: return "fmin.d";
+    case TOP_fmax_d: return "fmax.d";
     case TOP_fsgnj_s: return "fsgnj.s";
     case TOP_fsgnj_d: return "fsgnj.d";
     case TOP_feq_s: return "feq.s";

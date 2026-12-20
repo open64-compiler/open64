@@ -486,6 +486,21 @@ created; passing tests does not excuse a stale comment.
    including during target bring-up. Route optimization-level decisions to the
    owning middle-end or backend phase, and preserve the explicit WHIRL
    simplifier and language-semantic option controls.
+6. Mandatory semantic lowering must use the same contracts and shared
+   implementation across all optimization levels. Optimization may transform
+   the input to lowering within its permitted scope, while lowering must
+   preserve the language, WHIRL, ABI, and target semantics for either form.
+   When a case works at `-O0` and fails at a higher level, locate the first
+   divergent phase and identify whether the lowering contract or the
+   optimization is incorrect. Correct the owning implementation at the
+   appropriate level and verify both paths; never use optimization level as
+   a substitute for a semantic lowering or target-legality decision.
+7. `-O1` optimization is strictly confined to an existing basic block. It
+   must preserve control-flow edges, branch outcomes, and basic-block
+   boundaries. Optimizations that delete, merge, split, reorder, or redirect
+   basic blocks or control-flow edges belong at `-O2` or higher. Mandatory
+   semantic lowering, machine-CFG construction, allocation, and target
+   branch fixups remain correctness operations at every level.
 
 ## Current Architecture Target
 

@@ -597,5 +597,25 @@
     "options": [
       "-OPT:wn_simp=off"
     ]
+  },
+  "o1-extrema-lp64": {
+    "runtime": "scalar-o1",
+    "family": "extrema",
+    "abi": "lp64"
+  },
+  "o1-extrema-lp64d": {
+    "runtime": "scalar-o1",
+    "family": "extrema",
+    "abi": "lp64d"
+  },
+  "o1-record-lp64": {
+    "runtime": "scalar-o1",
+    "family": "record",
+    "abi": "lp64"
+  },
+  "o1-record-lp64d": {
+    "runtime": "scalar-o1",
+    "family": "record",
+    "abi": "lp64d"
   }
 }

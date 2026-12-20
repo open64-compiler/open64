@@ -215,14 +215,18 @@ Can_Schedule_HB(std::list<BB*> hb_blocks)
   return TRUE;
 }
 
+// Prefetch operand layouts are described by the target operand-use table.
+// Preserve the legacy load/store convention for targets that use it.
 INT
 Memory_OP_Base_Opndnum (OP *op)
 {
 #if defined(TARG_X8664) || defined(TARG_LOONGSON)  
   return TOP_Find_Operand_Use( OP_code(op), OU_base );
 #else
+  if (OP_prefetch(op))
+    return TOP_Find_Operand_Use(OP_code(op), OU_base);
   INT opnd_num;
-  if (OP_store(op) || OP_prefetch(op)) {
+  if (OP_store(op)) {
     opnd_num = 1;
   }
   else {
@@ -234,15 +238,19 @@ Memory_OP_Base_Opndnum (OP *op)
 }
 
 
+// An indexed memory instruction can have no offset operand. Use the
+// generated operand-use description for prefetch, including this case.
 INT
 Memory_OP_Offset_Opndnum (OP *op)
 {
 #if defined(TARG_X8664) || defined(TARG_LOONGSON)  
   return TOP_Find_Operand_Use( OP_code(op), OU_offset );
 #else
+  if (OP_prefetch(op))
+    return TOP_Find_Operand_Use(OP_code(op), OU_offset);
   INT opnd_num;
 
-  if (OP_store(op) || OP_prefetch(op)) {
+  if (OP_store(op)) {
     opnd_num = 2;
   }
   else {
