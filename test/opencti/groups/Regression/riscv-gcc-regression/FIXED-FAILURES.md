@@ -819,6 +819,52 @@ output. These are targeted totals, separate from the full campaign.
 See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
 under `artifacts/review/riscv/shared-cg/rv64-half-arrays-o0/sha256-086c0d63f8e859452efbdbdad10e2a054d69e7b8f9d8eb6f049294ce7211ce01`.
 
+## RV64 initialized scalar half arrays and explicit rounding at `-O0`
+
+On parent `b73b207f57`, 22 distinct GCC sources failed before WHIRL
+on both RV64GC/LP64 and RV64GC/LP64D. The ten
+`mask_gather_load_run-{1..10}.c` and twelve
+`ternop_run_zvfh-{1..12}.c` programs include their original kernels,
+`main` functions and checks. This batch exercises their scalar C behavior.
+The historical RV64GCV campaign, fast math and vector scans remain deferred.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| All 22 programs rejected a local `_Float16` array at its declaration. Ten used `{0}` and twelve used `{}`. | The RV64 Clang visitor admitted fixed-size automatic half arrays only when the declaration had no initializer. It stopped before Open64 could emit the element stores and clear the rest. | Validate the explicit elements and implicit zero filler of a flat C initializer list. Reuse `EmitArrayInitialization` and shared `MSTORE` lowering. A 128-element array initialized with `{0}` stores two bytes and clears the next 254. |
+| After declaration admission, a product check such as `actual != (_Float16)(a * b + c)` still failed. | The comparison check accepted arithmetic directly but missed Clang's explicit same-type `CK_NoOp` cast. The cast determines where excess precision ends. | Check the enclosed arithmetic recursively and retain the cast. The existing mapper rounds once to half and extends for the comparison. Without a cast the sum stays in F4. The control distinguishes 2049 from its rounded value 2048. |
+| The original loops overwrite their arrays before they can expose an incorrect initial value. | A successful loop alone cannot verify the initial contents or a partially initialized tail. | Read all elements before overwriting and repeat after reusing the stack. Check the 12-byte tail at offset 6 for three explicit elements in a nine-element array. Keep a clean rejection for a 64-bit integer after a valid first initializer. |
+
+Only `c2w_consumer.cxx` changed in the compiler. SimpLight has no
+corresponding RV64 Clang admission check. Shared `lower_mstore`, frame
+layout, expansion, allocation and assembly emission are unchanged.
+SimpLight, MIPS and RISC-V provide the existing `Expand_Store`,
+`Expand_Flop` and `Exp_Call` hooks in their respective `exp_loadstore.cxx`,
+`expand.cxx` and `exp_branch.cxx` files.
+
+**New checks** — 48/48 OpenCTI and 92/92 QEMU executions. Each ABI
+ran the 22 original programs and a storage and rounding control under
+Open64 and GCC 14.3.0, plus one expected rejection. Both builds use
+freestanding support and LLVM compiler-rt. Clang ignores GCC's
+`noipa`, `noclone` and `optimize` attributes. Both builds use `-O0`.
+
+**Combined scalar rerun** — 361/361 OpenCTI checks (335 positive,
+26 expected rejections) and 603/603 QEMU executions. LP64 contributed
+152 checks and 280 executions. LP64D contributed 209 and 323.
+Six executions cover additional register and storage controls.
+All 289 prior positive disassemblies matched their baselines.
+All 399 validation images reopened with identical `ir_b2a -st -src`
+output. The 22 previously admitted before/after pairs have empty diffs.
+
+**Precision note** — A separate Clang 23.1.7 probe on RV64GC emits
+a half comparison even for an uncast multiply and add. GCC 14.3.0
+compares the uncast sum in single precision. Open64 keeps the GCC
+behavior for uncast arithmetic and rounds at the explicit cast.
+With a following subtraction, both reference compilers distinguish
+the explicit cast from an uncast intermediate sum.
+
+See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
+under `artifacts/review/riscv/shared-cg/rv64-half-zero-o0/sha256-1c4a062d730dffc521264ea49abd0a1856aa0400e9d7a90075568565ece573bb`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

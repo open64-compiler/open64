@@ -2194,5 +2194,423 @@
     "array_main": "wide",
     "rejection": "error: RISC-V clang2whirl supports _Float16",
     "abi": "lp64d"
+  },
+  "mask_gather_load_run-1-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-1.c",
+    "sha256": "2a4c54f4cdc37ea7649a2a55eae9280373e43097359a09d72f8b01b0bcf74262",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-1.c": "efb646da7c23c84859957da6bb7c5f21220406413ce3d9516a594c6612113719"
+    },
+    "array_main": "masked",
+    "abi": "lp64"
+  },
+  "mask_gather_load_run-10-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-10.c",
+    "sha256": "990efe99b59cfaf9f7dccb3be37b4dfca67a2c2d0ed855a1eaf5a4a53caf60c5",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-10.c": "dcbafa8eaaff071bd4812244c83430b112b87c89b35d17312b43e81a2c596326"
+    },
+    "array_main": "masked",
+    "abi": "lp64"
+  },
+  "mask_gather_load_run-2-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-2.c",
+    "sha256": "e047ae23107fd713b6091b2efd32b8c7ea7b22fcf3069501db3b1df06081cd2c",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-2.c": "f56b3df14592bd444e7f344b755ad8044cb32f3acdda1fff15c1d64223823aae"
+    },
+    "array_main": "masked",
+    "abi": "lp64"
+  },
+  "mask_gather_load_run-3-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-3.c",
+    "sha256": "783aab5409d5d9716ae2299ff9dcf130830dab7d3470ccbc0a2583e26f222926",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-3.c": "b47d792aa70c0bfc815b8a7aa82b2d033107521aa600a700e53885b1966e7dc5"
+    },
+    "array_main": "masked",
+    "abi": "lp64"
+  },
+  "mask_gather_load_run-4-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-4.c",
+    "sha256": "eb5872d38d90a970891d155834dc0e1c53bb4c533f55ebccac07df97afd23090",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-4.c": "00624ea5355390acf8c658c32b038121b2ffb52f354100a7d07dbdd0752466f0"
+    },
+    "array_main": "masked",
+    "abi": "lp64"
+  },
+  "mask_gather_load_run-5-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-5.c",
+    "sha256": "d4752c7404e55908e9f7fb2bc95bb984359c0c93052d0e16a8963f0e8817bcf1",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-5.c": "2fcdb9eda79ad02aa9cdfdba96445be9c570ffa13af0437c4a568c6f6dc5f764"
+    },
+    "array_main": "masked",
+    "abi": "lp64"
+  },
+  "mask_gather_load_run-6-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-6.c",
+    "sha256": "dc2604b3dc99d90cc41185ec23108ac9680e6cd1dddeaf7c69b67a16394582db",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-6.c": "c74b57ffcb90e29458dafc67ff80e1fcf0e385e622621f47d310188ac4fd50cf"
+    },
+    "array_main": "masked",
+    "abi": "lp64"
+  },
+  "mask_gather_load_run-7-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-7.c",
+    "sha256": "4d3cf5bb20c2ba45694af156784287cd703da3494c626b4aceec82a8af93638d",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-7.c": "633196382ceea4a120d8a11bbe546b6047d7798087d4af20f430b3caa7ed6317"
+    },
+    "array_main": "masked",
+    "abi": "lp64"
+  },
+  "mask_gather_load_run-8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-8.c",
+    "sha256": "c14ed3df80a148230da6421834d84ca1c46534123bc40b3b105bf1bf15002601",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-8.c": "7a9dd0c9c3c0073d5aead05e353e9dfcaacc3f31f2d755bf82deabc38e2d11a5"
+    },
+    "array_main": "masked",
+    "abi": "lp64"
+  },
+  "mask_gather_load_run-9-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-9.c",
+    "sha256": "45fa3d9857c03af124ec344bff4c427a5185c8e08768470f6db0358b0c63a7e6",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-9.c": "e13dc6fec5b85152afe79ce82278a28bc2af33acdd83b8756c55331ff58d325f"
+    },
+    "array_main": "masked",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-1-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-1.c",
+    "sha256": "b0f2f4c48762bcc01478f4520598a876c8da51f9bcd942087975397e81f3aae0",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-1.c": "c64b4920b0f4b9f6698026116c28914fd8f356a8774bcc44175c5795028eb4d8"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-10-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-10.c",
+    "sha256": "5decdbf1b33faab99f30deee42d30bfb1ead22f49bf21269b5238f4ff27872d7",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-10.c": "f389ddce079765d897368ef3ea0e3199210a652851d1f0c78379634c3ce9b17d"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-11-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-11.c",
+    "sha256": "38fd23ffd8dc7a4ff7b283dde876b2a9826c0b81b4cfa00bb01c65a70a2589d4",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-11.c": "9efc755349892f1e1de8cff64b6390d8575d5634a4cca2671a58b20f668f8d2d"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-12-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-12.c",
+    "sha256": "71a7ff6d4f19aa39fff76663c8095d59c3d1d9f4a71218068a38266237bb541c",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-12.c": "258bbce33fdcd1da536305cef077a38b6cf1400e9ae7a5b51120c00a46f82d00"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-2-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-2.c",
+    "sha256": "54f57de559a65b1623cbc11f8cdd95ad46fa92c4d88ce96872041ff7fd63f2ee",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-2.c": "21881e67ed4059dbb7f7aae42e7def1b27e1abc0116e99097aa8b1f5551cfb85"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-3-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-3.c",
+    "sha256": "d77a6e39406dfd8cd14015e8877346aeaa575650da6e9b54945ad51bf3b8fa15",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-3.c": "41d0cf622f9515146c74577ca1bc09fe6018c83b7233cea5ad47fcb04044387f"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-4-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-4.c",
+    "sha256": "d2b79c4e3c7efbaa0003be1f6f0ae9ca8334d24de5258793cad3b75d3094383b",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-4.c": "203b63cd698ff355e6167806b815d066e3ba703e679c155e84da4c2e97d92224"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-5-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-5.c",
+    "sha256": "b5b26b0ad64df4a5872d44bab316bf6ed38eca45504f5d99e170500361345342",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-5.c": "362c8be6120e093d0c345661a4cdd8c1781b7fb7e2f5495512d6e16f9a10d246"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-6-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-6.c",
+    "sha256": "065a2551a1cfd8a770266e0b7f92e3fb16c8d83afbf669f0dc9640a8de05b4eb",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-6.c": "4260030300e153f82948759c85134cda9ebb87fb7ebe8fafe67d9f48a9caf036"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-7-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-7.c",
+    "sha256": "f7036afa88f505ab7ad3a12cf8b659ec3eeeeacfdf5828cdedc2f945c8af9899",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-7.c": "0746ea0c00d08e11208ba7af661bea5544b493282ddb18a6f02dd2e1ca984a75"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-8.c",
+    "sha256": "6beab56756cc486473e26bbf49174f57c0764729a18ec6fee8a5158b54e55394",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-8.c": "cd26b3e26e7a8b957da81ca1bedd99c5af07a638c65e58339fb508528a039b94"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "ternop_run_zvfh-9-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-9.c",
+    "sha256": "2b351206146c617845dddf950a46e74097417164c111eb88ba19a1c8d8ddc10e",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-9.c": "4709bc02e3366f1148a75bfd2bc3039113371cc91e4d27b0c0a4c46cc2ee669e"
+    },
+    "array_main": "product",
+    "abi": "lp64"
+  },
+  "array-init-lp64": {
+    "source": "array-init.c",
+    "array_main": "init",
+    "abi": "lp64"
+  },
+  "array-init-wide-lp64": {
+    "source": "array-init-wide.c",
+    "rejection": "error: RISC-V clang2whirl supports _Float16",
+    "array_main": "init-wide",
+    "abi": "lp64"
+  },
+  "mask_gather_load_run-1-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-1.c",
+    "sha256": "2a4c54f4cdc37ea7649a2a55eae9280373e43097359a09d72f8b01b0bcf74262",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-1.c": "efb646da7c23c84859957da6bb7c5f21220406413ce3d9516a594c6612113719"
+    },
+    "array_main": "masked",
+    "abi": "lp64d"
+  },
+  "mask_gather_load_run-10-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-10.c",
+    "sha256": "990efe99b59cfaf9f7dccb3be37b4dfca67a2c2d0ed855a1eaf5a4a53caf60c5",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-10.c": "dcbafa8eaaff071bd4812244c83430b112b87c89b35d17312b43e81a2c596326"
+    },
+    "array_main": "masked",
+    "abi": "lp64d"
+  },
+  "mask_gather_load_run-2-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-2.c",
+    "sha256": "e047ae23107fd713b6091b2efd32b8c7ea7b22fcf3069501db3b1df06081cd2c",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-2.c": "f56b3df14592bd444e7f344b755ad8044cb32f3acdda1fff15c1d64223823aae"
+    },
+    "array_main": "masked",
+    "abi": "lp64d"
+  },
+  "mask_gather_load_run-3-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-3.c",
+    "sha256": "783aab5409d5d9716ae2299ff9dcf130830dab7d3470ccbc0a2583e26f222926",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-3.c": "b47d792aa70c0bfc815b8a7aa82b2d033107521aa600a700e53885b1966e7dc5"
+    },
+    "array_main": "masked",
+    "abi": "lp64d"
+  },
+  "mask_gather_load_run-4-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-4.c",
+    "sha256": "eb5872d38d90a970891d155834dc0e1c53bb4c533f55ebccac07df97afd23090",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-4.c": "00624ea5355390acf8c658c32b038121b2ffb52f354100a7d07dbdd0752466f0"
+    },
+    "array_main": "masked",
+    "abi": "lp64d"
+  },
+  "mask_gather_load_run-5-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-5.c",
+    "sha256": "d4752c7404e55908e9f7fb2bc95bb984359c0c93052d0e16a8963f0e8817bcf1",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-5.c": "2fcdb9eda79ad02aa9cdfdba96445be9c570ffa13af0437c4a568c6f6dc5f764"
+    },
+    "array_main": "masked",
+    "abi": "lp64d"
+  },
+  "mask_gather_load_run-6-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-6.c",
+    "sha256": "dc2604b3dc99d90cc41185ec23108ac9680e6cd1dddeaf7c69b67a16394582db",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-6.c": "c74b57ffcb90e29458dafc67ff80e1fcf0e385e622621f47d310188ac4fd50cf"
+    },
+    "array_main": "masked",
+    "abi": "lp64d"
+  },
+  "mask_gather_load_run-7-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-7.c",
+    "sha256": "4d3cf5bb20c2ba45694af156784287cd703da3494c626b4aceec82a8af93638d",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-7.c": "633196382ceea4a120d8a11bbe546b6047d7798087d4af20f430b3caa7ed6317"
+    },
+    "array_main": "masked",
+    "abi": "lp64d"
+  },
+  "mask_gather_load_run-8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-8.c",
+    "sha256": "c14ed3df80a148230da6421834d84ca1c46534123bc40b3b105bf1bf15002601",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-8.c": "7a9dd0c9c3c0073d5aead05e353e9dfcaacc3f31f2d755bf82deabc38e2d11a5"
+    },
+    "array_main": "masked",
+    "abi": "lp64d"
+  },
+  "mask_gather_load_run-9-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_run-9.c",
+    "sha256": "45fa3d9857c03af124ec344bff4c427a5185c8e08768470f6db0358b0c63a7e6",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/mask_gather_load_64-9.c": "e13dc6fec5b85152afe79ce82278a28bc2af33acdd83b8756c55331ff58d325f"
+    },
+    "array_main": "masked",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-1-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-1.c",
+    "sha256": "b0f2f4c48762bcc01478f4520598a876c8da51f9bcd942087975397e81f3aae0",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-1.c": "c64b4920b0f4b9f6698026116c28914fd8f356a8774bcc44175c5795028eb4d8"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-10-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-10.c",
+    "sha256": "5decdbf1b33faab99f30deee42d30bfb1ead22f49bf21269b5238f4ff27872d7",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-10.c": "f389ddce079765d897368ef3ea0e3199210a652851d1f0c78379634c3ce9b17d"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-11-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-11.c",
+    "sha256": "38fd23ffd8dc7a4ff7b283dde876b2a9826c0b81b4cfa00bb01c65a70a2589d4",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-11.c": "9efc755349892f1e1de8cff64b6390d8575d5634a4cca2671a58b20f668f8d2d"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-12-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-12.c",
+    "sha256": "71a7ff6d4f19aa39fff76663c8095d59c3d1d9f4a71218068a38266237bb541c",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-12.c": "258bbce33fdcd1da536305cef077a38b6cf1400e9ae7a5b51120c00a46f82d00"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-2-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-2.c",
+    "sha256": "54f57de559a65b1623cbc11f8cdd95ad46fa92c4d88ce96872041ff7fd63f2ee",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-2.c": "21881e67ed4059dbb7f7aae42e7def1b27e1abc0116e99097aa8b1f5551cfb85"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-3-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-3.c",
+    "sha256": "d77a6e39406dfd8cd14015e8877346aeaa575650da6e9b54945ad51bf3b8fa15",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-3.c": "41d0cf622f9515146c74577ca1bc09fe6018c83b7233cea5ad47fcb04044387f"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-4-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-4.c",
+    "sha256": "d2b79c4e3c7efbaa0003be1f6f0ae9ca8334d24de5258793cad3b75d3094383b",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-4.c": "203b63cd698ff355e6167806b815d066e3ba703e679c155e84da4c2e97d92224"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-5-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-5.c",
+    "sha256": "b5b26b0ad64df4a5872d44bab316bf6ed38eca45504f5d99e170500361345342",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-5.c": "362c8be6120e093d0c345661a4cdd8c1781b7fb7e2f5495512d6e16f9a10d246"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-6-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-6.c",
+    "sha256": "065a2551a1cfd8a770266e0b7f92e3fb16c8d83afbf669f0dc9640a8de05b4eb",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-6.c": "4260030300e153f82948759c85134cda9ebb87fb7ebe8fafe67d9f48a9caf036"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-7-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-7.c",
+    "sha256": "f7036afa88f505ab7ad3a12cf8b659ec3eeeeacfdf5828cdedc2f945c8af9899",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-7.c": "0746ea0c00d08e11208ba7af661bea5544b493282ddb18a6f02dd2e1ca984a75"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-8.c",
+    "sha256": "6beab56756cc486473e26bbf49174f57c0764729a18ec6fee8a5158b54e55394",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-8.c": "cd26b3e26e7a8b957da81ca1bedd99c5af07a638c65e58339fb508528a039b94"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "ternop_run_zvfh-9-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/ternop/ternop_run_zvfh-9.c",
+    "sha256": "2b351206146c617845dddf950a46e74097417164c111eb88ba19a1c8d8ddc10e",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/ternop/ternop-9.c": "4709bc02e3366f1148a75bfd2bc3039113371cc91e4d27b0c0a4c46cc2ee669e"
+    },
+    "array_main": "product",
+    "abi": "lp64d"
+  },
+  "array-init-lp64d": {
+    "source": "array-init.c",
+    "array_main": "init",
+    "abi": "lp64d"
+  },
+  "array-init-wide-lp64d": {
+    "source": "array-init-wide.c",
+    "rejection": "error: RISC-V clang2whirl supports _Float16",
+    "array_main": "init-wide",
+    "abi": "lp64d"
   }
 }

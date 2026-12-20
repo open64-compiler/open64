@@ -587,12 +587,17 @@ public:
            (Read_parameter(expr) || Check_half_storage_read(expr));
   }
 
-  // Validate a half store. Check each conditional arm as a half operand,
-  // leaving ordinary predicates (including comparisons) to the visitor.
-  // Explicit-width conversions occur only at the storage boundary.
+  // Validate half arithmetic in stores, conditional arms and comparisons.
+  // A same-type explicit cast around arithmetic is a rounding boundary.
+  // Validate its operand here but keep the cast in the AST for the mapper.
   bool
   Check_half_store_value(Expr *expr, bool arithmetic_operand = false)
   {
+    if (auto *cast = dyn_cast<CStyleCastExpr>(expr->IgnoreParens())) {
+      if (cast->getCastKind() == CK_NoOp && cast->getType()->isFloat16Type() &&
+          isa<BinaryOperator>(cast->getSubExpr()->IgnoreParens()))
+        return Check_half_store_value(cast->getSubExpr(), true);
+    }
     if (auto *choice = dyn_cast<ConditionalOperator>(expr->IgnoreParens())) {
       Expr *test = choice->getCond();
       return choice->getType()->isFloat16Type() && !choice->isGLValue() &&
@@ -748,8 +753,8 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseReturnStmt(stmt);
   }
 
-  // Compare arithmetic operands at the same F4 evaluation precision used
-  // for stores. Keep signed literal handling so the builder preserves -0.
+  // Uncast arithmetic compares in F4. An explicit half cast first rounds
+  // the arithmetic to storage precision. Preserve signed literal handling.
   bool
   Check_half_comparison_operand(Expr *expr)
   {
@@ -757,7 +762,7 @@ public:
       return false;
     if (Check_half_read(expr))
       return true;
-    if (isa<BinaryOperator>(expr->IgnoreParens()))
+    if (isa<BinaryOperator>(expr->IgnoreParens()) || isa<CStyleCastExpr>(expr->IgnoreParens()))
       return Check_half_store_value(expr, true);
     const Expr *literal = expr->IgnoreParens();
     if (const auto *sign = dyn_cast<UnaryOperator>(literal)) {
@@ -820,8 +825,29 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseBinaryOperator(expr);
   }
 
-  // Automatic scalars and uninitialized fixed-size half arrays use the
-  // ordinary declaration mapper. Static initializer checks are unchanged.
+  // Validate a flat C initializer list before EmitArrayInitialization.
+  // Explicit elements must produce half storage values. The ordinary
+  // array mapper owns zero filling and evaluates each initializer once.
+  bool
+  Check_half_array_init(Expr *init)
+  {
+    auto *list = dyn_cast<InitListExpr>(init);
+    if (!list || _context.getLangOpts().CPlusPlus ||
+        (list->hasArrayFiller() && !isa<ImplicitValueInitExpr>(list->getArrayFiller())))
+      return false;
+    for (Expr *element : list->inits()) {
+      if (!element || !element->getType()->isFloat16Type())
+        return false;
+      element = element->IgnoreParens();
+      if (!isa<ImplicitValueInitExpr>(element) && !C2W_Is_Binary16_Literal(element) &&
+          !Check_half_storage_read(element) && !Check_integer_to_half(dyn_cast<CastExpr>(element)))
+        return false;
+    }
+    return true;
+  }
+
+  // Automatic scalars and fixed-size half arrays use the ordinary
+  // declaration mapper. Static initializer checks are unchanged.
   bool TraverseVarDecl(VarDecl *decl) {
     const QualType type = decl->getType();
     ASTContext &context = decl->getASTContext();
@@ -832,7 +858,10 @@ public:
     if (!half_scalar && !half_pair && !half_array)
       return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVarDecl(decl);
     if (_allow_half_store && decl->hasLocalStorage()) {
-      if ((half_pair || half_array) && !decl->hasInit())
+      if (half_array)
+        return !decl->hasInit() || Check_half_array_init(decl->getInit()) ||
+               Reject(decl->getInit()->getExprLoc());
+      if (half_pair && !decl->hasInit())
         return true;
       if (half_scalar) {
         return !decl->hasInit() || Check_half_storage_read(decl->getInit()) ||

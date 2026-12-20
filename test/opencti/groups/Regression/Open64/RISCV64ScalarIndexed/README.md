@@ -16,6 +16,20 @@ original main and use the same test entry point. The `array-round`
 control checks signed and unsigned conversion through half, including
 ties in both directions, with and without a store and reload.
 
+Another 22 complete scalar programs exercise initialized local half arrays
+on both ABIs. The ten `mask_gather_load_run-{1..10}.c` programs use
+`{0}` and check updated and untouched elements in separate branches.
+The twelve `ternop_run_zvfh-{1..12}.c` programs use empty initializer
+lists and check products with addition or subtraction. They use GNU C99
+for their inline memory barriers. Both families use RV64GC at `-O0`.
+The original vector profiles, fast math and instruction scans stay deferred.
+
+The `array-init` control reads every element of empty, zero and partial
+initializers before overwriting storage and calling the same function
+again. It distinguishes a sum of 2049 in single precision from the
+explicit half cast that rounds it to 2048. The freestanding entry point
+provides byte filling and exits with failure if the program calls `abort`.
+
 Twelve more GCC files pass a half scalar by value to an array loop.
 The eight variable-length files share four templates in `binop`. The
 four files in `vls` use ordinary C loops with fixed bounds. All twelve
@@ -87,7 +101,7 @@ addition, subtraction, multiplication, division and single evaluation of
 an indexed destination. Each positive check runs the same GCC caller against the
 Open64 and GCC implementations in separate freestanding QEMU executables.
 
-Twenty-two expected-error checks cover both ABIs. A compound update used
+Twenty-four expected-error checks cover both ABIs. A compound update used
 as a condition would need floating truth semantics for signed zero.
 An update with a float right operand calls for a different computation
 type. Both must produce a frontend diagnostic and leave no image or
@@ -100,7 +114,8 @@ Four check that passing 2049 to `__builtin_ceilf16` or 2049.0
 to `__builtin_copysignf16` still requires a real conversion.
 Four more require a diagnostic when a discarded call would narrow an
 inexact argument or consume a nested half call without a supported cast.
-Two reject a 64-bit integer source for a half store. F8 cannot represent
+Two reject a 64-bit integer source for a half store. Two more reject
+that input after a valid first array initializer. F8 cannot represent
 every integer of that width exactly.
 
 ## Running the unit
@@ -113,7 +128,7 @@ helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop}`. The 117
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop,ternop}`. The 139
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM
