@@ -1,0 +1,350 @@
+{
+  "amo-table-a-6-amo-add-1-lp64": {
+    "source": "gcc.target/riscv/amo-table-a-6-amo-add-1.c",
+    "abi": "lp64",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "d97efecd1b9f69e155e1282567b2ce0729badb2d09b7bb8627805d81bd89a43b"
+  },
+  "amo-table-a-6-amo-add-1-lp64d": {
+    "source": "gcc.target/riscv/amo-table-a-6-amo-add-1.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "d97efecd1b9f69e155e1282567b2ce0729badb2d09b7bb8627805d81bd89a43b"
+  },
+  "amo-table-a-6-amo-add-2-lp64": {
+    "source": "gcc.target/riscv/amo-table-a-6-amo-add-2.c",
+    "abi": "lp64",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "dc7e4df991bafd8d2560e746c100bee07cdf1221ddcc3e6d0108a5b235fa5a18"
+  },
+  "amo-table-a-6-amo-add-2-lp64d": {
+    "source": "gcc.target/riscv/amo-table-a-6-amo-add-2.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "dc7e4df991bafd8d2560e746c100bee07cdf1221ddcc3e6d0108a5b235fa5a18"
+  },
+  "amo-table-a-6-amo-add-3-lp64": {
+    "source": "gcc.target/riscv/amo-table-a-6-amo-add-3.c",
+    "abi": "lp64",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "988e51ea7248c5c891e47812a375fd2dc321d0ffbe67251b9d96d94122e3310b"
+  },
+  "amo-table-a-6-amo-add-3-lp64d": {
+    "source": "gcc.target/riscv/amo-table-a-6-amo-add-3.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "988e51ea7248c5c891e47812a375fd2dc321d0ffbe67251b9d96d94122e3310b"
+  },
+  "amo-table-a-6-amo-add-4-lp64": {
+    "source": "gcc.target/riscv/amo-table-a-6-amo-add-4.c",
+    "abi": "lp64",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "79962c8107ee5221dcc8252927adc38d584b8a0090a5d61a5fe77549a5f5e02b"
+  },
+  "amo-table-a-6-amo-add-4-lp64d": {
+    "source": "gcc.target/riscv/amo-table-a-6-amo-add-4.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "79962c8107ee5221dcc8252927adc38d584b8a0090a5d61a5fe77549a5f5e02b"
+  },
+  "amo-table-a-6-amo-add-5-lp64": {
+    "source": "gcc.target/riscv/amo-table-a-6-amo-add-5.c",
+    "abi": "lp64",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "75ac00b3a3f21879f9840d354f8cc1e55d5e7c43f9c5046d04353aa5430742d1"
+  },
+  "amo-table-a-6-amo-add-5-lp64d": {
+    "source": "gcc.target/riscv/amo-table-a-6-amo-add-5.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "75ac00b3a3f21879f9840d354f8cc1e55d5e7c43f9c5046d04353aa5430742d1"
+  },
+  "amo-table-a-6-subword-amo-add-1-lp64": {
+    "source": "gcc.target/riscv/amo-table-a-6-subword-amo-add-1.c",
+    "abi": "lp64",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "29747fdc63a3a2ec84b49b99c9de599811a9215db8423f8e2239863f747f844a"
+  },
+  "amo-table-a-6-subword-amo-add-1-lp64d": {
+    "source": "gcc.target/riscv/amo-table-a-6-subword-amo-add-1.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "29747fdc63a3a2ec84b49b99c9de599811a9215db8423f8e2239863f747f844a"
+  },
+  "amo-table-a-6-subword-amo-add-2-lp64": {
+    "source": "gcc.target/riscv/amo-table-a-6-subword-amo-add-2.c",
+    "abi": "lp64",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "869222dfc1c52525a689f7656af919f307c5a8b05341123620050ec3c3b52a32"
+  },
+  "amo-table-a-6-subword-amo-add-2-lp64d": {
+    "source": "gcc.target/riscv/amo-table-a-6-subword-amo-add-2.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "869222dfc1c52525a689f7656af919f307c5a8b05341123620050ec3c3b52a32"
+  },
+  "amo-table-a-6-subword-amo-add-3-lp64": {
+    "source": "gcc.target/riscv/amo-table-a-6-subword-amo-add-3.c",
+    "abi": "lp64",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "9d8470d35d6a0cc937d0fe888dffd45c639b7c541951dca40d0439956c9d645c"
+  },
+  "amo-table-a-6-subword-amo-add-3-lp64d": {
+    "source": "gcc.target/riscv/amo-table-a-6-subword-amo-add-3.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "9d8470d35d6a0cc937d0fe888dffd45c639b7c541951dca40d0439956c9d645c"
+  },
+  "amo-table-a-6-subword-amo-add-4-lp64": {
+    "source": "gcc.target/riscv/amo-table-a-6-subword-amo-add-4.c",
+    "abi": "lp64",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "b06e2ef20cc294d099239a6d194d3356b88fe40996e3bc69c96f2d5c9be7acc9"
+  },
+  "amo-table-a-6-subword-amo-add-4-lp64d": {
+    "source": "gcc.target/riscv/amo-table-a-6-subword-amo-add-4.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "b06e2ef20cc294d099239a6d194d3356b88fe40996e3bc69c96f2d5c9be7acc9"
+  },
+  "amo-table-a-6-subword-amo-add-5-lp64": {
+    "source": "gcc.target/riscv/amo-table-a-6-subword-amo-add-5.c",
+    "abi": "lp64",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "bb37896c79479ac90ecc7479e78d54c7f03d1f714c0d9ab210c6212ebc2568e2"
+  },
+  "amo-table-a-6-subword-amo-add-5-lp64d": {
+    "source": "gcc.target/riscv/amo-table-a-6-subword-amo-add-5.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "atomic",
+    "sha256": "bb37896c79479ac90ecc7479e78d54c7f03d1f714c0d9ab210c6212ebc2568e2"
+  },
+  "amo-table-ztso-amo-add-1-lp64": {
+    "source": "gcc.target/riscv/amo-table-ztso-amo-add-1.c",
+    "abi": "lp64",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "01cbeab9f1afb9abbb836de7b862e4cabad102d97114eea52088e2ad344d9324"
+  },
+  "amo-table-ztso-amo-add-1-lp64d": {
+    "source": "gcc.target/riscv/amo-table-ztso-amo-add-1.c",
+    "abi": "lp64d",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "01cbeab9f1afb9abbb836de7b862e4cabad102d97114eea52088e2ad344d9324"
+  },
+  "amo-table-ztso-amo-add-2-lp64": {
+    "source": "gcc.target/riscv/amo-table-ztso-amo-add-2.c",
+    "abi": "lp64",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "14b6fb872e66392f1a3528b90591a41eb0aed8503739c252dfe9a22de3c2c0a1"
+  },
+  "amo-table-ztso-amo-add-2-lp64d": {
+    "source": "gcc.target/riscv/amo-table-ztso-amo-add-2.c",
+    "abi": "lp64d",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "14b6fb872e66392f1a3528b90591a41eb0aed8503739c252dfe9a22de3c2c0a1"
+  },
+  "amo-table-ztso-amo-add-3-lp64": {
+    "source": "gcc.target/riscv/amo-table-ztso-amo-add-3.c",
+    "abi": "lp64",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "702e1db81d407a0851acdb2c8642e7acbfaeaee455548b1bf244d20942cf4a58"
+  },
+  "amo-table-ztso-amo-add-3-lp64d": {
+    "source": "gcc.target/riscv/amo-table-ztso-amo-add-3.c",
+    "abi": "lp64d",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "702e1db81d407a0851acdb2c8642e7acbfaeaee455548b1bf244d20942cf4a58"
+  },
+  "amo-table-ztso-amo-add-4-lp64": {
+    "source": "gcc.target/riscv/amo-table-ztso-amo-add-4.c",
+    "abi": "lp64",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "a172bc24c80ceff52544c770138c15efc50e92413fedf559dee37fa14cd76e75"
+  },
+  "amo-table-ztso-amo-add-4-lp64d": {
+    "source": "gcc.target/riscv/amo-table-ztso-amo-add-4.c",
+    "abi": "lp64d",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "a172bc24c80ceff52544c770138c15efc50e92413fedf559dee37fa14cd76e75"
+  },
+  "amo-table-ztso-amo-add-5-lp64": {
+    "source": "gcc.target/riscv/amo-table-ztso-amo-add-5.c",
+    "abi": "lp64",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "936afc2f75b863c62fcf29d3d0a708c4c53a357937894acdd2ba967182413bc6"
+  },
+  "amo-table-ztso-amo-add-5-lp64d": {
+    "source": "gcc.target/riscv/amo-table-ztso-amo-add-5.c",
+    "abi": "lp64d",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "936afc2f75b863c62fcf29d3d0a708c4c53a357937894acdd2ba967182413bc6"
+  },
+  "amo-table-ztso-subword-amo-add-1-lp64": {
+    "source": "gcc.target/riscv/amo-table-ztso-subword-amo-add-1.c",
+    "abi": "lp64",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "edf258cbf336d47277fc893518c8ecacd8c7e65fde7acbb43201620b9baa2a32"
+  },
+  "amo-table-ztso-subword-amo-add-1-lp64d": {
+    "source": "gcc.target/riscv/amo-table-ztso-subword-amo-add-1.c",
+    "abi": "lp64d",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "edf258cbf336d47277fc893518c8ecacd8c7e65fde7acbb43201620b9baa2a32"
+  },
+  "amo-table-ztso-subword-amo-add-2-lp64": {
+    "source": "gcc.target/riscv/amo-table-ztso-subword-amo-add-2.c",
+    "abi": "lp64",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "96c7e971a28fd017d506aaec99f94b59ccf16a9386982d75a27b374f7605e4c4"
+  },
+  "amo-table-ztso-subword-amo-add-2-lp64d": {
+    "source": "gcc.target/riscv/amo-table-ztso-subword-amo-add-2.c",
+    "abi": "lp64d",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "96c7e971a28fd017d506aaec99f94b59ccf16a9386982d75a27b374f7605e4c4"
+  },
+  "amo-table-ztso-subword-amo-add-3-lp64": {
+    "source": "gcc.target/riscv/amo-table-ztso-subword-amo-add-3.c",
+    "abi": "lp64",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "a8d8e3c7b69e03d6b3eee672d64bc231d41b1680f82de1873a1345040a2f6872"
+  },
+  "amo-table-ztso-subword-amo-add-3-lp64d": {
+    "source": "gcc.target/riscv/amo-table-ztso-subword-amo-add-3.c",
+    "abi": "lp64d",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "a8d8e3c7b69e03d6b3eee672d64bc231d41b1680f82de1873a1345040a2f6872"
+  },
+  "amo-table-ztso-subword-amo-add-4-lp64": {
+    "source": "gcc.target/riscv/amo-table-ztso-subword-amo-add-4.c",
+    "abi": "lp64",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "a1cb6da400783ea236c06370f761c1f6e51e91180b0434255c2ac9497340db4c"
+  },
+  "amo-table-ztso-subword-amo-add-4-lp64d": {
+    "source": "gcc.target/riscv/amo-table-ztso-subword-amo-add-4.c",
+    "abi": "lp64d",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "a1cb6da400783ea236c06370f761c1f6e51e91180b0434255c2ac9497340db4c"
+  },
+  "amo-table-ztso-subword-amo-add-5-lp64": {
+    "source": "gcc.target/riscv/amo-table-ztso-subword-amo-add-5.c",
+    "abi": "lp64",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "37e5a52c23a101ec7e449cb899a92752f02404aa4846d6892297e51859538ca7"
+  },
+  "amo-table-ztso-subword-amo-add-5-lp64d": {
+    "source": "gcc.target/riscv/amo-table-ztso-subword-amo-add-5.c",
+    "abi": "lp64d",
+    "arch": "rv64gc_ztso",
+    "kind": "atomic",
+    "sha256": "37e5a52c23a101ec7e449cb899a92752f02404aa4846d6892297e51859538ca7"
+  },
+  "pr114639-1-lp64d": {
+    "source": "gcc.target/riscv/pr114639-1.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "apply-original",
+    "sha256": "d12d552285c7fce5454e1b2b26da10993dbb79909d256ff87746ee0bcc361a1b"
+  },
+  "pr114639-2-lp64": {
+    "source": "gcc.target/riscv/pr114639-2.c",
+    "abi": "lp64",
+    "arch": "rv64imac",
+    "kind": "apply-original",
+    "sha256": "7ca7f1dd46702e86575762385bae9da4c12951af36cd9ddd58c9d6ae042e4020"
+  },
+  "zbkb64-lp64": {
+    "source": "gcc.target/riscv/zbkb64.c",
+    "abi": "lp64",
+    "arch": "rv64gc_zbkb",
+    "kind": "pack",
+    "sha256": "4bd430c8c584c21a771c1ae1ba3c47c9bf901dc63e1a667db11acd797698a2e9"
+  },
+  "apply-probe-lp64": {
+    "source": "apply-probe.c",
+    "abi": "lp64",
+    "arch": "rv64imac",
+    "kind": "apply"
+  },
+  "zbkb64-lp64d": {
+    "source": "gcc.target/riscv/zbkb64.c",
+    "abi": "lp64d",
+    "arch": "rv64gc_zbkb",
+    "kind": "pack",
+    "sha256": "4bd430c8c584c21a771c1ae1ba3c47c9bf901dc63e1a667db11acd797698a2e9"
+  },
+  "apply-probe-lp64d": {
+    "source": "apply-probe.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "apply"
+  },
+  "predef-6-lp64d": {
+    "source": "gcc.target/riscv/predef-6.c",
+    "abi": "lp64d",
+    "arch": "rv64gc",
+    "kind": "pic",
+    "sha256": "32afefcb6ef6683f0b510cbb1b01c126404ac01fab35ea8670812cb4e93a90d3"
+  },
+  "cmo-zicbom-1-lp64": {
+    "source": "gcc.target/riscv/cmo-zicbom-1.c",
+    "abi": "lp64",
+    "arch": "rv64gc_zicbom",
+    "kind": "cache",
+    "sha256": "50c2a032b87a01ee9e1dc23db2684679bf382608340ebcd542f8065e0e828068"
+  },
+  "cmo-zicbop-1-lp64": {
+    "source": "gcc.target/riscv/cmo-zicbop-1.c",
+    "abi": "lp64",
+    "arch": "rv64gc_zicbop",
+    "kind": "cache",
+    "sha256": "87b001c23b6920063f2ab9f8438435bd5cc8909327427536d8b3a46cf75b1485"
+  },
+  "cmo-zicboz-1-lp64": {
+    "source": "gcc.target/riscv/cmo-zicboz-1.c",
+    "abi": "lp64",
+    "arch": "rv64gc_zicboz",
+    "kind": "cache",
+    "sha256": "d1e7417a3da3e774069249a1a62e51c74d7749df53a0e69479656408421ac6e6"
+  }
+}

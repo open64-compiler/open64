@@ -32,21 +32,17 @@ static void Describe_CORE_V_Machine(const char *name, ISA_SUBSET subset)
   Machine_Done();
 }
 
-int main()
+// Use the same conservative model for the baseline and Zbkb. The
+// selected subset determines which TOPs receive active scheduling rows.
+static void Describe_Generic_Machine(const char *name, ISA_SUBSET subset)
 {
-  // The initial one-issue model provides structural scheduling information
-  // for shared target initialization. A future selected processor supplies
-  // measured resource and latency data.
-  Targ_SI();
-  // All ISA selections use the same generic processor. The larger
-  // subset supplies scheduling rows for all admitted instructions.
-  Machine("generic", ISA_SUBSET_rv64gcv);
+  Machine(name, subset);
   RESOURCE issue = RESOURCE_Create("issue", 1);
   Instruction_Group("scalar", RV64_REAL_OPS(RV64_TOP) RV64_PCREL_HI(RV64_TOP) RV64_PCREL_LO(RV64_TOP)
                     RV32_PCREL_LOAD(RV64_TOP)
                     RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_SC(RV64_TOP)
                     RV64_FENCE(RV64_TOP) RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
-                    RV64_CACHE_BLOCK(RV64_TOP) RV64_ZICBOP(RV64_TOP)
+                    RV64_CACHE_BLOCK(RV64_TOP) RV64_ZICBOP(RV64_TOP) RV64_ZBKB_PACK(RV64_TOP)
                     RV64_FP_MEMORY(RV64_TOP) RV64_VECTOR(RV64_TOP) RV64_SIMULATED_OPS(RV64_TOP)
                     RV64_FP_CONVERSIONS(RV64_TOP) RV64_FP_MOVES(RV64_TOP) RV64_FP_NEGATE(RV64_TOP)
                     RV64_LINK_TRANSFERS(RV64_TOP)
@@ -83,9 +79,16 @@ int main()
     Resource_Requirement(issue, cycle);
 
   Machine_Done();
+}
+
+int main()
+{
+  Targ_SI();
+  Describe_Generic_Machine("generic", ISA_SUBSET_rv64gcv);
   Describe_CORE_V_Machine("generic_xcvalu", ISA_SUBSET_rv32i_xcvalu);
   Describe_CORE_V_Machine("generic_xcvmac", ISA_SUBSET_rv32i_xcvmac);
   Describe_CORE_V_Machine("generic_xcvelw", ISA_SUBSET_rv32i_xcvelw);
+  Describe_Generic_Machine("generic_zbkb", ISA_SUBSET_rv64gc_zbkb);
   Targ_SI_Done("targ_si");
   return 0;
 }

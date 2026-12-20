@@ -287,3 +287,30 @@ restores the default. The last option applies. Explicit `common` and
 Clang completes tentative definitions after parsing the translation unit.
 The mapper then selects the WHIRL storage class and retains initialized
 definitions, local bindings, thread-local storage and named sections.
+
+Clang C integer-conversion compatibility
+---------------------------------------
+
+Open64 implies `-Wno-error=int-conversion` in clang2whirl. An implicit
+pointer-to-integer or integer-to-pointer conversion diagnosed by that
+warning group is therefore accepted with a warning by default. The
+driver still forwards user options. Use `-Wf,-Werror=int-conversion` to
+restore the error or specify `-Werror=int-conversion` on a direct cc1
+invocation. This policy applies across Clang frontend targets.
+
+RV64 scalar legacy builtins
+---------------------------
+
+RV64IMAC/LP64 admits the integer profile without F/D. RV64GC_Zbkb selects
+generated native pack, packh and packw entries. RV64GC_Ztso retains the
+existing atomic A-extension lowering with its conservative ordering.
+
+For GNU C `__builtin_apply`, an argument block supplied by a compatible
+RV64 caller contains the incoming stack address, a0-a7 and, in LP64D,
+fa0-fa7. The size operand counts stack argument bytes. The mapper
+creates the usual WHIRL dynamic allocation, byte copy and an indirect
+call using both register banks through shared parameter lowering. A
+used result is an automatic temporary containing a0/a1 followed by
+fa0/fa1 on LP64D. It is valid during the enclosing activation. This
+path implements the application of an existing argument block.
+`__builtin_apply_args` and `__builtin_return` remain separate features.

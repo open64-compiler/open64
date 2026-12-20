@@ -113,6 +113,9 @@ typedef enum {
   ISA_RV32I_XCVALU = 32,
   ISA_RV32I_XCVMAC = 33,
   ISA_RV32I_XCVELW = 34,
+  ISA_RV64IMAC = 35,
+  ISA_RV64GC_ZBKB = 36,
+  ISA_RV64GC_ZTSO = 37,
 #ifdef TARG_LOONGSON /* add support for 2e,2f and 3 decoding*/
   ISA_LOONGSON2e =14,
   ISA_LOONGSON2f =15,

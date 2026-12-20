@@ -1309,16 +1309,114 @@ WhirlExprBuilder::Convert_CORE_V_Builtin(const CallExpr *expr,
   return Result::nwNone();
 }
 
-// Map scalar CORE-V calls to typed WHIRL intrinsics, scalar rounding to
-// WHIRL conversions, and cache operations to effectful WHIRL calls.
-// The historical integer
-// prefetch spelling treats its argument as an address and returns zero in
-// Open64. The architectural instruction has no result.
+// The RV64 GNU argument record stores the original stack pointer, then
+// a0-a7 and (for the hard-float ABI) fa0-fa7, all in XLEN-sized slots.
+// Construct ordinary WHIRL arguments and a temporary stack copy. The shared
+// call lowerer assigns each bank, and the usual frame restores the stack.
+// The result block preserves both candidate return banks for builtin_return
+// in a GCC-compatible consumer. No source function signature is assumed.
+Result
+WhirlExprBuilder::Convert_RV64_Apply(const CallExpr *expr, BOOL retv)
+{
+  const SRCPOS position = SetSrcPos(getLocation(expr));
+  const TY_IDX pointer_ty = _builder->TB().ConvertType(expr->getType());
+  const TY_IDX word_ty = MTYPE_To_TY(MTYPE_U8);
+  const TY_IDX real_ty = MTYPE_To_TY(MTYPE_F8);
+  const bool hard_float = Target_ABI == ABI_lp64d;
+  const INT integer_count = MAX_NUMBER_OF_INT_REGISTER_PARAMETERS;
+  const INT fp_count = hard_float ? MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS : 0;
+  const INT count = integer_count + fp_count;
+
+  WN *block = WhirlBlockUtil::nwBlock();
+  auto append = [&](WN *wn) {
+    WN_Set_Linenum(wn, position);
+    WN_INSERT_BlockLast(block, wn);
+  };
+  auto capture = [&](WN *value, TY_IDX ty, const char *name) {
+    WN *store = WGEN_StidTemp(ty, value, name);
+    append(store);
+    return WN_Ldid(TY_mtype(ty), WN_offset(store), WN_st(store), ty);
+  };
+  WN *callee = capture(ConvertToNode(expr->getArg(0)), pointer_ty, ".apply.callee");
+  WN *args = capture(ConvertToNode(expr->getArg(1)), pointer_ty, ".apply.args");
+  WN *size = capture(ConvertToNode(expr->getArg(2)), word_ty, ".apply.size");
+
+  // Allocate the outgoing stack copy using the same ALLOCA/DEALLOCA
+  // protocol used by variable-sized objects and the older APPLY lowering.
+  Set_PU_has_alloca(Get_Current_PU());
+  WN *saved_sp = capture(WN_CreateAlloca(WN_Intconst(MTYPE_I4, 0)),
+                         pointer_ty, ".apply.sp");
+  WN *allocation = capture(WN_CreateAlloca(WN_COPY_Tree(size)),
+                           pointer_ty, ".apply.stack");
+  WN *incoming = WN_Iload(Pointer_Mtype, 0, pointer_ty, WN_COPY_Tree(args));
+  TY_IDX byte_ptr = Make_Pointer_Type(MTYPE_To_TY(MTYPE_U1));
+  WN *bytes = WN_CreateMload(0, byte_ptr, incoming, WN_COPY_Tree(size));
+  append(WN_CreateMstore(0, byte_ptr, bytes,
+                         WN_LdidPreg(Pointer_Mtype, Stack_Pointer_Preg_Offset),
+                         size));
+
+  // A fixed prototype models the two independent physical argument banks.
+  // The stack operands were copied above because their count is dynamic.
+  TY_IDX signature;
+  TY_Init(New_TY(signature), 0, KIND_FUNCTION, MTYPE_UNKNOWN, STR_IDX_ZERO);
+  Set_TY_align(signature, 1);
+  Set_TY_has_prototype(signature);
+  TYLIST_IDX list;
+  Set_TYLIST_type(New_TYLIST(list), MTYPE_To_TY(MTYPE_V));
+  Set_TY_tylist(signature, list);
+  for (INT i = 0; i < count; ++i)
+    Set_TYLIST_type(New_TYLIST(list), i < integer_count ? word_ty : real_ty);
+  Set_TYLIST_type(New_TYLIST(list), 0);
+  WN *call = WN_Icall(MTYPE_V, MTYPE_V, count + 1, signature);
+  WN_Set_Call_Default_Flags(call);
+  for (INT i = 0; i < count; ++i) {
+    const TY_IDX ty = i < integer_count ? word_ty : real_ty;
+    WN *value = WN_Iload(TY_mtype(ty), 8 * (1 + i), ty, WN_COPY_Tree(args));
+    WN_kid(call, i) = WGEN_CreateParm(TY_mtype(ty), value, ty);
+  }
+  WN_Delete(args);
+  WN_kid(call, count) = callee;
+  append(call);
+
+  ST *result = NULL;
+  if (retv) {
+    TY_IDX record;
+    TY_Init(New_TY(record), hard_float ? 32 : 16, KIND_STRUCT, MTYPE_M,
+            Save_Str(".apply.result"));
+    Set_TY_align(record, 8);
+    result = Create_tmp_sym(record, ".apply.result", position);
+    Set_ST_addr_saved(result);
+    // The capsule has a0/a1 followed by fa0/fa1 when the ABI uses FPRs.
+    // These dedicated PREGs are read before any further call.
+    for (INT i = 0; i < (hard_float ? 4 : 2); ++i) {
+      const TY_IDX ty = i < 2 ? word_ty : real_ty;
+      const PREG_NUM preg = i < 2 ? First_Int_Preg_Return_Offset + i :
+                                   First_Float_Preg_Return_Offset + i - 2;
+      append(WN_Stid(TY_mtype(ty), 8 * i, result, ty,
+                     WN_LdidPreg(TY_mtype(ty), preg)));
+    }
+  }
+  WN *restore = WN_CreateDealloca(2);
+  WN_kid0(restore) = saved_sp;
+  WN_kid1(restore) = allocation;
+  append(restore);
+  WhirlBlockUtil::popCurrentBlock();
+  if (!retv)
+    return Result::nwNode(block, pointer_ty);
+  return Result::nwNode(WGEN_CreateComma(Pointer_Mtype, block,
+                        WN_Lda(Pointer_Mtype, 0, result)), pointer_ty);
+}
+
+// Map reserved GNU/RISC-V spellings to ordinary WHIRL calls, conversions
+// or typed intrinsic OPs. The historical integer prefetch spelling returns
+// zero because the native prefetch instruction has no value.
 Result
 WhirlExprBuilder::Convert_RV64_Compatibility_Builtin(const CallExpr *expr,
                                            const FunctionDecl *decl, BOOL retv)
 {
   const llvm::StringRef name = decl->getName();
+  if (name == "__builtin_apply")
+    return Convert_RV64_Apply(expr, retv);
   Result corev = Convert_CORE_V_Builtin(expr, decl, retv);
   if (corev.isNode()) return corev;
   if (name == "__builtin_iround" || name == "__builtin_iroundf") {
@@ -1349,6 +1447,18 @@ WhirlExprBuilder::Convert_RV64_Compatibility_Builtin(const CallExpr *expr,
     WN_kid0(rounded) = value;
     return Result::nwNode(rounded, type);
   }
+  // Sema has already converted both operands to XLEN. The target OP
+  // owns the element widths and the sign extension of packw.
+  INTRINSIC pack = INTRINSIC_NONE;
+  if (name == "__builtin_riscv_pack")
+    pack = INTRN_RISCV_PACK;
+  else if (name == "__builtin_riscv_packh")
+    pack = INTRN_RISCV_PACKH;
+  else if (name == "__builtin_riscv_packw")
+    pack = INTRN_RISCV_PACKW;
+  if (pack != INTRINSIC_NONE)
+    return GenerateIntrinsic(expr, _builder->TB().ConvertType(expr->getType()), pack, TRUE, retv);
+
   INTRINSIC intrinsic = INTRINSIC_NONE;
   if (name == "__builtin_riscv_zicbom_cbo_clean")
     intrinsic = INTRN_RISCV_CBO_CLEAN;

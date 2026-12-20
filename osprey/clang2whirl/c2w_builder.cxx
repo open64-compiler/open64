@@ -342,8 +342,18 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
     }
     ABI_Name = "ilp32";
   } else {
-    ISA_Name = "rv64gc";
-    if (Context()->getTargetInfo().getABI() == "lp64") {
+    const auto &target = Context()->getTargetInfo();
+    // Match the admitted frontend features; the ABI tag in mapped
+    // WHIRL stays independent of the instruction set.
+    if (target.hasFeature("zbkb"))
+      ISA_Name = "rv64gc_zbkb";
+    else if (target.hasFeature("ztso"))
+      ISA_Name = "rv64gc_ztso";
+    else if (!target.hasFeature("f") && !target.hasFeature("d"))
+      ISA_Name = "rv64imac";
+    else
+      ISA_Name = "rv64gc";
+    if (target.getABI() == "lp64") {
       ABI_Name = "lp64";
     } else {
       ABI_Name = "lp64d";

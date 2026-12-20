@@ -202,6 +202,8 @@
   X(prefetch_i, 0x00006013) X(prefetch_r, 0x00106013) X(prefetch_w, 0x00306013)
 #define RV64_CACHE_BLOCK(X) RV64_ZICBOM(X) RV64_ZICBOZ(X)
 
+#define RV64_ZBKB_PACK(X) X(pack, 0x08004033) X(packh, 0x08007033) X(packw, 0x0800403b)
+
 #define RV64_ZBB_CTZ(X) X(ctz, 0x60101013) X(ctzw, 0x6010101b)
 
 #define RV64_ALL_OPS(X) RV64_IM_OPS(X) RV64_ATOMIC(X) RV64_LR(X) RV64_SC(X) \

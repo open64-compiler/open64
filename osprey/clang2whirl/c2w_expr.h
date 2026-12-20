@@ -238,6 +238,11 @@ private:
   // Validate and map reserved scalar CORE-V names before ordinary calls.
   Result Convert_CORE_V_Builtin(const clang::CallExpr *expr,
                                 const clang::FunctionDecl *decl, BOOL retv);
+  // Forward a captured GNU argument block with ordinary WHIRL calls.
+  // The resulting temporary, if requested, lives in the enclosing PU.
+  Result Convert_RV64_Apply(const clang::CallExpr *expr, BOOL retv);
+
+  // Translate recognized scalar compatibility names using their checked types.
   Result Convert_RV64_Compatibility_Builtin(const clang::CallExpr *expr,
                                     const clang::FunctionDecl *decl, BOOL retv);
 #endif

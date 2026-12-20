@@ -253,7 +253,7 @@ Add_RV64_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihi
   }
 }
 
-// Declare GCC's exit, scalar rounding and enabled RISC-V builtin spellings for Sema.
+// Declare GCC-compatible scalar call and enabled RISC-V builtin spellings for Sema.
 // Half rounding fallbacks use typed external calls. Native Clang declarations
 // take precedence and the other compatibility names retain their own lowering.
 static void
@@ -271,6 +271,9 @@ Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
   std::string declarations;
   if (!rv32) {
     declarations =
+        "#if !__has_builtin(__builtin_apply)\n"
+        "void *__builtin_apply(void *, void *, unsigned long);\n"
+        "#endif\n"
         "#if !__has_builtin(__builtin_exit)\n"
         "void __builtin_exit(int) __attribute__((__noreturn__));\n"
         "#endif\n"
@@ -299,6 +302,11 @@ Add_RISCV_Compatibility_Builtins(CompilerInstance &clang, bool rv32)
 #include "c2w_half_rounding.def"
 #undef C2W_HALF_ROUNDING
 #endif
+    if (enabled("zbkb"))
+      declarations +=
+          "unsigned long __builtin_riscv_pack(unsigned long, unsigned long);\n"
+          "unsigned long __builtin_riscv_packh(unsigned long, unsigned long);\n"
+          "unsigned long __builtin_riscv_packw(unsigned long, unsigned long);\n";
     if (enabled("zicbom"))
       declarations +=
           "void __builtin_riscv_zicbom_cbo_clean(const volatile void *);\n"
@@ -401,12 +409,20 @@ Separate_whirl_options(ArrayRef<const char *> args,
 }
 
 // Separate Open64 options before Clang validates cc1 arguments, then run
-// the frontend with the selected WHIRL construction policy on all targets.
+// the frontend with the selected WHIRL construction and warning policy on all targets.
 int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   ensureSufficientStack();
 
   llvm::SmallVector<const char *, 32> remaining;
   Argv = Separate_whirl_options(Argv, remaining);
+
+  // Open64's C compatibility default accepts implicit pointer/integer
+  // conversions with a diagnostic. Place the default before user options
+  // so an explicit -Werror=int-conversion restores strict checking.
+  llvm::SmallVector<const char *, 32> compatibility_args;
+  compatibility_args.push_back("-Wno-error=int-conversion");
+  compatibility_args.append(Argv.begin(), Argv.end());
+  Argv = compatibility_args;
 
   std::unique_ptr<CompilerInstance> Clang(new CompilerInstance());
   IntrusiveRefCntPtr<DiagnosticIDs> DiagID(new DiagnosticIDs());

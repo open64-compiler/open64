@@ -50,7 +50,7 @@ int main()
   Create_Operand_Use("postincr");
   const OPERAND_USE_TYPE predicate = Create_Operand_Use("predicate");
 
-  Instruction_Group("register ALU", RV64_R(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group("register ALU", RV64_R(RV64_TOP) RV64_ZBKB_PACK(RV64_TOP) TOP_UNDEFINED);
   Result(0, gpr);
   Operand(0, gpr, opnd1);
   Operand(1, gpr, opnd2);

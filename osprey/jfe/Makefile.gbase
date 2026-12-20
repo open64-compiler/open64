@@ -80,7 +80,7 @@ default: jfe
 jfe: verify_intrn_entry_def b2whirlcmake b2w_soot_gradle copyjfescript
 
 // please update this variable, after change intrn_entry.def, use: md5sum intrn_entry.def | awk '{print $1}'
-SAVED_CHECK_SUM := c0653c6bfb48383776463e24c0e6b783
+SAVED_CHECK_SUM := 780f36f80b968518d4b96c44b842589b
 CURRENT_CHECK_SUM := $(shell md5sum $(BUILD_TOT)/common/com/intrn_entry.def | awk '{print $$1}')
 
 verify_intrn_entry_def:

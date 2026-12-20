@@ -123,7 +123,7 @@ int main()
   Result(0);
   Operand(0);
   Operand(1);
-  Instruction_Print_Group(alu, RV64_R(RV64_TOP) RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
+  Instruction_Print_Group(alu, RV64_R(RV64_TOP) RV64_ZBKB_PACK(RV64_TOP) RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
                           RV64_FP_NEGATE(RV64_TOP) RV64_I(RV64_TOP) TOP_vadd_vv,
                           RV64_SHIFT6(RV64_TOP) RV64_SHIFT5(RV64_TOP)
                           XCVALU_BINARY(CORE_V_TOP) XCVALU_CLIP_IMMEDIATE(CORE_V_TOP)
