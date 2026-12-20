@@ -1,4 +1,4 @@
-# RV64 scalar indexed updates at `-O0`
+# RV64 scalar indexed updates and conditional stores at `-O0`
 
 The OpenCTI unit `Regression/Open64/RISCV64ScalarIndexed` exercises the
 scalar C statement `dest[i] += src[indices[i]]` on RV64GC. Ten sources
@@ -15,6 +15,15 @@ share the same scalar options here. The GCC caller checks payloads for
 addition, subtraction, multiplication and division at twelve lengths
 from 1 to 2048. The variable-length cases also check zero iterations.
 These tests cover scalar arithmetic only.
+
+Ten GCC sources select a half value using `<`, `>`, `<=` or `>=`.
+Two use variable bounds and eight use fixed bounds. Each runs on both
+ABIs. The caller checks the selected operand's exact bits for signed
+zeros, subnormals, infinities, adjacent values and distinct NaNs. A
+strict comparison chooses the right operand on a tie. Every unordered
+comparison in these loops chooses the right operand. The two additional
+`choice-lazy` checks exercise equality, inequality and branch-local
+increments with a null pointer on the unselected side.
 
 The two `half-update` checks use LP64 and LP64D to exercise scalar binary16
 addition, subtraction, multiplication, division and single evaluation of
@@ -39,7 +48,7 @@ helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls}`. The 32
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls}`. The 42
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM

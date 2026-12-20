@@ -1931,6 +1931,8 @@ WhirlExprBuilder::ConvertCompoundLiteralExpr(const CompoundLiteralExpr *expr, Re
   return need_tmp_dest && ret.isNone() ? dest : ret;
 }
 
+// Build the condition and each arm in its own evaluation context. Keep
+// arm-local effects inside CSELECT or the corresponding statement branch.
 Result
 WhirlExprBuilder::ConvertConditionalOperator(const ConditionalOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1970,6 +1972,18 @@ WhirlExprBuilder::ConvertConditionalOperator(const ConditionalOperator *expr, Re
   WN *false_wn = ConvertToNode(false_expr, dest, TRUE, &false_is_rv);
   false_wn = Get_real_wn(false_wn, false_expr, false_ty);
   WhirlBlockUtil::popCurrentBlock();  // pop false_blk
+
+#ifdef TARG_RISCV64
+  // Half storage already yields an integer payload. Unbox a hard-float
+  // parameter in its own arm so CSELECT has matching integer operands and
+  // preserves signed zero and NaN bits without a floating conversion.
+  if (expr->getType()->isFloat16Type() && !expr->isGLValue()) {
+    if (WN_rtype(true_wn) == MTYPE_F8)
+      true_wn = RV64_Binary16_Payload(true_wn);
+    if (WN_rtype(false_wn) == MTYPE_F8)
+      false_wn = RV64_Binary16_Payload(false_wn);
+  }
+#endif
 
   // convert lv to rv if one branche is rv but the other isn't
   if (true_expr->isGLValue() && true_is_rv && !false_is_rv) {

@@ -1,4 +1,4 @@
-"""Verify scalar indexed updates through shared CG and both QEMU executions."""
+"""Verify indexed updates, arithmetic and conditional stores through shared CG and QEMU."""
 import hashlib
 import json
 import os
@@ -38,11 +38,42 @@ def check_formals(asm, whirl, spec):
             assert helper in code
 
 
+def check_choices(asm, whirl, spec):
+    """Require the original comparison and a payload selection in each half loop."""
+    operation = spec["choice"]
+    if operation == "lazy":
+        assert whirl.count("U4CSELECT") == 3
+        assert all("I4F4" + op in whirl for op in ("LT", "EQ", "NE"))
+        assert "__truncsfhf2" not in asm
+        return
+    inclusive = spec["inclusive"]
+    predicate = ("G" if operation == "max" else "L") + ("E" if inclusive else "T")
+    mnemonic = "fle.s" if inclusive else "flt.s"
+    if spec["fixed"]:
+        names = [f"{operation}__Float16{1 << n}" for n in range(12)]
+    else:
+        names = [f"v{operation}__Float16", f"v{operation}s__Float16"]
+    functions = whirl.split("FUNC_ENTRY ")[1:]
+    for name in names:
+        body, = [f for f in functions if f",{name}>" in f.splitlines()[0]]
+        code = asm.split(name + ":", 1)[1].split(".globl", 1)[0]
+        assert "I4F4" + predicate in body and mnemonic in code, name
+        assert len(re.findall(r"CALL.*__extendhfsf2", body)) == 2, name
+        assert "U4CSELECT" in body and "U2ISTORE" in body, name
+        if spec["abi"] == "lp64d" and (spec["scalar"] or "s__Float16" in name):
+            assert re.search(r"U4CVTL 16\s+U4CSELECT", body), name
+        assert re.search(r"(?m)^\s*sh\s", code), name
+        assert not re.search(r"__truncsfhf2|f(?:min|max)\.s", code), name
+
+
 def check_lowering(folder, source, spec):
-    """Check scalar arithmetic in the relevant program units after shared CG."""
+    """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
     asm, whirl = compile_open64(folder, source, abi)
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if "choice" in spec:
+        check_choices(asm, whirl, spec)
+        return
     if "operation" in spec:
         check_formals(asm, whirl, spec)
         return
@@ -73,7 +104,13 @@ def check_execution(folder, source, spec):
     options = flags(abi) + ["-fno-pic", "-fno-pie", "-msmall-data-limit=0"]
     driver = "update-driver.c"
     defines = []
-    if "operation" in spec:
+    if spec.get("choice") == "lazy":
+        driver = "choice-lazy-driver.c"
+    elif "choice" in spec:
+        driver = "choice-driver.c"
+        defines = [f"-DMAXIMUM={int(spec['choice'] == 'max')}"]
+        defines += [f"-D{key.upper()}={int(spec[key])}" for key in ("fixed", "scalar", "inclusive")]
+    elif "operation" in spec:
         driver = "formal-driver.c"
         defines = [f"-DOP={FORMAL_OPS[spec['operation']][0]}", f"-DFIXED={int(spec['fixed'])}"]
     elif "index_case" in spec:

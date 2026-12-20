@@ -531,12 +531,29 @@ public:
            load->getType()->isFloat16Type() && Check_half_storage_ref(load->getSubExpr());
   }
 
-  // Validate a half store from storage or an exact half literal. Arithmetic
-  // may also widen an incoming half carrier or use exact integer literals.
-  // An explicit-width FP conversion is evaluated at the storage boundary.
+  // A read may come from a two-byte object or a validated argument.
+  // Only objects are eligible for writeback.
+  bool
+  Check_half_read(Expr *expr)
+  {
+    return expr->getType()->isFloat16Type() &&
+           (Read_parameter(expr) || Check_half_storage_read(expr));
+  }
+
+  // Validate a half store. A conditional selects one unchanged payload
+  // after a half comparison. Arithmetic operands may also be exact integer
+  // literals. Explicit-width conversions occur at the storage boundary.
   bool
   Check_half_store_value(Expr *expr, bool arithmetic_operand = false)
   {
+    if (auto *choice = dyn_cast<ConditionalOperator>(expr->IgnoreParens())) {
+      auto *test = dyn_cast<BinaryOperator>(choice->getCond()->IgnoreParens());
+      return test && test->isComparisonOp() && test->getOpcode() != BO_Cmp &&
+             Check_half_comparison_operand(test->getLHS()) &&
+             Check_half_comparison_operand(test->getRHS()) &&
+             Check_half_read(choice->getTrueExpr()) &&
+             Check_half_read(choice->getFalseExpr());
+    }
     if (auto *binary = dyn_cast<BinaryOperator>(expr->IgnoreParens())) {
       if (!binary->getType()->isFloat16Type() ||
           (binary->getOpcode() != BO_Add && binary->getOpcode() != BO_Sub &&
@@ -552,10 +569,9 @@ public:
     }
     if (!arithmetic_operand && Check_half_narrowing_cast(expr))
       return true;
-    if (arithmetic_operand && expr->getType()->isFloat16Type() && Read_parameter(expr))
-      return true;
     float literal;
-    return Check_half_storage_read(expr) || C2W_Is_Binary16_Literal(expr) ||
+    return (arithmetic_operand ? Check_half_read(expr) : Check_half_storage_read(expr)) ||
+           C2W_Is_Binary16_Literal(expr) ||
            (arithmetic_operand && C2W_Binary16_Literal_Operand(expr, literal)) ||
            (_variadic_scalar_body && Check_half_argument(expr));
   }
@@ -641,14 +657,14 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseReturnStmt(stmt);
   }
 
-  // Admit scalar comparisons of half object reads and exact literals.
+  // Admit scalar comparisons of half reads and exact literals.
   // Permit a sign on a literal so the expression builder can preserve -0.
   bool
   Check_half_comparison_operand(Expr *expr)
   {
     if (!expr->getType()->isFloat16Type())
       return false;
-    if (Check_half_storage_read(expr))
+    if (Check_half_read(expr))
       return true;
     const Expr *literal = expr->IgnoreParens();
     if (const auto *sign = dyn_cast<UnaryOperator>(literal)) {

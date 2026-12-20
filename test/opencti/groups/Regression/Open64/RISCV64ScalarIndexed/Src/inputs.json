@@ -426,5 +426,255 @@
     "source": "formal-write.c",
     "abi": "lp64d",
     "rejection": "error: RISC-V clang2whirl supports _Float16"
+  },
+  "vmax-rv64gcv-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vmax-rv64gcv.c",
+    "sha256": "3fe27f5faad0e4f0c28ba94aad2eb6512f3693c8b7c43829b3fa3d59fb2c14a6",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vmax-template.h": "ec8de730d1180b4cab2257621f898085ffc896c2615c1caad2d12cf1cb6e2fce"
+    },
+    "abi": "lp64",
+    "choice": "max",
+    "fixed": false,
+    "scalar": false,
+    "inclusive": false
+  },
+  "vmax-rv64gcv-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vmax-rv64gcv.c",
+    "sha256": "3fe27f5faad0e4f0c28ba94aad2eb6512f3693c8b7c43829b3fa3d59fb2c14a6",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vmax-template.h": "ec8de730d1180b4cab2257621f898085ffc896c2615c1caad2d12cf1cb6e2fce"
+    },
+    "abi": "lp64d",
+    "choice": "max",
+    "fixed": false,
+    "scalar": false,
+    "inclusive": false
+  },
+  "vmin-rv64gcv-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vmin-rv64gcv.c",
+    "sha256": "b5333dc7ba795d9d78ced1cc644e06f9cd26b99877a6f828b4ce57a64c1b33e7",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vmin-template.h": "74388907f8d8842f051bd6f3c79399770407b5e1fcd1d7c4c733559fa6de519c"
+    },
+    "abi": "lp64",
+    "choice": "min",
+    "fixed": false,
+    "scalar": false,
+    "inclusive": false
+  },
+  "vmin-rv64gcv-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/binop/vmin-rv64gcv.c",
+    "sha256": "b5333dc7ba795d9d78ced1cc644e06f9cd26b99877a6f828b4ce57a64c1b33e7",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/binop/vmin-template.h": "74388907f8d8842f051bd6f3c79399770407b5e1fcd1d7c4c733559fa6de519c"
+    },
+    "abi": "lp64d",
+    "choice": "min",
+    "fixed": false,
+    "scalar": false,
+    "inclusive": false
+  },
+  "floating-point-max-1-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-max-1.c",
+    "sha256": "9ae7a324ed4a14f0a1ae433eb8e9ee208eaaa0229338b5f064ba5d7cef35b421",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "choice": "max",
+    "fixed": true,
+    "scalar": false,
+    "inclusive": false
+  },
+  "floating-point-max-1-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-max-1.c",
+    "sha256": "9ae7a324ed4a14f0a1ae433eb8e9ee208eaaa0229338b5f064ba5d7cef35b421",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "choice": "max",
+    "fixed": true,
+    "scalar": false,
+    "inclusive": false
+  },
+  "floating-point-max-2-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-max-2.c",
+    "sha256": "95b129d3eb33bde58c1fbf3252cdcf2da30e2383050861f66fe77cc2d703daeb",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "choice": "max",
+    "fixed": true,
+    "scalar": true,
+    "inclusive": false
+  },
+  "floating-point-max-2-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-max-2.c",
+    "sha256": "95b129d3eb33bde58c1fbf3252cdcf2da30e2383050861f66fe77cc2d703daeb",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "choice": "max",
+    "fixed": true,
+    "scalar": true,
+    "inclusive": false
+  },
+  "floating-point-max-3-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-max-3.c",
+    "sha256": "997cb190ec1c4c80f2fa6e723b201c6d4bcee83eb36179337e73e705008687dc",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "choice": "max",
+    "fixed": true,
+    "scalar": false,
+    "inclusive": true
+  },
+  "floating-point-max-3-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-max-3.c",
+    "sha256": "997cb190ec1c4c80f2fa6e723b201c6d4bcee83eb36179337e73e705008687dc",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "choice": "max",
+    "fixed": true,
+    "scalar": false,
+    "inclusive": true
+  },
+  "floating-point-max-4-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-max-4.c",
+    "sha256": "b4ecac59b3da4766def43bf8842539e9183eed5b7060aa1806ccb76637b10654",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "choice": "max",
+    "fixed": true,
+    "scalar": true,
+    "inclusive": true
+  },
+  "floating-point-max-4-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-max-4.c",
+    "sha256": "b4ecac59b3da4766def43bf8842539e9183eed5b7060aa1806ccb76637b10654",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "choice": "max",
+    "fixed": true,
+    "scalar": true,
+    "inclusive": true
+  },
+  "floating-point-min-1-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-min-1.c",
+    "sha256": "79278dd9e5355ad49a5f6b1463e545c2069e7278764240b23499b574cb83d0c5",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "choice": "min",
+    "fixed": true,
+    "scalar": false,
+    "inclusive": false
+  },
+  "floating-point-min-1-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-min-1.c",
+    "sha256": "79278dd9e5355ad49a5f6b1463e545c2069e7278764240b23499b574cb83d0c5",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "choice": "min",
+    "fixed": true,
+    "scalar": false,
+    "inclusive": false
+  },
+  "floating-point-min-2-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-min-2.c",
+    "sha256": "6f270e885757e369212dedc6e4d680ba765cac2bebb1b0d390288ea0e1811472",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "choice": "min",
+    "fixed": true,
+    "scalar": true,
+    "inclusive": false
+  },
+  "floating-point-min-2-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-min-2.c",
+    "sha256": "6f270e885757e369212dedc6e4d680ba765cac2bebb1b0d390288ea0e1811472",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "choice": "min",
+    "fixed": true,
+    "scalar": true,
+    "inclusive": false
+  },
+  "floating-point-min-3-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-min-3.c",
+    "sha256": "6dfb44a60d6630cc4e7be1a3507e0c6310077fd680c4ef1510d748576e254cb7",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "choice": "min",
+    "fixed": true,
+    "scalar": false,
+    "inclusive": true
+  },
+  "floating-point-min-3-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-min-3.c",
+    "sha256": "6dfb44a60d6630cc4e7be1a3507e0c6310077fd680c4ef1510d748576e254cb7",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "choice": "min",
+    "fixed": true,
+    "scalar": false,
+    "inclusive": true
+  },
+  "floating-point-min-4-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-min-4.c",
+    "sha256": "514fe3bd66eedece023de2cfdde57a5c78286ed8c29c9c0eebc5e70f0601974d",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64",
+    "choice": "min",
+    "fixed": true,
+    "scalar": true,
+    "inclusive": true
+  },
+  "floating-point-min-4-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/vls/floating-point-min-4.c",
+    "sha256": "514fe3bd66eedece023de2cfdde57a5c78286ed8c29c9c0eebc5e70f0601974d",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/vls/def.h": "feb39401d891e120722db56b10ab397310dcddf5d427090d0d1a15cfc9a3d109"
+    },
+    "abi": "lp64d",
+    "choice": "min",
+    "fixed": true,
+    "scalar": true,
+    "inclusive": true
+  },
+  "choice-lazy-lp64": {
+    "source": "choice-lazy.c",
+    "abi": "lp64",
+    "choice": "lazy"
+  },
+  "choice-lazy-lp64d": {
+    "source": "choice-lazy.c",
+    "abi": "lp64d",
+    "choice": "lazy"
   }
 }

@@ -492,6 +492,45 @@ Review `qualified/verified-results.csv`, `qualified/qemu-results.csv`,
 `regress/summary.json` and `review.md` under
 `artifacts/review/riscv/shared-cg/rv64-half-formals-o0/sha256-43dbf96d33282b0ff6d3aad0660a0eee3d4f9563d74f207357568bd37f48ce59`.
 
+## RV64 scalar binary16 conditional stores at `-O0`
+
+PR #311 (`d8a1e1d7c3`) rejected ten GCC 14.3.0 inputs on RV64GC with
+both LP64 and LP64D. GCC compiled all 20 combinations. The two
+`binop/v{min,max}-rv64gcv.c` wrappers contain variable-length scalar loops.
+The eight `vls/floating-point-{min,max}-{1..4}.c` files contain scalar loops
+at twelve fixed lengths. The source paths reflect their upstream test
+group. RVV, vectorization scans and fast-math options remain deferred.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| A half store such as `dst[i] = x[i] <= y ? x[i] : y` failed before WHIRL. An equivalent `if/else` with object operands compiled. | The store checker had no rule for a conditional expression. The comparison checker also excluded incoming half parameters. | Validate the comparison and both reads separately. Reuse the existing half comparison and the ordinary conditional-expression builder. Only the selected arm executes. |
+| The checker-only LP64D image gave `U4CSELECT` an `F8` child when one arm read a parameter. | The register ABI carries a boxed half in a floating register. An object read already supplies an integer payload. | Use the existing payload helper on boxed arms before selection. The comparison widens its operands to F4. The selected half goes directly to the two-byte store, preserving NaN bits and the sign of zero. |
+
+The frontend keeps the comparison and selection distinct. Shared VHO
+lowers `CSELECT` and shared CG handles branches, allocation and emission.
+SimpLight uses `SL/exp_branch.cxx` and `SL/expand.cxx` for these target
+hooks. Its frontend has no RV64 boxed-argument rule. No CG hook changed.
+
+The [indexed suite](../Open64/RISCV64ScalarIndexed/README.md) passed
+**76/76 OpenCTI checks** and **136/136 QEMU executions**. The new
+checks account for 20 GCC source/ABI combinations and two independent
+arm-evaluation tests, each with Open64 and GCC callees. They verify
+the selected bits on ties and unordered inputs and exercise null pointers
+on the unselected side. All 200 half loop instances across the two ABIs
+use the expected ordered comparison and halfword store in both objects.
+
+The rounding suite passed **67/67** checks and **57/57** executions.
+Including two argument-bank and four storage executions gives
+**143/143 OpenCTI** (ten expected diagnostics) and **199/199 QEMU**.
+All 111 prior positive object disassemblies matched their baselines.
+Computed conditional arms remain outside this change.
+
+Review `comparisons/floating-point-min-4.before-after.diff`,
+`qualified/verified-results.csv`, `regress/summary.json` and `review.md`
+under `artifacts/review/riscv/shared-cg/rv64-half-select-o0/sha256-beff11ceca380d559715425cf65e04aef0f6d71bab1771f2060165e5b43561a5`.
+The before image uses the checker-only build because the original
+compiler rejected the source before publishing WHIRL.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |
