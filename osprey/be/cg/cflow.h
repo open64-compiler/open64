@@ -113,10 +113,14 @@
  *   void CFLOW_Initialize(void)
  *	Perform one-time initialization.
  *
+ *   BOOL CFLOW_Optimization_Level_Allows_CFG_Changes(void)
+ *      Permit optional CFG transformations only at procedure and CG O2+
+ *      levels. This query does not consult the CFLOW enable/disable options.
+ *
  *   void CFLOW_Optimize(INT32 flags, const char *phase_name)
- *	Perform control flow based optimizations according to the
- *	<flags> mask. <phase_name> is a string which identifies
- *	this cflow pass -- it is only used in messages.
+ *      Perform optional control flow optimizations at O2 or above according
+ *      to the flags mask and CFLOW options. The phase name labels messages.
+ *      Required CFG construction and target fixups have separate entries.
  *
  * ====================================================================
  * ====================================================================
@@ -163,6 +167,7 @@ extern BOOL CFLOW_Trace_Empty_BB_Elim;
 	(CFLOW_UNREACHABLE|CFLOW_BRANCH|CFLOW_MERGE|CFLOW_REORDER\
 	|CFLOW_FREQ_ORDER|CFLOW_CLONE)
 #endif
+extern BOOL CFLOW_Optimization_Level_Allows_CFG_Changes(void);
 extern void CFLOW_Optimize(INT32 flags, const char *phase_name);
 extern void CFLOW_Initialize(void);
 

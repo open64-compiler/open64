@@ -7447,6 +7447,15 @@ Adjust_Branch_Hint(void)
  */
 
 
+// Optional CFG transformations require PU-level optimization at both the
+// procedure and effective CG levels. A CG override cannot enlarge scope.
+BOOL
+CFLOW_Optimization_Level_Allows_CFG_Changes(void)
+{
+  return Opt_Level >= 2 && CG_opt_level >= 2;
+}
+
+
 /* ====================================================================
  *
  * CFLOW_Optimize
@@ -7462,7 +7471,8 @@ CFLOW_Optimize(INT32 flags, const char *phase_name)
   const char *prev_phase;
   BOOL flow_change = FALSE;
 
-  if (!CFLOW_Enable) return;
+  if (!CFLOW_Optimization_Level_Allows_CFG_Changes() || !CFLOW_Enable)
+    return;
 
   /* Setup error phase.
    */

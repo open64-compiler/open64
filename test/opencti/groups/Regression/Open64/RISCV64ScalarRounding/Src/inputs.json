@@ -617,5 +617,9 @@
     "runtime": "scalar-o1",
     "family": "record",
     "abi": "lp64d"
+  },
+  "cflow-scope-lp64d": {
+    "runtime": "cflow-scope",
+    "abi": "lp64d"
   }
 }
