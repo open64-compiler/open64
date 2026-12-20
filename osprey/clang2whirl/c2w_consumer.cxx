@@ -348,7 +348,21 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
             type->isSpecificBuiltinType(BuiltinType::Double)) && TraverseStmt(source);
   }
 
-  // Implicit and explicit casts share ConvertCastExpr. A half read can
+  // Validate the integer before converting it to half. The mapper can
+  // represent up to 32 bits exactly in F8. Visit the input once so nested
+  // unsupported expressions still fail before WHIRL construction.
+  bool
+  Check_integer_to_half(CastExpr *cast)
+  {
+    if (!cast || cast->getCastKind() != CK_IntegralToFloating ||
+        !cast->getType()->isFloat16Type())
+      return false;
+    Expr *input = cast->getSubExpr();
+    return input->getType()->isIntegerType() && _context.getTypeSize(input->getType()) <= 32 &&
+           TraverseStmt(input);
+  }
+
+  // Implicit and explicit casts share ConvertCastExpr. A half value can
   // widen exactly to F4 or F8 or truncate through F4 to an integer.
   bool
   Is_half_read_cast(const CastExpr *expr) const
@@ -656,9 +670,20 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseCallExpr(expr);
   }
 
+  // A cast through half must keep the intermediate rounding, even when
+  // both endpoints are integers. Reads follow the ordinary storage check.
+  bool
+  Check_half_cast_input(CastExpr *expr)
+  {
+    Expr *source = expr->getSubExpr()->IgnoreParens();
+    return Check_half_storage_read(source) ||
+           Check_integer_to_half(dyn_cast<CastExpr>(source)) ||
+           Reject(expr->getExprLoc());
+  }
+
   // Clang promotes a __fp16 call to float in arithmetic and conditional
   // arms. Validate its operands before generic traversal sees the casts.
-  // Other half conversions still require a validated storage read.
+  // Other half conversions require a validated read or integer conversion.
   bool
   TraverseImplicitCastExpr(ImplicitCastExpr *expr)
   {
@@ -669,16 +694,16 @@ public:
         return Check_half_library_call(call) || Reject(expr->getExprLoc());
     }
     if (Is_half_read_cast(expr))
-      return Check_half_storage_read(expr->getSubExpr()) || Reject(expr->getExprLoc());
+      return Check_half_cast_input(expr);
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseImplicitCastExpr(expr);
   }
 
-  // Require the same storage and destination checks for an explicit C cast.
+  // Apply the same source and destination checks to an explicit C cast.
   bool
   TraverseCStyleCastExpr(CStyleCastExpr *expr)
   {
     if (Is_half_read_cast(expr))
-      return Check_half_storage_read(expr->getSubExpr()) || Reject(expr->getExprLoc());
+      return Check_half_cast_input(expr);
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseCStyleCastExpr(expr);
   }
 
@@ -723,8 +748,8 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseReturnStmt(stmt);
   }
 
-  // Admit scalar comparisons of half reads and exact literals.
-  // Permit a sign on a literal so the expression builder can preserve -0.
+  // Compare arithmetic operands at the same F4 evaluation precision used
+  // for stores. Keep signed literal handling so the builder preserves -0.
   bool
   Check_half_comparison_operand(Expr *expr)
   {
@@ -732,6 +757,8 @@ public:
       return false;
     if (Check_half_read(expr))
       return true;
+    if (isa<BinaryOperator>(expr->IgnoreParens()))
+      return Check_half_store_value(expr, true);
     const Expr *literal = expr->IgnoreParens();
     if (const auto *sign = dyn_cast<UnaryOperator>(literal)) {
       if (sign->getOpcode() != UO_Plus && sign->getOpcode() != UO_Minus)
@@ -766,8 +793,8 @@ public:
            Reject(expr->getOperatorLoc());
   }
 
-  // Admit half comparisons and scalar assignments, including results of
-  // validated direct calls. Expression lowering owns conversion and stores.
+  // Admit half comparisons and scalar assignments, including validated
+  // integer conversions and calls. Expression lowering owns rounding.
   bool
   TraverseBinaryOperator(BinaryOperator *expr)
   {
@@ -780,9 +807,7 @@ public:
       auto *conversion = dyn_cast<CastExpr>(expr->getRHS()->IgnoreParens());
       if (Check_half_storage_ref(expr->getLHS())) {
         if (conversion && conversion->getCastKind() == CK_IntegralToFloating) {
-          Expr *input = conversion->getSubExpr();
-          if (input->getType()->isIntegerType() && _context.getTypeSize(input->getType()) <= 16)
-            return TraverseStmt(input);
+          return Check_integer_to_half(conversion) || Reject(conversion->getExprLoc());
         } else if (auto *call = dyn_cast<CallExpr>(expr->getRHS()->IgnoreParens())) {
           if (Check_direct_half_call(call))
             return true;
@@ -795,8 +820,8 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseBinaryOperator(expr);
   }
 
-  // Automatic storage uses the ordinary declaration mapper. Constant
-  // static storage uses the same initializer checks at file and block scope.
+  // Automatic scalars and uninitialized fixed-size half arrays use the
+  // ordinary declaration mapper. Static initializer checks are unchanged.
   bool TraverseVarDecl(VarDecl *decl) {
     const QualType type = decl->getType();
     ASTContext &context = decl->getASTContext();
@@ -807,7 +832,7 @@ public:
     if (!half_scalar && !half_pair && !half_array)
       return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseVarDecl(decl);
     if (_allow_half_store && decl->hasLocalStorage()) {
-      if (half_pair && !decl->hasInit())
+      if ((half_pair || half_array) && !decl->hasInit())
         return true;
       if (half_scalar) {
         return !decl->hasInit() || Check_half_storage_read(decl->getInit()) ||

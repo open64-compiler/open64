@@ -252,11 +252,43 @@ def check_math_calls(folder, asm, whirl, spec):
             assert "F4MPY" in body and "fmul.s" in code, name
 
 
+def check_array_main(asm, whirl, form):
+    """Require rounding before integer use and an active assertion in every original loop."""
+    bodies = {body.splitlines()[0].split(">")[0].split(",")[-1]: body
+              for body in whirl.split("FUNC_ENTRY ")[1:]}
+    assert "main" in bodies
+    if form == "round":
+        body = bodies["check"]
+        assert "F8I4CVT" in body and "F8U4CVT" in body
+        assert "I4F4TRUNC" in body and "U4F4TRUNC" in body
+        assert "fcvt.d.wu" in asm and "fcvt.d.w " in asm
+    else:
+        assert form == "indexed" and len(bodies) == 12
+        body = bodies["main"]
+        assert all(name in body for name in ("dest__Float16", "dest2__Float16", "src__Float16"))
+        assert len(re.findall(r"VCALL .*?,scalar_assert_fail>", body)) == 11
+        assert re.search(r"VCALL .*?,f__Float16>", body)
+        assert re.search(r"F4ADD\s+I4F4EQ", body)
+        assert re.search(r"[IU][48]F4TRUNC", body)
+        assert "U2ISTORE" in bodies["f__Float16"] and "F4ADD" in bodies["f__Float16"]
+        assert "feq.s" in asm and "fadd.s" in asm
+    assert len(re.findall(r"CALL .*?,__truncdfhf2>", body)) == 4
+    assert "U2ISTORE" in body and "__extendhfsf2" in body
+    assert "__truncdfhf2" in asm and re.search(r"(?m)^\s*sh\s", asm)
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
-    asm, whirl = compile_open64(folder, source, abi)
+    extra = []
+    if spec.get("array_main") == "indexed":
+        shutil.copyfile("array-assert.h", folder / "assert.h")
+        extra = ["-I."]
+    asm, whirl = compile_open64(folder, source, abi, extra_flags=extra)
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if "array_main" in spec:
+        check_array_main(asm, whirl, spec["array_main"])
+        return
     if "math_call" in spec:
         check_math_calls(folder, asm, whirl, spec)
         return
@@ -299,16 +331,18 @@ def check_lowering(folder, source, spec):
 
 
 def check_execution(folder, source, spec):
-    """Run one GCC caller against both objects. Retain the cast, rounding
-    and math loop lists. Named library calls use common test callees.
-    Only GCC needs the min/max definitions.
+    """Run a common entry point against separate Open64 and GCC objects.
+    Array fixtures supply their own main. Retain generated loop lists and
+    test callees for the other families. Only GCC needs min/max definitions.
     """
     abi = spec["abi"]
     gcc = os.environ["OPEN64_RV64_GCC14"]
     options = flags(abi) + ["-fno-pic", "-fno-pie", "-msmall-data-limit=0"]
     driver = "update-driver.c"
     defines = []
-    if "math_call" in spec:
+    if "array_main" in spec:
+        driver = "array-entry.c"
+    elif "math_call" in spec:
         driver = "math-driver.c"
         form = spec["math_call"]
         variant = int(form[-1]) if form.startswith(("unary", "root")) else 0
@@ -351,7 +385,8 @@ def check_execution(folder, source, spec):
         driver = "scalar-driver.c"
         defines = [f"-DINDEX_CASE={spec['index_case']}", f"-DMASKED={int(spec['masked'])}"]
     shutil.copyfile(driver, folder / driver)
-    run(folder, "gcc", [gcc, *options, "-S", source, "-o", "gcc.s"])
+    source_flags = ["-fno-stack-protector", "-I."] if "array_main" in spec else []
+    run(folder, "gcc", [gcc, *options, *source_flags, "-S", source, "-o", "gcc.s"])
     # The freestanding caller has no libc stack protector runtime.
     run(folder, "caller", [gcc, *options, "-fno-stack-protector", *defines,
                            "-S", driver, "-o", "caller.s"])
@@ -379,7 +414,7 @@ def check_execution(folder, source, spec):
         reference = ["reference.o"]
     runtime = Path(os.environ["OPEN64_RV64_LP64_COMPILER_RT" if abi == "lp64"
                               else "OPEN64_RV64_COMPILER_RT"])
-    if spec.get("math_call") in ("absolute", "fabs"):
+    if "array_main" in spec or spec.get("math_call") in ("absolute", "fabs"):
         reference.append(runtime / "truncdfhf2.o")
     for label in ("open64", "gcc"):
         run(folder, label + "-link", [

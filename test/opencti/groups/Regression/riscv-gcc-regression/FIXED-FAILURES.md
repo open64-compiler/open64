@@ -776,6 +776,49 @@ output. These totals cover the targeted scalar units.
 See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
 under `artifacts/review/riscv/shared-cg/rv64-half-math-o0/sha256-9de052f97f0ab70017c0496d49e86ae2ccf7c97644ad9e73f7b39521636fb466`.
 
+## RV64 scalar half arrays and index casts at `-O0`
+
+The ten distinct GCC programs `gather_load_run-1.c` through
+`gather_load_run-10.c` all failed before WHIRL on parent `87bcb79d33`
+on both LP64 and LP64D. The earlier kernel checks supplied a separate
+caller. These programs build their own `main`, including the arrays,
+index initialization, calls and assertions. The original sources and
+included kernels match the pinned campaign packets. This replay uses
+scalar RV64GC. RVV profiles and DejaGnu vector scans remain deferred.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| All ten programs stopped at the declaration of `dest__Float16[128]` inside `RUN_LOOP`. | The Clang mapper recognized an array of half elements but rejected automatic arrays before the ordinary declaration mapper could allocate them. | Admit fixed-size local half arrays without initializers. The existing mapper and common frame layout own their two-byte elements. Static initialization rules are unchanged. |
+| Assigning a cast of the integer loop expression to a half element failed. Converting the same rounded value to an integer index also failed. | The store check accepted integer sources through 16 bits. The outer cast check required a read from storage, so it rejected the intermediate half value. | Validate the input once for both uses. Represent 32-bit variables exactly in F8, round once with `__truncdfhf2`, then store or widen via `__extendhfsf2` and truncate toward zero. Keep the diagnostic for 64-bit integer inputs. |
+| The assertion comparing the updated element with a sum failed admission. | Comparison validation accepted half reads and literals but missed arithmetic already supported in assignments. | Reuse the existing half arithmetic check. As in GCC 14.3, the sum and equality use single precision without an intervening half store. |
+| The first trial broke the link for `cond_fms_fnms-6.c` on both ABIs. | The exact implicit fallback literal `5` unnecessarily selected `__truncdfhf2`. That existing test links the single-precision helper. | Reuse `C2W_Binary16_Literal_Operand`. Keep F4 for narrow integers and recognized exact literals. Both prior objects regain their original disassembly without changing their link commands. |
+
+Only the Clang mapper changed. Shared `cgexp.cxx` dispatches `CVT` and
+`TRUNC` to `Expand_Int_To_Float` and `Expand_Float_To_Int_Trunc`.
+SimpLight and MIPS implement these in their respective `expand.cxx`
+files. RISC-V uses the existing `RISCV/exp_fp.cxx` implementations.
+SimpLight has no corresponding Clang binary16 admission rule. Shared
+WHIRL, call lowering, layout, allocation and emission are unchanged.
+
+**New checks** — 24/24 OpenCTI and 44/44 QEMU executions. Each ABI
+ran the ten original programs and a signed and unsigned rounding
+control under Open64 and GCC 14.3. Each also checked one expected
+64-bit input rejection. Each original main checks 128 elements in
+each of eleven loops. Both builds use a freestanding assertion
+handler and LLVM compiler-rt. Clang warns that it ignores the GCC
+`noclone` attribute. These tests cover scalar execution only.
+
+**Combined targeted rerun** — 313/313 OpenCTI checks (289 positive,
+24 expected rejections) and 511/511 QEMU executions. LP64 contributed
+128 checks and 234 executions. LP64D contributed 185 and 277.
+Six executions cover additional register and storage controls.
+All 267 earlier positive disassemblies matched their baselines.
+All 331 validation images reopened with identical `ir_b2a -st -src`
+output. These are targeted totals, separate from the full campaign.
+
+See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
+under `artifacts/review/riscv/shared-cg/rv64-half-arrays-o0/sha256-086c0d63f8e859452efbdbdad10e2a054d69e7b8f9d8eb6f049294ce7211ce01`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

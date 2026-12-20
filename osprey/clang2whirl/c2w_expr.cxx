@@ -4054,8 +4054,8 @@ RV64_Half_Promotion(WN *block, WN *value, TYPE_ID target)
 }
 #endif
 
-// Convert the Clang AST cast to WHIRL. RV64 integer-to-half stores narrow
-// an exact F4 value to U2. Half-to-integer casts widen the payload to F4 before
+// Convert the Clang AST cast to WHIRL. RV64 integer-to-half casts narrow
+// an exact F4 or F8 value to U2. Half-to-integer casts widen the payload to F4 before
 // truncating toward zero. Real-to-half casts round directly from their
 // original width. A named half call may supply a payload directly or
 // widen to F4 inside its own arm. Half reads widen exactly via F4 to F8.
@@ -4090,8 +4090,13 @@ WhirlExprBuilder::ConvertCastExpr(const CastExpr *expr, Result dest) {
 #ifdef TARG_RISCV64
   if (kind == CK_IntegralToFloating && expr->getType()->isFloat16Type()) {
     WN *value = ConvertToNode(sub);
-    // Admission limits this case to integer widths that are exact in F4.
-    WN *widened = WN_Cvt(WN_rtype(value), MTYPE_F4, value);
+    // Keep the existing F4 path for narrow integers and exact literals.
+    // Wider inputs need F8 to preserve all bits until binary16 rounding.
+    float literal;
+    const bool exact = _builder->Context()->getTypeSize(sub->getType()) <= 16 ||
+                       C2W_Binary16_Literal_Operand(expr, literal);
+    const TYPE_ID real = exact ? MTYPE_F4 : MTYPE_F8;
+    WN *widened = WN_Cvt(WN_rtype(value), real, value);
     const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(expr->getType());
     return Result::nwNode(RV64_Narrow_To_Half_Storage(widened, half_ty, spos), to_ty);
   }

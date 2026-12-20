@@ -1992,5 +1992,207 @@
     "abi": "lp64d",
     "math_call": "nested",
     "rejection": "error: RISC-V clang2whirl supports _Float16"
+  },
+  "gather_load_run-1-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-1.c",
+    "sha256": "5b47c8ee04683ca56efc744af9703f8f39c1d03cb97b324134ad84cf6ac60e1a",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-1.c": "46112f26e482714f430d7ee7566a540e4154e78dfa772bd456d4576a3ee23fbf"
+    },
+    "array_main": "indexed",
+    "abi": "lp64"
+  },
+  "gather_load_run-10-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-10.c",
+    "sha256": "c2c44d0c4605e717def6239e10ac6b7d3a214db785bffb028eb73baf411a4b90",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-10.c": "846ca5e25b82040babe2f90900ef96b800b8908f03447667d51f7eb60f1401de"
+    },
+    "array_main": "indexed",
+    "abi": "lp64"
+  },
+  "gather_load_run-2-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-2.c",
+    "sha256": "aa070b1ba3dffe7fa812c46cff68832921353199fb05d3dbf589d403319e9777",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-2.c": "f95c9f799789205d396220dac09ec272a417308d3840a804a0aa527f2e7d165b"
+    },
+    "array_main": "indexed",
+    "abi": "lp64"
+  },
+  "gather_load_run-3-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-3.c",
+    "sha256": "2426bef3eca04d747fb67c0b74427df315d9722600152978f5b896c91bf20f7c",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-3.c": "a0662fbdc4fe1e98d3ed91b2e4597a51d803469cfdd627cfd9b467a3a128cbd2"
+    },
+    "array_main": "indexed",
+    "abi": "lp64"
+  },
+  "gather_load_run-4-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-4.c",
+    "sha256": "bed4d7063ae79aa6d6a3f73d7c95ec1e94194bfe89490b7c54bbc90c533154cf",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-4.c": "a8bec73d36c1053abe04398d136b4c44df39d824b3821b725ba7e86a376ca716"
+    },
+    "array_main": "indexed",
+    "abi": "lp64"
+  },
+  "gather_load_run-5-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-5.c",
+    "sha256": "ff64a03309af6ec9d6897a5526cf6fb73a9fe1ad2fac147adb9cc6ac834449da",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-5.c": "3a6862a2f65350d04c106a437752883acf8d75f6255e086664250ba8bd49ab5b"
+    },
+    "array_main": "indexed",
+    "abi": "lp64"
+  },
+  "gather_load_run-6-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-6.c",
+    "sha256": "233b94d91338c3fd28c6b130825202975c0c352861f61135ae7af155ebd40a3a",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-6.c": "070ae218878a25a5e4899c370e14f9c3bfca824308fa8aaac32260c82a316072"
+    },
+    "array_main": "indexed",
+    "abi": "lp64"
+  },
+  "gather_load_run-7-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-7.c",
+    "sha256": "7e16a6dd927d02ef9204ba5170fe92167aa41d9d88930dcc800062cb7033552c",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-7.c": "1e865fed04cfad0ccca4e3063a278eb353f0a50ea8dcdc5541413a00edcf6b3a"
+    },
+    "array_main": "indexed",
+    "abi": "lp64"
+  },
+  "gather_load_run-8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-8.c",
+    "sha256": "a6347fac9fb39569651d743cf2048509a185f6c88aa2627e28d6a09d6bccdfc9",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-8.c": "e19666487e074bc63926ab20d175aa2445cb0bc333af806e5abff667a88eb3b5"
+    },
+    "array_main": "indexed",
+    "abi": "lp64"
+  },
+  "gather_load_run-9-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-9.c",
+    "sha256": "52a8a08809feccad23c1b82ce5432c42c3fd4552fddde580775a3fb8a0e010f4",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-9.c": "cf6f57aa432a72ffa45581df594323319ebe08f3b4d0a2df2cf49cc8699c69b4"
+    },
+    "array_main": "indexed",
+    "abi": "lp64"
+  },
+  "array-round-lp64": {
+    "source": "array-round.c",
+    "array_main": "round",
+    "abi": "lp64"
+  },
+  "array-wide-lp64": {
+    "source": "array-wide.c",
+    "array_main": "wide",
+    "rejection": "error: RISC-V clang2whirl supports _Float16",
+    "abi": "lp64"
+  },
+  "gather_load_run-1-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-1.c",
+    "sha256": "5b47c8ee04683ca56efc744af9703f8f39c1d03cb97b324134ad84cf6ac60e1a",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-1.c": "46112f26e482714f430d7ee7566a540e4154e78dfa772bd456d4576a3ee23fbf"
+    },
+    "array_main": "indexed",
+    "abi": "lp64d"
+  },
+  "gather_load_run-10-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-10.c",
+    "sha256": "c2c44d0c4605e717def6239e10ac6b7d3a214db785bffb028eb73baf411a4b90",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-10.c": "846ca5e25b82040babe2f90900ef96b800b8908f03447667d51f7eb60f1401de"
+    },
+    "array_main": "indexed",
+    "abi": "lp64d"
+  },
+  "gather_load_run-2-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-2.c",
+    "sha256": "aa070b1ba3dffe7fa812c46cff68832921353199fb05d3dbf589d403319e9777",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-2.c": "f95c9f799789205d396220dac09ec272a417308d3840a804a0aa527f2e7d165b"
+    },
+    "array_main": "indexed",
+    "abi": "lp64d"
+  },
+  "gather_load_run-3-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-3.c",
+    "sha256": "2426bef3eca04d747fb67c0b74427df315d9722600152978f5b896c91bf20f7c",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-3.c": "a0662fbdc4fe1e98d3ed91b2e4597a51d803469cfdd627cfd9b467a3a128cbd2"
+    },
+    "array_main": "indexed",
+    "abi": "lp64d"
+  },
+  "gather_load_run-4-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-4.c",
+    "sha256": "bed4d7063ae79aa6d6a3f73d7c95ec1e94194bfe89490b7c54bbc90c533154cf",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-4.c": "a8bec73d36c1053abe04398d136b4c44df39d824b3821b725ba7e86a376ca716"
+    },
+    "array_main": "indexed",
+    "abi": "lp64d"
+  },
+  "gather_load_run-5-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-5.c",
+    "sha256": "ff64a03309af6ec9d6897a5526cf6fb73a9fe1ad2fac147adb9cc6ac834449da",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-5.c": "3a6862a2f65350d04c106a437752883acf8d75f6255e086664250ba8bd49ab5b"
+    },
+    "array_main": "indexed",
+    "abi": "lp64d"
+  },
+  "gather_load_run-6-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-6.c",
+    "sha256": "233b94d91338c3fd28c6b130825202975c0c352861f61135ae7af155ebd40a3a",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-6.c": "070ae218878a25a5e4899c370e14f9c3bfca824308fa8aaac32260c82a316072"
+    },
+    "array_main": "indexed",
+    "abi": "lp64d"
+  },
+  "gather_load_run-7-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-7.c",
+    "sha256": "7e16a6dd927d02ef9204ba5170fe92167aa41d9d88930dcc800062cb7033552c",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-7.c": "1e865fed04cfad0ccca4e3063a278eb353f0a50ea8dcdc5541413a00edcf6b3a"
+    },
+    "array_main": "indexed",
+    "abi": "lp64d"
+  },
+  "gather_load_run-8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-8.c",
+    "sha256": "a6347fac9fb39569651d743cf2048509a185f6c88aa2627e28d6a09d6bccdfc9",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-8.c": "e19666487e074bc63926ab20d175aa2445cb0bc333af806e5abff667a88eb3b5"
+    },
+    "array_main": "indexed",
+    "abi": "lp64d"
+  },
+  "gather_load_run-9-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_run-9.c",
+    "sha256": "52a8a08809feccad23c1b82ce5432c42c3fd4552fddde580775a3fb8a0e010f4",
+    "support": {
+      "gcc.target/riscv/rvv/autovec/gather-scatter/gather_load_64-9.c": "cf6f57aa432a72ffa45581df594323319ebe08f3b4d0a2df2cf49cc8699c69b4"
+    },
+    "array_main": "indexed",
+    "abi": "lp64d"
+  },
+  "array-round-lp64d": {
+    "source": "array-round.c",
+    "array_main": "round",
+    "abi": "lp64d"
+  },
+  "array-wide-lp64d": {
+    "source": "array-wide.c",
+    "array_main": "wide",
+    "rejection": "error: RISC-V clang2whirl supports _Float16",
+    "abi": "lp64d"
   }
 }
