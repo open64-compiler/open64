@@ -53,13 +53,15 @@ int main()
   Instruction_Group(ISA_Property_Create("unalign_ld"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("unalign_store"), TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("defs_fcc"), TOP_UNDEFINED);
-  // Comparisons can accrue the invalid flag and use no rounding mode.
+  // Comparisons and extrema can accrue invalid without reading the rounding mode.
   Instruction_Group(ISA_Property_Create("defs_fcr"), RV64_FP_ARITH(RV64_TOP)
+                    RV64_FP_MINMAX(RV64_TOP)
                     RV64_FP_COMPARE(RV64_TOP) RV64_FP_CONVERSIONS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("refs_fcr"), RV64_FP_ARITH(RV64_TOP)
                     RV64_FP_FROM_INT(RV64_TOP) RV64_FP_DYNAMIC_INT(RV64_TOP)
                     TOP_fcvt_s_d, TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("flop"), RV64_FP_ARITH(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("flop"), RV64_FP_ARITH(RV64_TOP)
+                    RV64_FP_MINMAX(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("fadd"), TOP_fadd_s, TOP_fadd_d, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("fsub"), TOP_fsub_s, TOP_fsub_d, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("fmul"), TOP_fmul_s, TOP_fmul_d, TOP_UNDEFINED);

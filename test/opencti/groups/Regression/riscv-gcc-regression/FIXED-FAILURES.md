@@ -421,6 +421,404 @@ builtin and consumer files. Clang 19 remains outside this validation.
 Review `verified-results.csv`, `isolation.csv` and the paired controls under
 `artifacts/review/riscv/shared-cg/rv64-half-constants-o0/sha256-8bf2ccda117d3e5f2e873749b15c6c349f210ce2b653215ee4dbd1321a01d7e6`.
 
+#### RV64GC scalar binary16 compound assignments at `-O0`
+
+The validated PR #310 compiler rejected all 20 GCC 14.3.0 sources
+`gather_load_64-{1..10}.c` and `mask_gather_load_64-{1..10}.c` under
+`rvv/autovec/gather-scatter`. These checks use the unmodified C sources
+on RV64GC/LP64D. The conditional form uses a scalar `if`. The upstream
+RVV options, vectorization scans and full campaign remain deferred.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| All 20 files stopped at `dest[i] += src[indices[i]]` in the half function. | Clang visits compound assignments separately. The half checker had no rule for them. Enabling admission alone exposed a second error, `U4ADD` on the two stored half encodings. | Validate the computation types and reuse the existing half conversions and F4 arithmetic for discarded C updates. The compiler widens both operands, adds, narrows once and stores two bytes. All 20 sources compile and both implementations pass QEMU. |
+| An indexed destination can have side effects, and a volatile object must be read only once for an update. | Rebuilding the lvalue for writeback can repeat an index expression. Conversions can overwrite the call result register. | Save the computed address and widened left value in WHIRL pseudo-registers. Use the ordinary assignment builder. Both ABIs passed `i++`, aliasing, ties, subnormals and all four operations (`+=`, `-=`, `*=`, `/=`). |
+| A condition could treat negative zero as true. A float RHS can change the computation type. | The stored half bits are an integer payload, and the half-only lowering cannot represent every consumer or mixed computation. | Check the Clang parent map and both computation types. Four LP64/LP64D expected-error checks confirm rejection before image or assembly publication. Consumed results and wider computation remain unsupported. |
+
+The [indexed unit](../Open64/RISCV64ScalarIndexed/README.md) passed
+**26/26 OpenCTI checks** and **44/44 QEMU executions** (22 Open64 and
+22 GCC). Four separate storage runs passed for globals, volatile locals,
+pointer dereferences and record fields across the two ABIs.
+
+The earlier scalar rounding and constants unit passed **67/67**. Its 65
+positive object disassemblies matched the PR #310 merge byte for byte.
+The unit ran 57 executables and both separate ABI checks passed. Together
+the two units passed **93/93 OpenCTI checks**, including six expected
+diagnostics. All **107 QEMU executions** passed (44 indexed and arithmetic,
+four storage, 57 prior scalar and two ABI controls).
+
+The frontend uses existing WHIRL operators. Shared CG dispatches through
+`Expand_Flop` as in `SL/expand.cxx` and `MIPS/expand.cxx` (`OPC_F4ADD`
+selects `TOP_add_s`). RISC-V already selects `fadd.s`. SimpLight has no
+matching Clang half-storage admission or RV64 ABI test.
+
+Review `qualified/verified-results.csv`, `qualified/reopen.log` and
+`final-comparisons/gather_load_64-1.before-after.diff` under
+`artifacts/review/riscv/shared-cg/rv64-scalar-half-updates-o0/sha256-f51b124f6554dd9b170bbead5337df8f634a5ea736047aff0a9e481b463041f7`.
+The original compiler produced no image. The before image uses the
+checker-only build to expose integer arithmetic. Conversion declarations
+renumber later symbols and types. All ten other functions in each of the
+two comparison sources kept identical assembly instructions.
+
+## RV64 scalar half parameters in arithmetic stores at `-O0`
+
+On `8955cd8797`, 12 GCC 14.3.0 sources failed before WHIRL on both
+RV64GC/LP64 and RV64GC/LP64D. GCC compiled all 24 combinations. Eight
+`binop/v{add,sub,mul,div}-rv64gcv{,-nofm}.c` wrappers share four loop
+templates. Four `vls/floating-point-{add,sub,mul,div}-2.c` sources use
+fixed loop lengths. These are scalar C checks. The original RVV profiles,
+fast-math options and vectorization scans remain deferred.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| A function such as `void f(_Float16 *p, _Float16 b)` failed even when it never read `b`. | The Clang checker admitted pointers to half storage in ordinary C definitions. It rejected a named half value unless a separate function rule, such as the half-return rule, handled the signature first. | Reuse the scalar register counts for prototyped, nonvariadic C definitions with the ordinary calling convention. Ignore pointer `restrict` only in a local validation copy. Keep the original parameter types and ABI mapping. |
+| Once the signature passed, `dst[i] = src[i] / b` and its add, subtract and multiply counterparts still failed. | The store checker recognized object loads and literals. A parameter is an incoming ABI value and cannot be treated as a two-byte lvalue. | Accept a read of a validated half parameter as an arithmetic operand. Existing lowering widens both values, computes in F4, rounds once and stores two bytes. All 24 cases passed assembly and 48 QEMU executions with GCC callers and separate Open64 and GCC callees. |
+| A ninth half or an attempt to update the formal could reach an unsupported representation. | The register-only path does not model overflow arguments or mutable parameter storage. | Keep the register limits and lvalue checks. All four expected-error cases passed with no published image or assembly. |
+
+The [indexed unit](../Open64/RISCV64ScalarIndexed/README.md) passed
+**54/54** checks (28 new) and **92/92** QEMU executions. The earlier
+rounding unit passed **67/67** checks and **57/57** executions. Two
+separate ABI and four storage runs passed, for **121/121 OpenCTI**
+(including ten expected errors) and **155/155 QEMU** in total. The 87
+prior positive object disassemblies matched their respective baselines.
+
+SimpLight has no Clang RV64 binary16 admission rule. Shared CG already
+calls `Expand_Flop` as in `SL/expand.cxx` and `MIPS/expand.cxx`. The
+existing RISC-V hook selects `fadd.s`, `fsub.s`, `fmul.s` and `fdiv.s`.
+This change covers scalar definitions and arithmetic reads. It does
+not expand the set of calls Open64 can issue.
+
+Review `qualified/verified-results.csv`, `qualified/qemu-results.csv`,
+`regress/summary.json` and `review.md` under
+`artifacts/review/riscv/shared-cg/rv64-half-formals-o0/sha256-43dbf96d33282b0ff6d3aad0660a0eee3d4f9563d74f207357568bd37f48ce59`.
+
+## RV64 scalar binary16 conditional stores at `-O0`
+
+PR #311 (`d8a1e1d7c3`) rejected ten GCC 14.3.0 inputs on RV64GC with
+both LP64 and LP64D. GCC compiled all 20 combinations. The two
+`binop/v{min,max}-rv64gcv.c` wrappers contain variable-length scalar loops.
+The eight `vls/floating-point-{min,max}-{1..4}.c` files contain scalar loops
+at twelve fixed lengths. The source paths reflect their upstream test
+group. RVV, vectorization scans and fast-math options remain deferred.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| A half store such as `dst[i] = x[i] <= y ? x[i] : y` failed before WHIRL. An equivalent `if/else` with object operands compiled. | The store checker had no rule for a conditional expression. The comparison checker also excluded incoming half parameters. | Validate the comparison and both reads separately. Reuse the existing half comparison and the ordinary conditional-expression builder. Only the selected arm executes. |
+| The checker-only LP64D image gave `U4CSELECT` an `F8` child when one arm read a parameter. | The register ABI carries a boxed half in a floating register. An object read already supplies an integer payload. | Use the existing payload helper on boxed arms before selection. The comparison widens its operands to F4. The selected half goes directly to the two-byte store, preserving NaN bits and the sign of zero. |
+
+The frontend keeps the comparison and selection distinct. Shared VHO
+lowers `CSELECT` and shared CG handles branches, allocation and emission.
+SimpLight uses `SL/exp_branch.cxx` and `SL/expand.cxx` for these target
+hooks. Its frontend has no RV64 boxed-argument rule. No CG hook changed.
+
+The [indexed suite](../Open64/RISCV64ScalarIndexed/README.md) passed
+**76/76 OpenCTI checks** and **136/136 QEMU executions**. The new
+checks account for 20 GCC source/ABI combinations and two independent
+arm-evaluation tests, each with Open64 and GCC callees. They verify
+the selected bits on ties and unordered inputs and exercise null pointers
+on the unselected side. All 200 half loop instances across the two ABIs
+use the expected ordered comparison and halfword store in both objects.
+
+The rounding suite passed **67/67** checks and **57/57** executions.
+Including two argument-bank and four storage executions gives
+**143/143 OpenCTI** (ten expected diagnostics) and **199/199 QEMU**.
+All 111 prior positive object disassemblies matched their baselines.
+Computed conditional arms remain outside this change.
+
+Review `comparisons/floating-point-min-4.before-after.diff`,
+`qualified/verified-results.csv`, `regress/summary.json` and `review.md`
+under `artifacts/review/riscv/shared-cg/rv64-half-select-o0/sha256-beff11ceca380d559715425cf65e04aef0f6d71bab1771f2060165e5b43561a5`.
+The before image uses the checker-only build because the original
+compiler rejected the source before publishing WHIRL.
+
+## RV64 scalar binary16 conditional arithmetic at `-O0`
+
+At `7b0a42b4e2`, GCC 14.3.0 compiled all 38 RV64GC combinations and
+Open64 rejected them before writing WHIRL. The batch covers 19 GCC case
+IDs under `rvv/autovec/cond` and 18 distinct source digests.
+`cond_fms_fnms-4.c` and `cond_fms_fnms-5.c` are identical. Seven
+`cond_arith` files exercise the four basic operations. Six
+`cond_fma_fnma` and six `cond_fms_fnms` files use a product with
+addition or subtraction. These are scalar C runs on LP64 and LP64D.
+The original RV32GCV/Zvfh profiles, vector scans and fast-math options
+remain deferred. The frozen campaign count is unchanged.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| A store such as `x[i] = pred[i] != 1 ? y[i] + z[i] : y[i]` failed in clang2whirl. | The half store checker required two reads and a half comparison. An arithmetic arm, a literal fallback or an integer predicate failed this check. | Validate both arms recursively with the existing half operand rules. Send ordinary predicates and comparisons through the normal AST visitor. |
+| Admitting the expression alone produced integer arithmetic on half bits. Two LP64D probes with a boxed parameter also hit the assembly register-class assertion. | Only assignment recognized binary half arithmetic. A conditional arm reached ordinary integer expansion with the U2 storage representation, sometimes paired with an F8 carrier. | Build the value at the binary operator. Reuse the half conversions and F4 operations inside the current arm. Ordinary `COMMA` and `CSELECT` keep side effects local to the selected arm. |
+| A direct half predicate tested the bit pattern of negative zero as true. | The generic condition builder saw an integer payload. | Widen the read once before the ordinary floating truth test. Both zeros are false and NaN is true. |
+| Three LP64 runtime checks selected zero for a fallback of 1 or 5. | The constant folder used by RISC-V moved a 32-bit `TAS` payload between words unconditionally. On a little-endian compiler host, `fval` already occupies `v0`. | Follow the x86-64 host-layout rule in the reused `ppc32/Targ_WhirlOp` implementation. Move the word only on big-endian hosts, in both directions. With simplification enabled the LP64 helper receives `0x40a00000` for 5. |
+
+The integer, float, double and previous read-only half controls retain
+their mapped WHIRL and assembly on both ABIs, ignoring the build path
+comment. The half result uses `U4CSELECT` and `U2ISTORE`. The ordinary
+`ConvertConditionalOperator`, shared VHO and shared CG own selection,
+branching, allocation and emission. SimpLight and MIPS use
+`Expand_Flop` and `Expand_Branch` at the same CG boundaries. Their
+separate `Targ_WhirlOp` copies still have the unconditional word move.
+Only the implementation used by RISC-V and PPC32 changed. PPC32 and
+big-endian hosts were not tested.
+
+The [indexed unit](../Open64/RISCV64ScalarIndexed/README.md) passed
+**116/116 OpenCTI checks** and **216/216 QEMU executions**. The new
+batch contributed **40/40** checks and **80/80** executions. It covers
+38 source/ABI combinations and two independent tests of lazy evaluation,
+rounding, signed zeros, subnormal and NaN predicates. The 104 half loop
+functions across both ABIs contain 120 conditional sites. Both compilers'
+objects use the expected scalar operations and halfword stores.
+
+The rounding unit passed **67/67** checks and **57/57** executions.
+Including two argument-bank and four storage executions gives
+**183/183 OpenCTI** (ten expected errors) and **279/279 QEMU**.
+Counts exclude repeated tests and intermediate builds. All 133 older
+positive object disassemblies matched their baselines. The native
+constant-folder probe passed **32/32** bit checks. Reopening 227 images
+with `ir_b2a -st -src` reproduced their traces.
+
+Review `comparisons/half-lp64d.before-after.diff`, `tas/on/literal.T`,
+`tas/off/literal.T` and `qualified/verified-results.csv` under
+`artifacts/review/riscv/shared-cg/rv64-half-conditional-o0/sha256-50e4f6a59a1f665afac1781312ed2d9c37d3126133278cf2c68530e95276893e`.
+The arithmetic before image comes from a checker-only build. The
+earlier commit rejected the expression before a mapped image existed.
+
+## RV64 scalar binary16 minimum and maximum at `-O0`
+
+At `f797596d98`, GCC 14.3.0 compiled all 20 RV64GC combinations and
+Open64 rejected them before writing WHIRL. Ten distinct GCC inputs
+share one builtin boundary. They are `binop/f{min,max}_zvfh-1.c` and
+`cond/cond_f{min,max}_zvfh-{1,2,3,4}.c` under `rvv/autovec`. Only their
+scalar C code was tested at `-O0` on LP64 and LP64D. Vector profiles,
+vector instruction scans and fast math remain deferred. No change to
+the full campaign count is inferred.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| A half store failed for both a direct builtin and a builtin inside `?:`. | Clang declares the two builtins with `__fp16` parameters and result. Its implicit casts crossed the checker's `_Float16` storage boundary. | Identify the two Clang builtin IDs. Accept half reads and exactly representable literals in scalar stores. Keep the diagnostic for 2049, which requires rounding before selection. |
+| Admitting the calls alone produced `F4CALL fminf16` or `F4CALL fmaxf16`. LP64 hit a register-class assertion. LP64D emitted an external call with the wrong argument representation. | Ordinary call handling used the promoted F4 expression type as the library interface. RV64 lacked single-precision min/max selection. | Build ordinary `F4MIN` or `F4MAX`. Reuse shared expansion and the RV64 `Expand_Flop` register handling. Add the two scalar instructions to the generated target descriptions. Leave the enclosing cast and half store in charge of narrowing. |
+| In the first lowering attempt the two-array LP64 loops lost the min/max instruction. | Both widening calls returned through the same ABI register. The two operands could refer to the second result. | Save the first F4 result with the existing half arithmetic helper before widening the second. Keep the whole expression inside its owning block so only the selected arm reads memory or increments an index. |
+
+The shared path is `CG_Generate_Code`, `Convert_WHIRL_To_OPs`,
+`Expand_Expr`, `Exp_OP` and `Expand_OP` through the existing
+`Expand_Min` and `Expand_Max` hooks. SimpLight implements the integer
+cases in `osprey/be/cg/SL/expand.cxx` and uses `Expand_Flop` for FP.
+Its ISA descriptions use the same print, property and packing
+generators. It has no equivalent half builtin mapper. MIPS uses
+comparison and conditional move for FP. The new RV64 F4 path selects
+`fmin.s` or `fmax.s`. Shared conditional lowering, allocation, frame
+layout and emission are unchanged.
+
+The [indexed unit](../Open64/RISCV64ScalarIndexed/README.md) added
+**24/24 passing OpenCTI checks** and **44/44 QEMU executions**.
+Twenty checks cover the GCC source and ABI pairs. Two more exercise
+volatile reads, null unselected pointers and postincrements. Two
+expect the inexact-argument diagnostic. GCC emits external half math
+calls, so the GCC executables alone link Clang-built definitions.
+The caller independently checks the expected bits. Each direct loop
+checks all 289 pairs, including signed zeros, subnormals, infinities
+and quiet NaNs. The tests do not check signaling NaN flags. Open64
+objects contain 28 instructions of each kind across both ABIs and no
+external half min/max relocations.
+
+The complete scalar rerun passed **207/207 OpenCTI checks**, including
+12 expected errors, and **323/323 QEMU executions**. LP64 accounted for
+75 checks and 140 executions, LP64D for 132 and 183. The indexed unit
+contributed 140 checks and 260 executions. Rounding contributed 67 and
+57. Two separate register-bank and four storage executions complete
+the QEMU total. All 173 earlier positive object disassemblies matched
+their baselines. Reopening 269 mapped images with `ir_b2a -st -src`
+reproduced the saved traces. Counts exclude intermediate runs.
+
+Review `comparisons/fmax_zvfh-1-lp64.before-after.diff`,
+`before-after.csv`, `opencti-all.csv` and `qemu-all.csv` under
+`artifacts/review/riscv/shared-cg/rv64-half-minmax-o0/sha256-ad87146c0189701c4dc74bbd92ea212996e2c14cc32ebd89d5d7bbdeb45c0abe`.
+The before image is from the checker-only build. The original
+rejection is recorded in `before-lp64/fmax_zvfh-1/compile.log`.
+
+## RV64 scalar binary16 to integer casts at `-O0`
+
+Ten previously failing GCC sources were replayed unchanged as scalar
+RV64GC loops on LP64 and LP64D. At `55cd42c5f6` GCC 14.3 compiled all
+20 source and ABI pairs. Open64 rejected every pair before emitting a
+mapped image. The two conditional files also exercise the second row.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Assigning `*x` to a long worked, but writing `(long)*x` rejected the same half load. The failure affected signed and unsigned destinations of 8, 16, 32 and 64 bits. | The Clang checker admitted `CK_FloatingToIntegral` on implicit casts. Its C-style cast visitor recognized only widening to float. Both already use the same expression mapper. | Share the cast check and existing storage validation. Retain the 64-bit limit. Reuse widening to F4, WHIRL `TRUNC`, integer narrowing and the typed store. |
+| An integer `pred[i] ? (T)a[i] : b` also failed when the predicate was half. The reduced `*p ? a : b` failed even with two integer operands. | A direct half predicate was recognized in the half-store path. The ordinary integer conditional visitor reached the unsupported half read before the mapper could apply its floating truth test. | Validate the predicate as a half read and visit both arms normally. Existing conditional lowering emits the comparison against zero and keeps the cast on the selected arm. |
+
+The backend driver calls `CG_Generate_Code`. After conditional lowering,
+`Convert_WHIRL_To_OPs`, `Expand_Expr`, `Exp_OP` and `Expand_OP` dispatch
+`OPR_TRUNC` to `Expand_Float_To_Int_Trunc`. SimpLight saves the FP control
+register, sets truncation, converts and restores it in `SL/expand.cxx`.
+MIPS uses `ROUND_CHOP`. RV64 already selects `fcvt.w.s`, `fcvt.wu.s`,
+`fcvt.l.s` or `fcvt.lu.s` with `rtz` in `RISCV/exp_fp.cxx`. The existing
+allocator, frame finalization and emitter handle the result. The checker
+change has no corresponding target-specific CG change.
+
+Both ABIs passed the ten new positive OpenCTI checks and one expected
+error for a cast to `__int128`. Per ABI the GCC caller exercises 9
+variable-bound, 70 fixed-bound and 16 conditional half loops. All 40
+new QEMU executions passed across the Open64 and GCC implementations.
+The callers check truncation, destination guards, signed zeros, quiet NaN
+and subnormal predicates, and a null source on an unselected arm.
+The upstream files live under `rvv/autovec`. Their vector options,
+vectorization scans and full DejaGnu verdicts remain deferred.
+
+The focused scalar rerun passed **229/229 OpenCTI checks** including
+14 expected errors and **363/363 QEMU executions**. LP64 contributed
+86 checks and 160 executions, LP64D contributed 143 and 203. The totals
+include this batch once. The indexed unit supplied 162 checks and 300
+executions, rounding supplied 67 and 57, and register-bank and storage
+controls supplied six further executions. All 195 earlier positive
+disassemblies matched their baselines. All 255 retained validation
+images reopened with identical `ir_b2a -st -src` dumps. The implicit
+and explicit cast controls differ only in source records and comments.
+
+See `before-after.csv`, `opencti-all.csv`, `qemu-all.csv` and
+`comparisons/implicit-explicit-lp64.T.diff` under
+`artifacts/review/riscv/shared-cg/rv64-half-integer-o0/sha256-47768685ce9a34093a3d48f5fe55f8f2c724057dd88320666c43af0f339372d3`.
+An early GCC test caller introduced a link to `__truncdfhf2` when
+creating its inputs. Exact half literals removed that dependency.
+Only the corrected runs are counted. The first link logs are retained
+under `caller-trial`.
+
+## Scalar half rounding through ordinary typed calls at `-O0`
+
+Parent `76039970e5` rejected 12 distinct GCC sources on both RV64GC
+ABIs. Each of `ceil`, `floor`, `rint`, `round`, `roundeven` and `trunc`
+appears in `unop/math-*-0.c` and `vls/math-*-1.c`. These are ordinary
+scalar C loops under the selected options. No vector profile or scan
+is counted.
+
+| Symptom | Root cause | Resolution |
+|---|---|---|
+| The first half call in each of 24 source and ABI pairs stopped before WHIRL. The matching float and double probes produced ordinary calls. | Clang declares these builtins as `__fp16 (__fp16)`. The existing half checker only admitted this result spelling for promoted min/max. The generic expression type also lost the distinction between a half payload and an F4 calculation. | Validate the unary builtin ID and the implicit spelling change of a checked half read or literal. Use the existing named binary16 carrier for the prototype, parameter and result. Let ordinary call lowering select the symbol and extract the payload once for the two-byte store. A conversion of the integer 2049 still requires real rounding and is rejected on both ABIs. |
+| On LP64 the isolated float and double calls hit the matching-register-class assertion when saving a return value. | LP64 returns scalar FP bits in an integer register. The shared copy request can have an FP destination, but RV64 required matching classes and inferred width only from the destination. | Use the FP endpoint to select the width in the RV64 copy hook. Reuse the bit moves in both directions. Only same-class copies are marked for coalescing. All 12 float and double control pairs retain identical WHIRL. |
+
+The shared mapper follows `ConvertCallExpr` through builtin dispatch,
+`WhirlSymBuilder::ConvertFunction`, `ConvertFunctionType` and
+`SetCallParm`. As in GCC 14.3, the names for the ceiling family are
+`ceilf16`, `ceilf` and `ceil`. The generic `ConvertBuiltinType` lookup
+still prints its F2 promotion warning. The half call uses `U4PARM` and
+`U4CALL` on LP64, or NaN-boxed `F8PARM` and `F8CALL` on LP64D. Both
+end in `U2ISTORE`. No widening or narrowing call appears in those loops.
+
+From the backend driver, `CG_Generate_Code` and `Convert_WHIRL_To_OPs`
+reach `Handle_STID`, `Handle_LDID`, `Exp_COPY` and `Expand_Copy` for the
+return transfer. Shared allocation, frame finalization and emission
+remain in place. SimpLight's `SL/expand.cxx` uses OR with zero and
+register pairs for doubles. MIPS uses typed FP moves. Neither needs
+the RV64 LP64 bank crossing here. There is no separate SimpLight
+Clang half spelling rule.
+
+**Batch results** — 26/26 OpenCTI checks and 48/48 QEMU executions.
+The 24 positive checks cover 156 half, 132 float and 120 double loops
+across the ABIs. Two additional checks require the inexact-argument
+diagnostic. The Open64 and GCC objects call the same Clang-built test
+callees. A separate caller checks expected bits under five rounding
+modes. Applications need the matching math library symbols. These
+checks do not qualify a production libm, exception flags or signaling NaNs.
+
+**Combined rerun including this batch** — 255/255 OpenCTI checks
+(239 positive, 16 expected diagnostics) and 411/411 QEMU executions.
+LP64 contributed 99 checks and 184 executions. LP64D contributed
+156 and 227. The execution count includes six additional register
+and storage controls. All 215 prior positive disassemblies matched
+their baselines. All 305 validation images reopened with identical
+`ir_b2a -st -src` dumps. These are targeted results.
+
+See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
+under `artifacts/review/riscv/shared-cg/rv64-half-rounding-o0/sha256-8559a52a58c993faa3859472594833c8f240cc7a629170a7052e901a2fca9ee1`.
+
+## RV64 scalar half math calls at `-O0`
+
+On parent `dec312684a`, 14 distinct GCC source packets failed before
+WHIRL on both RV64GC/LP64 and RV64GC/LP64D. Twelve involve half
+builtins and two use the double prototype of `__builtin_fabs`.
+Only the scalar C loops were replayed. The original vector profiles
+and instruction scans remain deferred.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Five sign-copy sources, four conditional unary sources and three square-root sources stopped at the half-expression check. | Clang declares these builtins with `__fp16`. The mapper recognized only the unary rounding family and missed half call results promoted in an arithmetic expression or conditional arm. | Extend the existing named math call path by Clang ID and arity. Validate each half read and losslessly representable floating literal. Use `SetCallParm` and the existing ABI carriers. Keep calls within the selected expression and store two bytes. |
+| `abs-1.c` and `abs-rv64gcv.c` rejected the argument of `fabs`. | The half read could widen to float, but the generic builtin takes double. | Widen exactly through F4 to F8, make the ordinary `fabs` call and narrow directly with `__truncdfhf2`. |
+| In the first executable trial, three LP64 sign products failed and both LP64D generic absolute-value cases returned wrong bits. | A bit reinterpretation or further widening hid the direct return-register load from shared `vho_lower_comma`. A sibling conversion reused `a0` on LP64. LP64D passed the single result to `fabs` without `fcvt.d.s`. | Make the return-register load the value of `COMMA`, then reinterpret or widen its result. Existing VHO preserves the first operand. The two conversions feed distinct multiply operands and `fabs` receives a double. |
+| A discarded call passed 2049.0 as an F8 argument to a half callee. A nested discarded call crashed in `SetCallParm`. | Both skipped the enclosing assignment and promotion checks. Parameter construction assumed every remaining argument was a cast. | Validate named arguments during call traversal too. Reject unsupported nested calls and lossy conversions before WHIRL. Six expected-error cases cover used and discarded results across the two ABIs. |
+| The first OpenCTI staging attempt tried to execute `math-driver.c`. | Test support filenames were placed on the timeout line. | Stage the five helper sources in `TEST_AUXFILES`. Keep the 90-second limit. Exclude this setup failure and intermediate compiler attempts from the final totals. |
+
+The normal float and double builtin path supplies the named call. A
+named half argument uses U4 on LP64 and NaN-boxed F8 on LP64D.
+The backend driver enters `CG_Generate_Code`, then
+`Convert_WHIRL_To_OPs` and `Handle_Call_Site` dispatch to `Exp_Call`.
+Shared allocation, frame finalization and emission remain unchanged.
+SimpLight shares the VHO contract and uses `SL/exp_branch.cxx` for
+`Exp_Call` and `SL/expand.cxx` for `Expand_Copy`, `Expand_Select` and
+`Expand_Float_To_Float`. It has no equivalent Clang half spelling or
+RV64 NaN-boxing rule. No CG source, WHIRL format or optimizer changed.
+
+**New checks** — 34/34 OpenCTI and 56/56 QEMU. The 28 positive
+source/ABI pairs exercise 81 half loops per ABI. The GCC 14.3 caller
+compares the two separately linked implementations against independent
+expected bits and guards. Both links use Clang-built test callees.
+Application links need the corresponding math symbols. Exact roots,
+signs and argument transport are covered. General libm rounding,
+exception flags and signaling NaNs are outside this check.
+
+**Combined targeted rerun** — 289/289 OpenCTI (267 positive and
+22 expected errors) and 467/467 QEMU executions. LP64 contributed
+116 checks and 212 executions. LP64D contributed 173 and 255.
+Six executions are additional register and storage controls.
+The 239 prior positive disassemblies matched their baselines.
+All 335 validation images reopened with identical `ir_b2a -st -src`
+output. These totals cover the targeted scalar units.
+
+See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
+under `artifacts/review/riscv/shared-cg/rv64-half-math-o0/sha256-9de052f97f0ab70017c0496d49e86ae2ccf7c97644ad9e73f7b39521636fb466`.
+
+## RV64 scalar half arrays and index casts at `-O0`
+
+The ten distinct GCC programs `gather_load_run-1.c` through
+`gather_load_run-10.c` all failed before WHIRL on parent `87bcb79d33`
+on both LP64 and LP64D. The earlier kernel checks supplied a separate
+caller. These programs build their own `main`, including the arrays,
+index initialization, calls and assertions. The original sources and
+included kernels match the pinned campaign packets. This replay uses
+scalar RV64GC. RVV profiles and DejaGnu vector scans remain deferred.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| All ten programs stopped at the declaration of `dest__Float16[128]` inside `RUN_LOOP`. | The Clang mapper recognized an array of half elements but rejected automatic arrays before the ordinary declaration mapper could allocate them. | Admit fixed-size local half arrays without initializers. The existing mapper and common frame layout own their two-byte elements. Static initialization rules are unchanged. |
+| Assigning a cast of the integer loop expression to a half element failed. Converting the same rounded value to an integer index also failed. | The store check accepted integer sources through 16 bits. The outer cast check required a read from storage, so it rejected the intermediate half value. | Validate the input once for both uses. Represent 32-bit variables exactly in F8, round once with `__truncdfhf2`, then store or widen via `__extendhfsf2` and truncate toward zero. Keep the diagnostic for 64-bit integer inputs. |
+| The assertion comparing the updated element with a sum failed admission. | Comparison validation accepted half reads and literals but missed arithmetic already supported in assignments. | Reuse the existing half arithmetic check. As in GCC 14.3, the sum and equality use single precision without an intervening half store. |
+| The first trial broke the link for `cond_fms_fnms-6.c` on both ABIs. | The exact implicit fallback literal `5` unnecessarily selected `__truncdfhf2`. That existing test links the single-precision helper. | Reuse `C2W_Binary16_Literal_Operand`. Keep F4 for narrow integers and recognized exact literals. Both prior objects regain their original disassembly without changing their link commands. |
+
+Only the Clang mapper changed. Shared `cgexp.cxx` dispatches `CVT` and
+`TRUNC` to `Expand_Int_To_Float` and `Expand_Float_To_Int_Trunc`.
+SimpLight and MIPS implement these in their respective `expand.cxx`
+files. RISC-V uses the existing `RISCV/exp_fp.cxx` implementations.
+SimpLight has no corresponding Clang binary16 admission rule. Shared
+WHIRL, call lowering, layout, allocation and emission are unchanged.
+
+**New checks** — 24/24 OpenCTI and 44/44 QEMU executions. Each ABI
+ran the ten original programs and a signed and unsigned rounding
+control under Open64 and GCC 14.3. Each also checked one expected
+64-bit input rejection. Each original main checks 128 elements in
+each of eleven loops. Both builds use a freestanding assertion
+handler and LLVM compiler-rt. Clang warns that it ignores the GCC
+`noclone` attribute. These tests cover scalar execution only.
+
+**Combined targeted rerun** — 313/313 OpenCTI checks (289 positive,
+24 expected rejections) and 511/511 QEMU executions. LP64 contributed
+128 checks and 234 executions. LP64D contributed 185 and 277.
+Six executions cover additional register and storage controls.
+All 267 earlier positive disassemblies matched their baselines.
+All 331 validation images reopened with identical `ir_b2a -st -src`
+output. These are targeted totals, separate from the full campaign.
+
+See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
+under `artifacts/review/riscv/shared-cg/rv64-half-arrays-o0/sha256-086c0d63f8e859452efbdbdad10e2a054d69e7b8f9d8eb6f049294ce7211ce01`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

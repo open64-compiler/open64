@@ -105,7 +105,10 @@
   X(fsub_s, 0x08007053) X(fsub_d, 0x0a007053) \
   X(fmul_s, 0x10007053) X(fmul_d, 0x12007053) \
   X(fdiv_s, 0x18007053) X(fdiv_d, 0x1a007053)
-#define RV64_FP(X) RV64_FP_ARITH(X) X(fsgnj_s, 0x20000053) X(fsgnj_d, 0x22000053)
+// Min/max can raise invalid but bits 14:12 select the operation, not rounding.
+#define RV64_FP_MINMAX(X) X(fmin_s, 0x28000053) X(fmax_s, 0x28001053)
+#define RV64_FP(X) RV64_FP_ARITH(X) RV64_FP_MINMAX(X) \
+  X(fsgnj_s, 0x20000053) X(fsgnj_d, 0x22000053)
 // Scalar F/D comparisons use two FPR sources and write a Boolean to a GPR.
 #define RV64_FP_COMPARE(X) \
   X(feq_s, 0xa0002053) \

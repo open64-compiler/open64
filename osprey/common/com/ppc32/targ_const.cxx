@@ -601,8 +601,9 @@ TCON_ty(op0)=type
  *
  * Targ_WhirlOp
  *
- * Given an SGIR operator (arithmetic) and one or two constant
- * operands, produce a constant expression result.  Some operators,
+ * Given a WHIRL operator and one or two constant operands, produce
+ * a constant result. TAS preserves the operand bits using the host
+ * layout of TCON, independent of target byte order. Some operators,
  * which can't always fold (e.g. division where the divisor might be
  * zero), will return an indicator in "folded" of whether they
  * succeeded; they generally take assertion failures if folded is NULL
@@ -1521,20 +1522,23 @@ Targ_WhirlOp ( OPCODE op, TCON c0, TCON c1, BOOL *folded )
 
     case OPC_U4TAS:
     case OPC_I4TAS:
-      /* Need to move the bits if the source is an F4 */
+#if HOST_IS_BIG_ENDIAN
+      /* Only big-endian hosts overlay fval with v1 instead of v0. */
       if (TCON_ty(c0) == MTYPE_F4) {
-	 TCON_v0(c0) = TCON_v1(c0);
-	 TCON_v1(c0) = 0;
+        TCON_v0(c0) = TCON_v1(c0);
+        TCON_v1(c0) = 0;
       }
+#endif
       TCON_ty(c0) = OPCODE_rtype(op);
       break;
 
     case OPC_F4TAS:
-      /* Need to move the bits if the source is not an F4 */
+#if HOST_IS_BIG_ENDIAN
       if (TCON_ty(c0) != MTYPE_F4) {
-	 TCON_v1(c0) = TCON_v0(c0);
-	 TCON_v0(c0) = 0;
+        TCON_v1(c0) = TCON_v0(c0);
+        TCON_v0(c0) = 0;
       }
+#endif
       TCON_ty(c0) = MTYPE_F4;
       break;
 

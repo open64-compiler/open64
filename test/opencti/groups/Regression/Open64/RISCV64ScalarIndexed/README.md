@@ -1,0 +1,128 @@
+# RV64 scalar indexed updates and conditional stores at `-O0`
+
+The OpenCTI unit `Regression/Open64/RISCV64ScalarIndexed` exercises the
+scalar C statement `dest[i] += src[indices[i]]` on RV64GC. Ten sources
+use the update unconditionally and ten guard it with `if (cond[i])`.
+The index arrays vary in signedness and element width. These 20 sources
+run with LP64D. The original vectorization scans and RVV profiles
+remain deferred.
+
+Ten more GCC sources run the full `gather_load_run-{1..10}.c` programs
+on LP64 and LP64D. Each main initializes local arrays, computes indices
+through a cast to the element type, calls the included kernels and
+checks 128 elements for each of eleven types. The freestanding
+`array-assert.h` keeps every assertion active. Both compilers build the
+original main and use the same test entry point. The `array-round`
+control checks signed and unsigned conversion through half, including
+ties in both directions, with and without a store and reload.
+
+Twelve more GCC files pass a half scalar by value to an array loop.
+The eight variable-length files share four templates in `binop`. The
+four files in `vls` use ordinary C loops with fixed bounds. All twelve
+run on LP64 and LP64D. The original fast-math and no-fast-math wrappers
+share the same scalar options here. The GCC caller checks payloads for
+addition, subtraction, multiplication and division at twelve lengths
+from 1 to 2048. The variable-length cases also check zero iterations.
+These tests cover scalar arithmetic only.
+
+Ten GCC sources select a half value using `<`, `>`, `<=` or `>=`.
+Two use variable bounds and eight use fixed bounds. Each runs on both
+ABIs. The caller checks the selected operand's exact bits for signed
+zeros, subnormals, infinities, adjacent values and distinct NaNs. A
+strict comparison chooses the right operand on a tie. Every unordered
+comparison in these loops chooses the right operand. The two additional
+`choice-lazy` checks exercise equality, inequality and branch-local
+increments with a null pointer on the unselected side.
+
+Nineteen GCC sources use arithmetic in a conditional arm. Seven cover
+addition, subtraction, multiplication and division. Twelve combine
+a product with addition or subtraction and vary the fallback operand.
+Run each as unmodified scalar C on RV64GC with LP64 and LP64D. The
+upstream RV32 vector profiles and instruction scans remain deferred.
+These runs check separate scalar operations with exact inputs and make
+no claim about fused arithmetic. The two `conditional-lazy` checks
+compare integer, float, double and half selection, exercise signed
+zeros and NaN predicates, and check branch-local effects and rounding.
+
+Ten GCC sources call `__builtin_fminf16` or `__builtin_fmaxf16` directly
+or in a conditional arm. Both ABIs use scalar F4 min/max in WHIRL.
+The two array loops test all 289 pairs of 17 binary16 encodings.
+Eight conditional loops exercise three exact integer limits and both
+outcomes. The caller checks bits independently, including the sign of
+zero, a single quiet NaN and a pair of NaNs. For the GCC 14.3 reference
+only, Clang supplies the external half math definitions. The Open64
+object must use scalar instructions with no math call relocations.
+Two `minmax-lazy` checks pass a null pointer for the unselected arm and
+check that only the selected volatile read advances its index.
+
+Ten GCC sources cast half array elements to signed and unsigned integers.
+Each ABI exercises all 95 half loops across four destination widths.
+The generated `cast-cases.h` lists the routines and their trip counts.
+Checks cover truncation toward zero, guard elements, fixed and variable
+bounds, both kinds of fallback and a null source in an unselected arm.
+Only the scalar loops run. Vectorization directives remain deferred.
+
+Twelve GCC sources call `ceil`, `floor`, `rint`, `round`, `roundeven` and
+`trunc` through their typed builtins. Per ABI the caller checks 78 half,
+66 float and 60 double loops, including zero trips for variable bounds.
+Inspect `rounding-cases.h` for the full list. Check the named calls and
+store widths in WHIRL, assembly and ELF relocations. Both objects link
+with the same Clang-built test callees in `rounding-library.c`. The GCC
+caller compares result bits with independent tables for all five rounding
+modes. This tests the call ABI and value transport. Application links need
+the corresponding math symbols. Libm exception flags and signaling NaNs
+are outside this test.
+
+Fourteen additional sources exercise scalar sign copy, absolute value and
+square root, including conditional and product expressions. Each ABI checks
+81 half loops listed in `math-cases.h`. The GCC caller compares output bits
+and guard elements independently for the two compiled objects. The test
+callees in `math-library.c` provide the external symbols for both links.
+The inputs include signed zero, distinct multiply operands and exact roots.
+These checks cover scalar calls and result transport. They do not certify a
+production math library, arbitrary root rounding or exception flags.
+
+The two `half-update` checks use LP64 and LP64D to exercise scalar binary16
+addition, subtraction, multiplication, division and single evaluation of
+an indexed destination. Each positive check runs the same GCC caller against the
+Open64 and GCC implementations in separate freestanding QEMU executables.
+
+Twenty-two expected-error checks cover both ABIs. A compound update used
+as a condition would need floating truth semantics for signed zero.
+An update with a float right operand calls for a different computation
+type. Both must produce a frontend diagnostic and leave no image or
+assembly until those forms have typed lowering. Two more cases per ABI
+check that a ninth half argument and a write to the formal itself still
+receive a diagnostic. Two checks reject the inexact integer
+argument 2049 until the mapper can round it to half before selection.
+Two more reject conversion of a half value to a 128-bit integer.
+Four check that passing 2049 to `__builtin_ceilf16` or 2049.0
+to `__builtin_copysignf16` still requires a real conversion.
+Four more require a diagnostic when a discarded call would narrow an
+inexact argument or consume a nested half call without a supported cast.
+Two reject a 64-bit integer source for a half store. F8 cannot represent
+every integer of that width exactly.
+
+## Running the unit
+
+Use the [scalar rounding unit](../RISCV64ScalarRounding/README.md) tool
+settings and OpenCTI script driver. Keep `RISCV64ScalarRounding` beside
+this unit under `$CTI_GROUPS/Regression/Open64`, or point
+`OPEN64_RV64_ROUNDING_DIR` at its absolute unit directory. Its shared
+helpers invoke the compiler, inspect the WHIRL image and allocated CG,
+assemble with LLVM, and retain ELF headers, relocations and disassembly.
+
+Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop}`. The 117
+unmodified GCC fixtures and their headers are external.
+[The input manifest](Src/inputs.json) pins their SHA-256 digests and
+selects the matching caller signatures. Supply LLVM
+compiler-rt objects `extendhfsf2.o`, `truncsfhf2.o` and `truncdfhf2.o` under
+`OPEN64_RV64_LP64_COMPILER_RT` for LP64 and `OPEN64_RV64_COMPILER_RT`
+for LP64D.
+
+Run `script-driver.pl -unit Regression/Open64/RISCV64ScalarIndexed`
+with a fresh host-mounted work directory and `CLEAN=false`. Inspect
+each `*.case.artifacts` directory for sources, commands, diagnostics,
+the mapped image, its `ir_b2a -st -src` dump, CG trace, assembly,
+objects and the two QEMU exit statuses.
