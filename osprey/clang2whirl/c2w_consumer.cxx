@@ -99,7 +99,7 @@ class RV64_FLOAT16_CHECKER : public RecursiveASTVisitor<RV64_FLOAT16_CHECKER> {
     const unsigned id = _diags.getCustomDiagID(
         DiagnosticsEngine::Error,
         "RISC-V clang2whirl supports _Float16 only for standalone globals and "
-        "-O0 LP64 or LP64D register arguments and returns in scalar leaf or forwarding functions");
+        "LP64 or LP64D register arguments and returns in scalar leaf or forwarding functions");
     _diags.Report(location, id);
     return false;
   }
@@ -507,7 +507,7 @@ public:
   // Reject complex-half signatures before generic aggregate ABI handling.
   // Scope the lazy parent map to this definition while the TU is being built.
   // Injected prototypes alone require no code generation. Check their uses
-  // at the call site under the current ABI and optimization level.
+  // at the call site under the current ABI and supported source-use rules.
   bool TraverseFunctionDecl(FunctionDecl *decl) {
     if (C2W_Is_Half_Rounding_Prototype(decl))
       return true;
@@ -1124,7 +1124,8 @@ WhirlGenConsumer::Initialize(ASTContext &Context) {
 }
 
 // Skip emission after errors. Validate RV64 types and XCVelw callee uses
-// before lowering declarations into WHIRL.
+// before lowering declarations into WHIRL. Binary16 admission depends on
+// the supported ABI and source uses, independent of the optimizer level.
 bool
 WhirlGenConsumer::HandleTopLevelDecl(DeclGroupRef D) {
   TRACE_FUNC();
@@ -1149,7 +1150,6 @@ WhirlGenConsumer::HandleTopLevelDecl(DeclGroupRef D) {
   if (Builder.Context()->getTargetInfo().hasFloat16Type()) {
     const auto abi = Builder.Context()->getTargetInfo().getABI();
     RV64_FLOAT16_CHECKER checker(Builder.DiagEngine(), *Builder.Context(),
-                               CodeGenOpts.OptimizationLevel == 0 &&
                                (abi == "lp64" || abi == "lp64d"));
     for (Decl *decl : D) {
       if (!checker.TraverseDecl(decl))

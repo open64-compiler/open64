@@ -478,6 +478,14 @@ created; passing tests does not excuse a stale comment.
    frontend as the reference implementation pattern for receiving the complete
    option set, selecting frontend-owned options, and silently ignoring options
    owned by other phases.
+5. All frontends must behave identically at every optimization level for the
+   same source, language options, target, and ABI. Source admission, diagnostics,
+   semantic analysis, type and symbol mapping, mandatory semantic lowering, and
+   WHIRL construction must be independent of `-O0`, `-O1`, `-O2`, and `-O3`.
+   Never gate frontend language or type support on an optimization level,
+   including during target bring-up. Route optimization-level decisions to the
+   owning middle-end or backend phase, and preserve the explicit WHIRL
+   simplifier and language-semantic option controls.
 
 ## Current Architecture Target
 
