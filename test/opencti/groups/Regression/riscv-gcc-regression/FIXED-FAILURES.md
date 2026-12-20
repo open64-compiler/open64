@@ -531,6 +531,57 @@ under `artifacts/review/riscv/shared-cg/rv64-half-select-o0/sha256-beff11ceca380
 The before image uses the checker-only build because the original
 compiler rejected the source before publishing WHIRL.
 
+## RV64 scalar binary16 conditional arithmetic at `-O0`
+
+At `7b0a42b4e2`, GCC 14.3.0 compiled all 38 RV64GC combinations and
+Open64 rejected them before writing WHIRL. The batch covers 19 GCC case
+IDs under `rvv/autovec/cond` and 18 distinct source digests.
+`cond_fms_fnms-4.c` and `cond_fms_fnms-5.c` are identical. Seven
+`cond_arith` files exercise the four basic operations. Six
+`cond_fma_fnma` and six `cond_fms_fnms` files use a product with
+addition or subtraction. These are scalar C runs on LP64 and LP64D.
+The original RV32GCV/Zvfh profiles, vector scans and fast-math options
+remain deferred. The frozen campaign count is unchanged.
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| A store such as `x[i] = pred[i] != 1 ? y[i] + z[i] : y[i]` failed in clang2whirl. | The half store checker required two reads and a half comparison. An arithmetic arm, a literal fallback or an integer predicate failed this check. | Validate both arms recursively with the existing half operand rules. Send ordinary predicates and comparisons through the normal AST visitor. |
+| Admitting the expression alone produced integer arithmetic on half bits. Two LP64D probes with a boxed parameter also hit the assembly register-class assertion. | Only assignment recognized binary half arithmetic. A conditional arm reached ordinary integer expansion with the U2 storage representation, sometimes paired with an F8 carrier. | Build the value at the binary operator. Reuse the half conversions and F4 operations inside the current arm. Ordinary `COMMA` and `CSELECT` keep side effects local to the selected arm. |
+| A direct half predicate tested the bit pattern of negative zero as true. | The generic condition builder saw an integer payload. | Widen the read once before the ordinary floating truth test. Both zeros are false and NaN is true. |
+| Three LP64 runtime checks selected zero for a fallback of 1 or 5. | The constant folder used by RISC-V moved a 32-bit `TAS` payload between words unconditionally. On a little-endian compiler host, `fval` already occupies `v0`. | Follow the x86-64 host-layout rule in the reused `ppc32/Targ_WhirlOp` implementation. Move the word only on big-endian hosts, in both directions. With simplification enabled the LP64 helper receives `0x40a00000` for 5. |
+
+The integer, float, double and previous read-only half controls retain
+their mapped WHIRL and assembly on both ABIs, ignoring the build path
+comment. The half result uses `U4CSELECT` and `U2ISTORE`. The ordinary
+`ConvertConditionalOperator`, shared VHO and shared CG own selection,
+branching, allocation and emission. SimpLight and MIPS use
+`Expand_Flop` and `Expand_Branch` at the same CG boundaries. Their
+separate `Targ_WhirlOp` copies still have the unconditional word move.
+Only the implementation used by RISC-V and PPC32 changed. PPC32 and
+big-endian hosts were not tested.
+
+The [indexed unit](../Open64/RISCV64ScalarIndexed/README.md) passed
+**116/116 OpenCTI checks** and **216/216 QEMU executions**. The new
+batch contributed **40/40** checks and **80/80** executions. It covers
+38 source/ABI combinations and two independent tests of lazy evaluation,
+rounding, signed zeros, subnormal and NaN predicates. The 104 half loop
+functions across both ABIs contain 120 conditional sites. Both compilers'
+objects use the expected scalar operations and halfword stores.
+
+The rounding unit passed **67/67** checks and **57/57** executions.
+Including two argument-bank and four storage executions gives
+**183/183 OpenCTI** (ten expected errors) and **279/279 QEMU**.
+Counts exclude repeated tests and intermediate builds. All 133 older
+positive object disassemblies matched their baselines. The native
+constant-folder probe passed **32/32** bit checks. Reopening 227 images
+with `ir_b2a -st -src` reproduced their traces.
+
+Review `comparisons/half-lp64d.before-after.diff`, `tas/on/literal.T`,
+`tas/off/literal.T` and `qualified/verified-results.csv` under
+`artifacts/review/riscv/shared-cg/rv64-half-conditional-o0/sha256-50e4f6a59a1f665afac1781312ed2d9c37d3126133278cf2c68530e95276893e`.
+The arithmetic before image comes from a checker-only build. The
+earlier commit rejected the expression before a mapped image existed.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |

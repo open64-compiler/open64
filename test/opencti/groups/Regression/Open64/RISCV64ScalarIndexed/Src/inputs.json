@@ -676,5 +676,319 @@
     "source": "choice-lazy.c",
     "abi": "lp64d",
     "choice": "lazy"
+  },
+  "cond_arith-1-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-1.c",
+    "sha256": "6815b274f965df8daaa5ba3f5fcaded415f086eec9f6e82faf298fde56c12f3c",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "arith",
+    "variant": 1
+  },
+  "cond_arith-1-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-1.c",
+    "sha256": "6815b274f965df8daaa5ba3f5fcaded415f086eec9f6e82faf298fde56c12f3c",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "arith",
+    "variant": 1
+  },
+  "cond_arith-10-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-10.c",
+    "sha256": "90aa27042d03ce9e5f820bafbd6f4cb4a8fd91b0a2753ecb13491c3e26401741",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "arith",
+    "variant": 10
+  },
+  "cond_arith-10-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-10.c",
+    "sha256": "90aa27042d03ce9e5f820bafbd6f4cb4a8fd91b0a2753ecb13491c3e26401741",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "arith",
+    "variant": 10
+  },
+  "cond_arith-3-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-3.c",
+    "sha256": "f077623701f21d2ef75a11ed3cb48385eca5e1fd736a8356dd0975bf5c8d867a",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "arith",
+    "variant": 3
+  },
+  "cond_arith-3-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-3.c",
+    "sha256": "f077623701f21d2ef75a11ed3cb48385eca5e1fd736a8356dd0975bf5c8d867a",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "arith",
+    "variant": 3
+  },
+  "cond_arith-5-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-5.c",
+    "sha256": "997b175d5466293c9619ff54f7949b12b1277d0f202b3c3faa04447de63ef380",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "arith",
+    "variant": 5
+  },
+  "cond_arith-5-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-5.c",
+    "sha256": "997b175d5466293c9619ff54f7949b12b1277d0f202b3c3faa04447de63ef380",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "arith",
+    "variant": 5
+  },
+  "cond_arith-7-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-7.c",
+    "sha256": "b8db6b8b130fbe22118421b1046eafc62908a4f6ab2fea22d7b2d4b845985264",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "arith",
+    "variant": 7
+  },
+  "cond_arith-7-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-7.c",
+    "sha256": "b8db6b8b130fbe22118421b1046eafc62908a4f6ab2fea22d7b2d4b845985264",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "arith",
+    "variant": 7
+  },
+  "cond_arith-8-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-8.c",
+    "sha256": "986f66a63d6866903df822b315976cd44049817e0df04c9297e5ac36663cbdc9",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "arith",
+    "variant": 8
+  },
+  "cond_arith-8-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-8.c",
+    "sha256": "986f66a63d6866903df822b315976cd44049817e0df04c9297e5ac36663cbdc9",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "arith",
+    "variant": 8
+  },
+  "cond_arith-9-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-9.c",
+    "sha256": "97f2b715e3624b61ff291594258c7414e8de15f73acdcf5daea7ae9ffa223da2",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "arith",
+    "variant": 9
+  },
+  "cond_arith-9-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_arith-9.c",
+    "sha256": "97f2b715e3624b61ff291594258c7414e8de15f73acdcf5daea7ae9ffa223da2",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "arith",
+    "variant": 9
+  },
+  "cond_fma_fnma-1-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-1.c",
+    "sha256": "f72b633abdd11e6df306518cad42850bf71cca91856aec82554d1a3063986a61",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fma_fnma",
+    "variant": 1
+  },
+  "cond_fma_fnma-1-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-1.c",
+    "sha256": "f72b633abdd11e6df306518cad42850bf71cca91856aec82554d1a3063986a61",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fma_fnma",
+    "variant": 1
+  },
+  "cond_fma_fnma-2-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-2.c",
+    "sha256": "24d2e8d81f958eeef5f1a3864692ed72ac7fad8f8724ec42d16798d26b55eed0",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fma_fnma",
+    "variant": 2
+  },
+  "cond_fma_fnma-2-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-2.c",
+    "sha256": "24d2e8d81f958eeef5f1a3864692ed72ac7fad8f8724ec42d16798d26b55eed0",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fma_fnma",
+    "variant": 2
+  },
+  "cond_fma_fnma-3-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-3.c",
+    "sha256": "48fbeee1d48d10c7c5fbff4d55a63b08b498021cba1c6a56fc932c78551a2c20",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fma_fnma",
+    "variant": 3
+  },
+  "cond_fma_fnma-3-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-3.c",
+    "sha256": "48fbeee1d48d10c7c5fbff4d55a63b08b498021cba1c6a56fc932c78551a2c20",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fma_fnma",
+    "variant": 3
+  },
+  "cond_fma_fnma-4-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-4.c",
+    "sha256": "081143d2d8d7a2670073143644761c812357c0f02c1899e1312ed3847dc6f7fb",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fma_fnma",
+    "variant": 4
+  },
+  "cond_fma_fnma-4-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-4.c",
+    "sha256": "081143d2d8d7a2670073143644761c812357c0f02c1899e1312ed3847dc6f7fb",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fma_fnma",
+    "variant": 4
+  },
+  "cond_fma_fnma-5-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-5.c",
+    "sha256": "f4857050fac88b417fccec343cb35c6dbd4934115d1b97635f7277f722e386ee",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fma_fnma",
+    "variant": 5
+  },
+  "cond_fma_fnma-5-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-5.c",
+    "sha256": "f4857050fac88b417fccec343cb35c6dbd4934115d1b97635f7277f722e386ee",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fma_fnma",
+    "variant": 5
+  },
+  "cond_fma_fnma-6-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-6.c",
+    "sha256": "9bc57cac02634eaf8c04c7769e729119080dd6b875d39a43097a70218c96eaa0",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fma_fnma",
+    "variant": 6
+  },
+  "cond_fma_fnma-6-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fma_fnma-6.c",
+    "sha256": "9bc57cac02634eaf8c04c7769e729119080dd6b875d39a43097a70218c96eaa0",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fma_fnma",
+    "variant": 6
+  },
+  "cond_fms_fnms-1-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-1.c",
+    "sha256": "6dd6cca95e0a447c7cdd40c8e8c364945cb0048a0e2ea81f88e71c3d4f1860c1",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fms_fnms",
+    "variant": 1
+  },
+  "cond_fms_fnms-1-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-1.c",
+    "sha256": "6dd6cca95e0a447c7cdd40c8e8c364945cb0048a0e2ea81f88e71c3d4f1860c1",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fms_fnms",
+    "variant": 1
+  },
+  "cond_fms_fnms-2-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-2.c",
+    "sha256": "b091b5b1006eb72b517e3ce92d7e02b9822bbe85c7714c0df79804ba9eaa0c12",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fms_fnms",
+    "variant": 2
+  },
+  "cond_fms_fnms-2-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-2.c",
+    "sha256": "b091b5b1006eb72b517e3ce92d7e02b9822bbe85c7714c0df79804ba9eaa0c12",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fms_fnms",
+    "variant": 2
+  },
+  "cond_fms_fnms-3-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-3.c",
+    "sha256": "f151b84f72df9738e33773d5293eddf03b50be91f0237606c764844f2ef0f460",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fms_fnms",
+    "variant": 3
+  },
+  "cond_fms_fnms-3-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-3.c",
+    "sha256": "f151b84f72df9738e33773d5293eddf03b50be91f0237606c764844f2ef0f460",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fms_fnms",
+    "variant": 3
+  },
+  "cond_fms_fnms-4-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-4.c",
+    "sha256": "f32ca3c05383cc8519a8fb98c969c01177ffdf36eb12b2c5e95a61f6fad69700",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fms_fnms",
+    "variant": 4
+  },
+  "cond_fms_fnms-4-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-4.c",
+    "sha256": "f32ca3c05383cc8519a8fb98c969c01177ffdf36eb12b2c5e95a61f6fad69700",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fms_fnms",
+    "variant": 4
+  },
+  "cond_fms_fnms-5-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-5.c",
+    "sha256": "f32ca3c05383cc8519a8fb98c969c01177ffdf36eb12b2c5e95a61f6fad69700",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fms_fnms",
+    "variant": 5
+  },
+  "cond_fms_fnms-5-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-5.c",
+    "sha256": "f32ca3c05383cc8519a8fb98c969c01177ffdf36eb12b2c5e95a61f6fad69700",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fms_fnms",
+    "variant": 5
+  },
+  "cond_fms_fnms-6-lp64": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-6.c",
+    "sha256": "ab5068f6849471eb1e8a514d4f8d1f12c415b28e22fa43acb657eb1daad7bda9",
+    "support": {},
+    "abi": "lp64",
+    "conditional": "fms_fnms",
+    "variant": 6
+  },
+  "cond_fms_fnms-6-lp64d": {
+    "source": "gcc.target/riscv/rvv/autovec/cond/cond_fms_fnms-6.c",
+    "sha256": "ab5068f6849471eb1e8a514d4f8d1f12c415b28e22fa43acb657eb1daad7bda9",
+    "support": {},
+    "abi": "lp64d",
+    "conditional": "fms_fnms",
+    "variant": 6
+  },
+  "conditional-lazy-lp64": {
+    "source": "conditional-lazy.c",
+    "abi": "lp64",
+    "conditional": "lazy"
+  },
+  "conditional-lazy-lp64d": {
+    "source": "conditional-lazy.c",
+    "abi": "lp64d",
+    "conditional": "lazy"
   }
 }

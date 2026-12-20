@@ -25,6 +25,16 @@ comparison in these loops chooses the right operand. The two additional
 `choice-lazy` checks exercise equality, inequality and branch-local
 increments with a null pointer on the unselected side.
 
+Nineteen GCC sources use arithmetic in a conditional arm. Seven cover
+addition, subtraction, multiplication and division. Twelve combine
+a product with addition or subtraction and vary the fallback operand.
+Run each as unmodified scalar C on RV64GC with LP64 and LP64D. The
+upstream RV32 vector profiles and instruction scans remain deferred.
+These runs check separate scalar operations with exact inputs and make
+no claim about fused arithmetic. The two `conditional-lazy` checks
+compare integer, float, double and half selection, exercise signed
+zeros and NaN predicates, and check branch-local effects and rounding.
+
 The two `half-update` checks use LP64 and LP64D to exercise scalar binary16
 addition, subtraction, multiplication, division and single evaluation of
 an indexed destination. Each positive check runs the same GCC caller against the
@@ -48,7 +58,7 @@ helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls}`. The 42
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond}`. The 61
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM

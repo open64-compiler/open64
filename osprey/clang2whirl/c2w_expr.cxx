@@ -1160,8 +1160,9 @@ WhirlExprBuilder::Convert_Implicit_Atomic(const Expr *lvalue, INTRINSIC intrinsi
 #endif
 
 // Build a binary operator or assignment. RV64 atomic assignments preserve
-// sequential consistency, and half stores use the existing U2 storage type.
-// Keep runtime half conversions inside the comparison's evaluation scope.
+// sequential consistency. Build a half arithmetic value in the caller's
+// evaluation block so assignments and conditional arms use the same path.
+// Keep comparison conversions inside the comparison's own scope.
 Result
 WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1185,6 +1186,12 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
 
   BinaryOperatorKind opcode = expr->getOpcode();
 #ifdef TARG_RISCV64
+  if (expr->getType()->isFloat16Type() &&
+      (opcode == BO_Add || opcode == BO_Sub || opcode == BO_Mul || opcode == BO_Div)) {
+    const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(expr->getType());
+    WN *value = Convert_RV64_Binary16_Expr(expr, half_ty, spos);
+    return Result::nwNode(RV64_Narrow_To_Half_Storage(value, half_ty, spos), ty_idx);
+  }
   if (expr->isComparisonOp() && opcode != BO_Cmp &&
       lhs_type->isFloat16Type() && rhs_type->isFloat16Type()) {
     WN *block = WhirlBlockUtil::nwBlock();
@@ -1217,7 +1224,7 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
     }
 #ifdef TARG_RISCV64
     else if (lhs_type->isFloat16Type() &&
-             isa<BinaryOperator, UnaryOperator>(rhs_expr->IgnoreParens()) &&
+             isa<UnaryOperator>(rhs_expr->IgnoreParens()) &&
              !C2W_Is_Binary16_Literal(rhs_expr)) {
       const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(lhs_type);
       WN *value = Convert_RV64_Binary16_Expr(rhs_expr, half_ty, spos);
@@ -1931,8 +1938,9 @@ WhirlExprBuilder::ConvertCompoundLiteralExpr(const CompoundLiteralExpr *expr, Re
   return need_tmp_dest && ret.isNone() ? dest : ret;
 }
 
-// Build the condition and each arm in its own evaluation context. Keep
-// arm-local effects inside CSELECT or the corresponding statement branch.
+// Build the condition and each arm in its own evaluation context. Test
+// numeric values, including both signs of floating zero. Keep arm-local
+// effects inside CSELECT or the corresponding statement branch.
 Result
 WhirlExprBuilder::ConvertConditionalOperator(const ConditionalOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1954,6 +1962,15 @@ WhirlExprBuilder::ConvertConditionalOperator(const ConditionalOperator *expr, Re
 
   // convert cond
   WN *cond = ConvertToNode(cond_expr);
+#ifdef TARG_RISCV64
+  // A half load yields storage bits. Widen before the ordinary floating
+  // truth test so -0 is false and a NaN is true.
+  if (cond_expr->getType()->isFloat16Type()) {
+    const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(cond_expr->getType());
+    cond = RV64_Emit_Binary16_Conversion(RV64_Binary16_Carrier(cond, half_ty),
+                                        half_ty, true, SetSrcPos(getLocation(cond_expr)));
+  }
+#endif
   cond = Handle_cond_wn(cond);
   Is_True(cond != NULL &&
           OPCODE_is_expression(WN_opcode(cond)) &&

@@ -540,19 +540,18 @@ public:
            (Read_parameter(expr) || Check_half_storage_read(expr));
   }
 
-  // Validate a half store. A conditional selects one unchanged payload
-  // after a half comparison. Arithmetic operands may also be exact integer
-  // literals. Explicit-width conversions occur at the storage boundary.
+  // Validate a half store. Check each conditional arm as a half operand,
+  // leaving ordinary predicates (including comparisons) to the visitor.
+  // Explicit-width conversions occur only at the storage boundary.
   bool
   Check_half_store_value(Expr *expr, bool arithmetic_operand = false)
   {
     if (auto *choice = dyn_cast<ConditionalOperator>(expr->IgnoreParens())) {
-      auto *test = dyn_cast<BinaryOperator>(choice->getCond()->IgnoreParens());
-      return test && test->isComparisonOp() && test->getOpcode() != BO_Cmp &&
-             Check_half_comparison_operand(test->getLHS()) &&
-             Check_half_comparison_operand(test->getRHS()) &&
-             Check_half_read(choice->getTrueExpr()) &&
-             Check_half_read(choice->getFalseExpr());
+      Expr *test = choice->getCond();
+      return choice->getType()->isFloat16Type() && !choice->isGLValue() &&
+             (test->getType()->isFloat16Type() ? Check_half_read(test) : TraverseStmt(test)) &&
+             Check_half_store_value(choice->getTrueExpr(), true) &&
+             Check_half_store_value(choice->getFalseExpr(), true);
     }
     if (auto *binary = dyn_cast<BinaryOperator>(expr->IgnoreParens())) {
       if (!binary->getType()->isFloat16Type() ||

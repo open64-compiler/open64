@@ -66,11 +66,47 @@ def check_choices(asm, whirl, spec):
         assert not re.search(r"__truncsfhf2|f(?:min|max)\.s", code), name
 
 
+def check_conditional(asm, whirl, spec):
+    """Require arm-local half rounding and the ordinary scalar select for each function."""
+    family = spec["conditional"]
+    functions = whirl.split("FUNC_ENTRY ")[1:]
+    if family == "lazy":
+        for name, kind in (("int", "I4"), ("float", "F4"), ("double", "F8"), ("half", "U4")):
+            body, = [f for f in functions if ",choose_" + name + ">" in f.splitlines()[0]]
+            assert kind + "CSELECT" in body, name
+            if name == "half":
+                assert "I4F4NE" in body and "F4MPY" in body and "F4SUB" in body
+        both, = [f for f in functions if ",choose_arithmetic>" in f.splitlines()[0]]
+        assert "F4ADD" in both and "F4DIV" in both and "U4CSELECT" in both
+        assert both.count("U4COMMA") == both.count("__truncsfhf2>") == 2
+        return
+    variant = spec["variant"]
+    paired = family == "arith" and variant in (7, 8)
+    byte_array = family == "arith" and variant in (3, 8)
+    prefix = "test__Float16_int8_t_" if byte_array else "test__Float16_"
+    for op in (FORMAL_OPS if family == "arith" else ("add", "sub")):
+        name = prefix + op
+        body, = [f for f in functions if "," + name + ">" in f.splitlines()[0]]
+        code = asm.split(name + ":", 1)[1].split(".globl", 1)[0]
+        _, opcode, mnemonic = FORMAL_OPS[op]
+        selections = 2 if paired else 1
+        assert body.count("U4CSELECT") == body.count("U2ISTORE") == selections, name
+        assert body.count(opcode) == selections and mnemonic in code, name
+        assert body.count("U4COMMA") >= selections and "__truncsfhf2" in code, name
+        assert "__extendhfsf2" in code and re.search(r"(?m)^\s*sh\s", code), name
+        if family != "arith":
+            assert "F4MPY" in body and "fmul.s" in code, name
+            assert ("F4NEG" in body) == (family == "fms_fnms"), name
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
     asm, whirl = compile_open64(folder, source, abi)
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if "conditional" in spec:
+        check_conditional(asm, whirl, spec)
+        return
     if "choice" in spec:
         check_choices(asm, whirl, spec)
         return
@@ -104,7 +140,13 @@ def check_execution(folder, source, spec):
     options = flags(abi) + ["-fno-pic", "-fno-pie", "-msmall-data-limit=0"]
     driver = "update-driver.c"
     defines = []
-    if spec.get("choice") == "lazy":
+    if spec.get("conditional") == "lazy":
+        driver = "conditional-lazy-driver.c"
+    elif "conditional" in spec:
+        driver = "conditional-driver.c"
+        defines = [f"-DVARIANT={spec['variant']}", f"-DARITH={int(spec['conditional'] == 'arith')}",
+                   f"-DNEGATE={int(spec['conditional'] == 'fms_fnms')}"]
+    elif spec.get("choice") == "lazy":
         driver = "choice-lazy-driver.c"
     elif "choice" in spec:
         driver = "choice-driver.c"
