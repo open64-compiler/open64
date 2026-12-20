@@ -1037,6 +1037,22 @@ RV64_Save_Half_Operand(WN *value, TY_IDX ty, SRCPOS position, const char *name)
   return WN_Ldid(TY_mtype(ty), WN_offset(save), WN_st(save), ty);
 }
 
+// Finish a half promotion using the caller's block and value exactly once.
+// vho_lower_comma saves a direct Return_Val_Preg load before a sibling
+// call. Keep the LP64 bit reinterpretation outside that COMMA so VHO sees
+// the load. Apply any further widening to the protected F4 result.
+static WN *
+RV64_Half_Promotion(WN *block, WN *value, TYPE_ID target)
+{
+  if (WN_operator(value) == OPR_TAS) {
+    WN *bits = WN_kid0(value);
+    WN_kid0(value) = WGEN_CreateComma(WN_rtype(bits), block, bits);
+  } else {
+    value = WGEN_CreateComma(MTYPE_F4, block, value);
+  }
+  return target == MTYPE_F8 ? WN_Cvt(MTYPE_F4, MTYPE_F8, value) : value;
+}
+
 // Both ordinary and compound operators consume a widened left operand.
 // Preserve it across the right operand's conversion call. The caller owns
 // rounding at the storage boundary.
@@ -1969,9 +1985,10 @@ WhirlExprBuilder::ConvertCompoundLiteralExpr(const CompoundLiteralExpr *expr, Re
   return need_tmp_dest && ret.isNone() ? dest : ret;
 }
 
-// Build the condition and each arm in its own evaluation context. Test
-// numeric values, including both signs of floating zero. Keep arm-local
-// effects inside CSELECT or the corresponding statement branch.
+// Build the condition and each arm in its own evaluation context.
+// Keep a half predicate's conversion with its result, so another operand
+// cannot overwrite it. Test numeric truth and preserve arm-local effects
+// inside CSELECT or the corresponding statement branch.
 Result
 WhirlExprBuilder::ConvertConditionalOperator(const ConditionalOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1991,18 +2008,22 @@ WhirlExprBuilder::ConvertConditionalOperator(const ConditionalOperator *expr, Re
     dest = Result::nwSym(ST_st_idx(st), true_ty);
    }
 
-  // convert cond
-  WN *cond = ConvertToNode(cond_expr);
+  WN *cond;
 #ifdef TARG_RISCV64
-  // A half load yields storage bits. Widen before the ordinary floating
-  // truth test so -0 is false and a NaN is true.
   if (cond_expr->getType()->isFloat16Type()) {
     const TY_IDX half_ty = _builder->TB().Convert_abi_value_type(cond_expr->getType());
-    cond = RV64_Emit_Binary16_Conversion(RV64_Binary16_Carrier(cond, half_ty),
-                                        half_ty, true, SetSrcPos(getLocation(cond_expr)));
-  }
+    WN *block = WhirlBlockUtil::nwBlock();
+    WN *value = Convert_RV64_Binary16_Expr(cond_expr, half_ty, SetSrcPos(getLocation(cond_expr)));
+    WhirlBlockUtil::popCurrentBlock();
+    // Handle_cond_wn pushes a truth test inside a top-level COMMA.
+    // Compare the promoted value here to preserve its direct preg load.
+    cond = WN_NE(MTYPE_F4, RV64_Half_Promotion(block, value, MTYPE_F4),
+                 Gen_null_const(MTYPE_To_TY(MTYPE_F4)));
+  } else
 #endif
-  cond = Handle_cond_wn(cond);
+  {
+    cond = Handle_cond_wn(ConvertToNode(cond_expr));
+  }
   Is_True(cond != NULL &&
           OPCODE_is_expression(WN_opcode(cond)) &&
           MTYPE_is_integral(WN_rtype(cond)), ("bad cond"));
@@ -4035,24 +4056,6 @@ Find_non_derived_to_base(const CastExpr* expr) {
   }
   return sub;
 }
-
-#ifdef TARG_RISCV64
-// Finish a half promotion using the caller's block and value exactly once.
-// vho_lower_comma saves a direct Return_Val_Preg load before a sibling
-// call. Keep the LP64 bit reinterpretation outside that COMMA so VHO sees
-// the load. Apply any further widening to the protected F4 result.
-static WN *
-RV64_Half_Promotion(WN *block, WN *value, TYPE_ID target)
-{
-  if (WN_operator(value) == OPR_TAS) {
-    WN *bits = WN_kid0(value);
-    WN_kid0(value) = WGEN_CreateComma(WN_rtype(bits), block, bits);
-  } else {
-    value = WGEN_CreateComma(MTYPE_F4, block, value);
-  }
-  return target == MTYPE_F8 ? WN_Cvt(MTYPE_F4, MTYPE_F8, value) : value;
-}
-#endif
 
 // Convert the Clang AST cast to WHIRL. RV64 integer-to-half casts narrow
 // an exact F4 or F8 value to U2. Half-to-integer casts widen the payload to F4 before

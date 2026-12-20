@@ -338,18 +338,56 @@ def check_local_choice(asm, whirl, spec):
                                   loop[slot.end():], re.S)
 
 
+def check_operands(asm, whirl, spec):
+    """Check half operands in the relevant function, away from F4/F8 siblings."""
+    functions = whirl.split("FUNC_ENTRY ")[1:]
+    assert "__extendhfsf2" in asm and "__truncdfhf2" in asm
+    if "kernel" in spec:
+        add = spec["kernel"] == "add"
+        loops = [body for body in functions if ",test__Float16_" in body.splitlines()[0]]
+        assert len(loops) == (6 if add else 3)
+        for loop in loops:
+            assert "__truncdfhf2" in loop and ("F4ADD" if add else "F4MPY") in loop
+            assert "U4CSELECT" in loop and "U2ISTORE" in loop
+        assert ("fadd.s" if add else "fmul.s") in asm
+        if "variant" in spec:
+            return
+    main, = [body for body in functions if ",main>" in body.splitlines()[0]]
+    assert "feq.s" in asm
+    if spec["array_main"] == "operand-assert":
+        assert ",scalar_assert_fail>" in main and "I4F4EQ" in main
+        assert "__truncdfhf2" in main
+    elif spec["array_main"] == "operand-round":
+        match, = [body for body in functions if ",matches>" in body.splitlines()[0]]
+        assert all(op in match for op in ("U4CSELECT", "__truncdfhf2", "__truncsfhf2", "I4F4EQ"))
+        assert "F8I4CVT" in main and "I4F4NE" in main
+    else:
+        assert "U4CSELECT" in main and "I4F4NE" in main and ",abort>" in main
+        if spec.get("absolute") or spec.get("half_to_double"):
+            # A sibling call also returns in a0 or fa0. The predicate must
+            # carry its own return load under COMMA, before the truth test.
+            carrier = "U4" if spec["abi"] == "lp64" else "F4"
+            assert re.search(r"CALL [^\n]*,__extendhfsf2>[^\n]*\s+END_BLOCK\s+"
+                             + carrier * 2 + r"LDID -1 .*?\.preg_return_val>[^\n]*\s+"
+                             + carrier + r"COMMA\s+(?:F4TAS [^\n]*\s+)?F4CONST [^\n]*\s+I4F4NE",
+                             main)
+
+
 def check_lowering(folder, source, spec):
     """Check typed WHIRL and assembly in the relevant scalar program units."""
     abi = spec["abi"]
     extra = []
-    if spec.get("array_main") in ("indexed", "masked"):
+    if spec.get("array_main") in ("indexed", "masked", "operand-assert"):
         shutil.copyfile("array-assert.h", folder / "assert.h")
         extra = ["-I."]
-    elif spec.get("array_main") in ("product", "local"):
+    elif spec.get("array_main") in ("product", "local", "operand"):
         # The upstream memory barrier uses the GNU spelling of asm.
         extra = ["-std=gnu99"]
     asm, whirl = compile_open64(folder, source, abi, extra_flags=extra)
     assert re.search(r"(?m)^ LOC 1 [1-9][0-9]* .+\S", whirl)
+    if spec.get("array_main", "").startswith("operand"):
+        check_operands(asm, whirl, spec)
+        return
     if spec.get("array_main") in ("local", "local-check"):
         check_local_choice(asm, whirl, spec)
         return
@@ -399,9 +437,9 @@ def check_lowering(folder, source, spec):
 
 def check_execution(folder, source, spec):
     """Run a common entry point against separate Open64 and GCC objects.
-    Array fixtures supply their own main and use the same source dialect
-    for both builds. Retain loop lists and test callees for the other
-    families. Only GCC needs min/max definitions.
+    Use the same dialect for both builds. Run upstream mains where present,
+    supply a caller for compile-only kernels and strengthen min/max checks.
+    Retain loop lists and test callees for the other families.
     """
     abi = spec["abi"]
     gcc = os.environ["OPEN64_RV64_GCC14"]
@@ -410,6 +448,17 @@ def check_execution(folder, source, spec):
     defines = []
     if "array_main" in spec:
         driver = "array-entry.c"
+        if spec.get("half_to_double"):
+            defines = ["-DHALF_TO_DOUBLE"]
+        if "extreme" in spec or ("kernel" in spec and "variant" in spec):
+            shutil.copyfile(driver, folder / driver)
+            driver = "operand-driver.c"
+            if "extreme" in spec:
+                name = spec["extreme"]
+                defines = ["-DEXTREMA", f"-DMAXIMUM={int(name == 'max')}",
+                           f"-DPAIR=v{name}__Float16", f"-DSCALAR=v{name}s__Float16"]
+            else:
+                defines = [f"-DVARIANT={spec['variant']}", f"-DMULTIPLY={int(spec['kernel'] == 'mul')}"]
     elif "math_call" in spec:
         driver = "math-driver.c"
         form = spec["math_call"]
@@ -454,7 +503,7 @@ def check_execution(folder, source, spec):
         defines = [f"-DINDEX_CASE={spec['index_case']}", f"-DMASKED={int(spec['masked'])}"]
     shutil.copyfile(driver, folder / driver)
     source_flags = ["-fno-stack-protector", "-I."] if "array_main" in spec else []
-    if spec.get("array_main") in ("product", "local"):
+    if spec.get("array_main") in ("product", "local", "operand"):
         source_flags.append("-std=gnu99")
     run(folder, "gcc", [gcc, *options, *source_flags, "-S", source, "-o", "gcc.s"])
     # The freestanding caller has no libc stack protector runtime.
@@ -463,12 +512,12 @@ def check_execution(folder, source, spec):
     assemble(folder, "gcc", abi)
     assemble(folder, "caller", abi)
     reference = []
-    if "minmax" in spec or "rounding" in spec or "math_call" in spec:
+    if "minmax" in spec or "rounding" in spec or "math_call" in spec or spec.get("absolute"):
         # GCC 14 emits calls even at -O0 on RV64GC. Keep the test freestanding
         # and check the answers independently with integer bit comparisons.
         helper = "minmax-reference.c"
         extra = []
-        if "math_call" in spec:
+        if "math_call" in spec or spec.get("absolute"):
             helper = "math-library.c"
             extra = ["-msmall-data-limit=0", "-fno-stack-protector", "-fno-math-errno"]
         elif "rounding" in spec:

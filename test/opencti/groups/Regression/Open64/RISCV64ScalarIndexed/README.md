@@ -115,7 +115,26 @@ addition, subtraction, multiplication, division and single evaluation of
 an indexed destination. Each positive check runs the same GCC caller against the
 Open64 and GCC implementations in separate freestanding QEMU executables.
 
-Twenty-four expected-error checks cover both ABIs. A compound update used
+Another 27 GCC sources exercise converted half operands on both ABIs.
+Twenty run their original mains, including conditional arithmetic,
+width conversions, unary operations and comparisons with integers.
+Seven of the programs include kernels that also have independent
+compile tests. For those seven kernel tests, `operand-driver.c` drives
+all 30 half specializations with both predicate outcomes. For minimum
+and maximum it also checks both operand orders and equal inputs after
+the upstream main. The original assertions compare the result with
+a relational expression and can miss an incorrect answer.
+
+The conditional programs retain their GNU C99 memory barriers. The
+seven assertion programs use C99 and the existing assertion sink.
+The absolute-value cases use `math-library.c`. For the conversion
+programs, the GCC reference calls `__extendhfdf2`. The freestanding
+caller implements that exact widening via compiler-rt's `__extendhfsf2`
+and single-to-double conversion. The `operand-round` control tests
+direct double-to-half rounding just above a midpoint, an integer tie,
+single evaluation and a null pointer in each unchosen arm.
+
+Thirty-two expected-error checks cover both ABIs. A compound update used
 as a condition would need floating truth semantics for signed zero.
 An update with a float right operand calls for a different computation
 type. Both must produce a frontend diagnostic and leave no image or
@@ -132,6 +151,8 @@ Two reject a 64-bit integer source for a half store. Two more reject
 that input after a valid first array initializer. Four more cover
 64-bit integer conversions in a conditional initializer and a named
 half argument. F8 cannot represent every integer of that width exactly.
+The last four check 64-bit integer conversion inside a comparison
+and narrowing from long double inside arithmetic on both ABIs.
 
 ## Running the unit
 
@@ -143,7 +164,7 @@ helpers invoke the compiler, inspect the WHIRL image and allocated CG,
 assemble with LLVM, and retain ELF headers, relocations and disassembly.
 
 Set `OPEN64_GCC_RISCV_TESTSUITE` to the testsuite root containing
-`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop,ternop}`. The 158
+`gcc.target/riscv/rvv/autovec/{gather-scatter,binop,vls,cond,conversions,unop,ternop}`. The 185
 unmodified GCC fixtures and their headers are external.
 [The input manifest](Src/inputs.json) pins their SHA-256 digests and
 selects the matching caller signatures. Supply LLVM

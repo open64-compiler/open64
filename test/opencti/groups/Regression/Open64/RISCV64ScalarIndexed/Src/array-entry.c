@@ -2,6 +2,16 @@
    and assertion sink independent of the object under test. */
 extern int main(void);
 
+#ifdef HALF_TO_DOUBLE
+/* GCC calls this helper in the conversion fixtures. Widen exactly via
+   compiler-rt's existing half-to-single helper and the D instruction. */
+extern float __extendhfsf2(_Float16);
+double __extendhfdf2(_Float16 value)
+{
+    return __extendhfsf2(value);
+}
+#endif
+
 /* Return the assertion line or the program result without target libc. */
 static void finish(int result)
 {

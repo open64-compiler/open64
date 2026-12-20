@@ -601,16 +601,17 @@ public:
            (Read_parameter(expr) || Check_half_storage_read(expr));
   }
 
-  // Validate half arithmetic in initializers, stores, arms and comparisons.
-  // Explicit integer conversions and same-type casts around arithmetic
-  // are rounding boundaries. Leave both in the AST for the mapper.
+  // Validate half values recursively in stores, arithmetic, arms and
+  // comparisons. Sema's conversions have the same input limits at each
+  // depth. Leave rounding and conditional evaluation to the mapper.
   bool
   Check_half_store_value(Expr *expr, bool arithmetic_operand = false)
   {
-    if (auto *cast = dyn_cast<CStyleCastExpr>(expr->IgnoreParens())) {
-      if (cast->getCastKind() == CK_IntegralToFloating)
-        return Check_integer_to_half(cast);
-      if (cast->getCastKind() == CK_NoOp && cast->getType()->isFloat16Type() &&
+    if (auto *cast = dyn_cast<CastExpr>(expr->IgnoreParens())) {
+      if (Check_integer_to_half(cast) || Check_half_narrowing_cast(cast))
+        return true;
+      if (isa<CStyleCastExpr>(cast) && cast->getCastKind() == CK_NoOp &&
+          cast->getType()->isFloat16Type() &&
           isa<BinaryOperator>(cast->getSubExpr()->IgnoreParens()))
         return Check_half_store_value(cast->getSubExpr(), true);
     }
@@ -634,8 +635,6 @@ public:
              (unary->getOpcode() == UO_Plus || unary->getOpcode() == UO_Minus) &&
              Check_half_store_value(unary->getSubExpr(), true);
     }
-    if (!arithmetic_operand && Check_half_narrowing_cast(expr))
-      return true;
     float literal;
     return (arithmetic_operand ? Check_half_read(expr) : Check_half_storage_read(expr)) ||
            C2W_Is_Binary16_Literal(expr) ||
@@ -735,13 +734,14 @@ public:
   }
 
   // ConvertConditionalOperator already widens a half predicate before its
-  // truth test. Visit both arms normally for integer and promoted F4 results.
+  // truth test. Visit both arms normally for integer, F4 and F8 results.
   bool
   TraverseConditionalOperator(ConditionalOperator *expr)
   {
     Expr *test = expr->getCond();
     if (_allow_half_store && (expr->getType()->isIntegerType() ||
-                              expr->getType()->isSpecificBuiltinType(BuiltinType::Float)) &&
+                              expr->getType()->isSpecificBuiltinType(BuiltinType::Float) ||
+                              expr->getType()->isSpecificBuiltinType(BuiltinType::Double)) &&
         test->getType()->isFloat16Type()) {
       if (!Check_half_read(test))
         return Reject(test->getExprLoc());
@@ -775,27 +775,6 @@ public:
     return RecursiveASTVisitor<RV64_FLOAT16_CHECKER>::TraverseReturnStmt(stmt);
   }
 
-  // Uncast arithmetic compares in F4. An explicit half cast first rounds
-  // the arithmetic to storage precision. Preserve signed literal handling.
-  bool
-  Check_half_comparison_operand(Expr *expr)
-  {
-    if (!expr->getType()->isFloat16Type())
-      return false;
-    if (Check_half_read(expr))
-      return true;
-    if (isa<BinaryOperator>(expr->IgnoreParens()) || isa<CStyleCastExpr>(expr->IgnoreParens()))
-      return Check_half_store_value(expr, true);
-    const Expr *literal = expr->IgnoreParens();
-    if (const auto *sign = dyn_cast<UnaryOperator>(literal)) {
-      if (sign->getOpcode() != UO_Plus && sign->getOpcode() != UO_Minus)
-        return false;
-      literal = sign->getSubExpr();
-    }
-    float value;
-    return C2W_Binary16_Literal_Operand(literal, value);
-  }
-
   // Admit discarded C updates only when Sema chose half computation and
   // storage. A consumed result needs a typed conversion at its use site,
   // e.g. a condition must treat both signs of floating zero as false.
@@ -820,22 +799,19 @@ public:
            Reject(expr->getOperatorLoc());
   }
 
-  // Admit half comparisons and scalar assignments, including validated
-  // integer conversions and calls. Expression lowering owns rounding.
+  // Check both half comparison inputs as arithmetic operands. Assignments
+  // also require writable storage and validate direct calls separately.
   bool
   TraverseBinaryOperator(BinaryOperator *expr)
   {
     if (_allow_half_store && expr->isComparisonOp() && expr->getOpcode() != BO_Cmp &&
         expr->getLHS()->getType()->isFloat16Type() && expr->getRHS()->getType()->isFloat16Type()) {
-      return (Check_half_comparison_operand(expr->getLHS()) &&
-              Check_half_comparison_operand(expr->getRHS())) || Reject(expr->getOperatorLoc());
+      return (Check_half_store_value(expr->getLHS(), true) &&
+              Check_half_store_value(expr->getRHS(), true)) || Reject(expr->getOperatorLoc());
     }
     if (_allow_half_store && expr->getOpcode() == BO_Assign && expr->getType()->isFloat16Type()) {
-      auto *conversion = dyn_cast<CastExpr>(expr->getRHS()->IgnoreParens());
       if (Check_half_storage_ref(expr->getLHS())) {
-        if (conversion && conversion->getCastKind() == CK_IntegralToFloating) {
-          return Check_integer_to_half(conversion) || Reject(conversion->getExprLoc());
-        } else if (auto *call = dyn_cast<CallExpr>(expr->getRHS()->IgnoreParens())) {
+        if (auto *call = dyn_cast<CallExpr>(expr->getRHS()->IgnoreParens())) {
           if (Check_direct_half_call(call))
             return true;
         } else if (Check_half_store_value(expr->getRHS())) {

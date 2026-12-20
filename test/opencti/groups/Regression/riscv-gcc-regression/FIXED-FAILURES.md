@@ -913,6 +913,60 @@ were excluded. No full campaign or vector result is implied.
 See `review.md`, `before-after.csv`, `opencti-all.csv` and `qemu-all.csv`
 under `artifacts/review/riscv/shared-cg/rv64-half-local-o0/sha256-b5c87cebea9b3d69b9cf10c2fde0dd5ec745a6afc70a3be16d4737c4bd2dae98`.
 
+## RV64 scalar binary16 operands and predicate lifetime at `-O0`
+
+On parent `5dffef89b4`, GCC 14.3 compiled 27 distinct source files
+on LP64 and LP64D. Open64 rejected all 54 compilations before emitting
+WHIRL. The first 14 files comprise seven conditional add and multiply
+kernels and seven programs that include them. Four more programs
+exercise unary operations, two convert between floating types and
+seven compare scalar array results. This gives 20 distinct programs
+even when the included kernels are counted only once.
+
+| Symptom | Root cause | Resolution |
+|---|---|---|
+| A cast from double to half worked as an assignment but failed as an operand in a conditional add or multiply. The validation loops also rejected conditional and integer operands in comparisons. | The frontend applied different admission rules to the same value depending on its location. The comparison visitor accepted only a subset of the scalar forms, narrowing was restricted to the outer store and the truth-test visitor omitted double results. | Use the existing recursive half-value checker for both comparison operands. Reuse the checked integer and real conversions at every depth and admit double arms with a checked half predicate. Keep rounding boundaries, the 32-bit integer limit and lazy evaluation. |
+| After admission, `cond_unary_run-{1,2,3}.c` aborted in QEMU on each ABI. In variant 2 the generated comparison used the wrong predicate. | The widening call for the predicate was outside its expression. Widening the other operand then reused the same return register. An intermediate fix let `Handle_cond_wn` push the truth test inside the LP64D `COMMA`, hiding the direct return load. | Keep the helper call and its return load together using `RV64_Half_Promotion`. Test the resulting F4 value against zero outside `COMMA`. Shared VHO protects the return value. The LP64D trace shows `F4COMMA` before `I4F4NE` and the assembly saves `fa0` between calls. |
+| Freestanding links needed absolute-value symbols and the GCC conversion programs called `__extendhfdf2`. The upstream min/max assertions can accept wrong values because of operator precedence. | No target libc is linked. The supplied compiler-rt objects widen half to single. The assertions compare the result to a relational expression. | Reuse the Clang-built math test callees, supply exact half-to-single-to-double widening in the test entry point and check both min/max signatures independently after the upstream main. The compiler gains no library dependency. |
+
+**Shared lowering and SimpLight.** SimpLight has no corresponding
+RV64 Clang visitor or half ABI conversion. The existing
+`vho_lower_comma` and `vho_lower_cselect` consume the same WHIRL on
+all targets. The backend driver calls `CG_Generate_Code` and uses
+shared WHIRL-to-OP expansion, allocation, frame layout and emission.
+The SL and MIPS counterparts are `Exp_Call` in `exp_branch.cxx`,
+`Expand_Flop` in `expand.cxx` and `Expand_Store` in `exp_loadstore.cxx`.
+No CG source, optimizer, ABI, binary format or target table changed.
+
+**New checks** — 60/60 OpenCTI and 112/112 QEMU executions. Each
+ABI runs 20 original mains, seven kernel callers and one rounding and
+side-effect control with both compilers. The kernel callers exercise
+30 half functions per ABI. Four expected errors keep 64-bit integers
+and long double outside the supported operand conversions. RV64GC
+scalar tests preserve the original C sources. The vector profiles,
+optimization flags and assembly scans remain deferred.
+
+**Combined rerun** — 465/465 OpenCTI checks passed, including 431
+positive checks and 34 expected diagnostics. All 795 QEMU executions
+passed. LP64 accounted for 204 checks and 376 executions, LP64D for
+261 checks and 419 executions. The QEMU count includes four additional
+storage and two register-bank runs. All 375 previous positive
+disassemblies matched. All 487 validation images reopened with
+byte-identical `ir_b2a -st -src` output. Twelve indexed OpenCTI cases
+ran concurrently in separate local working directories.
+
+**Frontend screen** — the same 196 candidates on LP64D went from
+104 to 151 mapped sources. All 104 earlier admissions held. Of the
+47 new admissions, 27 have full checks here. The other 20 have
+frontend evidence only. The 45 remaining first diagnostics split into
+33 binary16 rejections and 12 missing headers. A separate reduced
+call using `&a` on a scalar half still hit the address-of guard.
+These counts apply only to this screen.
+
+See `review.md`, `new-results.csv`, `before-after.csv` and
+`predicate-evidence.txt` under
+`artifacts/review/riscv/shared-cg/rv64-half-operands-o0/sha256-20dfd2fb62ac6d877a5a93d5ddb548c3a943e43e3b9a7db382c31d37f2c50512`.
+
 ## RV64 asm operand diagnostic at `-O0`
 
 | Symptom | Root cause | Resolution |
