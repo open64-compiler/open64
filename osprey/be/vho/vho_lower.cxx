@@ -3544,6 +3544,8 @@ vho_lower_cand_cior ( WN *wn, WN *block, BOOL_INFO *bool_info )
 } /* vho_lower_cand_cior */
 
 
+// Lower a conditional expression within the current procedure. Preserve
+// selected operand semantics unless the relevant optimization permits a rewrite.
 static WN *
 vho_lower_cselect ( WN * wn_cselect, WN * block, BOOL_INFO * bool_info )
 {
@@ -3790,6 +3792,9 @@ vho_lower_cselect ( WN * wn_cselect, WN * block, BOOL_INFO * bool_info )
           }
         }
 
+        // Floating MIN/MAX instructions can select different NaN and zero
+        // operands than a source conditional. Require relaxed math before
+        // discarding the original floating comparison and selected operand.
         /* x >= y ? x : y => max(x) */
 
         if (    (    WN_operator(test) == OPR_GT
@@ -3798,6 +3803,9 @@ vho_lower_cselect ( WN * wn_cselect, WN * block, BOOL_INFO * bool_info )
              && WN_Simp_Compare_Trees ( WN_kid1(test), rwn ) == 0 
 #if defined(TARG_SL) || defined(TARG_PPC32)
              && MTYPE_is_integral(WN_desc(test))
+#else
+             && (!MTYPE_is_float(WN_desc(test)) ||
+                 (IEEE_Arithmetic == IEEE_ANY && !Force_IEEE_Comparisons))
 #endif
 	 ) {
 
@@ -3824,6 +3832,9 @@ vho_lower_cselect ( WN * wn_cselect, WN * block, BOOL_INFO * bool_info )
              && WN_Simp_Compare_Trees ( WN_kid1(test), rwn ) == 0 
 #if defined(TARG_SL) || defined(TARG_PPC32)
              && MTYPE_is_integral(WN_desc(test))
+#else
+             && (!MTYPE_is_float(WN_desc(test)) ||
+                 (IEEE_Arithmetic == IEEE_ANY && !Force_IEEE_Comparisons))
 #endif			 
 	 ) {
 
@@ -4367,6 +4378,8 @@ traverse_struct (const TY_IDX ty)
   Is_True (TY_size(ty) <= 8, ("Type size cannot exceed 8"));
   if (TY_kind (ty) == KIND_STRUCT)
   {
+    // An empty C++ record has no floating fields even when its size is nonzero.
+    if (TY_fld(ty).Is_Null()) return TRUE;
     FLD_ITER fld_iter = Make_fld_iter(TY_fld(ty));
     do
     {
@@ -4390,8 +4403,9 @@ traverse_struct (const TY_IDX ty)
   return 1;
 }
 
-// If the struct under MPARM is of size 4 or 8, change LDID from M
-// type to the appropriate type (U4/U8).
+// Scalarize a 4- or 8-byte MPARM backed by an integer-only aggregate load.
+// Keep the aggregate carrier when a floating-point field can require a
+// different ABI register class, except for the existing x86-32 convention.
 static inline WN *
 vho_lower_mparm (WN * wn)
 {
@@ -4408,7 +4422,7 @@ vho_lower_mparm (WN * wn)
 #ifdef TARG_X8664
       && (Is_Target_32bit() ||
           traverse_struct (WN_ty (wn)))
-#elif defined(TARG_MIPS) || defined(TARG_IA64)  // bug 12809
+#else
       && traverse_struct (WN_ty(wn))
 #endif
 #if defined(TARG_SL)

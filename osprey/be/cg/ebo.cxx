@@ -3234,6 +3234,8 @@ static int removed_ops = 0;
 static
 void EBO_Remove_Unused_Ops (BB *bb, BOOL BB_completely_processed)
 /* -----------------------------------------------------------------------
+ * Remove operations with unused results from the current block when their
+ * effects and liveness permit deletion. Control transfers are retained.
  * -----------------------------------------------------------------------
  */
 {
@@ -3288,7 +3290,9 @@ void EBO_Remove_Unused_Ops (BB *bb, BOOL BB_completely_processed)
     }
 
     rslt_count = OP_results(op);
-    if (rslt_count == 0) goto op_is_needed;
+    // A control transfer remains necessary even if a modeled link result
+    // is unused. Only explicit branch resolution can alter the CFG.
+    if (rslt_count == 0 || OP_xfer(op)) goto op_is_needed;
 #ifdef TARG_IA64
     for (int i = 0; i < rslt_count ; i++) {
       if (OP_result(op,i) == RA_TN) goto op_is_needed;

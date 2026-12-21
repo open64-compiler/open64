@@ -32,9 +32,12 @@ def llvm_tool(name):
     return Path(os.environ["OPEN64_RV64_LLVM_BIN"]) / name
 
 
-def flags(abi, hosted=False):
-    """Keep scalar RV64GC at -O0. Hosted C gives fall-through main its zero result."""
-    options = ["-march=rv64gc", "-mabi=" + abi, "-O0", "-std=c99"]
+def flags(abi, hosted=False, optimization="-O0"):
+    """Select the scalar RV64GC profile and explicit optimization level.
+
+    Hosted C gives fall-through main its zero result.
+    """
+    options = ["-march=rv64gc", "-mabi=" + abi, optimization, "-std=c99"]
     if not hosted:
         options.append("-ffreestanding")
     return options
@@ -58,14 +61,16 @@ def assemble(folder, label, abi):
     run(folder, label + "-disassembly", [llvm_tool("llvm-objdump"), "-dr", label + ".o"])
 
 
-def compile_open64(folder, source, abi, extra_flags=(), rejection=None, hosted=False):
+def compile_open64(folder, source, abi, extra_flags=(), rejection=None, hosted=False,
+                   optimization="-O0"):
     """Follow the normal driver through mapped WHIRL and allocated CG.
 
     Select hosted semantics only for programs that need the C main contract.
+    Use the requested optimization level for both mapping and backend.
     An expected frontend rejection must leave no image or assembly.
     """
     run(folder, "open64", [
-        os.environ["OPEN64_RV64_DRIVER"], "-clang", "-show", *flags(abi, hosted), *extra_flags,
+        os.environ["OPEN64_RV64_DRIVER"], "-clang", "-show", *flags(abi, hosted, optimization), *extra_flags,
         "-S", "-keep", "-fno-inline",
         "-I" + os.environ["OPEN64_RV64_CLANG_RESOURCE_INCLUDE"],
         "-I" + os.environ["OPEN64_GCC_RISCV_COMPAT_INCLUDE"],
@@ -336,6 +341,9 @@ def main():
     folder.mkdir()
     if spec.get("runtime") == "constants" or spec.get("rejection"):
         check_constants(folder, spec)
+    elif spec.get("runtime") == "scalar-o1":
+        from scalar_o1 import check_scalar_o1
+        check_scalar_o1(folder, spec)
     elif spec.get("runtime") == "ties-away":
         check_ties_away(folder, spec, Path(".").resolve())
     elif spec.get("runtime"):
