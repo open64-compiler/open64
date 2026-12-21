@@ -341,6 +341,9 @@ def main():
     folder.mkdir()
     if spec.get("runtime") == "constants" or spec.get("rejection"):
         check_constants(folder, spec)
+    elif spec.get("runtime") == "cflow-scope":
+        from cflow_scope import check_cflow_scope
+        check_cflow_scope(folder, spec)
     elif spec.get("runtime") == "scalar-o1":
         from scalar_o1 import check_scalar_o1
         check_scalar_o1(folder, spec)

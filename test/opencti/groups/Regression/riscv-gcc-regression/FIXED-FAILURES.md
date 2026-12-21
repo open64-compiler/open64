@@ -1952,3 +1952,34 @@ qualified nine-case recovery.
 The complete per-case results, three-column ledger, diffs, generated tables,
 QEMU commands, mapped images, and source-interleaved traces are at
 `artifacts/review/riscv/shared-cg/scalar-o1-cg-recovery/sha256-0e29ed6a0d1ed36897ccc772042e23b517e9793def56e2d0d6d74c38f8d4ce7f`.
+
+## Shared CFLOW scheduling at -O2 and above
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| Optional CFLOW could execute at `-O0` or `-O1`. | The pre-GPO cleanup was unconditional; the first scheduled CFLOW pass required a CG level greater than zero; the common entry relied solely on the enable flag. | Gate shared `CFLOW_Optimize`, its early scheduled calls, and whole-procedure GPO on both the PU and effective CG optimization levels being at least 2. SimpLight and MIPS use the same CFLOW entry. Maintain mandatory CFG initialization, liveness, register allocation and target-specific branch fixups. |
+| EBO could resolve constant conditional branches or extend analysis across successive basic blocks at `-O1`. | EBO's conditional branch resolver and successor traversal lacked the same scope test. | Apply the shared scope predicate to branch resolution and cross-block growth. Preserve basic-block-local EBO. The long-branch test passes at O0 and O1; the CG-only O2 trace confirms optional CFLOW executes at O2. Optional CFLOW remains disabled at O1 with `-CG:opt_level=2`. |
+| Eleven qualified CORE-V O1 assembly-count checks differ from their GCC oracles. | The tests expect specified instruction counts; Open64 and GCC select different sequences. QEMU 7.2.22 lacks the XCValu and XCVmac CPU properties required for executing the retained custom instructions. | All eleven compile. Retain the assembly checks and separate QEMU differential evidence. At O0 both compilers' eleven binaries trap; at O1 ten GCC binaries execute while all eleven Open64 binaries and one GCC binary trap. No paired CORE-V result comparison was possible. A supported emulator or hardware is required for semantic verification. |
+
+The same 935 scalar case identities were run at each of `-O0` and `-O1`
+using 53 native Java dTM jobs per level. The frozen comparison at both
+levels has 810 mutual passes, 55 GCC-pass/Open64-fail, 10 Open64-only
+passes, and 60 mutual failures. No per-case Open64 compilation verdict
+changed between O0 and O1 or from the prior same-level compiler. The 55
+profile-sensitive mismatches and four additional GNU apply controls
+were replayed in qualified configurations. All 59 qualified O0 checks
+pass. At O1, 48 pass and the eleven compile-success assembly-count
+checks described above differ. All seven focused runtime OpenCTI checks
+and all 55 ordinary QEMU executions pass. The 44 additional CORE-V
+execution attempts are retained separately. Vector extensions and a full
+O2 campaign remain deferred.
+
+The shared phase trace at both O0 and O1 contains zero optional CFLOW
+passes even with `-CG:cflow=on`. The independent GCC caller verifies
+both paths of a conditional branch spanning more than 4096 bytes, with
+values 42 and 554. The required long jump is present at both levels. The
+CG-only O2 phase control records the expected CFLOW passes.
+
+The complete comparison, source diffs, QEMU command receipts, mapped
+WHIRL, source-interleaved text, and native CG traces are retained at
+`artifacts/review/riscv/shared-cg/cflow-o2-scope/sha256-543714970ddb385e4efa44e7652282f11d04f35bb24f2e589dd8b8f8758ff703`.

@@ -1,7 +1,7 @@
 UNIT_DRIVER=script-driver.pl
 SCRIPT_TEST_COLLECTION_HOOK=collect-riscv.sh
 SCRIPT_TEST_INVOKER=./check.sh
-TEST_AUXFILES=check.sh check.py inputs.json rounding-leaves.c rounding-driver.c iround-leaves.c iround-driver.c half-constants.c half-dynamic.c scalar_o1.py o1-extrema.c o1-extrema-peer.c o1-record.C o1-record-peer.C
+TEST_AUXFILES=check.sh check.py inputs.json rounding-leaves.c rounding-driver.c iround-leaves.c iround-driver.c half-constants.c half-dynamic.c scalar_o1.py o1-extrema.c o1-extrema-peer.c o1-record.C o1-record-peer.C cflow_scope.py cflow-scope.c cflow-scope-peer.c cflow-positive.c
 RUN_TESTS_CHECK_EXIT=true
 OUTPUT_COMPARE=true
 MASTER_FILE_PATH=../Masters
