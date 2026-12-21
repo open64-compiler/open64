@@ -221,8 +221,9 @@ flags and run calls between Open64 and GCC in both directions.
 RV64 binary16 through shared CG
 ---------------------------------
 
-At `-O0` on RV64GC, binary16 objects use two-byte `U2` storage with
-two-byte natural alignment. Clang's ordinary constant evaluator folds size
+On RV64GC, binary16 objects use two-byte `U2` storage with
+two-byte natural alignment. Scalar LP64 and LP64D frontend admission is
+independent of optimization level. Clang's ordinary constant evaluator folds size
 and alignment queries. The shared layout and initializer emitter handle
 scalar and fixed-size array globals. With Clang 23, they also handle static
 complex binary16 as two consecutive two-byte fields.
@@ -265,7 +266,7 @@ unmodified upstream fixture with `OPEN64_GCC_RISCV_TESTSUITE` pointing to
 the GCC testsuite and `OPEN64_RV64_CLANG_RESOURCE_INCLUDE` pointing to
 Clang's builtin headers.
 
-At `-O0`, binary16 arithmetic returns accept exact literal conversions
+Binary16 arithmetic returns accept exact literal conversions
 through the same F4 expression builder that handles assignments. The
 mapper accepts direct K&R calls when Clang supplies the fixed parameter
 types and the promoted actuals match. Such calls use the existing shared
