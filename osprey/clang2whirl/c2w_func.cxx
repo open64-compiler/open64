@@ -441,6 +441,8 @@ WhirlFuncBuilder::EmitDtorPtr(const VarDecl *decl, ST_IDX &dtor_st_idx) {
   return tcf_pu_info;
 }
 
+// Emit the guarded global initializers and a common void exit so WOPT
+// can track the stores visible to callers on every return path.
 PU_Info *
 WhirlFuncBuilder::EmitCXXGlobalVarDeclInitialization(ST_IDX st_idx) {
 #if 0
@@ -662,6 +664,7 @@ WhirlFuncBuilder::EmitCXXGlobalVarDeclInitialization(ST_IDX st_idx) {
     WhirlBlockUtil::popCurrentBlock();
   }
 
+  WN_INSERT_BlockLast(body, WGEN_CreateReturn(GetSrcPos()));
   DBG_VERIFY_WHIRL_IR(pu_tree);
 #if 0
   Is_True(_builder->Scope().CurrentDecl() == decl,

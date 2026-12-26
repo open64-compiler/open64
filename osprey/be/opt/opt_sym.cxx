@@ -1579,9 +1579,7 @@ OPT_STAB::Convert_ST_to_AUX(WN *wn, WN *block_wn)
   TYPE_ID    rtype = WN_rtype(wn);
   TYPE_ID    desc = WN_desc(wn);
 
-  // For procedure calls, require one dedicated preg for rtype and one
-  // for desc for each return register.
-
+  // Track the ABI return registers for the call's chi list.
   if (opr == OPR_CALL || opr == OPR_ICALL || opr == OPR_INTRINSIC_CALL) {
     PREG_NUM retreg[MAX_NUMBER_OF_REGISTERS_FOR_RETURN];
     TYPE_ID      ty[MAX_NUMBER_OF_REGISTERS_FOR_RETURN];
@@ -1594,13 +1592,24 @@ OPT_STAB::Convert_ST_to_AUX(WN *wn, WN *block_wn)
     ty[0] = MTYPE_V; // initialize it
     ty[1] = MTYPE_V; // initialize it
 
+    // MTYPE_M carries no field layout. Use the same prototype as call
+    // lowering while the call is still aggregate-valued. A lowered void
+    // call can already have a hidden result argument.
+    TY_IDX result_ty;
+    const BOOL record_call = rtype == MTYPE_M && (opr == OPR_CALL || opr == OPR_ICALL);
+    if (record_call) {
+      TY_IDX prototype = opr == OPR_ICALL ? WN_ty(wn) : ST_pu_type(WN_st(wn));
+      result_ty = TY_ret_type(prototype);
+    } else {
+      result_ty = MTYPE_To_TY(rtype);
+    }
+
+    INT result_count = 2;  // The legacy interface supplies two slots.
     // setup return preg. Later we will need to enter this into chi list
     if (WHIRL_Return_Info_On) {
 
       RETURN_INFO return_info = Get_Return_Info (
-				  MTYPE_To_TY(rtype),
-				  Allow_sim_type() ? Use_Simulated
-						   : Complex_Not_Simulated
+          result_ty, Allow_sim_type() ? Use_Simulated : Complex_Not_Simulated
 #ifdef TARG_X8664
 		    , call_st ? PU_ff2c_abi(Pu_Table[ST_pu(call_st)]) : FALSE
 #endif
@@ -1609,7 +1618,8 @@ OPT_STAB::Convert_ST_to_AUX(WN *wn, WN *block_wn)
       if (RETURN_INFO_count(return_info)
 	  <= MAX_NUMBER_OF_REGISTERS_FOR_RETURN) 
       {
-	for (i = 0; i < RETURN_INFO_count(return_info); i++) {
+        result_count = RETURN_INFO_count(return_info);
+        for (i = 0; i < result_count; i++) {
 	  ty[i] = RETURN_INFO_mtype (return_info, i);
 	  retreg[i] = RETURN_INFO_preg (return_info, i);
 	}
@@ -1621,13 +1631,18 @@ OPT_STAB::Convert_ST_to_AUX(WN *wn, WN *block_wn)
     }
 
     else {  // ! WHIRL_Return_Info_On
-      Get_Return_Mtypes(MTYPE_To_TY(rtype), 
+      Get_Return_Mtypes(result_ty,
 			(Allow_sim_type() ? Use_Simulated
 			 : Complex_Not_Simulated), &ty[0], &ty[1]);
       Get_Return_Pregs(ty[0], ty[1], &retreg[0], &retreg[1]);
     }
 
-    if (ty[0] != MTYPE_V) {
+    if (record_call) {
+      // Like function exits, a record may use distinct register classes.
+      for (i = 0; i < result_count && ty[i] != MTYPE_V; ++i)
+        Enter_ded_preg(MTYPE_To_Dedicated_PREG(ty[i]), retreg[i],
+                       MTYPE_To_TY(ty[i]), Get_mtype_class(ty[i]));
+    } else if (ty[0] != MTYPE_V) {
       Enter_ded_preg(MTYPE_To_Dedicated_PREG(rtype), 
 		     retreg[0],
 		     MTYPE_To_TY(rtype),
