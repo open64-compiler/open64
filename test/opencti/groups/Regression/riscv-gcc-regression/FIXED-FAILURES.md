@@ -1983,3 +1983,23 @@ CG-only O2 phase control records the expected CFLOW passes.
 The complete comparison, source diffs, QEMU command receipts, mapped
 WHIRL, source-interleaved text, and native CG traces are retained at
 `artifacts/review/riscv/shared-cg/cflow-o2-scope/sha256-543714970ddb385e4efa44e7652282f11d04f35bb24f2e589dd8b8f8758ff703`.
+
+## RV64 scalar -O2 shared CG recovery (5571eb37)
+
+| Symptom | Root cause | Resolution |
+|---|---|---|
+| 17 atomic fixtures report a nonconstant order at CG expansion. | WOPT gives repeated constants a PREG home. The shared order reader only recognized a direct INTCONST. | Resolve a matching direct INTCONST home before validation, following SL exp_slintrn. All 17 compile. Runtime orders and invalid failure orders still diagnose at O0 through O2. |
+| li.c loses its inline assembly immediate. | Constant PRE visits assembly inputs without preserving the immediate constraint. | Shared LPRE numbers the statement then skips assembly operands for all targets including SL. The immediate survives and ordinary C constants still undergo PRE. QEMU passes at all three levels. |
+| Eight floating extrema fail during SELECT expansion. | WOPT produces a floating result and the RISC-V SELECT hook rejected floating arms. | Follow SL and MIPS Expand_Select dispatch. Select raw FP bits with the existing integer mask and restore the result register class. All eight compile. LP64 and LP64D extrema pass 16 QEMU runs across both compilers. |
+| inline-atomics-3.c and inline-atomics-4.c now compile but abort at O2. | The byte test compares the sign-extended old value with 255. The short test materializes 65535. Both abort with constant PRE disabled too. | Open for narrow-value investigation. Both pass O0 and O1. The order lookup only recovers the compile step. |
+
+OpenCTI scalar screen at RV64GC/LP64D -O2 recovered 26 of 935 with zero
+new compile failures against b45c33b81f. Open64 emitted 818 distinct
+objects. Of 117 failures, 57 passed GCC and 60 failed both compilers.
+Separate QEMU fixtures passed 19 of 21 runs in addition to the 16 extrema
+runs. Nine expected-error controls passed. The two diagnostic reruns with
+constant PRE disabled are excluded from those counts.
+
+Review evidence under artifacts/review/riscv/shared-cg/rv64-o2-asm-select/
+uses comparison.csv SHA-256
+`77657856952f20be09b933271579cd46a160061c665ac4c7660cc8c52a515b67`.
