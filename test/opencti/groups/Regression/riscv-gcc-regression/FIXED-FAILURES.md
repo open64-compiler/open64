@@ -2019,3 +2019,24 @@ and PPC32. Runtime evidence covers RV64.
 Review evidence under artifacts/review/riscv/shared-cg/narrow-initializer-promotion/
 uses review.md SHA-256
 `480fa8000a830697157f3a09b6816efb847bd56c39420b0db3b3a1556500ad26`.
+
+### RV64GC -O2 aggregate call results (6b168603, ff5f2660, e63db36e)
+
+| Symptom | Root cause | Resolution |
+|---|---|---|
+| Both pr96759.c and pr96759.C stopped in WOPT while building the call AUX table. | Reconstructing a TY from MTYPE_M erased the record fields before ABI classification. A single aggregate PREG could not represent a mixed result. | Use the direct function or indirect WHIRL prototype for aggregate-valued calls and enter each classified result PREG with its own type. LP64D uses a0 and fa0. The common path leaves scalar and lowered void calls intact. |
+| The C++ global initializer called the producer but lost both stores at -O2. | The synthetic function had no explicit return after its guards. Exit memory uses were absent during dead store elimination. | Emit the same void return used by adjacent synthetic functions. The caller stores the integer at offset 0 and the double at offset 8. |
+| The additional exception-enabled driver probe crashed in EH range pruning. | The shared parent visitor fell off the end of a bool function. | Give the mutating visitor a void result. The driver now reports the existing unsupported RV64 exception-table diagnostic. This profile remains outside the two passing campaign cases. |
+
+The frozen scalar recipes produced two RV64 LP64D objects. OpenCTI
+o2-pr96759-c and o2-pr96759-cxx both passed at -O2. Four QEMU executions
+passed, covering Open64 and GCC callers linked separately against a
+GCC-built peer. The GNU++17 runtime check uses the campaign's exception-free
+mapping. Fifteen additional RV64 QEMU executions passed across -O0, -O1
+and -O2. Each checked both direct and indirect calls for one of five
+layouts, including reversed fields, hidden storage and a scalar control.
+These are targeted results against the two GCC-pass/O1-pass O2 failures.
+
+Evidence under artifacts/review/riscv/shared-cg/rv64-o2-record-calls/
+uses review.md SHA-256
+`5b536aed9fc37d9055913c3eb910591707cdc4a42ecb1e2518d92a6a8cc5ccc1`.
