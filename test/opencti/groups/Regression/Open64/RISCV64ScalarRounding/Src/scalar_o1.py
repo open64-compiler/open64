@@ -1,4 +1,4 @@
-"""Check scalar -O1 lowering and code generation with the existing RV64 tools."""
+"""Check local scalar CG and optimized floating selection with the RV64 tools."""
 import os
 from pathlib import Path
 import re
@@ -8,16 +8,16 @@ from check import assemble, compile_open64, flags, llvm_tool, run
 
 
 def check_scalar_o1(folder, spec):
-    """Exercise the same original source and ABI at O0 and O1, including
-    strict extrema, relaxed native extrema, and independent aggregate calls.
-    Retain each backend trace, object and executable in its own directory.
+    """Compare O0/O1 scalar calls and extrema, then exercise strict O2
+    selection on both ABIs. Keep per-configuration evidence for the caller
+    and both implementations. The record checks retain their O0/O1 scope.
     """
     abi = spec["abi"]
     family = spec["family"]
     record = family == "record"
     configs = [("O0", False), ("O1", False)]
     if not record:
-        configs.append(("O1", True))
+        configs.extend([("O1", True), ("O2", False)])
     for level, relaxed in configs:
         case_dir = folder / (level + ("-relaxed" if relaxed else "-strict"))
         case_dir.mkdir()
@@ -42,6 +42,10 @@ def check_scalar_o1(folder, spec):
                 assert bool(re.search(r"(?m)^\s*" + re.escape(mnemonic) + r"\s", asm)) == relaxed
             if not relaxed:
                 assert all(mnemonic in asm for mnemonic in ("fle.s", "fle.d"))
+            if level == "O2":
+                # A strict SELECT must transport the chosen bits unchanged.
+                for width in ("w", "d"):
+                    assert "fmv.x." + width in asm and "fmv." + width + ".x" in asm
         gcc = os.environ["OPEN64_RV64_GCC14"]
         options = flags(abi, optimization=opt) + dialect + ["-fno-pic", "-fno-pie", "-msmall-data-limit=0", "-fno-stack-protector", "-fno-inline"]
         run(case_dir, "gcc", [gcc, *options, *gcc_options, "-S", source, "-o", "gcc.s"])
