@@ -1991,7 +1991,7 @@ WHIRL, source-interleaved text, and native CG traces are retained at
 | 17 atomic fixtures report a nonconstant order at CG expansion. | WOPT gives repeated constants a PREG home. The shared order reader only recognized a direct INTCONST. | Resolve a matching direct INTCONST home before validation, following SL exp_slintrn. All 17 compile. Runtime orders and invalid failure orders still diagnose at O0 through O2. |
 | li.c loses its inline assembly immediate. | Constant PRE visits assembly inputs without preserving the immediate constraint. | Shared LPRE numbers the statement then skips assembly operands for all targets including SL. The immediate survives and ordinary C constants still undergo PRE. QEMU passes at all three levels. |
 | Eight floating extrema fail during SELECT expansion. | WOPT produces a floating result and the RISC-V SELECT hook rejected floating arms. | Follow SL and MIPS Expand_Select dispatch. Select raw FP bits with the existing integer mask and restore the result register class. All eight compile. LP64 and LP64D extrema pass 16 QEMU runs across both compilers. |
-| inline-atomics-3.c and inline-atomics-4.c now compile but abort at O2. | The byte test compares the sign-extended old value with 255. The short test materializes 65535. Both abort with constant PRE disabled too. | Open for narrow-value investigation. Both pass O0 and O1. The order lookup only recovers the compile step. |
+| inline-atomics-3.c and inline-atomics-4.c aborted at O2 in the first fetch-and comparison. | COPYPROP widened raw signed byte and halfword initializers to 255 and 65535. The old atomic value correctly sign-extended to -1. | Resolved in 75c5b15f. Decode the narrow typed initializer with Targ_To_Host before Host_To_Targ builds the promoted constant. Both cases pass QEMU at O0 through O3. |
 
 OpenCTI scalar screen at RV64GC/LP64D -O2 recovered 26 of 935 with zero
 new compile failures against b45c33b81f. Open64 emitted 818 distinct
@@ -2003,3 +2003,19 @@ constant PRE disabled are excluded from those counts.
 Review evidence under artifacts/review/riscv/shared-cg/rv64-o2-asm-select/
 uses comparison.csv SHA-256
 `77657856952f20be09b933271579cd46a160061c665ac4c7660cc8c52a515b67`.
+
+### Focused rerun after signed widening (75c5b15f)
+
+The 935-case compile screen above predates the initializer fix. All six
+inline-atomics fixtures (3 through 8) and a signed/unsigned boundary control
+passed 28/28 RV64 QEMU runs across O0 through O3. A separate non-atomic
+reproducer passed O0 through O2. The optimized WHIRL now carries -1 for
+each signed comparison while unsigned controls retain 255 and 65535.
+Both OpenCTI extrema cases passed on LP64 and LP64D, including eight
+Open64 and eight reference QEMU runs. Cross-target review covered the
+typed constant readers in SimpLight, MIPS, x86-64, IA64, NVISA, Loongson
+and PPC32. Runtime evidence covers RV64.
+
+Review evidence under artifacts/review/riscv/shared-cg/narrow-initializer-promotion/
+uses review.md SHA-256
+`480fa8000a830697157f3a09b6816efb847bd56c39420b0db3b3a1556500ad26`.
