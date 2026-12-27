@@ -199,6 +199,34 @@ or change to level controls. The MIPS GP rule stays local to its ABI.
 The qualification is synchronous C++17 on RV64GC LP64D with PIC, LLVM
 libc++abi and libunwind. Follow the typed cases in RISCV64FrameRecovery.
 The tests cover exact matching, a catch-all, nonmatching propagation,
-a nontrivial object, early return and bare rethrow. They leave inheritance
-adjustments, exception specifications and throwing constructors for separate
-qualification.
+a nontrivial object, early return and bare rethrow.
+
+## Inheritance and base subobjects
+
+Keep four responsibilities separate. The shared C++ mapper initializes
+an aggregate from Clang's semantic list in declaration order. Each direct
+base consumes one entry ahead of the members. Its existing field descriptor
+locates the destination, including nested bases. Empty bases may overlap a
+member. The ordinary member walk resumes after the base descriptors.
+This is source semantics for automatic aggregates and exception payloads.
+
+The shared type builder owns Itanium RTTI for one complete type definition.
+Flag 1 records distinct repeated nonvirtual subobjects. Flag 2 records a
+diamond. After the first traversal of a virtual base, reaching it again
+contributes the diamond bit and stops that descent. Walking its children
+twice would invent another copy of each nonvirtual child. Direct public
+and virtual bits and offsets still come from the existing layout service.
+
+Shared CG writes the ordered type actions and unwind ranges. The C++ ABI
+personality decides whether a publicly reachable unambiguous match exists
+and supplies the adjusted view through __cxa_begin_catch. Lowering uses it
+once for references, pointer values and slicing. A scalar handler return
+must capture its operand before __cxa_end_catch releases the object, even
+when the expression contains no call. No optimization switch controls this
+lifetime rule. The existing WHIRL, register allocation and target ABI suffice.
+
+Qualified at -O0 through -O3 on RV64GC LP64D with an independent Clang
+peer. The virtual object is constructed by the peer. Open64 throws a
+pointer to that object and also handles a virtual base by reference.
+Throwing constructors, exception specifications and hardware qualification
+remain separate work.

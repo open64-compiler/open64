@@ -4878,7 +4878,8 @@ WhirlExprBuilder::EmitArrayInitialization(const clang::InitListExpr *expr, Resul
   return Result::nwNone();
 }
 
-// Emit record initialization
+// Lower the semantic initializer list into the current PU destination.
+// C++ aggregate elements start with direct bases, then named members.
 Result
 WhirlExprBuilder::EmitRecordInitialization(const clang::InitListExpr *expr, Result dest, UINT current_offset) {
   Is_True(!dest.isNone(), ("no dest for record init"));
@@ -4897,6 +4898,40 @@ WhirlExprBuilder::EmitRecordInitialization(const clang::InitListExpr *expr, Resu
   dest = Result::nwNode(dest.GetLValue(), pty);
   dest.SetRef();
   WN *targ_wn = dest.GetLValue();
+
+  // Clang lists direct bases in declaration order. Use the same WHIRL
+  // field map as a derived-to-base conversion, without computing ABI offsets.
+  const CXXRecordDecl *cxx = dyn_cast<CXXRecordDecl>(record);
+  if (cxx && cxx->getNumBases()) {
+    for (const CXXBaseSpecifier &base : cxx->bases()) {
+      if (elem_num == expr->getNumInits())
+        break;
+      const Expr *init = expr->getInit(elem_num++);
+      const Decl *key = reinterpret_cast<const Decl *>(&base);
+      UINT id = _builder->TB().GetFieldIDFromDecl(key);
+      UINT cursor = 0;
+      FLD_HANDLE sub = FLD_get_to_field(ty, id, cursor);
+      Is_True(id && !sub.Is_Null() && FLD_is_base_class(sub),
+              ("aggregate base missing from mapped record layout"));
+      TY_IDX base_ty = FLD_type(sub);
+      // Empty bases can share storage with the next subobject.
+      if (isa<InitListExpr>(init) && base.getType()->getAsCXXRecordDecl()->isEmpty())
+        continue;
+      Result target = dest;
+      target.SetFieldId(id);
+      Result value = ConvertExpr(init, target);
+      if (!value.isNone() && value != target) {
+        WN *store = WN_Istore(TY_mtype(base_ty), FLD_ofst(sub), pty,
+                              WN_COPY_Tree(targ_wn), value.GetRValue(), id);
+        WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), store);
+        WN_Set_Linenum(store, spos);
+      }
+      emitted_bytes = FLD_ofst(sub) + TY_size(base_ty);
+    }
+    // Resume the ordinary member walk after the direct base descriptors.
+    while (!fld.Is_Null() && FLD_is_base_class(fld))
+      fld = FLD_next(fld);
+  }
 
   for (RecordDecl::field_iterator field = record->field_begin(),
        fieldEnd = record->field_end();

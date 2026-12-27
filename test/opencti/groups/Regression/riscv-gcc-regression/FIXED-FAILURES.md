@@ -2127,3 +2127,18 @@ four new typed cases. QEMU passed 44/44 enrolled runs including all eight
 typed links. Eight separate focused probes passed 64/64 with inlining
 disabled and 64/64 with the normal driver. The Clang peer uses LLVM libc++abi
 and libunwind. These results cover the listed scalar paths under emulation.
+
+## RV64 LP64D inheritance and base adjustments
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The Clang peer caught the second public base but read the wrong value from the Open64 throw. Both links exited 11 at -O0. Member-by-member construction passed. | The runtime aggregate initializer walked named members first. It assigned the first base initializer to the trailing member and lost the two actual base payloads. | Consume the direct bases before members through the existing field map and initialization path. Mapped WHIRL now stores 11, 77 and 33 at offsets 0, 8 and 16. Clang reads 77 through the adjusted second base. |
+| A repeated nonvirtual base had flag 2. A diamond with a nonvirtual child under the shared root had flag 3. | Open64 reversed the two Itanium VMI masks. After fixing the masks, revisiting a virtual base descended into its children again and falsely marked repetition. | Use bit 0 for distinct repeated subobjects and bit 1 for a diamond. Stop descending on another path to an already visited virtual subobject. Inspect the unlinked RTTI and check private and ambiguous rejection plus the shared virtual match. |
+| A leaf handler could load a base member after releasing the exception. | The return temporary depended on a call-region predicate. A simple field read has no call, even though leaving the handler ends the exception lifetime. | Evaluate the result with the existing temporary builder before lexical cleanup on catch returns. Check the load and save before end-catch in mapped WHIRL and verify the payload and destructor count under QEMU. |
+
+Targeted OpenCTI at -O0 through -O3 passed 20/20 cases and 52/52 enrolled
+QEMU executions. Eight of those executions are the new inheritance images.
+The independent default-inlining check passed 8/8 more. Replacing only the
+frontend with the parent compiler on the final fixture reproduced exit 11 in
+8/8 baseline runs. Each pair comprises one relaxed and one unrelaxed image.
+All results are scalar RV64GC emulation with the existing LP64 controls.

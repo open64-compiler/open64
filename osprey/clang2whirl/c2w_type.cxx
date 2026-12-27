@@ -1861,8 +1861,10 @@ struct BaseInfo {
 };
 
 enum {
-  VMI_DiamondShaped    = 0x1,
-  VMI_NonDiamondRepeat = 0x2,
+  // Itanium __vmi_class_type_info distinguishes separate subobjects
+  // from multiple paths to the same virtual subobject.
+  VMI_NonDiamondRepeat = 0x1,
+  VMI_DiamondShaped    = 0x2,
 };
 
 enum {
@@ -1870,6 +1872,8 @@ enum {
   BCTI_Public          = 0x2,
 };
 
+// Visit one inheritance edge for the current RTTI definition. The caller
+// retains the visited sets until all immediate bases have been walked.
 static UINT
 ComputeVMIRIITFlags(const CXXBaseSpecifier *base, BaseInfo& info) {
   UINT flag = 0;
@@ -1878,10 +1882,11 @@ ComputeVMIRIITFlags(const CXXBaseSpecifier *base, BaseInfo& info) {
   const CXXRecordDecl *decl = base->getType()->getAsCXXRecordDecl();
   Is_True(decl != NULL, ("null base decl"));
   if (base->isVirtual()) {
+    // A second route to a shared virtual subobject adds a diamond,
+    // but its own nonvirtual children are still the same subobjects.
     if (!info.Add<TRUE>(decl))
-      // virtual base seen in virtual base
-      flag |= VMI_DiamondShaped;
-    else if (info.Has<FALSE>(decl))
+      return VMI_DiamondShaped;
+    if (info.Has<FALSE>(decl))
       // virtual base seen in non-virtual base
       flag |= VMI_NonDiamondRepeat;
   }

@@ -3126,11 +3126,12 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
         retw = WN_CreateComma(OPR_COMMA, mtype, MTYPE_V, blk, ldid);
       }
 
-      // Materialize the result before cleanup can release the exception object
+      // A leaf handler can need no call region. Materialize its result
+      // before end-catch releases a referenced base subobject
       // or mutate a local read by the return expression.
       WN *call_wn = NULL;
       if (TY_mtype(ret_ty) != MTYPE_V &&
-          _builder->Lang_CPP() && emit_exceptions && need_eh_region &&
+          _builder->Lang_CPP() && emit_exceptions && (in_catch_stmt || need_eh_region) &&
           WN_operator(retw) != OPR_INTCONST &&
           (in_catch_stmt || WN_operator(retw) != OPR_LDID)) {
         WN *tmp_wn = WGEN_StidTemp(ret_ty, retw, ".ret.val");

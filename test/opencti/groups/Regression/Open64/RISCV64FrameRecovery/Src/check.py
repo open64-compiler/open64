@@ -229,6 +229,42 @@ def check_call_rows(dump, assembly, folder, image):
             assert "X1=[CFA-" in row and "X8=[CFA-" in row, (name, pc, row)
 
 
+def check_bases(folder, level):
+    """Check Open64 RTTI independently of linker coalescing and execute both peers."""
+    for name in ("bases.hpp", "bases.cc"):
+        shutil.copy2(name, folder / name)
+    shutil.copy2("bases-peer.cc", folder / "peer.cc")
+    asm, whirl = compile_open64(folder, folder / "bases.cc", "lp64d",
+                                extra_flags=["-std=gnu++17", "-fPIC"], optimization=level)
+    assert "__cxa_begin_catch" in whirl and "__cxa_rethrow" in whirl
+    # A base reference must be read before its owning exception is released.
+    load = re.search(r"ILOAD .*?,Right,.*?\n.*?\.ret.val.*?\n.*?__cxa_end_catch", whirl)
+    assert load, "missing protected read of the second base"
+    # Read each Itanium VMI descriptor before weak RTTI can be coalesced
+    # with the peer. Check the signed displacement and access bits together.
+    def descriptor(name):
+        """Read only the initialized words of one class descriptor."""
+        body = asm.split("_ZTI" + name + ":", 1)[1].split("# end of initialization", 1)[0]
+        return re.findall(r"(?m)^\s*\.[48]byte\s+(\S+)", body)[2:]
+
+    assert descriptor("4Both") == ["0x0", "0x2", "_ZTI4Left", "0x2",
+                                    "_ZTI5Right", "0x802"]
+    assert descriptor("6Hidden")[-2:] == ["_ZTI5Right", "0x0"]
+    assert int(descriptor("6Repeat")[0], 0) == 1
+    assert int(descriptor("4Join")[0], 0) == 2
+    for arm in ("2V1", "2V2"):
+        fields = descriptor(arm)
+        offset_flags = int(fields[-1], 0)
+        assert fields[-2] == "_ZTI4Root" and offset_flags & 255 == 3
+        assert offset_flags >> 63 == 1
+    link_and_execute(folder, check_base_rows)
+
+
+def check_base_rows(dump, assembly, folder, image):
+    """Check the second and first base actions in source order before catch-all."""
+    check_typed_rows(dump, assembly, folder, image, ("_ZTI5Right", "_ZTI4Left", None))
+
+
 def check_typed(folder, level):
     """Test both ABI directions, local dispatch, mismatch and rethrow."""
     shutil.copy2("typed.cc", folder / "typed.cc")
@@ -243,10 +279,15 @@ def check_typed(folder, level):
         assert re.search(r"\.long\s+DW\.ref\." + name + r"-\.", asm), name
         assert asm.count("DW.ref." + name + ":") == 1
     assert '"zPLR"' in inspect_frames(folder, "open64.o")
-    link_and_execute(folder, check_typed_rows)
+    link_and_execute(folder, check_item_rows)
 
 
-def check_typed_rows(dump, assembly, folder, image):
+def check_item_rows(dump, assembly, folder, image):
+    """Preserve the original scalar and object dispatch order."""
+    check_typed_rows(dump, assembly, folder, image, ("_ZTIl", "_ZTIi", "_ZTI4Item", None))
+
+
+def check_typed_rows(dump, assembly, folder, image, handlers):
     """Verify the linked dispatch range protects the call with a typed action."""
     sections = (folder / (image + "-sections.stdout")).read_text()
     section = re.search(r"\.except_table\s+PROGBITS\s+(\w+)\s+(\w+)\s+(\w+)", sections)
@@ -266,7 +307,7 @@ def check_typed_rows(dump, assembly, folder, image):
     pos = table - base
     assert data[pos + 2] < 128
     type_base = pos + 3 + data[pos + 2]
-    for index, symbol in enumerate(("_ZTIl", "_ZTIi", "_ZTI4Item", None), 1):
+    for index, symbol in enumerate(handlers, 1):
         slot = type_base - 4 * index
         assert pos < slot and slot + 4 <= len(data)
         delta = int.from_bytes(data[slot:slot + 4], "little", signed=True)
@@ -295,7 +336,9 @@ def main():
     assert level in ("-O0", "-O1", "-O2", "-O3")
     folder = Path(case.name + ".artifacts").resolve()
     folder.mkdir()
-    if case.stem.endswith("-typed"):
+    if case.stem.endswith("-bases"):
+        check_bases(folder, level)
+    elif case.stem.endswith("-typed"):
         check_typed(folder, level)
     elif case.stem.endswith("-cleanup"):
         check_cleanup(folder, level)

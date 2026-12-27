@@ -65,3 +65,24 @@ symbols, including any padding inside their sections. The final catch-all
 entry must be zero. Both linker relaxation modes must exit zero under QEMU.
 The previous aggregate-return control checks the same header encoding with
 an empty landing pad. Cross-target comparisons in the design are by source.
+
+## Inheritance and handler lifetime
+
+Run o0-bases through o3-bases with the same runtime and configuration as
+the typed group. The test builds bases.cc with Open64 and bases-peer.cc
+with Clang++. Both see bases.hpp. Check the unlinked Open64 descriptors
+before the linker can select another weak RTTI definition. The second base
+has offset 8 and public flag 2. Its combined descriptor word is 0x802.
+Verify the linked dispatch LSDA with the same reader as the typed cases.
+
+An exit of 11 means Clang caught the right type with a bad secondary-base
+value. Codes 13 and 19 check adjusted addresses in opposite directions.
+Codes 15, 16 and 18 detect inaccessible or ambiguous matches. Code 20
+checks the original complete object after reference mutation and rethrow.
+Codes 22 and 25 check the shared virtual base, 23 checks lifetime and
+destruction, and 27 checks a null derived pointer. Code 29 checks slicing.
+A normal path and checked throw sites prevent vacuous handler passes.
+
+For lifetime review, find the Right load and .ret.val save in bases.T
+before __cxa_end_catch. Compare the protected call, pad and action in
+*-typed.txt against the linked disassembly in both relaxation modes.
