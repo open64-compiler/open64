@@ -106,3 +106,14 @@ Examine the mapped .B and independent .T with symbols and source, then
 the CG trace, object relocations, linked disassembly, unwind rows and QEMU
 command logs in the case artifacts. This unit uses synchronous exceptions
 with the normal driver. Native board tests and vectors are separate.
+
+## Partial array construction
+
+The four prefix cases protect an element constructor with a cleanup-only
+region in exercise(). The independent peer throws at each of four positions,
+after full construction, or never. It checks the original exception, number
+of attempts and exact reverse destructor sequence, including the older guard
+last. Codes 11–15 indicate missing propagation, 20–35 a changed exception,
+and 40–45 a wrong prefix or guard order. Both link modes run all six paths.
+Inspect prefix.T for .array.next, the constructor region and the handler
+load before the reverse loop. The catch belongs to the peer.

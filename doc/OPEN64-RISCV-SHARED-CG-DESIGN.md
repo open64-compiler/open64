@@ -267,3 +267,23 @@ constructor function-try-blocks, foreign exceptions, asynchronous unwinding,
 RV32 EH and physical hardware require separate qualification. The tests
 exercise ordinary nonthrowing boundaries and double throws. They do not
 specify a universal destruction trace for all termination paths.
+
+### Partial construction of automatic arrays
+
+For a fixed automatic array with a potentially throwing element constructor
+and nontrivial destruction, clang2whirl initializes .array.next to the base.
+The element call alone owns a cleanup region. Its normal continuation advances
+the cursor by the element size. A failed element never joins the completed
+prefix. The pad takes the cursor as the exclusive end of the existing reverse
+destructor loop, then releases older locals and continues dispatch or resume.
+Once the loop finishes, the lexical array destructor owns the whole array.
+The unwind loop has private labels and belongs to a single constructor pad.
+
+The cleanup-only region supplement names the handler. Its read of the local
+before assignment exposes the cursor through the existing WOPT handler chi
+and call mu. The landing pad can therefore reload construction progress even
+when the normal loop uses registers. This is shared frontend lowering at
+every level. x86-64, SimpLight and MIPS receive the same WHIRL. Target unwind
+and personality support still determine which targets can execute the test.
+Regression/Open64/RISCV64FrameRecovery uses an external observer to check
+the prefix, exception identity and lexical order without a catch in the PU.

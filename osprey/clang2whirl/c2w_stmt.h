@@ -257,10 +257,15 @@ public:
   // The function will emit constructor call
   WN *Emit_cxx_constructor_call(const clang::VarDecl *decl);
 
-  // Destruction during phase two must terminate if another exception
-  // escapes. Normal scope exits keep their enclosing lexical handlers.
+  // Give a single constructor region ownership of the reverse prefix
+  // loop. The enclosing scope registers the full array only on success.
+  WN *Protect_array_element(WN *call, clang::QualType type, ST_IDX array,
+                            ST *next, SRCPOS spos);
+
+  // During unwinding, stop at the completed prefix when next is supplied.
+  // A second exception terminates. Normal exits own the whole object.
   WN *Emit_cxx_destructor_call(clang::QualType type, ST_IDX arg_st,
-                               bool unwinding = false);
+                               bool unwinding = false, ST *next = NULL);
 
   WN *ConvertExpr(const clang::Expr *stmt, Result target = Result::nwNone());
 

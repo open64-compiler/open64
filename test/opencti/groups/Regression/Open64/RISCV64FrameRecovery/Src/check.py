@@ -283,6 +283,14 @@ def check_contract(folder, level, name):
         section = re.search(r"\[\s*(\d+)\]\s+\.data\.rel\.ro\s+PROGBITS.*\bWA\b", sections)
         assert section and re.search(r"OBJECT\s+\w+\s+\w+\s+" + section[1] + r"\s+_ZTV4Join\b", sections)
         assert re.search(r"R_RISCV_64.*_ZTI4Join", sections)
+    elif name == "prefix":
+        # The constructor's pad must read the cursor before resuming the
+        # original exception. The independent peer checks every prefix.
+        body = whirl.split("_Z8exercisev>", 1)[1].split("FUNC_ENTRY", 1)[0]
+        assert ".array.next" in body and "__cxa_begin_catch" not in body
+        assert "_Unwind_Resume" in asm and "_ZN7ElementD1Ev" in asm
+        link_and_execute(folder, check_exception_frame)
+        return
     elif name == "lifetime":
         assert "__cxa_free_exception" in asm and "_Unwind_Resume" in asm
         assert "__cxa_free_exception" in whirl and ".cxx.bind." not in whirl
@@ -420,7 +428,7 @@ def main():
     folder = Path(case.name + ".artifacts").resolve()
     folder.mkdir()
     family = case.stem.split("-", 1)[1]
-    if family in ("diamond", "lifetime", "boundary", "dynamic"):
+    if family in ("diamond", "lifetime", "boundary", "dynamic", "prefix"):
         check_contract(folder, level, family)
     elif case.stem.endswith("-bases"):
         check_bases(folder, level)

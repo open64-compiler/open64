@@ -2655,6 +2655,8 @@ WhirlExprBuilder::ConvertCXXConstCastExpr(const CXXConstCastExpr *expr) {
   return r;
 }
 
+// Only a normal constructor return commits the next array element.
+// Keep prefix cleanup private to this call, before lexical registration.
 Result
 WhirlExprBuilder::ConvertCXXConstructExpr(const CXXConstructExpr *expr,
                                           Result dest, CXXCtorType ctor) {
@@ -2723,7 +2725,17 @@ WhirlExprBuilder::ConvertCXXConstructExpr(const CXXConstructExpr *expr,
     TY_IDX ptr_ty = Make_Pointer_Type(ele_ty);
 
     WN *targ_wn = WN_kid0(WN_kid0(call_wn));
-    WN *st_wn = WGEN_StidTemp(ptr_ty, targ_wn, (".targ.iter"));
+    // A handler reads this local through the existing EH exposed-use path.
+    // A PREG suffices when no partial destruction is required.
+    const CXXRecordDecl *record = ctor_decl->getParent();
+    bool rollback = emit_exceptions && !record->hasTrivialDestructor() &&
+                    !_builder->DeclBuilder().Call_nothrow(ctor_decl) &&
+                    WN_operator(targ_wn) == OPR_LDA &&
+                    ST_sclass(WN_st(targ_wn)) == SCLASS_AUTO &&
+                    TY_kind(ST_type(WN_st(targ_wn))) == KIND_ARRAY;
+    ST *next = rollback ? Create_tmp_sym(ptr_ty, ".array.next", spos) : NULL;
+    WN *st_wn = next ? WN_Stid(Pointer_Mtype, 0, next, ptr_ty, targ_wn)
+                     : WGEN_StidTemp(ptr_ty, targ_wn, (".targ.iter"));
     WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), st_wn);
     WN_Set_Linenum(st_wn, spos);
 
@@ -2731,6 +2743,11 @@ WhirlExprBuilder::ConvertCXXConstructExpr(const CXXConstructExpr *expr,
     WN_kid0(WN_kid0(call_wn)) = ld_wn;
     WN *elem_wn = WN_Intconst(num_elem > INT_MAX ? MTYPE_I8 : MTYPE_I4,
                               num_elem);
+    if (next) {
+      WhirlStmtBuilder stmts(_builder);
+      call_wn = stmts.Protect_array_element(call_wn, expr->getType(),
+                                             WN_st_idx(targ_wn), next, spos);
+    }
     WN *parm[1] = { st_wn };
     call_wn = ConvertConstantArray(ele_ty, elem_wn, call_wn, parm, 1);
   } else if (const VariableArrayType *vat =

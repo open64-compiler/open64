@@ -880,10 +880,26 @@ WN *WhirlStmtBuilder::Emit_cxx_constructor_call(const VarDecl *decl) {
   return call_wn;
 }
 
+// The loop owns labels and can belong to only one pad. Register it
+// after building any terminal destructor region and release it as soon
+// as the element call snapshots the current PU's pending actions.
+WN *
+WhirlStmtBuilder::Protect_array_element(WN *call, QualType type, ST_IDX array,
+                                        ST *next, SRCPOS spos) {
+  WN *prefix = Emit_cxx_destructor_call(type, array, true, next);
+  Is_True(WN_operator(prefix) == OPR_BLOCK, ("expected reverse array loop"));
+  current_eh.actions.push_back(prefix);
+  WN *region = Setup_eh_region(call, spos, false);
+  current_eh.actions.pop_back();
+  return region;
+}
+
 // Build a complete-object call for a lexical exit. During phase two only
 // an escaping destructor requires a separate terminal pad.
+// Reuse the normal reverse loop for rollback. The first unconstructed
+// element is its exclusive upper bound on entry to the cleanup pad.
 WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st,
-                                               bool unwinding) {
+                                               bool unwinding, ST *next) {
   WN *arg_wn, *decl_wn, *call_wn, *index_wn = NULL;
   UINT length = 0;
 
@@ -1005,8 +1021,11 @@ WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st,
     WN *blk = WN_CreateBlock();
     ST *tmp_st = MTYPE_To_PREG(Pointer_Mtype);
     PREG_NUM tmp_ofst = Create_Preg(Pointer_Mtype, ".ptr.");
-    WN *adjust_wn = WN_Add(Pointer_Mtype, WN_COPY_Tree(arg_wn),
-                           WN_COPY_Tree(index_wn));
+    Is_True(!next || (unwinding && is_constant_array),
+            ("partial destruction requires a fixed array cleanup"));
+    WN *adjust_wn = next
+        ? WN_Ldid(Pointer_Mtype, 0, next, ST_type(next))
+        : WN_Add(Pointer_Mtype, WN_COPY_Tree(arg_wn), WN_COPY_Tree(index_wn));
 
     wn = WN_Stid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty, adjust_wn);
     WN_INSERT_BlockLast(blk, wn);
@@ -1034,6 +1053,9 @@ WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st,
 
     WN *ldid_wn = WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty);
     WN_kid0(WN_kid0(call_wn)) = ldid_wn;
+    if (unwinding && emit_exceptions &&
+        !_builder->DeclBuilder().Call_nothrow(dtor_decl))
+      call_wn = Setup_eh_region(call_wn, GetSrcPos(), false, true, true);
     WN_INSERT_BlockLast(body_blk, call_wn);
 
     WN_INSERT_BlockLast(blk, lab_wn);
@@ -2064,7 +2086,8 @@ WhirlStmtBuilder::Expand_handlers_or_cleanup(const HANDLER_INFO &handler_info)
   }
 }
 
-// Copy each saved action into its pad, then transfer to local dispatch,
+// Emit the private prefix loop before older lexical cleanups. Copy
+// reusable actions into their pads, then transfer to local dispatch,
 // terminate at the boundary or resume unwinding. Terminal pads appended
 // while visiting a throwing destructor carry no further obligations.
 // FROM == 0, implies, process the entire list. Else, skip FROM cleanups
@@ -2090,11 +2113,12 @@ WhirlStmtBuilder::Do_cleanups_for_eh(INT from)
     WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), start_wn);
     WN_Set_Linenum(start_wn, GetSrcPos());
 
-    // A failed exception initializer never transferred its storage to
-    // the runtime. Release it even when control goes to a local catch.
+    // Prefix rollback and exception storage release precede local dispatch.
     for (std::vector<WN *>::reverse_iterator action = e.actions.rbegin();
          action != e.actions.rend(); ++action)
-      if (!WN_Call_Is_Destructor(*action))
+      if (WN_operator(*action) == OPR_BLOCK)
+        WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), *action);
+      else if (!WN_Call_Is_Destructor(*action))
         WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), WN_COPY_Tree(*action));
 
     for (DTOR_ST_VECTOR::iterator j=e.cleanups->begin();
@@ -2107,7 +2131,7 @@ WhirlStmtBuilder::Do_cleanups_for_eh(INT from)
       for (std::vector<WN *>::reverse_iterator action = e.actions.rbegin();
            action != e.actions.rend(); ++action)
       {
-        if (!WN_Call_Is_Destructor(*action))
+        if (WN_operator(*action) != OPR_CALL || !WN_Call_Is_Destructor(*action))
           continue;
         WN *call = Setup_eh_region(WN_COPY_Tree(*action), GetSrcPos(),
                                   false, true, true);

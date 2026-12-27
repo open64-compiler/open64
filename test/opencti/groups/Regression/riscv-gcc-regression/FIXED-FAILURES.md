@@ -2175,3 +2175,9 @@ Counterparts by file
 * c2w_builtin.cxx uses shared WHIRL alloca and cg/whirl2ops.cxx. The x8664,
   SL and MIPS cgdwarf_targ.cxx files describe their own frames. No new
   target unwind interpreter or compiler library was required.
+
+### C++ automatic fixed-size arrays, partial construction
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Throwing in the third constructor of a four-element array skipped destruction of elements 2 and 1 (one-based). The cleanup-only reproducer returned 100 at all four levels. | The frontend used a loop PREG and registered the entire array only on completion. The protected constructor had no cleanup for the live prefix. | Advance an automatic pointer after each successful return. Protect the element call with a prefix cleanup, reuse the reverse loop and resume the original exception. The four OpenCTI prefix cases passed at -O0 through -O3 with both linker modes, including first through last failures, full success, a later throw and an older lexical guard. |
