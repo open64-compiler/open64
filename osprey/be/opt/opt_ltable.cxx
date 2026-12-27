@@ -94,7 +94,8 @@
 
 // ===================================================================
 // Bottom-up traversal of CODEREP nodes in a statement to create
-// occurrence list for LPRE
+// occurrence list for LPRE. Number every statement, but leave inline
+// assembly operands intact so immediate constraints survive emission.
 // ===================================================================
 void
 ETABLE::LPRE_bottom_up_stmt(STMTREP *stmt)
@@ -106,6 +107,8 @@ ETABLE::LPRE_bottom_up_stmt(STMTREP *stmt)
   Is_Trace_cmd(Tracing(),stmt->Print(TFile));
   
   stmt->Set_stmt_id(Cfg()->Get_stmt_id());
+  if (stmt->Opr() == OPR_ASM_STMT)
+    return;
 
   // for each statement see if they have a rhs and lhs and traverse
   // any expressions there

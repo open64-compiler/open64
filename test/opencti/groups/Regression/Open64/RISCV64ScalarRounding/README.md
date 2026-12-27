@@ -68,3 +68,16 @@ Its one-based failure exit identifies the comparison in the retained
 `caller.s`. The original `foo_float16` has no externally visible result.
 Check its 32 volatile stores in WHIRL and assembly and call it under QEMU.
 The separate pointer probe checks the stored value and neighboring bytes.
+
+## Mixed LP64D returns at -O2
+
+The two o2-pr96759 cases use the original gcc.target/riscv/pr96759.c and
+g++.target/riscv/pr96759.C from the same testsuite root. The manifest pins
+both inputs. The C++ check uses GNU++17 and the exception-free campaign
+profile. Full RV64 exception tables are outside this profile.
+
+Each executable links the unmodified caller or initializer against a separate
+GCC-built callee. The freestanding peer invokes the C entry or the C++
+constructor, checks the call count, and checks the signed integer and double
+in the destination. QEMU exit codes 1, 2 and 3 identify a call-count,
+integer-field or double-field mismatch. The GCC caller runs as a control.

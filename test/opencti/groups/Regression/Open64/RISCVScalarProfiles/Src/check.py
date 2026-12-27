@@ -1,4 +1,4 @@
-"""Qualify scalar GCC source profiles through Open64's standard driver at -O0."""
+"""Qualify scalar GCC source profiles through Open64's standard driver at -O0 and the Zicbop scheduler at -O2."""
 import collections
 import hashlib
 import json
@@ -63,7 +63,7 @@ def main():
     source = Path(shutil.copyfile(source, folder / source.name))
     target = next(flag.split("=", 1)[1] for flag in spec["options"] if flag.startswith("-march="))
     abi = next(flag.split("=", 1)[1] for flag in spec["options"] if flag.startswith("-mabi="))
-    flags = [*spec["options"], "-O0", "-ffreestanding", "-fno-stack-protector"]
+    flags = [*spec["options"], spec.get("optimization", "-O0"), "-ffreestanding", "-fno-stack-protector"]
     if spec.get("run_apply") and abi == "ilp32d":
         flags.append("-DHARD_FLOAT")
     gcc = os.environ["OPEN64_RV32_GCC"]
@@ -72,6 +72,8 @@ def main():
           "-I" + os.environ["OPEN64_GCC_RISCV_COMPAT_INCLUDE"],
           "-Yf," + os.environ["OPEN64_RV32_FRONTEND_DIR"],
           "-Yb," + os.environ["OPEN64_RV32_PHASE_DIR"], "-Wb,-tt14:0xffffffff,-tt54:3"]
+    if spec.get("optimization") == "-O2":
+        cc.append("-Wb,-tt52:1")
     expected = spec["errors"]
     _, gcc_diag = run(folder, "gcc", [gcc, *flags, "-S", source.name, "-o", "gcc.s"], bool(expected))
     _, cc_diag = run(folder, "open64", [*cc, source, "-o", "open64.s"], bool(expected))
@@ -82,6 +84,10 @@ def main():
     else:
         stem = source.stem
         trace = folder / (stem + ".t")
+        # A completed local schedule must issue all three hint kinds.
+        if spec.get("optimization") == "-O2":
+            for hint in ("prefetch_i", "prefetch_r", "prefetch_w"):
+                assert re.search(r"(?m)^Cycle:.*\b" + hint + r"\b", trace.read_text()), hint
         assert "Register Assignment for BB" in trace.read_text()
         trace.rename(folder / (stem + ".cg.t"))
         run(folder, "whirl", [os.environ["OPEN64_RV32_IR_B2A"], "-st", "-src", stem+".B", stem+".T"])

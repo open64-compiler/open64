@@ -1036,8 +1036,12 @@ extern void Generate_Return_Address(void);
     Check_for_Dump ( TP_FIND_GLOB, NULL );
   }
 
-  CFLOW_Optimize(CFLOW_UNREACHABLE, "CFLOW (GPO pass)");
-  CG_PerformGPO(CG_GPO::GPO_Before_RA);
+  // GPO builds whole-procedure SSA and dominators. Keep its optional
+  // CFLOW preparation and global optimization at the same level.
+  if (CFLOW_Optimization_Level_Allows_CFG_Changes()) {
+    CFLOW_Optimize(CFLOW_UNREACHABLE, "CFLOW (GPO pass)");
+    CG_PerformGPO(CG_GPO::GPO_Before_RA);
+  }
   GRA_LIVE_Recalc_Liveness(region ? REGION_get_rid( rwn) : NULL);	
   GRA_LIVE_Rename_TNs();
 
@@ -1062,7 +1066,7 @@ extern void Generate_Return_Address(void);
   }
 
   // Optimize control flow (first pass)
-  if (CG_opt_level > 0 && CFLOW_opt_before_cgprep) {
+  if (CFLOW_Optimization_Level_Allows_CFG_Changes() && CFLOW_opt_before_cgprep) {
     // Perform all the optimizations that make things more simple.
     // Reordering doesn't have that property.
     CFLOW_Optimize(  (CFLOW_ALL_OPTS|CFLOW_IN_CGPREP)
@@ -1810,7 +1814,7 @@ extern void Generate_Return_Address(void);
 #else // TARG_NVISA
 
   // Optimize control flow (first pass)
-  if (CG_opt_level > 0 && CFLOW_opt_before_cgprep) {
+  if (CFLOW_Optimization_Level_Allows_CFG_Changes() && CFLOW_opt_before_cgprep) {
     // Perform all the optimizations that make things more simple.
     // Reordering doesn't have that property.
     CFLOW_Optimize(  (CFLOW_ALL_OPTS|CFLOW_IN_CGPREP)

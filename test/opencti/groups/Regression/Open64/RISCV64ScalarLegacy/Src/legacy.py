@@ -1,4 +1,4 @@
-"""Qualify GNU scalar operands, dynamic argument forwarding and Zbkb at -O0."""
+"""Qualify GNU scalar operands, dynamic argument forwarding and Zbkb at -O0 and the Zicbop scheduler at -O2."""
 import hashlib
 import json
 import os
@@ -45,7 +45,7 @@ def assemble(folder, label, target, abi):
 
 
 def main():
-    """Pin the original GCC source, compile both objects and execute defined probes."""
+    """Compile the pinned profile and run only the defined execution probes."""
     case = Path(sys.argv[1])
     assert case.read_text().strip() == case.stem
     spec = json.loads(Path("inputs.json").read_text())[case.stem]
@@ -59,7 +59,7 @@ def main():
     source = Path(shutil.copyfile(source, folder / source.name))
     for peer in ("atomic-peer.c", "pack-peer.c", "apply-peer.c", "pic-peer.c"):
         shutil.copyfile(peer, folder / peer)
-    flags = ["-O0", "-march=" + arch, "-mabi=" + abi,
+    flags = [spec.get("optimization", "-O0"), "-march=" + arch, "-mabi=" + abi,
              "-std=gnu89" if kind == "apply-original" else "-std=gnu11",
              "-ffreestanding", "-fno-stack-protector"]
     if kind == "pic":
@@ -75,6 +75,8 @@ def main():
           "-I" + os.environ["OPEN64_RV64_LLVM_LIBC_INCLUDE"],
           "-Yf," + os.environ["OPEN64_RV64_FRONTEND_DIR"],
           "-Yb," + os.environ["OPEN64_RV64_PHASE_DIR"], "-Wb,-tt14:0xffffffff,-tt54:3"]
+    if spec.get("optimization") == "-O2":
+        cc.append("-Wb,-tt52:1")
     build = run(folder, "open64", [*cc, source, "-o", "open64.s"])
     if kind == "atomic":
         # GCC accepts the operand and Open64 diagnoses it as a warning by
@@ -87,6 +89,10 @@ def main():
         assert not (strict / "strict.s").exists() and not list(strict.glob("*.B"))
     stem = source.stem
     trace = folder / (stem + ".t")
+    # A completed local schedule must issue all three hint kinds.
+    if spec.get("optimization") == "-O2":
+        for hint in ("prefetch_i", "prefetch_r", "prefetch_w"):
+            assert re.search(r"(?m)^Cycle:.*\b" + hint + r"\b", trace.read_text()), hint
     assert "Register Assignment for BB" in trace.read_text()
     trace.rename(folder / (stem + ".cg.t"))
     run(folder, "whirl", [os.environ["OPEN64_RV64_IR_B2A"], "-st", "-src",

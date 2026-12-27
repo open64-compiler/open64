@@ -597,5 +597,39 @@
     "options": [
       "-OPT:wn_simp=off"
     ]
+  },
+  "o1-extrema-lp64": {
+    "runtime": "scalar-o1",
+    "family": "extrema",
+    "abi": "lp64"
+  },
+  "o1-extrema-lp64d": {
+    "runtime": "scalar-o1",
+    "family": "extrema",
+    "abi": "lp64d"
+  },
+  "o1-record-lp64": {
+    "runtime": "scalar-o1",
+    "family": "record",
+    "abi": "lp64"
+  },
+  "o1-record-lp64d": {
+    "runtime": "scalar-o1",
+    "family": "record",
+    "abi": "lp64d"
+  },
+  "cflow-scope-lp64d": {
+    "runtime": "cflow-scope",
+    "abi": "lp64d"
+  },
+  "o2-pr96759-c": {
+    "runtime": "aggregate-return",
+    "source": "gcc.target/riscv/pr96759.c",
+    "sha256": "94405cb53d783a5b2692e193d423cbe79cc9d1160c9c8159d5bb4747bce3720d"
+  },
+  "o2-pr96759-cxx": {
+    "runtime": "aggregate-return",
+    "source": "g++.target/riscv/pr96759.C",
+    "sha256": "4bbb298e0dd134b7507f6d7e25c8c3796e98dbc8d66ced82dabaff436a66faa5"
   }
 }

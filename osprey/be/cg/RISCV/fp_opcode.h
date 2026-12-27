@@ -23,8 +23,8 @@ static inline TOP RV64_Floating_Binary_TOP(OPCODE opcode)
     case OPR_SUB: return single ? TOP_fsub_s : TOP_fsub_d;
     case OPR_MPY: return single ? TOP_fmul_s : TOP_fmul_d;
     case OPR_DIV: return single ? TOP_fdiv_s : TOP_fdiv_d;
-    case OPR_MIN: return single ? TOP_fmin_s : TOP_UNDEFINED;
-    case OPR_MAX: return single ? TOP_fmax_s : TOP_UNDEFINED;
+    case OPR_MIN: return single ? TOP_fmin_s : TOP_fmin_d;
+    case OPR_MAX: return single ? TOP_fmax_s : TOP_fmax_d;
     case OPR_EQ:
     case OPR_NE: return single ? TOP_feq_s : TOP_feq_d;
     case OPR_LT:

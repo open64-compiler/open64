@@ -2267,6 +2267,7 @@ EBO_Load_Flow_Safe(OP *ld_op, BB* ld_bb, BB *cmp_bb)
 
 /* 
  * Iterate through a Basic Block and build EBO_TN_INFO entries.
+ * Constant branch resolution may alter the CFG only at PU-level optimization.
  */
 static BOOL
 Find_BB_TNs (BB *bb)
@@ -2927,8 +2928,10 @@ Find_BB_TNs (BB *bb)
            /* If we remove a conditional branch and alter the flow, we
               may have created dead code that could cause later processing
               to get into trouble. This needs to be looked into. */
-            op_replaced = Resolve_Conditional_Branch (op, opnd_tn);
-            rerun_cflow |= op_replaced;
+            if (CFLOW_Optimization_Level_Allows_CFG_Changes()) {
+              op_replaced = Resolve_Conditional_Branch (op, opnd_tn);
+              rerun_cflow |= op_replaced;
+            }
           } else if (OP_results(op) >= 1) {
             op_replaced = Fold_Constant_Expression (op, opnd_tn, opnd_tninfo);
           }
@@ -3234,6 +3237,8 @@ static int removed_ops = 0;
 static
 void EBO_Remove_Unused_Ops (BB *bb, BOOL BB_completely_processed)
 /* -----------------------------------------------------------------------
+ * Remove operations with unused results from the current block when their
+ * effects and liveness permit deletion. Control transfers are retained.
  * -----------------------------------------------------------------------
  */
 {
@@ -3288,7 +3293,9 @@ void EBO_Remove_Unused_Ops (BB *bb, BOOL BB_completely_processed)
     }
 
     rslt_count = OP_results(op);
-    if (rslt_count == 0) goto op_is_needed;
+    // A control transfer remains necessary even if a modeled link result
+    // is unused. Only explicit branch resolution can alter the CFG.
+    if (rslt_count == 0 || OP_xfer(op)) goto op_is_needed;
 #ifdef TARG_IA64
     for (int i = 0; i < rslt_count ; i++) {
       if (OP_result(op,i) == RA_TN) goto op_is_needed;
@@ -3662,7 +3669,9 @@ op_is_needed:
 /* ===================================================================== */
 
   
-/* 
+/*
+ * Process this block and extend the EBO region across eligible successor
+ * edges only at PU-level optimization. Restore the saved EBO state on exit.
  */
 static
 void
@@ -3692,11 +3701,12 @@ EBO_Add_BB_to_EB (BB * bb)
  /* Add this block to the current Extended Block (EB). */
   normal_conditions = Find_BB_TNs (bb);
   if (normal_conditions &&
+      CFLOW_Optimization_Level_Allows_CFG_Changes() &&
 #ifdef KEY
       !EBO_optimize_single_BB &&
 #endif
       !CG_localize_tns) {
-   /* Walk through the successors, trying to grow the EB. */
+   /* Only PU-level optimization may grow the EB across CFG edges. */
     FOR_ALL_BB_SUCCS(bb, succ_list) { 
       BB *succ = BBLIST_item(succ_list);
 

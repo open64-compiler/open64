@@ -1914,3 +1914,143 @@ Zfh/Zhinx/Zfa and LP64F qualification and vector work remain deferred.
 
 Reviewable evidence and the per-case ledger are retained at
 `artifacts/review/riscv/shared-cg/scalar-binary16-o1/sha256-736a7be820b39c4e219812f94377fc91344d05ff767fd5792f2b0f02c323da54`.
+
+## Scalar -O1 shared CG recovery
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `pr114639-1.c`, `pr114639-3.c` failed in shared dependence analysis at the qualified GNU89 profiles. | The RV64 `CGTARG_Mem_Ref_Bytes` hook omitted F4/F8 loads and stores. Shared EBO and scheduling could not determine the reference size. | Return four bytes for `flw/fsw` and eight for `fld/fsd`, following SL/MIPS `lwc1/swc1` and `ldc1/sdc1`. Both original cases and all four defined GNU apply QEMU checks pass. |
+| `cmo-zicbop-1.c`, `cmo-zicbop-2.c` failed in the scheduler at their required Zicbop profiles. | The shared prefetch operand lookup assumed a leading hint operand, while RISC-V has base and offset only. | Use the generated operand-use table for prefetch. SL/MIPS retains hint/base/offset positions and RV64/RV32 uses base/offset positions. Both original assembly checks pass, and the pointer-based functions run using valid buffers under QEMU. |
+| `call-with-empty-struct-float.C` reported an incorrect register class during assembly. | VHO changed an FP-containing small `MPARM` into a U8 value while shared argument classification still assigned its F4 field to a floating register. | Reuse VHO's existing MIPS/x86-64 recursive floating-field guard, including empty-record handling. Preserve the aggregate carrier. The original LP64D fixture passes QEMU, as do the reduced LP64D FP and LP64 integer record controls. |
+| `smax.c`, `smax-ieee.c`, `smin.c`, and `smin-ieee.c` failed at F8 extrema expansion. | VHO introduced F8 MIN/MAX unconditionally for the conditional pattern, and RV64 expansion covered only F4. Strict conditionals may select different NaN and signed-zero operands. | Preserve strict compare/select in VHO and permit the floating MIN/MAX rewrite only with explicitly relaxed IEEE semantics. Add F8 operations through the standard generated F4/F8 target descriptions and expansion path. All original cases compile, strict bitwise QEMU checks pass, and relaxed assembly contains both F4 and F8 extrema instructions. |
+| Strict extrema initially compiled at `-O1` but returned the wrong value under QEMU. | The shared EBO dead-result pass removed `jal x0` because its modeled destination was unused. The jump to the join block remained semantically essential; the other arm overwrote the result. SL/MIPS direct jumps have no result and were already retained by the result-count check. | Retain control transfers in shared EBO unused-result deletion independently of result liveness. Explicit branch resolution owns control-flow mutation. The `-O0` and `-O1` QEMU checks pass, and the O1 assembly retains the join branch. |
+
+The final 935-case frozen GCC 13.3.0 scalar `-O1` comparison improved
+from 805 to 810 mutual passes relative to PR #318. The remaining 55
+raw GCC-pass/Open64-fail cases were replayed at their qualified profiles:
+44 pass and 11 CORE-V assembly-count differences remain. No compiler
+failure remains in that group. The 59 qualified tests (including the
+four existing apply runtime probes) and six runtime OpenCTI cases were
+replayed on the final candidate. Four additional focused checks also
+passed with optional CFLOW disabled. All 63 QEMU executions passed.
+The 3,124 vector workloads remain deferred.
+
+The strict smax function's mapped post-VHO text is identical at O0 and
+O1. Relaxed smax selects F8MAX at O1. The aggregate trace preserves MPARM
+and MMLDID through VHO. The validation-only backend snapshot producer
+uses the existing mapped WHIRL writer, with independently reopened traces.
+
+The project guide now explicitly requires optimization-independent lowering
+and CFG-preserving basic-block-local O1 optimization. The existing shared CG
+first optional CFLOW invocation still runs at `CG_opt_level > 0`; phase
+scheduling and mandatory CFG maintenance require a separate all-target
+scope audit. These scalar fixes pass without optional CFLOW. Exploratory
+LP64 FP/empty-record passing and default exception-enabled C++ processing
+fail at O0 even in the frontend-only baseline and remain outside this
+qualified nine-case recovery.
+
+The complete per-case results, three-column ledger, diffs, generated tables,
+QEMU commands, mapped images, and source-interleaved traces are at
+`artifacts/review/riscv/shared-cg/scalar-o1-cg-recovery/sha256-0e29ed6a0d1ed36897ccc772042e23b517e9793def56e2d0d6d74c38f8d4ce7f`.
+
+## Shared CFLOW scheduling at -O2 and above
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| Optional CFLOW could execute at `-O0` or `-O1`. | The pre-GPO cleanup was unconditional; the first scheduled CFLOW pass required a CG level greater than zero; the common entry relied solely on the enable flag. | Gate shared `CFLOW_Optimize`, its early scheduled calls, and whole-procedure GPO on both the PU and effective CG optimization levels being at least 2. SimpLight and MIPS use the same CFLOW entry. Maintain mandatory CFG initialization, liveness, register allocation and target-specific branch fixups. |
+| EBO could resolve constant conditional branches or extend analysis across successive basic blocks at `-O1`. | EBO's conditional branch resolver and successor traversal lacked the same scope test. | Apply the shared scope predicate to branch resolution and cross-block growth. Preserve basic-block-local EBO. The long-branch test passes at O0 and O1; the CG-only O2 trace confirms optional CFLOW executes at O2. Optional CFLOW remains disabled at O1 with `-CG:opt_level=2`. |
+| Eleven qualified CORE-V O1 assembly-count checks differ from their GCC oracles. | The tests expect specified instruction counts; Open64 and GCC select different sequences. QEMU 7.2.22 lacks the XCValu and XCVmac CPU properties required for executing the retained custom instructions. | All eleven compile. Retain the assembly checks and separate QEMU differential evidence. At O0 both compilers' eleven binaries trap; at O1 ten GCC binaries execute while all eleven Open64 binaries and one GCC binary trap. No paired CORE-V result comparison was possible. A supported emulator or hardware is required for semantic verification. |
+
+The same 935 scalar case identities were run at each of `-O0` and `-O1`
+using 53 native Java dTM jobs per level. The frozen comparison at both
+levels has 810 mutual passes, 55 GCC-pass/Open64-fail, 10 Open64-only
+passes, and 60 mutual failures. No per-case Open64 compilation verdict
+changed between O0 and O1 or from the prior same-level compiler. The 55
+profile-sensitive mismatches and four additional GNU apply controls
+were replayed in qualified configurations. All 59 qualified O0 checks
+pass. At O1, 48 pass and the eleven compile-success assembly-count
+checks described above differ. All seven focused runtime OpenCTI checks
+and all 55 ordinary QEMU executions pass. The 44 additional CORE-V
+execution attempts are retained separately. Vector extensions and a full
+O2 campaign remain deferred.
+
+The shared phase trace at both O0 and O1 contains zero optional CFLOW
+passes even with `-CG:cflow=on`. The independent GCC caller verifies
+both paths of a conditional branch spanning more than 4096 bytes, with
+values 42 and 554. The required long jump is present at both levels. The
+CG-only O2 phase control records the expected CFLOW passes.
+
+The complete comparison, source diffs, QEMU command receipts, mapped
+WHIRL, source-interleaved text, and native CG traces are retained at
+`artifacts/review/riscv/shared-cg/cflow-o2-scope/sha256-543714970ddb385e4efa44e7652282f11d04f35bb24f2e589dd8b8f8758ff703`.
+
+## RV64 scalar -O2 shared CG recovery (5571eb37)
+
+| Symptom | Root cause | Resolution |
+|---|---|---|
+| 17 atomic fixtures report a nonconstant order at CG expansion. | WOPT gives repeated constants a PREG home. The shared order reader only recognized a direct INTCONST. | Resolve a matching direct INTCONST home before validation, following SL exp_slintrn. All 17 compile. Runtime orders and invalid failure orders still diagnose at O0 through O2. |
+| li.c loses its inline assembly immediate. | Constant PRE visits assembly inputs without preserving the immediate constraint. | Shared LPRE numbers the statement then skips assembly operands for all targets including SL. The immediate survives and ordinary C constants still undergo PRE. QEMU passes at all three levels. |
+| Eight floating extrema fail during SELECT expansion. | WOPT produces a floating result and the RISC-V SELECT hook rejected floating arms. | Follow SL and MIPS Expand_Select dispatch. Select raw FP bits with the existing integer mask and restore the result register class. All eight compile. LP64 and LP64D extrema pass 16 QEMU runs across both compilers. |
+| inline-atomics-3.c and inline-atomics-4.c aborted at O2 in the first fetch-and comparison. | COPYPROP widened raw signed byte and halfword initializers to 255 and 65535. The old atomic value correctly sign-extended to -1. | Resolved in 75c5b15f. Decode the narrow typed initializer with Targ_To_Host before Host_To_Targ builds the promoted constant. Both cases pass QEMU at O0 through O3. |
+
+OpenCTI scalar screen at RV64GC/LP64D -O2 recovered 26 of 935 with zero
+new compile failures against b45c33b81f. Open64 emitted 818 distinct
+objects. Of 117 failures, 57 passed GCC and 60 failed both compilers.
+Separate QEMU fixtures passed 19 of 21 runs in addition to the 16 extrema
+runs. Nine expected-error controls passed. The two diagnostic reruns with
+constant PRE disabled are excluded from those counts.
+
+Review evidence under artifacts/review/riscv/shared-cg/rv64-o2-asm-select/
+uses comparison.csv SHA-256
+`77657856952f20be09b933271579cd46a160061c665ac4c7660cc8c52a515b67`.
+
+### Focused rerun after signed widening (75c5b15f)
+
+The 935-case compile screen above predates the initializer fix. All six
+inline-atomics fixtures (3 through 8) and a signed/unsigned boundary control
+passed 28/28 RV64 QEMU runs across O0 through O3. A separate non-atomic
+reproducer passed O0 through O2. The optimized WHIRL now carries -1 for
+each signed comparison while unsigned controls retain 255 and 65535.
+Both OpenCTI extrema cases passed on LP64 and LP64D, including eight
+Open64 and eight reference QEMU runs. Cross-target review covered the
+typed constant readers in SimpLight, MIPS, x86-64, IA64, NVISA, Loongson
+and PPC32. Runtime evidence covers RV64.
+
+Review evidence under artifacts/review/riscv/shared-cg/narrow-initializer-promotion/
+uses review.md SHA-256
+`480fa8000a830697157f3a09b6816efb847bd56c39420b0db3b3a1556500ad26`.
+
+### RV64GC -O2 aggregate call results (6b168603, ff5f2660, e63db36e)
+
+| Symptom | Root cause | Resolution |
+|---|---|---|
+| Both pr96759.c and pr96759.C stopped in WOPT while building the call AUX table. | Reconstructing a TY from MTYPE_M erased the record fields before ABI classification. A single aggregate PREG could not represent a mixed result. | Use the direct function or indirect WHIRL prototype for aggregate-valued calls and enter each classified result PREG with its own type. LP64D uses a0 and fa0. The common path leaves scalar and lowered void calls intact. |
+| The C++ global initializer called the producer but lost both stores at -O2. | The synthetic function had no explicit return after its guards. Exit memory uses were absent during dead store elimination. | Emit the same void return used by adjacent synthetic functions. The caller stores the integer at offset 0 and the double at offset 8. |
+| The additional exception-enabled driver probe crashed in EH range pruning. | The shared parent visitor fell off the end of a bool function. | Give the mutating visitor a void result. The driver now reports the existing unsupported RV64 exception-table diagnostic. This profile remains outside the two passing campaign cases. |
+
+The frozen scalar recipes produced two RV64 LP64D objects. OpenCTI
+o2-pr96759-c and o2-pr96759-cxx both passed at -O2. Four QEMU executions
+passed, covering Open64 and GCC callers linked separately against a
+GCC-built peer. The GNU++17 runtime check uses the campaign's exception-free
+mapping. Fifteen additional RV64 QEMU executions passed across -O0, -O1
+and -O2. Each checked both direct and indirect calls for one of five
+layouts, including reversed fields, hidden storage and a scalar control.
+These are targeted results against the two GCC-pass/O1-pass O2 failures.
+
+Evidence under artifacts/review/riscv/shared-cg/rv64-o2-record-calls/
+uses review.md SHA-256
+`5b536aed9fc37d9055913c3eb910591707cdc4a42ecb1e2518d92a6a8cc5ccc1`.
+
+## Scalar Zicbop scheduling at `-O2`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `cmo-zicbop-1.c` (RV64GC_Zicbop/LP64) and `cmo-zicbop-2.c` (RV32GC_Zicbop/ILP32) stalled in the hyperblock scheduler. Both exceeded 12 seconds at `-O2` and `-O3` with identical saved inputs. Disabling local scheduling cleared both `-O2` stalls. | The generic scheduling machine used the sibling RV64GCV subset. The generator replaced all three prefetch rows with dummy reservations. The scheduler could never issue those candidates. | Select `generic_zicbop` on both widths using the existing one-issue model and retain the requested ISA and ABI. Like SimpLight and MIPS prefetch operations, each hint reserves issue at cycle zero. Both OpenCTI cases now schedule and emit one instruction, four read and four write hints apiece. |
+
+OpenCTI passed 51/51 RV64 and 19/19 RV32 checks, including
+`cmo-zicbop-1-lp64-o2` and `cmo-zicbop-2-o2`. All 96 suite QEMU
+executions passed. Separately, 14/14 focused QEMU checks passed across both
+widths. Eight replayed saved WHIRL at backend levels `-O0` through `-O3`,
+four ran the pointer functions from OpenCTI Open64 and GCC objects, and two
+used mapped buffers for all three hints. The original address-1 function
+received static checks only. QEMU establishes execution, not cache performance.
