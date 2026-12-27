@@ -119,6 +119,17 @@ BOOL Is_dtor_call_stack_empty();
 
 bool Maybe_do_eh_cleanups();
 
+// The current PU owns these unwind-only templates. Save the depth before
+// acquiring a resource, then disarm to that depth on successful transfer.
+size_t EH_action_depth();
+
+// Begin and end a function's escape policy. Nested lexical handlers
+// resolve their own matches before the outer boundary can terminate.
+void EH_enter_function(bool nonthrowing);
+void EH_leave_function();
+void EH_register_cleanup(WN *call);
+void EH_release_cleanups(size_t depth);
+
 namespace wgen {
 
 class WhirlBuilder;
@@ -157,7 +168,6 @@ private:
   
   void Pop_scope_and_do_cleanups();
 
-  void SetEHRegionForCall(WN *blk, WN *wn);
 
   WN *ConvertContinueStmt(const clang::ContinueStmt *stmt);
 
@@ -236,6 +246,10 @@ private:
   void Gen_dealloca(ST *alloca_st, vector<ST*> *vars);
 
 public:
+  // Move this statement or block into the owning PU's destination, using
+  // the marked calls and current cleanup snapshot for protected edges.
+  void SetEHRegionForCall(WN *blk, WN *wn);
+
   WN *ConvertStmt(const clang::Stmt *stmt);
   
   WN *ConvertCompoundStmt(const clang::CompoundStmt *stmt, ST_IDX st_idx = ST_IDX_ZERO);
@@ -243,14 +257,19 @@ public:
   // The function will emit constructor call
   WN *Emit_cxx_constructor_call(const clang::VarDecl *decl);
 
-  // The function will emit destructor call
-  WN *Emit_cxx_destructor_call(clang::QualType type, ST_IDX arg_st);
+  // Destruction during phase two must terminate if another exception
+  // escapes. Normal scope exits keep their enclosing lexical handlers.
+  WN *Emit_cxx_destructor_call(clang::QualType type, ST_IDX arg_st,
+                               bool unwinding = false);
 
   WN *ConvertExpr(const clang::Expr *stmt, Result target = Result::nwNone());
 
   void Build_eh_type_info();
 
-  WN *Setup_eh_region(WN *wn, SRCPOS spos, bool for_unwinding, bool is_dtor_or_ctor_call = FALSE);
+  // Protect a call using the current lexical policy, a resume edge or
+  // a terminal cleanup edge. The caller transfers the call into the region.
+  WN *Setup_eh_region(WN *wn, SRCPOS spos, bool for_unwinding,
+                      bool is_dtor_or_ctor_call = false, bool terminal = false);
 
   void Do_handlers(INT cleanups = 0);
 

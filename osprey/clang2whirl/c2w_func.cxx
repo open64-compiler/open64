@@ -174,9 +174,11 @@ Setup_entry_for_eh(void)
                     New_INITO(ST_st_idx(etable), exc_ptr_iv));
 }
 
+// Build the normal subobject call or a detached unwind template using
+// the same this/field addressing. The caller owns placement of the latter.
 WN *
 WhirlFuncBuilder::EmitDestructorCall(const CXXDestructorDecl *decl,
-                                       CXXDtorType dtor, UINT32 field_id)
+                                       CXXDtorType dtor, UINT32 field_id, bool cleanup)
 {
   // add destructor to deferred list if not handled before
   GlobalDecl gd(decl, dtor);
@@ -198,7 +200,7 @@ WhirlFuncBuilder::EmitDestructorCall(const CXXDestructorDecl *decl,
   WN_kid0(ret) = WGEN_CreateParm(WN_rtype(ld_wn), ld_wn, this_ty);
   WN_set_kid_count(ret, 1);
 
-  if (emit_exceptions) {
+  if (emit_exceptions && !cleanup) {
     WhirlStmtBuilder stmt_bldr(_builder);
     ret = stmt_bldr.Setup_eh_region(ret, GetSrcPos(),
                                     false /* for_unwinding */,
@@ -894,6 +896,12 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
     args.push_back(std::pair<WN *, TY_IDX>(ldid, fty_idx));
   }
 
+  // The current PU retains completed subobjects only until construction
+  // commits. Normal destruction remains the complete object's job.
+  EH_enter_function(emit_exceptions && _builder->Lang_CPP() &&
+                    _builder->DeclBuilder().Call_nothrow(decl));
+  const size_t initial_depth = EH_action_depth();
+  WhirlStmtBuilder eh(_builder);
   // call field's constructor from initializer list, which is the order of declaration
   if (append_this && isa<CXXConstructorDecl>(decl)) {
     const CXXConstructorDecl *ctor_decl = cast<CXXConstructorDecl>(decl);
@@ -904,6 +912,7 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
     const CXXBaseSpecifier * base_spec = NULL;
     bool handle_vtable = false;
     for (const CXXCtorInitializer *I : ctor_decl->inits()) {
+      base_spec = NULL;
       // get field id
       UINT32 field_id = 0;
       if (I->isBaseInitializer()) {
@@ -1022,6 +1031,7 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
       }
 
       // push a block for code emitted in converting sub expr
+      Mark_call_region(CALL_REGION_STACK_MARK);
       WN *blk = WhirlBlockUtil::nwBlock();
       if (ctor_expr != NULL) {
         CXXCtorType ctor = base_spec ? CXXCtorType::Ctor_Base
@@ -1049,7 +1059,24 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
         WN_INSERT_BlockLast(blk, init_wn);
       }
 
-      if (!WN_block_empty(blk)) WN_INSERT_BlockLast(body, blk);
+      // Protect evaluation and the constructor with the OLD prefix.
+      // Its own destructor is valid only on the successful continuation.
+      if (emit_exceptions && Check_call_region())
+        eh.SetEHRegionForCall(body, blk);
+      else if (!WN_block_empty(blk))
+        WN_INSERT_BlockLast(body, blk);
+      Unmark_call_region();
+
+      const CXXRecordDecl *part = init->getType()->getAsCXXRecordDecl();
+      if (emit_exceptions && part && part->hasNonTrivialDestructor() &&
+          part->getDestructor() && (base_spec || I->isMemberInitializer())) {
+        WN *cleanup = EmitDestructorCall(part->getDestructor(),
+                                         base_spec ? CXXDtorType::Dtor_Base
+                                                   : CXXDtorType::Dtor_Complete,
+                                         field_id, true);
+        WN_Set_Linenum(cleanup, srcpos);
+        EH_register_cleanup(cleanup);
+      }
     }
     // initial vtable field
     if (!handle_vtable &&
@@ -1095,6 +1122,8 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
   else {
     Is_True(false, ("Other kind of func body"));
   }
+
+  EH_release_cleanups(initial_depth);
 
   // call field's destructor in the inverted order of declaration
   if (append_this && isa<CXXDestructorDecl>(decl)) {
@@ -1168,6 +1197,7 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
     if (emit_exceptions)
       stmt_bldr.Build_eh_type_info();
   }
+  EH_leave_function();
 
   WhirlBlockUtil::popCurrentBlock();
   PopCurrentEntryWN();

@@ -2142,3 +2142,36 @@ The independent default-inlining check passed 8/8 more. Replacing only the
 frontend with the parent compiler on the final fixture reproduced exit 11 in
 8/8 baseline runs. Each pair comprises one relaxed and one unrelaxed image.
 All results are scalar RV64GC emulation with the existing LP64 controls.
+
+## RV64 C++ construction, rollback, termination and dynamic frames
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The Open64 virtual diamond compiled, but LLD rejected absolute references from its vtable in a PIE. | The RV64 constant section lacked a writable relocation phase. | Select .data.rel.ro through the existing shared allocator and RV64 section table. Verify the actual vtable section, adjusted address on both paths and rethrow to Clang. |
+| A failed member initializer left the successful base alive. The parent returned 32. | A protected call saw the lexical scope without the completed constructor prefix. | Snapshot completed direct bases and members at each call. Destroy the prefix in reverse order only when the exception escapes. Check all four failure points and normal destruction. |
+| A failed thrown-object constructor could destroy an unconstructed temporary or leak exception storage. | Initialization and runtime ownership transfer shared a cleanup lifetime. | Construct in ABI storage and free it on failed initialization before local or external dispatch. Transfer ownership only on success. Wrappers check the two failed allocations and one successful object. |
+| An int escaped noexcept or a second exception reached the caller during cleanup. The parent returned 73. | A missing terminal action let the search pass the function or reuse lexical handlers while unwinding. | Try local handlers first, enforce the nonthrowing boundary and give a throwing phase-two destructor its own terminal pad. Keep declared nonthrowing cleanups on their direct path. |
+| A dynamically aligned frame left an unresolved alloca_with_align call. | The builtin fell through to an external call before the normal dynamic frame path. | Use the existing alloca operator and round the result inside its allocation. Verify the frame pointer CFA at the linked call and pad, register saves, alignment and resume. |
+| Prior inheritance tests left complete-object construction with the peer. | A passing handler alone could hide object placement, lifetime and frame defects. | Enroll independent ownership, lifetime, termination and dynamic-frame checks at every level. Recheck the original EH and scalar controls and the four scalar C++ campaign inputs. |
+
+The integrated run passed 36/36 OpenCTI checks and 108/108 QEMU invocations.
+This includes 32 EH checks with 88 invocations and four existing controls with
+20 invocations. Three extra staged OpenCTI checks and four QEMU runs completed
+the scalar RISC-V C++ inventory at -O2 alongside the enrolled aggregate test.
+With the default inliner the four new contracts passed 56/56 further runs.
+The parent failed 16 links and 24 of 40 executions. The remaining 16 parent
+executions passed. Preserve the frozen campaign verdicts separately.
+
+Counterparts by file
+* sections.h, data_layout.cxx and RISCV64/sections.cxx use the section-table
+  mechanism from x8664/sections.cxx. SimpLight selects ordinary data for
+  constants and MIPS uses the read-only fallback. Their tables retain their
+  own indices. Only RV64 opts into the new vtable placement rule.
+* c2w_func.cxx and its header share subobject addressing. c2w_expr.cxx owns
+  exception storage. c2w_stmt.cxx and its header own lexical cleanup and
+  terminal actions. x8664, SL and MIPS consume ordinary EH regions through
+  shared cg/eh_region.cxx and cg/calls.cxx. SL and MIPS frame producers
+  restrict personalities. Their target runtimes were not exercised.
+* c2w_builtin.cxx uses shared WHIRL alloca and cg/whirl2ops.cxx. The x8664,
+  SL and MIPS cgdwarf_targ.cxx files describe their own frames. No new
+  target unwind interpreter or compiler library was required.

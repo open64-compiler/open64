@@ -467,6 +467,7 @@ C2W_Binary16_Exact_Argument(const Expr *arg, UINT64 &bits)
 // until ABI lowering. Leave named half library calls to ConvertCallExpr
 // before generic expression promotion. Preserve RV64 legacy atomic widths.
 // Represent unwind initialization as a side effect owned by shared CG.
+// Preserve a validated allocation alignment with ordinary pointer arithmetic.
 Result
 WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *decl,
                                      unsigned builtin_id, BOOL retv) {
@@ -891,14 +892,32 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
 
   case Builtin::BIalloca:
   case Builtin::BI__builtin_alloca:
+  case Builtin::BI__builtin_alloca_with_align:
     {
       WN *arg = ConvertToNode(expr->getArg(0));
       Is_True(arg != NULL && OPERATOR_is_expression(WN_operator(arg)),
               ("wrong alloca arg"));
       Is_True(MTYPE_is_integral(WN_rtype(arg)),
               ("alloca arg is not integer"));
+      // Clang has checked a constant, power-of-two alignment in bits.
+      // Round the object inside a single ordinary allocation. Shared CG
+      // continues to own SP, the stable frame base and unwind metadata.
+      UINT64 mask = 0;
+      if (builtin_id == Builtin::BI__builtin_alloca_with_align) {
+        UINT64 bits = expr->getArg(1)->EvaluateKnownConstInt(*_builder->Context()).getZExtValue();
+        UINT64 bytes = bits / _builder->Context()->getCharWidth();
+        Is_True(bytes && !(bytes & (bytes - 1)), ("invalid checked alloca alignment"));
+        mask = bytes - 1;
+        if (WN_rtype(arg) != Pointer_Mtype)
+          arg = WN_Cvt(Pointer_Mtype, WN_rtype(arg), arg);
+        arg = WN_Add(Pointer_Mtype, arg, WN_Intconst(Pointer_Mtype, mask));
+      }
       WN *wn = WN_CreateAlloca(arg);
       Set_PU_has_alloca(Get_Current_PU());
+      if (mask) {
+        WN *top = WN_Add(Pointer_Mtype, wn, WN_Intconst(Pointer_Mtype, mask));
+        wn = WN_Band(Pointer_Mtype, top, WN_Intconst(Pointer_Mtype, ~mask));
+      }
       return Result::nwNode(wn, ty);
     }
     break;
@@ -938,7 +957,6 @@ WhirlExprBuilder::ConvertBuiltinExpr(const CallExpr *expr, const FunctionDecl *d
   case Builtin::BI__builtin_readcyclecounter:
   case Builtin::BI__builtin_shufflevector:
   case Builtin::BI__builtin_convertvector:
-  case Builtin::BI__builtin_alloca_with_align:
   case Builtin::BI__builtin_call_with_static_chain:
     Is_True(false, ("unsupported builtin %d\n", builtin_id));
     return Result::nwNone();

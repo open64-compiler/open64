@@ -30,6 +30,8 @@ SECTION Sections[_SEC_INDEX_MAX] = {
   {_SEC_EH_REGION, NULL, SHF_ALLOC, SHT_PROGBITS, 0, INT64_MAX, ".except_table", 0},
   {_SEC_EH_REGION_SUPP, NULL, SHF_ALLOC, SHT_PROGBITS, 0, INT64_MAX, ".except_table_supp", 0},
   {_SEC_DISTR_ARRAY, NULL, SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 0, INT64_MAX, ".data.distr_array", 0},
+  // Relocate the ABI pointers at load time, then let ELF RELRO protect them.
+  {_SEC_DATA_REL_RO, NULL, SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 0, INT64_MAX, ".data.rel.ro", 0},
   {_SEC_THREAD_PRIVATE_FUNCS, NULL, SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS, 0, INT64_MAX,
    ".text.thread_private", 0}
 };

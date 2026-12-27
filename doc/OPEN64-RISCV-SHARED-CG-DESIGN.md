@@ -225,8 +225,45 @@ must capture its operand before __cxa_end_catch releases the object, even
 when the expression contains no call. No optimization switch controls this
 lifetime rule. The existing WHIRL, register allocation and target ABI suffice.
 
-Qualified at -O0 through -O3 on RV64GC LP64D with an independent Clang
-peer. The virtual object is constructed by the peer. Open64 throws a
-pointer to that object and also handles a virtual base by reference.
-Throwing constructors, exception specifications and hardware qualification
-remain separate work.
+The earlier base-adjustment control keeps construction in the peer. The
+following qualification moves construction and the throw to Open64.
+
+### Ownership of protected operations
+
+Use the same language rules from -O0 through -O3. Clang determines the
+exception specification. The WHIRL mapper owns the active PU's construction
+prefix and escape policy. It saves and restores them when mapping nested
+definitions. A protected call snapshots the completed prefix. A pad may be
+shared only while that prefix, lexical cleanup obligations and escape policy
+agree. The templates live in the PU pool. Each emitted call gets a private
+tree. No WHIRL operator, file layout, backend option or runtime dependency
+is added to the compiler.
+
+1. Absolute references in Open64's virtual diamond need load-time relocation.
+   The RV64 section table opts into relocatable read-only data. Shared layout
+   assigns the vtable to this section before shared CG emits initializers.
+   An independent peer checks adjusted addresses, payload and rethrow.
+2. While constructing a nontrivial direct base or member, arm its destructor
+   only after its initializer returns. Exit the body through lexical cleanups
+   and then roll back completed parts in reverse order. A failed exception
+   initializer must release its storage before local dispatch or propagation.
+   Successful initialization transfers ownership to the runtime at the throw.
+3. Local matching precedes the nonthrowing boundary. An unmatched exception
+   there uses a final catch-all and std::terminate. A second exception escaping
+   a cleanup runs a terminal pad without the in-progress cleanup list. A
+   declared nonthrowing destructor enforces its own boundary. A potential
+   escape from an ordinary function still resumes the original unwind.
+4. A validated aligned stack request lowers to an ordinary WHIRL allocation
+   with room for padding and an aligned pointer inside that storage. Shared
+   frame layout and CG keep the caller CFA stable through SP movement. Check
+   the actual call and landing PC after linking, in both relaxation modes.
+5. Qualify the integrated change with the scalar ABI peer, the existing EH
+   controls and the scalar C++ slice of the pinned RISC-V tests. Keep the
+   compile-only and executable oracles distinct.
+
+The tested contract covers synchronous scalar RV64GC LP64D under QEMU.
+Arrays of nontrivial subobjects, delegating and inherited constructor failure,
+constructor function-try-blocks, foreign exceptions, asynchronous unwinding,
+RV32 EH and physical hardware require separate qualification. The tests
+exercise ordinary nonthrowing boundaries and double throws. They do not
+specify a universal destruction trace for all termination paths.

@@ -3544,7 +3544,6 @@ WhirlExprBuilder::EmitCXXFreeException(WN *wn) {
   WN_Set_Linenum(call, GetSrcPos());
   WN_st_idx(call) = ST_st_idx(cxa_free_exception);
   WN_Set_Call_Default_Flags(call);
-  Mark_call_region(call);
 
   WN_kid0(call) = WGEN_CreateParm(Pointer_Mtype,
                                   wn, Make_Pointer_Type(MTYPE_To_TY(MTYPE_V)));
@@ -3708,13 +3707,60 @@ WhirlExprBuilder::ConvertCXXThrowExpr(const CXXThrowExpr *expr) {
   Is_True(alloc.isSym(), ("invaid return type"));
   WN *alloc_wn = alloc.GetRValue();
 
-  // convert sub_expr to WN Node
-  WN *sub_wn = ConvertToNode(sub_expr);
+  // Allocation owns raw storage until initialization succeeds. Calls in
+  // this expression have a narrower rollback than the transfer to the ABI.
+  const size_t depth = EH_action_depth();
+  if (emit_exceptions)
+    EH_register_cleanup(EmitCXXFreeException(WN_COPY_Tree(alloc_wn)).Node());
+  Mark_call_region(CALL_REGION_STACK_MARK);
+  WN *init_block = WhirlBlockUtil::nwBlock();
   TY_IDX ptr_ty = Make_Pointer_Type(ty_idx);
-  WN* store = WN_Istore(TY_mtype(ty_idx), 0, ptr_ty,
-                        WN_COPY_Tree(alloc_wn), sub_wn);
-  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), store);
-  WN_Set_Linenum(store, spos);
+  Result dest = Result::nwSym(alloc.Sym(), ptr_ty);
+  dest.SetRef();
+  // In a throw expression a bound temporary names the exception itself.
+  // Construct it in place so a failed constructor never publishes a dtor.
+  const Expr *init = sub_expr->IgnoreParens();
+  // A functional cast outside the binding is the same construction. Peel
+  // only transparent wrappers and keep actual converting calls intact.
+  while (true) {
+    if (const CXXBindTemporaryExpr *bound = dyn_cast<CXXBindTemporaryExpr>(init))
+      init = bound->getSubExpr();
+    else if (const CastExpr *cast_expr = dyn_cast<CastExpr>(init)) {
+      if (cast_expr->getCastKind() != CK_ConstructorConversion &&
+          cast_expr->getCastKind() != CK_NoOp)
+        break;
+      init = cast_expr->getSubExpr();
+    } else
+      break;
+  }
+  if (type->isRecordType() && isa<CXXConstructExpr>(init)) {
+    Result built = ConvertCXXConstructExpr(cast<CXXConstructExpr>(init), dest,
+                                            CXXCtorType::Ctor_Complete);
+    if (built.isNode() && OPERATOR_is_stmt(WN_operator(built.Node())))
+      WN_INSERT_BlockLast(init_block, built.Node());
+    else if (!built.isNone() && built != dest) {
+      WN *copy = WN_Istore(TY_mtype(ty_idx), 0, ptr_ty,
+                           WN_COPY_Tree(alloc_wn), built.GetRValue());
+      WN_Set_Linenum(copy, spos);
+      WN_INSERT_BlockLast(init_block, copy);
+    }
+  } else {
+    WN *sub_wn = ConvertToNode(sub_expr);
+    WN *store = WN_Istore(TY_mtype(ty_idx), 0, ptr_ty,
+                          WN_COPY_Tree(alloc_wn), sub_wn);
+    WN_Set_Linenum(store, spos);
+    WN_INSERT_BlockLast(init_block, store);
+  }
+  WhirlBlockUtil::popCurrentBlock();
+  WN *outer = WhirlBlockUtil::getCurrentBlock();
+  if (emit_exceptions && Check_call_region()) {
+    WhirlStmtBuilder stmts(_builder);
+    stmts.SetEHRegionForCall(outer, init_block);
+  } else {
+    WN_INSERT_BlockLast(outer, init_block);
+  }
+  Unmark_call_region();
+  EH_release_cleanups(depth);
 
   // get addr of RTTI descriptor
   ST_IDX rtti_st = _builder->TB().ConvertRTTIForType(type);
@@ -3761,12 +3807,6 @@ WhirlExprBuilder::ConvertCXXThrowExpr(const CXXThrowExpr *expr) {
   WN_kid2(call) = WGEN_CreateParm(Pointer_Mtype,
                                   addr_wn,
                                   addr_ty);
-
-  // TODO: call "__cxa_free_exception" if necessary
-#if 0
-  Result free = EmitCXXFreeException(WN_COPY_Tree(alloc_wn));
-  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), free.Node());
-#endif
 
   return Result::nwNode(call, 0);
 }

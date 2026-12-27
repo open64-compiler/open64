@@ -97,7 +97,51 @@ static LABEL_INFO  *undefined_labels_stack =
 bool processing_handler = false;
 
 bool try_block_seen;
+// Constructor progress and uncommitted exception storage are not lexical
+// locals. Keep their required calls separately from ordinary scope exits.
+// The frontend can emit a nested declaration while mapping a caller.
+// Isolate active construction state just like the existing PU context.
+struct EH_FUNCTION_STATE {
+  std::vector<WN *> actions;
+  bool nonthrowing;
+};
+static EH_FUNCTION_STATE current_eh;
+static std::vector<EH_FUNCTION_STATE> outer_eh;
+
+// The caller establishes the PU. No WHIRL tree is copied across PUs.
+void EH_enter_function(bool nonthrowing) {
+  outer_eh.push_back(current_eh);
+  current_eh.actions.clear();
+  current_eh.nonthrowing = nonthrowing;
+}
+
+// Pending actions must have committed or been disarmed before PU release.
+void EH_leave_function() {
+  Is_True(!outer_eh.empty() && current_eh.actions.empty(),
+          ("unbalanced C++ exception boundary at function exit"));
+  current_eh = outer_eh.back();
+  outer_eh.pop_back();
+}
+
+// Query the current PU's exceptional ownership before entering an initializer.
+size_t EH_action_depth() { return current_eh.actions.size(); }
+
+// Each entry is a template in the active WHIRL pool. Pads copy it only
+// when needed, so no child node is shared between output trees.
+void EH_register_cleanup(WN *call) {
+  Is_True(call && WN_operator(call) == OPR_CALL, ("invalid EH cleanup call"));
+  current_eh.actions.push_back(call);
+}
+
+// Drop completed construction obligations without running their destructors.
+void EH_release_cleanups(size_t depth) {
+  Is_True(depth <= current_eh.actions.size(), ("unbalanced PU exception state"));
+  current_eh.actions.resize(depth);
+}
+
 typedef struct eh_cleanup_entry {
+  bool terminal;  // consume this exception after all pending actions
+  std::vector<WN *> actions;  // committed prefix at this protected call
   const Stmt        *tryhandler;  // just for comparison, at present
   DTOR_ST_VECTOR    *cleanups;    // emit (all cleanups)
   LABEL_IDX          pad;         // emit (landing pad WN_Set_Label_Is_Handler_Begin 2)
@@ -187,9 +231,9 @@ bool Check_dtor_for_copy_ctor() {
   return false;
 }
 
-// check if cleanups may be called
+// A call can require a protected edge even before the first local exists.
 bool Maybe_do_eh_cleanups() {
-  if (try_stmt || in_catch_stmt ||
+  if (current_eh.nonthrowing || !current_eh.actions.empty() || try_stmt || in_catch_stmt ||
       Check_dtor_call() || Check_dtor_for_copy_ctor())
     return true;
   return false;
@@ -836,7 +880,10 @@ WN *WhirlStmtBuilder::Emit_cxx_constructor_call(const VarDecl *decl) {
   return call_wn;
 }
 
-WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st) {
+// Build a complete-object call for a lexical exit. During phase two only
+// an escaping destructor requires a separate terminal pad.
+WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st,
+                                               bool unwinding) {
   WN *arg_wn, *decl_wn, *call_wn, *index_wn = NULL;
   UINT length = 0;
 
@@ -992,11 +1039,28 @@ WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st) {
     WN_INSERT_BlockLast(blk, lab_wn);
     return blk;
   }
-  // setup EH region here, since dtor may be called in _tcf_xx function
-  if (emit_exceptions /* && Maybe_do_eh_cleanups()*/)
+  // A nonthrowing destructor already enforces its boundary in the callee.
+  // Only a second escaping exception needs a handler in the cleanup pad.
+  if (emit_exceptions && (!unwinding || !_builder->DeclBuilder().Call_nothrow(dtor_decl)))
     call_wn = Setup_eh_region(call_wn, GetSrcPos(), false /* for_unwinding */,
-                              true /* is_dtor_or_ctor_call */);
+                              true /* is_dtor_or_ctor_call */, unwinding);
   return call_wn;
+}
+
+// Reuse the ordinary catch-all filter for a language-mandated boundary.
+// The positive action makes the personality select this frame in phase one.
+static INITV_IDX
+Terminal_action()
+{
+  INITV_IDX iv = New_INITV();
+  INITV_Set_ONE(Initv_Table[iv], MTYPE_U4, 1);
+  TYPE_FILTER_ENTRY terminal;
+  terminal.st = ST_IDX_ZERO;
+  terminal.filter = type_filter_vector.size() + 1;
+  if (find(type_filter_vector.begin(), type_filter_vector.end(), terminal) ==
+      type_filter_vector.end())
+    type_filter_vector.push_back(terminal);
+  return iv;
 }
 
 // Get the handlers for the current try block. Move up in scope and append any
@@ -1049,14 +1113,22 @@ WhirlStmtBuilder::Create_handler_list(int scope_index)
     }
    }
   }
+  // Search local handlers first. An unmatched exception still reaches
+  // this PU's noexcept boundary before the personality visits its caller.
+  if (current_eh.nonthrowing && prev_type_st &&
+      INITV_kind(prev_type_st) != INITVKIND_ONE)
+    Set_INITV_next(prev_type_st, Terminal_action());
   return start;
 }
 
+// Snapshot the completed prefix before converting the next initializer.
 LABEL_IDX
 New_eh_cleanup_entry(const Stmt *t, DTOR_ST_VECTOR *v, LABEL_IDX goto_idx)
 {
   EH_CLEANUP_ENTRY e;
 
+  e.terminal = !goto_idx && current_eh.nonthrowing;
+  e.actions = current_eh.actions;
   e.tryhandler = t;
   e.cleanups = v;
   e.goto_idx = goto_idx;
@@ -1126,13 +1198,15 @@ Optimize_cleanups(DTOR_ST_VECTOR *current, DTOR_ST_VECTOR *prev)
   return true;
 }
 
+// Resolve the lexical handler and snapshot ownership at this call. Share
+// a pad only if the handler, automatic objects and rollback prefix agree.
 LABEL_IDX
 WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_call) {
-  const Stmt *t;
+  const Stmt *t = NULL;
   iv = 0;
   DTOR_ST_VECTOR *cleanups = new DTOR_ST_VECTOR();
 
-  if (scope_cleanup_i == -1)
+  if (scope_cleanup_i == -1 && current_eh.actions.empty() && !current_eh.nonthrowing)
   {
     iv = New_INITV();
     INITV_Set_ZERO(Initv_Table[iv], MTYPE_U4, 1);
@@ -1222,17 +1296,22 @@ WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_ca
       h = cast<CXXCatchStmt>(t);
     }
   }
-  if (!isa<CXXTryStmt>(t) && h)
+  if (scope_index < 0 && h)
     t = h;
 
-  if (isa<CXXTryStmt>(t) && scope_index >= 0) {
+  if (scope_index >= 0 && isa<CXXTryStmt>(t)) {
         h = cast<CXXTryStmt>(t)->getHandler(0);
         iv = Create_handler_list(scope_index);
         goto_idx = scope_cleanup_stack[scope_index].cmp_idx;
   }
   else // no enclosing try block
   {
-    if (cleanups->empty() && !isa<CXXCatchStmt>(t))
+    // A nonthrowing edge needs a search-phase match, even if there are
+    // no automatic objects. Use the existing catch-all table entry and
+    // terminate only after the current frame has run its own cleanups.
+    if (current_eh.nonthrowing) {
+      iv = Terminal_action();
+    } else if (current_eh.actions.empty() && cleanups->empty() && !h)
     {
       iv = New_INITV();
       INITV_Set_ZERO(Initv_Table[iv], MTYPE_U4, 1);
@@ -1240,7 +1319,7 @@ WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_ca
     }
   }
 
-  if (!try_block_seen && manual_unwinding_needed())
+  if (scope_index >= 0 && !try_block_seen && manual_unwinding_needed())
     Set_PU_needs_manual_unwinding(Get_Current_PU());
 
   // the following 2 calls can change 'iv'.
@@ -1263,11 +1342,17 @@ WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_ca
   else {
     EH_CLEANUP_ENTRY e = cleanup_list_for_eh.back();
 
+    // Share a suffix only for identical construction states. Two bases
+    // may use the same destructor on different subobjects.
+    if (e.terminal != (!goto_idx && current_eh.nonthrowing) ||
+        e.actions != current_eh.actions)
+      return New_eh_cleanup_entry(h, cleanups, goto_idx);
+
     // check if we are not in any try-block
     if (h == NULL && e.tryhandler == 0 && !processing_handler &&
         cleanups->size() != e.cleanups->size())
     {
-      if (Optimize_cleanups(cleanups, e.cleanups))
+      if (e.actions.empty() && Optimize_cleanups(cleanups, e.cleanups))
         return New_eh_cleanup_entry(h, cleanups, e.start);
     }
 
@@ -1282,15 +1367,25 @@ WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_ca
   }
 }
 
+// Move the protected tree into the current PU's ordinary EH region.
+// A second exception bypasses lexical matching and cannot reenter this pad.
 WN *
-WhirlStmtBuilder::Setup_eh_region(WN *wn, SRCPOS spos, bool for_unwinding, bool is_dtor_or_ctor_call) {
+WhirlStmtBuilder::Setup_eh_region(WN *wn, SRCPOS spos, bool for_unwinding,
+                                 bool is_dtor_or_ctor_call, bool terminal) {
   Is_True(FindCallWn(wn) != NULL,
           ("EH region should enclose a function call at least"));
 
   INITV_IDX iv = 0;
   LABEL_IDX pad = 0;
 
-  if (!for_unwinding)
+  if (terminal) {
+    // A throwing cleanup cannot reuse its own pad. Make a leaf entry
+    // with no further actions, outside the lexical catch search.
+    iv = Terminal_action();
+    pad = New_eh_cleanup_entry(NULL, new DTOR_ST_VECTOR(), 0);
+    cleanup_list_for_eh.back().actions.clear();
+    cleanup_list_for_eh.back().terminal = true;
+  } else if (!for_unwinding)
     pad = Lookup_cleanups(wn, iv, is_dtor_or_ctor_call);
   else {
     iv = New_INITV();
@@ -1851,6 +1946,8 @@ Emit_end_catch(WN *block, SRCPOS spos) {
   WN_Set_Linenum(call_wn, spos);
 }
 
+// Finish the ABI catch or emit the object's exit call into the active block.
+// A destructor run on the unwind path must contain a second exception.
 void
 WhirlStmtBuilder::Emit_cleanup(const QualType type, ST_IDX st_idx, bool need_region) {
   // emit __cxa_end_catch
@@ -1859,9 +1956,11 @@ WhirlStmtBuilder::Emit_cleanup(const QualType type, ST_IDX st_idx, bool need_reg
     return;
   }
 
-  WN *call_wn = Emit_cxx_destructor_call(type, st_idx);
+  WN *call_wn = Emit_cxx_destructor_call(type, st_idx, need_region);
   WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), call_wn);
 }
+
+static void Emit_terminate(SRCPOS spos);
 
 // for a catch-all clause, pass a typeinfo of ZERO. This typeinfo needs
 // to be handled specially. Moreover, we must not pass 0 for any other
@@ -1927,13 +2026,16 @@ WhirlStmtBuilder::Expand_handlers_or_cleanup(const HANDLER_INFO &handler_info)
     // scope, which would be a handler in the same PU or a call to _Unwind_Resume
     for (DTOR_ST_VECTOR::iterator j=cleanups->begin();
          j!=cleanups->end();++j)
-      Emit_cleanup(j->first, j->second, false);
+      Emit_cleanup(j->first, j->second, true);
 
-    // generate a call to _Unwind_Resume(struct _Unwind_Exception *)
+    // At the final mismatch respect the function's escape specification.
     if (outermost)
     {
       Is_True(goto_idx == 0, ("Goto label should be 0"));
-      Call_unwind(GetSrcPos());
+      if (current_eh.nonthrowing)
+        Emit_terminate(GetSrcPos());
+      else
+        Call_unwind(GetSrcPos());
     }
     else {
       WN *goto_wn = WN_CreateGoto((ST_IDX) NULL, goto_idx);
@@ -1962,7 +2064,9 @@ WhirlStmtBuilder::Expand_handlers_or_cleanup(const HANDLER_INFO &handler_info)
   }
 }
 
-// Emit all cleanups, and emit a goto after each set of cleanups to the handler.
+// Copy each saved action into its pad, then transfer to local dispatch,
+// terminate at the boundary or resume unwinding. Terminal pads appended
+// while visiting a throwing destructor carry no further obligations.
 // FROM == 0, implies, process the entire list. Else, skip FROM cleanups
 // from the start of the list.
 void
@@ -1986,16 +2090,38 @@ WhirlStmtBuilder::Do_cleanups_for_eh(INT from)
     WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), start_wn);
     WN_Set_Linenum(start_wn, GetSrcPos());
 
+    // A failed exception initializer never transferred its storage to
+    // the runtime. Release it even when control goes to a local catch.
+    for (std::vector<WN *>::reverse_iterator action = e.actions.rbegin();
+         action != e.actions.rend(); ++action)
+      if (!WN_Call_Is_Destructor(*action))
+        WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), WN_COPY_Tree(*action));
+
     for (DTOR_ST_VECTOR::iterator j=e.cleanups->begin();
                 j!=e.cleanups->end();++j)
       Emit_cleanup(j->first, j->second, true);
 
+    // Lexical objects in the body die first. A local handler still owns
+    // the frame. Only an escaping exception rolls back the constructor.
+    if (!e.goto_idx) {
+      for (std::vector<WN *>::reverse_iterator action = e.actions.rbegin();
+           action != e.actions.rend(); ++action)
+      {
+        if (!WN_Call_Is_Destructor(*action))
+          continue;
+        WN *call = Setup_eh_region(WN_COPY_Tree(*action), GetSrcPos(),
+                                  false, true, true);
+        WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), call);
+      }
+    }
     if (e.goto_idx) {
       WN *goto_wn = WN_CreateGoto((ST_IDX) 0, e.goto_idx);
       WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), goto_wn);
       WN_Set_Linenum(goto_wn, GetSrcPos());
     }
-    else {
+    else if (e.terminal) {
+      Emit_terminate(GetSrcPos());
+    } else {
       Call_unwind(GetSrcPos());
     }
   }
@@ -2007,6 +2133,7 @@ WhirlStmtBuilder::Do_cleanups_for_eh(INT from)
 }
 
 
+// Finish handlers and their cleanup pads while this PU still owns the escape policy.
 void
 WhirlStmtBuilder::Do_handlers(INT cleanups)
 {
@@ -2041,6 +2168,26 @@ WhirlStmtBuilder::Do_handlers(INT cleanups)
   if (emit_exceptions)
     Is_True(cleanup_list_for_eh.size() == cleanups,
             ("EH Cleanup list not completely processed"));
+}
+
+WN *Call_begin_catch(SRCPOS spos);
+
+// The nonthrowing boundary behaves as a final catch-all. Publish the
+// exception to the runtime before invoking the installed terminate handler.
+static void
+Emit_terminate(SRCPOS spos)
+{
+  WN *block = WhirlBlockUtil::getCurrentBlock();
+  WN *begin = Call_begin_catch(spos);
+  WN_INSERT_BlockLast(block, begin);
+  static ST *terminate =
+    Create_eh_function("_ZSt9terminatev", MTYPE_To_TY(MTYPE_V), 0, NULL, spos);
+  WN *call = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 0);
+  WN_st_idx(call) = ST_st_idx(terminate);
+  WN_Set_Call_Default_Flags(call);
+  WN_Set_Call_Never_Return(call);
+  WN_Set_Linenum(call, spos);
+  WN_INSERT_BlockLast(block, call);
 }
 
 // Resume cleanup with the original unwind object saved at handler entry.
@@ -2243,6 +2390,7 @@ WN *WhirlStmtBuilder::ConvertCXXForRangeStmt(const CXXForRangeStmt *stmt) {
   return NULL;
 }
 
+// Delegate object initialization and transfer to the expression mapper.
 WN *WhirlStmtBuilder::ConvertCXXThrowExpr(const CXXThrowExpr *stmt) {
   WhirlExprBuilder expr_bldr(_builder);
   Result r = expr_bldr.ConvertExpr(stmt);

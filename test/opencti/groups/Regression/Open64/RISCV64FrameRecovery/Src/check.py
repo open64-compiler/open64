@@ -138,24 +138,31 @@ def cleanup_sites(data, pos):
     return rows
 
 
+def linked_frames(dump):
+    """Index the final procedure extent, LSDA and CFA rules by linked entry."""
+    frames = {}
+    for entry in dump.split("FDE cie=")[1:]:
+        bounds = re.search(r"pc=([0-9a-fA-F]+)\.+([0-9a-fA-F]+)", entry)
+        start, end = (int(field, 16) for field in bounds.groups())
+        table = re.search(r"LSDA Address: (?:0x)?([0-9a-fA-F]+)", entry)
+        rows = re.findall(r"(?m)^\s*0x([0-9a-f]+): (CFA=.*)$", entry)
+        frames[start] = end, int(table[1], 16) if table else None, rows
+    return frames
+
+
 def check_cleanup_rows(dump, assembly, folder, image):
     """Require the protected call and its cleanup row in the same linked PU."""
     sections = (folder / (image + "-sections.stdout")).read_text()
     section = re.search(r"\.except_table\s+PROGBITS\s+(\w+)\s+(\w+)\s+(\w+)", sections)
     base, offset, size = (int(field, 16) for field in section.groups())
     data = (folder / image).read_bytes()[offset:offset + size]
-    frames = {}
-    for entry in dump.split("FDE cie=")[1:]:
-        bounds = re.search(r"pc=([0-9a-fA-F]+)\.+([0-9a-fA-F]+)", entry)
-        start, end = (int(value, 16) for value in bounds.groups())
-        table = re.search(r"LSDA Address: (?:0x)?([0-9a-fA-F]+)", entry)
-        frames[start] = (end, int(table[1], 16) if table else None)
+    frames = linked_frames(dump)
     tables = set()
     resumes = [int(pc, 16) for pc in re.findall(
         r"(?m)^\s*([0-9a-f]+):\s+jalr?\s+.*<_Unwind_Resume", assembly)]
     for name in ("_Z7cleanupv", "_Z3twov", "_Z7transitv", "_ZN5GuardD1Ev"):
         start = int(re.search(r"(?m)^([0-9a-f]+) <" + name + r">:", assembly)[1], 16)
-        end, table = frames[start]
+        end, table, _ = frames[start]
         if name in ("_Z7transitv", "_ZN5GuardD1Ev"):
             assert table is None, name
             continue
@@ -177,8 +184,11 @@ def check_cleanup_rows(dump, assembly, folder, image):
                   "pad", hex(landing), "action", covered[0][1], file=report)
 
 
-def link_and_execute(folder, check_rows):
-    """Use the same independent C++ peer toolchain and unwinder for all cases."""
+def link_and_execute(folder, check_rows, link_options=(), modes=("",)):
+    """Run every requested observer mode on both linked images.
+    Link options affect only this fixture. Never substitute the runtime peer
+    for an Open64 throw site, cleanup or boundary.
+    """
     root = Path(os.environ["OPEN64_RV64_EH_SYSROOT"]).resolve()
     lib = root / "usr/lib"
     loader = "/lib/ld-musl-riscv64.so.1"
@@ -196,7 +206,7 @@ def link_and_execute(folder, check_rows):
     for relax in ("relax", "no-relax"):
         elf = relax + ".elf"
         run(folder, relax + "-link", [
-            llvm_tool("ld.lld"), "-m", "elf64lriscv", "--eh-frame-hdr", "--" + relax,
+            llvm_tool("ld.lld"), *link_options, "-m", "elf64lriscv", "--eh-frame-hdr", "--" + relax,
             "-pie", "--dynamic-linker", loader, lib / "Scrt1.o", lib / "crti.o",
             "peer.o", "open64.o", *libraries, root / loader[1:], lib / "crtn.o",
             "-o", elf,
@@ -206,7 +216,10 @@ def link_and_execute(folder, check_rows):
             llvm_tool("llvm-objdump"), "--no-show-raw-insn", "-d", elf,
         ]).stdout
         check_rows(linked, disassembly, folder, elf)
-        run(folder, relax + "-qemu", [os.environ["OPEN64_QEMU_RISCV64"], "-L", root, elf])
+        for mode in modes:
+            tag = relax + ("-" + mode if mode else "") + "-qemu"
+            argv = [os.environ["OPEN64_QEMU_RISCV64"], "-L", root, elf]
+            run(folder, tag, argv + ([mode] if mode else []))
 
 
 def check_call_rows(dump, assembly, folder, image):
@@ -227,6 +240,76 @@ def check_call_rows(dump, assembly, folder, image):
         for pc in calls:
             row = [rules for addr, rules in rows if int(addr, 16) <= pc][-1]
             assert "X1=[CFA-" in row and "X8=[CFA-" in row, (name, pc, row)
+
+
+def check_dynamic_rows(dump, assembly, folder, image):
+    """Qualify actual relaxed call and cleanup PCs against the FP-based CFA."""
+    start = int(re.search(r"(?m)^([0-9a-f]+) <_Z7dynamicli>:", assembly)[1], 16)
+    end, table, rows = linked_frames(dump)[start]
+    header = (folder / (image + "-sections.stdout")).read_text()
+    section = re.search(r"\.except_table\s+PROGBITS\s+(\w+)\s+(\w+)\s+(\w+)", header)
+    base, offset, size = (int(field, 16) for field in section.groups())
+    assert base <= table < base + size
+    data = (folder / image).read_bytes()[offset:offset + size]
+    calls = [int(pc, 16) for pc in re.findall(
+        r"(?m)^\s*([a-f0-9]+):\s+jalr?\s+.*<_Z7throughPVcli>", assembly)
+             if start <= int(pc, 16) < end]
+    assert len(calls) == 1
+    call = calls[0]
+    pads = [start + pad for begin, width, pad, action in cleanup_sites(data, table - base)
+            if begin <= call - start < begin + width and pad and action == 0]
+    assert len(pads) == 1 and start < pads[0] < end
+    with (folder / (image + "-dynamic.txt")).open("w") as report:
+        for pc in (call, pads[0]):
+            rule = [rule for address, rule in rows if int(address, 16) <= pc][-1]
+            assert rule.startswith("CFA=X8:") and "X1=[CFA-" in rule and "X8=[CFA-" in rule, rule
+            print(hex(pc), hex(table), rule, file=report)
+
+
+def check_contract(folder, level, name):
+    """Compile one ABI contract, inspect its ownership evidence and run its peer."""
+    shutil.copy2(name + ".cc", folder / (name + ".cc"))
+    shutil.copy2(name + "-peer.cc", folder / "peer.cc")
+    asm, whirl = compile_open64(folder, folder / (name + ".cc"), "lp64d",
+                                extra_flags=["-std=gnu++17", "-fPIC"], optimization=level)
+    if name == "diamond":
+        # Absolute RTTI must be relocated before the PIE becomes read-only.
+        assert "_ZTV4Join:" in asm and "__cxa_throw" in asm and "__cxa_rethrow" in asm
+        assert "__cxa_allocate_exception" in whirl and "__cxa_begin_catch" in whirl
+        run(folder, "class-layout", [
+            llvm_tool("llvm-readelf"), "-SWrs", "open64.o",
+        ])
+        sections = (folder / "class-layout.stdout").read_text()
+        section = re.search(r"\[\s*(\d+)\]\s+\.data\.rel\.ro\s+PROGBITS.*\bWA\b", sections)
+        assert section and re.search(r"OBJECT\s+\w+\s+\w+\s+" + section[1] + r"\s+_ZTV4Join\b", sections)
+        assert re.search(r"R_RISCV_64.*_ZTI4Join", sections)
+    elif name == "lifetime":
+        assert "__cxa_free_exception" in asm and "_Unwind_Resume" in asm
+        assert "__cxa_free_exception" in whirl and ".cxx.bind." not in whirl
+        # Wrap only direct references in this link. The successful throw's
+        # destructor belongs to libc++abi, whose internal calls are untouched.
+        link_and_execute(folder, check_exception_frame, [
+            "--wrap=__cxa_allocate_exception", "--wrap=__cxa_free_exception"])
+        return
+    elif name == "boundary":
+        assert "__cxa_begin_catch" in whirl and "_ZSt9terminatev" in asm
+        # A real process boundary keeps termination observable, with an
+        # outer handler present except for the deliberately uncaught case.
+        link_and_execute(folder, check_exception_frame, modes=("", "1", "2", "3"))
+        return
+    else:
+        assert name == "dynamic"
+        assert re.search(r"\bsub x2,x2,x\d+", asm)
+        assert ".cfi_def_cfa 8, 0" in asm
+        link_and_execute(folder, check_dynamic_rows)
+        return
+    link_and_execute(folder, check_exception_frame)
+
+
+def check_exception_frame(dump, assembly, folder, image):
+    """Require the ABI peer and Open64 to link with protected unwind frames."""
+    assert '"zPLR"' in dump and "LSDA Address:" in dump
+    assert "__cxa_throw" in assembly
 
 
 def check_bases(folder, level):
@@ -336,7 +419,10 @@ def main():
     assert level in ("-O0", "-O1", "-O2", "-O3")
     folder = Path(case.name + ".artifacts").resolve()
     folder.mkdir()
-    if case.stem.endswith("-bases"):
+    family = case.stem.split("-", 1)[1]
+    if family in ("diamond", "lifetime", "boundary", "dynamic"):
+        check_contract(folder, level, family)
+    elif case.stem.endswith("-bases"):
         check_bases(folder, level)
     elif case.stem.endswith("-typed"):
         check_typed(folder, level)

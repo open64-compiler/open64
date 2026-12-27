@@ -86,3 +86,23 @@ A normal path and checked throw sites prevent vacuous handler passes.
 For lifetime review, find the Right load and .ret.val save in bases.T
 before __cxa_end_catch. Compare the protected call, pad and action in
 *-typed.txt against the linked disassembly in both relaxation modes.
+
+## Construction and unwinding controls
+
+Run the shared-CG design's four additional pairs at each of -O0 through -O3.
+The Open64 source owns the operation under test. Clang compiles peer.cc
+independently. Both LLD link modes must pass. The boundary case starts a
+separate process per mode, so one successful termination cannot hide another
+failure. The 16 new cases require 56 successful exits.
+
+| Fixture | Observable contract | Failure localization |
+| --- | --- | --- |
+| diamond | Open64 builds and throws Join by value. Clang checks both paths to Root and the adjusted address after rethrow. Open64 mutates the base and rethrows to Clang. | 10–17 indicate a missing handler, payload or identity mismatch. Check the defining section of the vtable and RTTI relocations in class-layout.stdout. |
+| lifetime | The sequence is 9658 on success and 0, 8, 58, 658 for failures at steps 1–4. ABI wrappers observe direct allocation and failed initialization. | 20–34 check unwinding order. 40–46 check external and local dispatch, storage identity, two frees and one destruction after ownership transfer. |
+| boundary | The normal path catches internally and permits a separate throw to propagate. Modes 1, 2 and 3 cover noexcept mismatch, a destructor throwing during cleanup and an uncaught exception. | The termination observer checks the active exception and state. A normal return or escape to the enclosing catch fails the case. |
+| dynamic | Each run uses eight sizes from 17 to 8195 bytes on both normal and exceptional paths. | Check both endpoints, 64-byte object alignment, 16-byte SP alignment, the caller canary and destructor count. The two rows in each *-dynamic.txt describe the call and cleanup pad. |
+
+Examine the mapped .B and independent .T with symbols and source, then
+the CG trace, object relocations, linked disassembly, unwind rows and QEMU
+command logs in the case artifacts. This unit uses synchronous exceptions
+with the normal driver. Native board tests and vectors are separate.
