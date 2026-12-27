@@ -458,15 +458,30 @@ void Expand_Convert_Length(TN *r, TN *input, TN *length, TYPE_ID type, BOOL sign
   Build_OP(sign ? TOP_srai : TOP_srli, r, shifted, count, ops);
 }
 
-// Mask the differing bits between the two values with the Boolean condition.
+// Move an FP arm to an integer temporary without arithmetic conversion.
+// Integer ABI carriers already contain the payload and need no bank transfer.
+static TN *Select_Operand_Bits(TN *value, TYPE_ID type, OPS *ops)
+{
+  if (!TN_is_register(value) || !TN_is_float(value))
+    return RV64_Integral_Operand(value, type, ops);
+  TN *bits = Build_TN_Of_Mtype(Pointer_Mtype);
+  RV64_Finish_Floating_Result(bits, value, type, ops);
+  return bits;
+}
+
+// Select raw operand bits using the existing GPR Boolean mask. An FP
+// comparison also produces a GPR predicate. Preserve the chosen operand's
+// signed zero and NaN payload, including when the result aliases an arm.
 void Expand_Select(TN *r, TN *condition, TN *yes, TN *no, TYPE_ID type, BOOL float_condition, OPS *ops)
 {
-  if (float_condition || MTYPE_is_float(type)) {
-    ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support floating-point select");
+  if (float_condition || (MTYPE_is_float(type) &&
+      (type != MTYPE_F4 && (type != MTYPE_F8 || !Is_Target_64bit())))) {
+    ErrMsg(EC_Misc_User_Abort, "RISC-V select requires a GPR predicate and an XLEN-sized scalar payload");
     return;
   }
-  yes = RV64_Integral_Operand(yes, type, ops);
-  no = RV64_Integral_Operand(no, type, ops);
+  yes = Select_Operand_Bits(yes, type, ops);
+  no = Select_Operand_Bits(no, type, ops);
+  TN *bits = TN_is_float(r) ? Build_TN_Of_Mtype(Pointer_Mtype) : r;
   TN *predicate = Build_TN_Of_Mtype(Pointer_Mtype);
   TN *mask = Build_TN_Of_Mtype(Pointer_Mtype);
   TN *difference = Build_TN_Of_Mtype(Pointer_Mtype);
@@ -475,7 +490,9 @@ void Expand_Select(TN *r, TN *condition, TN *yes, TN *no, TYPE_ID type, BOOL flo
   Build_OP(TOP_sub, mask, Zero_TN, predicate, ops);
   Build_OP(TOP_xor, difference, yes, no, ops);
   Build_OP(TOP_and, selected, difference, mask, ops);
-  Build_OP(TOP_xor, r, no, selected, ops);
+  Build_OP(TOP_xor, bits, no, selected, ops);
+  if (bits != r)
+    Move_To_Floating(r, bits, type, ops);
 }
 
 BOOL Check_Select_Expansion(OPCODE) { return FALSE; }

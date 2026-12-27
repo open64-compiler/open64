@@ -1,4 +1,4 @@
-# RV64 scalar GNU compatibility at `-O0`
+# RV64 scalar GNU compatibility
 
 The unit pins 27 original GCC C sources from the OpenCTI handoff in
 `Src/inputs.json`. Forty atomic cases cover all ten A.6 and ten Ztso
@@ -41,3 +41,10 @@ instructions. They contain invalid absolute addresses, so object inspection
 is the correct validation. QEMU 7.2 also lacks the Zicbom CPU property.
 The PIC fixture uses `-fpic` with LP64D, verifies its source predefine
 assertions and executes both compiler objects.
+
+The original cases default to `-O0`. The additional `cmo-zicbop-1-lp64-o2`
+case and its RV32 peer `cmo-zicbop-2-o2` in RISCVScalarProfiles use `-O2`.
+Both require completed scheduling trace entries for instruction, read
+and write prefetch hints and compare the counts against GCC. The original
+source uses address 1 for instruction prefetch. Check it by disassembly
+and exercise all three hints separately with an aligned mapped buffer.

@@ -1063,6 +1063,8 @@ COPYPROP::Propagated_to_loop_branch(BB_NODE *srcbb, BB_NODE *destbb)
 // x is  CK_VAR st  or
 //       CK_IVAR CK_LDA st
 // and var_aux_id is corr opt_stab entry for the st.
+// Preserve the signedness of narrow scalar initializers when folding
+// a widening load. Only the local TCON copy is converted.
 //
 CODEREP *
 COPYPROP::Prop_const_init_scalar(CODEREP *x, AUX_ID var_aux_id)
@@ -1121,8 +1123,18 @@ COPYPROP::Prop_const_init_scalar(CODEREP *x, AUX_ID var_aux_id)
 	  fprintf(TFile, "Prop_const_init_scalar:  replacing LDID/ILOAD-LDA aux %d with TCON\n",
 		  var_aux_id);
 	}
-	if ( x->Dtyp() != TCON_ty(init_tcon) )
-	  init_tcon = Targ_Conv(x->Dtyp(), init_tcon);
+        const MTYPE src = TCON_ty(init_tcon);
+        const MTYPE dst = x->Dtyp();
+        // Decode the stored width before widening. The unused upper bits
+        // of a narrow initializer need not carry its sign.
+        if (src == x->Dsctyp() &&
+            (src == MTYPE_I1 || src == MTYPE_I2 ||
+             src == MTYPE_U1 || src == MTYPE_U2) &&
+            (dst == MTYPE_I4 || dst == MTYPE_U4 ||
+             dst == MTYPE_I8 || dst == MTYPE_U8))
+          init_tcon = Host_To_Targ(dst, Targ_To_Host(init_tcon));
+        else if (dst != src)
+          init_tcon = Targ_Conv(dst, init_tcon);
 	TCON_IDX tcon_idx = Enter_tcon(init_tcon);
 	return Htable()->Add_tcon(tcon_idx);
       }

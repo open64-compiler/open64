@@ -13,6 +13,21 @@
       "cbo.inval": 3
     }
   },
+  "cmo-zicbop-2-o2": {
+    "source": "cmo-zicbop-2.c",
+    "sha256": "0d2452c0e17f6713aa769e75d6f0783b90b497b7f0a761dcccc033fc11e78a01",
+    "options": [
+      "-march=rv32gc_zicbop",
+      "-mabi=ilp32"
+    ],
+    "errors": [],
+    "scans": {
+      "prefetch.i": 1,
+      "prefetch.r": 4,
+      "prefetch.w": 4
+    },
+    "optimization": "-O2"
+  },
   "cmo-zicbop-2": {
     "source": "cmo-zicbop-2.c",
     "sha256": "0d2452c0e17f6713aa769e75d6f0783b90b497b7f0a761dcccc033fc11e78a01",

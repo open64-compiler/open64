@@ -333,6 +333,14 @@
     "kind": "cache",
     "sha256": "50c2a032b87a01ee9e1dc23db2684679bf382608340ebcd542f8065e0e828068"
   },
+  "cmo-zicbop-1-lp64-o2": {
+    "source": "gcc.target/riscv/cmo-zicbop-1.c",
+    "abi": "lp64",
+    "arch": "rv64gc_zicbop",
+    "kind": "cache",
+    "sha256": "87b001c23b6920063f2ab9f8438435bd5cc8909327427536d8b3a46cf75b1485",
+    "optimization": "-O2"
+  },
   "cmo-zicbop-1-lp64": {
     "source": "gcc.target/riscv/cmo-zicbop-1.c",
     "abi": "lp64",

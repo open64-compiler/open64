@@ -670,7 +670,9 @@ struct HAS_NO_CALL_OR_HAS_NULL_OR_UNREACHABLE_LABEL {
 #ifdef KEY
 struct FIX_PARENT
 {
-  bool operator() (EH_RANGE& r)
+  // Reparent each surviving range before compression. The for_each
+  // visitor updates the range in place and supplies no predicate value.
+  void operator() (EH_RANGE& r)
   {
     while (r.parent &&
            HAS_NO_CALL_OR_HAS_NULL_OR_UNREACHABLE_LABEL() (*(r.parent)))

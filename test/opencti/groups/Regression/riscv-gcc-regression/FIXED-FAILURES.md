@@ -1983,3 +1983,74 @@ CG-only O2 phase control records the expected CFLOW passes.
 The complete comparison, source diffs, QEMU command receipts, mapped
 WHIRL, source-interleaved text, and native CG traces are retained at
 `artifacts/review/riscv/shared-cg/cflow-o2-scope/sha256-543714970ddb385e4efa44e7652282f11d04f35bb24f2e589dd8b8f8758ff703`.
+
+## RV64 scalar -O2 shared CG recovery (5571eb37)
+
+| Symptom | Root cause | Resolution |
+|---|---|---|
+| 17 atomic fixtures report a nonconstant order at CG expansion. | WOPT gives repeated constants a PREG home. The shared order reader only recognized a direct INTCONST. | Resolve a matching direct INTCONST home before validation, following SL exp_slintrn. All 17 compile. Runtime orders and invalid failure orders still diagnose at O0 through O2. |
+| li.c loses its inline assembly immediate. | Constant PRE visits assembly inputs without preserving the immediate constraint. | Shared LPRE numbers the statement then skips assembly operands for all targets including SL. The immediate survives and ordinary C constants still undergo PRE. QEMU passes at all three levels. |
+| Eight floating extrema fail during SELECT expansion. | WOPT produces a floating result and the RISC-V SELECT hook rejected floating arms. | Follow SL and MIPS Expand_Select dispatch. Select raw FP bits with the existing integer mask and restore the result register class. All eight compile. LP64 and LP64D extrema pass 16 QEMU runs across both compilers. |
+| inline-atomics-3.c and inline-atomics-4.c aborted at O2 in the first fetch-and comparison. | COPYPROP widened raw signed byte and halfword initializers to 255 and 65535. The old atomic value correctly sign-extended to -1. | Resolved in 75c5b15f. Decode the narrow typed initializer with Targ_To_Host before Host_To_Targ builds the promoted constant. Both cases pass QEMU at O0 through O3. |
+
+OpenCTI scalar screen at RV64GC/LP64D -O2 recovered 26 of 935 with zero
+new compile failures against b45c33b81f. Open64 emitted 818 distinct
+objects. Of 117 failures, 57 passed GCC and 60 failed both compilers.
+Separate QEMU fixtures passed 19 of 21 runs in addition to the 16 extrema
+runs. Nine expected-error controls passed. The two diagnostic reruns with
+constant PRE disabled are excluded from those counts.
+
+Review evidence under artifacts/review/riscv/shared-cg/rv64-o2-asm-select/
+uses comparison.csv SHA-256
+`77657856952f20be09b933271579cd46a160061c665ac4c7660cc8c52a515b67`.
+
+### Focused rerun after signed widening (75c5b15f)
+
+The 935-case compile screen above predates the initializer fix. All six
+inline-atomics fixtures (3 through 8) and a signed/unsigned boundary control
+passed 28/28 RV64 QEMU runs across O0 through O3. A separate non-atomic
+reproducer passed O0 through O2. The optimized WHIRL now carries -1 for
+each signed comparison while unsigned controls retain 255 and 65535.
+Both OpenCTI extrema cases passed on LP64 and LP64D, including eight
+Open64 and eight reference QEMU runs. Cross-target review covered the
+typed constant readers in SimpLight, MIPS, x86-64, IA64, NVISA, Loongson
+and PPC32. Runtime evidence covers RV64.
+
+Review evidence under artifacts/review/riscv/shared-cg/narrow-initializer-promotion/
+uses review.md SHA-256
+`480fa8000a830697157f3a09b6816efb847bd56c39420b0db3b3a1556500ad26`.
+
+### RV64GC -O2 aggregate call results (6b168603, ff5f2660, e63db36e)
+
+| Symptom | Root cause | Resolution |
+|---|---|---|
+| Both pr96759.c and pr96759.C stopped in WOPT while building the call AUX table. | Reconstructing a TY from MTYPE_M erased the record fields before ABI classification. A single aggregate PREG could not represent a mixed result. | Use the direct function or indirect WHIRL prototype for aggregate-valued calls and enter each classified result PREG with its own type. LP64D uses a0 and fa0. The common path leaves scalar and lowered void calls intact. |
+| The C++ global initializer called the producer but lost both stores at -O2. | The synthetic function had no explicit return after its guards. Exit memory uses were absent during dead store elimination. | Emit the same void return used by adjacent synthetic functions. The caller stores the integer at offset 0 and the double at offset 8. |
+| The additional exception-enabled driver probe crashed in EH range pruning. | The shared parent visitor fell off the end of a bool function. | Give the mutating visitor a void result. The driver now reports the existing unsupported RV64 exception-table diagnostic. This profile remains outside the two passing campaign cases. |
+
+The frozen scalar recipes produced two RV64 LP64D objects. OpenCTI
+o2-pr96759-c and o2-pr96759-cxx both passed at -O2. Four QEMU executions
+passed, covering Open64 and GCC callers linked separately against a
+GCC-built peer. The GNU++17 runtime check uses the campaign's exception-free
+mapping. Fifteen additional RV64 QEMU executions passed across -O0, -O1
+and -O2. Each checked both direct and indirect calls for one of five
+layouts, including reversed fields, hidden storage and a scalar control.
+These are targeted results against the two GCC-pass/O1-pass O2 failures.
+
+Evidence under artifacts/review/riscv/shared-cg/rv64-o2-record-calls/
+uses review.md SHA-256
+`5b536aed9fc37d9055913c3eb910591707cdc4a42ecb1e2518d92a6a8cc5ccc1`.
+
+## Scalar Zicbop scheduling at `-O2`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `cmo-zicbop-1.c` (RV64GC_Zicbop/LP64) and `cmo-zicbop-2.c` (RV32GC_Zicbop/ILP32) stalled in the hyperblock scheduler. Both exceeded 12 seconds at `-O2` and `-O3` with identical saved inputs. Disabling local scheduling cleared both `-O2` stalls. | The generic scheduling machine used the sibling RV64GCV subset. The generator replaced all three prefetch rows with dummy reservations. The scheduler could never issue those candidates. | Select `generic_zicbop` on both widths using the existing one-issue model and retain the requested ISA and ABI. Like SimpLight and MIPS prefetch operations, each hint reserves issue at cycle zero. Both OpenCTI cases now schedule and emit one instruction, four read and four write hints apiece. |
+
+OpenCTI passed 51/51 RV64 and 19/19 RV32 checks, including
+`cmo-zicbop-1-lp64-o2` and `cmo-zicbop-2-o2`. All 96 suite QEMU
+executions passed. Separately, 14/14 focused QEMU checks passed across both
+widths. Eight replayed saved WHIRL at backend levels `-O0` through `-O3`,
+four ran the pointer functions from OpenCTI Open64 and GCC objects, and two
+used mapped buffers for all three hints. The original address-1 function
+received static checks only. QEMU establishes execution, not cache performance.

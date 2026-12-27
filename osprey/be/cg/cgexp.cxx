@@ -90,6 +90,7 @@
 #include "w2op.h"
 #include "cg_atomic.h"
 #include "wn.h"
+#include "be_symtab.h"
 
 BOOL Trace_Exp = FALSE;	/* General code expansion trace */
 
@@ -740,9 +741,9 @@ Exp_OP (OPCODE opcode, TN *result, TN *op1, TN *op2, TN *op3, VARIANT variant, O
   }
 }
 
-// Validate the source order independently of the target instruction mapping.
-// Callers limiting their native path to constants receive a clean diagnostic
-// for a dynamic operand.
+// Read a literal order or its LPRE constant home in the active PU.
+// Borrow the home without rewriting WHIRL. Leave order unchanged and
+// diagnose unresolved or illegal operands before target expansion.
 bool CG_Read_Atomic_Order(const WN *node, INT index, CG_ATOMIC_ORDER &order,
                          CG_ATOMIC_ORDER_USE use)
 {
@@ -753,6 +754,13 @@ bool CG_Read_Atomic_Order(const WN *node, INT index, CG_ATOMIC_ORDER &order,
   const WN *value = WN_kid(node, index);
   if (WN_operator(value) == OPR_PARM)
     value = WN_kid0(value);
+  if (WN_operator(value) == OPR_LDID && WN_class(value) == CLASS_PREG &&
+      WN_load_offset(value) > Last_Dedicated_Preg_Offset) {
+    const WN *home = Preg_Home(WN_load_offset(value));
+    if (home && WN_operator(home) == OPR_INTCONST &&
+        WN_rtype(home) == WN_rtype(value))
+      value = home;
+  }
   if (WN_operator(value) != OPR_INTCONST) {
     ErrMsg(EC_Misc_User_Abort, "native atomic expansion requires a constant memory order");
     return false;
