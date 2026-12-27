@@ -1239,6 +1239,8 @@ WhirlExprBuilder::Convert_Implicit_Atomic(const Expr *lvalue, INTRINSIC intrinsi
 // sequential consistency. Build a half arithmetic value in the caller's
 // evaluation block so assignments and conditional arms use the same path.
 // Keep comparison conversions inside the comparison's own scope.
+// Short-circuit operators evaluate RHS statements only on the selected
+// edge. Cleanup registration still belongs to the enclosing expression.
 Result
 WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -1320,8 +1322,35 @@ WhirlExprBuilder::ConvertBinaryOperator(const BinaryOperator *expr, Result dest,
   BOOL lhs_retv = opcode == clang::BO_Comma ? FALSE : TRUE;
   WN *lhs = ConvertToNode(lhs_expr, Result::nwNone(), lhs_retv);
   lhs = Get_real_wn(lhs, lhs_expr, lhs_ty);
+  // Keep object initialization, its completion store and uses on the
+  // RHS of CAND/CIOR. The enclosing block initializes the bypass path.
+  const bool short_circuit = _builder->Lang_CPP() &&
+                             (opcode == BO_LAnd || opcode == BO_LOr);
+  WN *saved_entry = _conditional_entry;
+  if (short_circuit && !_conditional_entry)
+    _conditional_entry = WhirlBlockUtil::getCurrentBlock();
+  WN *effects = short_circuit ? WhirlBlockUtil::nwBlock() : NULL;
   WN *rhs = ConvertToNode(rhs_expr, lhs_retv ? Result::nwNone() : dest, TRUE);
   rhs = Get_real_wn(rhs, rhs_expr, rhs_ty);
+  if (effects) {
+    WhirlBlockUtil::popCurrentBlock();
+    _conditional_entry = saved_entry;
+    if (WN_first(effects)) {
+      // Move a value-producing call before protecting the block. Packing
+      // COMMA afterwards would append that call outside the region.
+      if (WN_operator(rhs) == OPR_COMMA) {
+        WN_INSERT_BlockLast(effects, WN_kid0(rhs));
+        rhs = WN_kid1(rhs);
+      }
+      if (emit_exceptions && Check_call_region()) {
+        WhirlStmtBuilder stmts(_builder);
+        WN *protected_rhs = WN_CreateBlock();
+        stmts.SetEHRegionForCall(protected_rhs, effects);
+        effects = protected_rhs;
+      }
+      rhs = WGEN_CreateComma(WN_rtype(rhs), effects, rhs);
+    }
+  }
   if (expr->isGLValue())
     ty_idx = Make_Pointer_Type(ty_idx);
 
@@ -2081,6 +2110,7 @@ WhirlExprBuilder::Convert_condition(const Expr *cond_expr)
 // Keep a half predicate's conversion with its result, so another operand
 // cannot overwrite it. Test numeric truth and preserve arm-local effects
 // inside CSELECT or the corresponding statement branch.
+// Nested temporary flags start clear even if the enclosing arm is skipped.
 Result
 WhirlExprBuilder::ConvertConditionalOperator(const ConditionalOperator *expr, Result dest, BOOL retv) {
   TRACE_FUNC();
@@ -2105,6 +2135,10 @@ WhirlExprBuilder::ConvertConditionalOperator(const ConditionalOperator *expr, Re
           OPCODE_is_expression(WN_opcode(cond)) &&
           MTYPE_is_integral(WN_rtype(cond)), ("bad cond"));
 
+  WN *saved_entry = _conditional_entry;
+  if (!_conditional_entry)
+    _conditional_entry = WhirlBlockUtil::getCurrentBlock();
+
   // convert true expr
   WN *true_blk = WhirlBlockUtil::nwBlock();
   BOOL true_is_rv = FALSE;
@@ -2118,6 +2152,7 @@ WhirlExprBuilder::ConvertConditionalOperator(const ConditionalOperator *expr, Re
   WN *false_wn = ConvertToNode(false_expr, dest, TRUE, &false_is_rv);
   false_wn = Get_real_wn(false_wn, false_expr, false_ty);
   WhirlBlockUtil::popCurrentBlock();  // pop false_blk
+  _conditional_entry = saved_entry;
 
 #ifdef TARG_RISCV64
   // Half storage already yields an integer payload. Unbox a hard-float
@@ -2259,6 +2294,8 @@ WhirlExprBuilder::ConvertCStyleCastExpr(const CStyleCastExpr *expr, Result dest)
   return r;
 }
 
+// Only the owner of fresh storage schedules destruction. Publish the
+// object after the initializer has been inserted in the selected block.
 Result
 WhirlExprBuilder::ConvertCXXBindTemporaryExpr(const CXXBindTemporaryExpr *expr, Result dest) {
   TRACE_FUNC();
@@ -2283,11 +2320,11 @@ WhirlExprBuilder::ConvertCXXBindTemporaryExpr(const CXXBindTemporaryExpr *expr, 
 
   Result ret = ConvertExpr(expr->getSubExpr(), dest);
 
-  if (need_push_st_to_stack)
-    Push_dtor_for_copy_ctor(expr->getType(), dest.Sym());
-
-  if (ret.isNone() || ret.isSym())
+  if (ret.isNone() || ret.isSym()) {
+    if (need_push_st_to_stack)
+      Push_dtor_for_copy_ctor(expr->getType(), dest.Sym(), _conditional_entry);
     return is_dest_none ? dest : ret;
+  }
   Is_True(ret.isNode(), ("should be whirl node"));
 
   if (is_dest_none) {
@@ -2313,6 +2350,8 @@ WhirlExprBuilder::ConvertCXXBindTemporaryExpr(const CXXBindTemporaryExpr *expr, 
     // insert into current block
     WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), tmp_wn);
     WN_Set_Linenum(tmp_wn, GetSrcPos());
+    if (need_push_st_to_stack)
+      Push_dtor_for_copy_ctor(expr->getType(), dest.Sym(), _conditional_entry);
     return dest;
   }
 
@@ -5305,6 +5344,8 @@ WhirlExprBuilder::ConvertLValueToRValue(const clang::Expr* expr) {
   return r.ConvertToRValue(rty);
 }
 
+// Reference-bound locals retain their lexical lifetime. A full-expression
+// temporary becomes eligible for cleanup only on the normal continuation.
 Result
 WhirlExprBuilder::ConvertMaterializeTemporaryExpr(const MaterializeTemporaryExpr *expr, Result dest) {
   TRACE_FUNC();
@@ -5321,6 +5362,7 @@ WhirlExprBuilder::ConvertMaterializeTemporaryExpr(const MaterializeTemporaryExpr
   SRCPOS spos = SetSrcPos(getLocation(expr));
 
   Result tmp_dest = dest;
+  bool needs_dtor = false;
   if (is_dest_none || is_ref) {
     // generate a temp in memory is dest is NULL or dest is a ref
     static int matl_temp_index;
@@ -5334,20 +5376,35 @@ WhirlExprBuilder::ConvertMaterializeTemporaryExpr(const MaterializeTemporaryExpr
     ST_Init(tmp_st, Save_Str(tmp_name), CLASS_VAR,
             symtab == GLOBAL_SYMTAB ? SCLASS_FSTATIC : SCLASS_AUTO,
             EXPORT_LOCAL, ty);
+    Set_ST_Srcpos(*tmp_st, spos);
     tmp_dest = Result::nwSym(ST_st_idx(tmp_st), ty);
     // check if we need destruct materialize temporary obj
     if (expr->getType()->isRecordType()) {
       const CXXRecordDecl *record_decl = expr->getType()->getAsCXXRecordDecl();
-      if (record_decl && !record_decl->hasTrivialDestructor()) {
-        if (decl && isa<VarDecl>(decl))
-          Push_dtor_call_stack(expr->getType(), ST_st_idx(tmp_st));
-        else
-          Push_dtor_for_copy_ctor(expr->getType(), ST_st_idx(tmp_st));
-      }
+      needs_dtor = record_decl && !record_decl->hasTrivialDestructor();
     }
   }
 
-  Result ret = ConvertExpr(getSubExpr(expr), tmp_dest);
+  // A class-valued selection can construct directly into one shared
+  // destination. Commit that storage after the joined initializer too.
+  const Expr *init = getSubExpr(expr);
+  WN *entry = _conditional_entry;
+  if (!entry && needs_dtor &&
+      isa<AbstractConditionalOperator>(init->IgnoreParenImpCasts()))
+    entry = WhirlBlockUtil::getCurrentBlock();
+  Result ret = ConvertExpr(init, tmp_dest);
+
+  // Constructor effects can still be inside a returned expression. Wait
+  // for its store before arming either of the two existing cleanup stacks.
+  auto complete = [&](Result result) {
+    if (needs_dtor) {
+      if (decl)
+        Push_dtor_call_stack(expr->getType(), tmp_dest.Sym(), entry);
+      else
+        Push_dtor_for_copy_ctor(expr->getType(), tmp_dest.Sym(), entry);
+    }
+    return result;
+  };
 
   if (is_dest_none) {
     if (!ret.isNone() && ret != tmp_dest) {
@@ -5362,7 +5419,7 @@ WhirlExprBuilder::ConvertMaterializeTemporaryExpr(const MaterializeTemporaryExpr
       }
       WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), stid);
     }
-    return tmp_dest;
+    return complete(tmp_dest);
   }
 
   if (ret.isSym()) {
@@ -5373,7 +5430,7 @@ WhirlExprBuilder::ConvertMaterializeTemporaryExpr(const MaterializeTemporaryExpr
         WN *stid = WN_Stid(TY_mtype(ty), 0, ST_ptr(tmp_dest.Sym()), ty, rhs);
         WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), stid);
         WN_Set_Linenum(stid, spos);
-        return tmp_dest;
+        return complete(tmp_dest);
       }
       return ret;
     }
@@ -5428,7 +5485,7 @@ WhirlExprBuilder::ConvertMaterializeTemporaryExpr(const MaterializeTemporaryExpr
                      ST_type(dest_st), rhs);
       WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), stid);
       WN_Set_Linenum(stid, spos);
-      return dest;
+      return complete(dest);
     }
     // TODO: not use istore
     WN *store = WN_Istore(TY_mtype(ty), 0, pty, lhs, rhs, 0);
@@ -5436,7 +5493,7 @@ WhirlExprBuilder::ConvertMaterializeTemporaryExpr(const MaterializeTemporaryExpr
     WN_Set_Linenum(store, spos);
   }
 
-  return dest;
+  return complete(dest);
 }
 
 Result

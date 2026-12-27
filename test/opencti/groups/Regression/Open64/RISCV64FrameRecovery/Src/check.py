@@ -283,6 +283,14 @@ def check_contract(folder, level, name):
         section = re.search(r"\[\s*(\d+)\]\s+\.data\.rel\.ro\s+PROGBITS.*\bWA\b", sections)
         assert section and re.search(r"OBJECT\s+\w+\s+\w+\s+" + section[1] + r"\s+_ZTV4Join\b", sections)
         assert re.search(r"R_RISCV_64.*_ZTI4Join", sections)
+    elif name == "temporary":
+        # The joined call can unwind without a lexical catch in this PU.
+        # Observe the source-level paths independently of register choices.
+        body = whirl.split("_Z8exercisei>", 1)[1].split("FUNC_ENTRY", 1)[0]
+        assert ".temp.live" in body and "_Unwind_Resume" in body
+        assert "_Unwind_Resume" in asm and "_ZN4ItemD1Ev" in asm
+        link_and_execute(folder, check_exception_frame)
+        return
     elif name == "prefix":
         # The constructor's pad must read the cursor before resuming the
         # original exception. The independent peer checks every prefix.
@@ -428,7 +436,7 @@ def main():
     folder = Path(case.name + ".artifacts").resolve()
     folder.mkdir()
     family = case.stem.split("-", 1)[1]
-    if family in ("diamond", "lifetime", "boundary", "dynamic", "prefix"):
+    if family in ("diamond", "lifetime", "boundary", "dynamic", "prefix", "temporary"):
         check_contract(folder, level, family)
     elif case.stem.endswith("-bases"):
         check_bases(folder, level)

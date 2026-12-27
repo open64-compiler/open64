@@ -117,3 +117,22 @@ last. Codes 11–15 indicate missing propagation, 20–35 a changed exception,
 and 40–45 a wrong prefix or guard order. Both link modes run all six paths.
 Inspect prefix.T for .array.next, the constructor region and the handler
 load before the reverse loop. The catch belongs to the peer.
+
+## Conditional temporary lifetime
+
+Each oN-temporary case runs 49 paths with and without linker relaxation.
+Only the independent Clang peer catches the exception. It records object
+addresses after constructor completion and checks the exact address, ID
+and LIFO order on destruction. A failed constructor must leave no entry.
+Step 5 can throw after the join while selected objects are still alive.
+Marker 9 denotes the next statement, so a reference-extended object dies
+after it. The cases also cover a throwing destructor on a normal exit,
+a skipped short-circuit operand, nested arms, explicit throw, repeated
+evaluation and destruction of an if-condition object before the body.
+
+Read temporary.T with the source. Follow .temp.live from the zero stores
+to the selected constructor's normal continuation. In the cleanup pad
+the test precedes the clear, which precedes the destructor. A second
+throw during unwinding uses the existing terminal pad. Failed paths
+report the one-based index for a missed throw, 50 + index for a wrong payload,
+100 + index for another type and 150 + index for a lifetime mismatch.

@@ -61,6 +61,10 @@ private:
   // pointer to WhirlBuilder
   WhirlBuilder *_builder;
 
+  // The outermost conditional dominates the cleanup of both arms.
+  // Borrow this block only while lowering its alternatives in this PU.
+  WN *_conditional_entry = NULL;
+
 public:
   // build builtin table for intrinsics which is mapped to whirl intrinsic
   // op directly

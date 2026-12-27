@@ -2181,3 +2181,11 @@ Counterparts by file
 | Symptom | Root cause | Resolution |
 | --- | --- | --- |
 | Throwing in the third constructor of a four-element array skipped destruction of elements 2 and 1 (one-based). The cleanup-only reproducer returned 100 at all four levels. | The frontend used a loop PREG and registered the entire array only on completion. The protected constructor had no cleanup for the live prefix. | Advance an automatic pointer after each successful return. Protect the element call with a prefix cleanup, reuse the reverse loop and resume the original exception. The four OpenCTI prefix cases passed at -O0 through -O3 with both linker modes, including first through last failures, full success, a later throw and an older lexical guard. |
+
+### Conditional temporaries in a C++ full expression
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The two-arm reproducer exited 46 at every level. It ran destructors for both arms, including when initialization threw. | Both cleanup snapshots included storage for objects that never completed construction. | Emit a per-object local, set it only after success, test and clear it on either exit before invoking the destructor. Keep a reference-extended object on its lexical stack. |
+| An inner arm could lose its cleanup and a skipped logical operand could still construct its object. | Region lookup saw a composite statement instead of individual calls. Operand statements escaped the short-circuit edge. | Visit nested branches, retain RHS effects and the value-producing call together, and save the condition before destroying its objects. |
+| A lexical object could die ahead of a temporary. A failed suffix match could reverse a saved pad. Explicit throw skipped an earlier live temporary. | Snapshot collection appended expression entries after lexical ones. Suffix testing mutated both lists. The exception transfer excluded the entire temporary stack. | Schedule expression cleanups first, compare suffixes through reverse iterators, and retain guarded obligations across exception transfer. The temporary cases passed at all four levels with both link modes and 49 paths per run. |

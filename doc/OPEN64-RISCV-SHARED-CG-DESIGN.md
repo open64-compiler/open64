@@ -287,3 +287,30 @@ every level. x86-64, SimpLight and MIPS receive the same WHIRL. Target unwind
 and personality support still determine which targets can execute the test.
 Regression/Open64/RISCV64FrameRecovery uses an external observer to check
 the prefix, exception identity and lexical order without a catch in the PU.
+
+### Conditionally evaluated C++ temporaries
+
+clang2whirl owns construction progress in the current PU. A nontrivial
+temporary in a conditional arm or short-circuit RHS has an ordinary local
+completion flag. Clear it at the enclosing evaluation entry, arm it after
+successful initialization and consume it before invoking the destructor.
+Direct construction into a shared conditional result uses one flag at the
+join. The flag belongs to the materialized storage. Scope extension still
+uses the lexical cleanup stack. The normal expression stack can be popped
+before emission of a saved landing pad, so the symbol association lives
+until PU exit and is isolated during nested function emission.
+
+The existing reverse cleanup order applies on normal and exceptional
+exits. Full-expression temporaries precede older automatic locals. Compare
+pad suffixes without mutating snapshots on a failed match. Keep calls on
+the selected path in their own EH regions. Save an if-condition result
+across pending destruction before entering either branch. A throw transfers
+only its exception object. An earlier live conditional object remains owned
+by the full expression.
+
+All levels use the same frontend lowering. Handler loads of the scalar
+flags feed the standard WOPT exposed-use analysis. The existing shared CG
+emits the guard, protected call, frame stores and unwind transfer. The
+x86-64, SimpLight and MIPS counterparts use this same producer for C++
+WHIRL, subject to their own exception runtime support. The execution
+contract here is the scalar RV64 OpenCTI FrameRecovery temporary family.

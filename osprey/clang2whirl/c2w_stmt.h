@@ -111,9 +111,13 @@ static INT32         handler_info_max = 32;
 static HANDLER_INFO *handler_info_stack =
     (HANDLER_INFO *) malloc (sizeof(HANDLER_INFO) * handler_info_max);;
 
-void Push_dtor_for_copy_ctor(clang::QualType ty, ST_IDX st);
+// Register full-expression destruction after initialization. Conditional
+// arms share an entry block that dominates all uses of their live bits.
+void Push_dtor_for_copy_ctor(clang::QualType ty, ST_IDX st, WN *entry = NULL);
 
-void Push_dtor_call_stack(clang::QualType ty, ST_IDX st);
+// Keep an extending reference on the ordinary scope stack. If supplied,
+// entry owns the bypass initialization, as for a full-expression cleanup.
+void Push_dtor_call_stack(clang::QualType ty, ST_IDX st, WN *entry = NULL);
 
 BOOL Is_dtor_call_stack_empty();
 
@@ -278,7 +282,11 @@ public:
 
   void Do_handlers(INT cleanups = 0);
 
-  void pop_dtor_for_copy_ctor_stack(WN *block, clang::QualType ret_ty = clang::QualType());
+  // Release only full-expression objects above depth. The caller saves
+  // any result and installs call regions before consuming those entries.
+  void pop_dtor_for_copy_ctor_stack(WN *block,
+                                    clang::QualType ret_ty = clang::QualType(),
+                                    size_t depth = 0);
 
   bool Set_current_scope_has_alloca(int &idx);
 
