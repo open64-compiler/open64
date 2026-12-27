@@ -90,3 +90,29 @@ Each check assembled and linked the compiler's output, then tested
 This gives six passing executions per optimization level. The focused
 gate establishes shared-CG bring-up for these fixtures. Broader ABI,
 addressing, scalar, and vector coverage follow the migration gates above.
+
+## RV64 synchronous frame recovery (phase 1)
+
+At all optimization levels, shared CG owns PU layout, spills, save TNs and
+final OP order. The RV64 assembler path opens a frame at the function label.
+The pre-instruction hook restores the body state after a preceding exit.
+An optional post-instruction hook receives the allocated OP and its saved
+caller TN when available. It changes the row at the next PC. Shared CG closes
+the frame before switching to PU data. Variable-length exception records use
+the same symbolic section placement as x86-64 and Loongson.
+
+SimpLight and MIPS walk allocated OPs in Build_Fde_For_Proc and identify
+saved registers with TN_is_save_reg. RV64 uses that ownership contract and
+lets the assembler calculate PC deltas. The target tracks SP and FP relative
+to the caller's stack pointer, forgets scratch addresses at block boundaries,
+and resolves legalized stack stores against final layout. A save without a
+known location fails compilation. No pass modifies WHIRL, schedules OPs or
+adds instructions for frame recovery.
+
+The default RV64 assembly path produces .eh_frame through .cfi directives.
+Use -CG:emit_unwind_directives=off for a control. Integrated object and
+debug producers retain the original diagnostic boundary. Qualification
+covers synchronous exception transit through scalar LP64D frames with an
+external thrower and catcher. Open64-owned landing pads, personality and
+cleanup actions require separate qualification. See
+test/opencti/groups/Regression/Open64/RISCV64FrameRecovery/README.md.

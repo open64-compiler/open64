@@ -54,8 +54,7 @@ void CGEMIT_Prn_Ent_In_Asm(ST *pu)
   fprintf(Asm_File, ",%s\n", AS_TYPE_FUNC);
 }
 
-// RV64 has no target .frame/.mask directives. Debug line emission is gated.
-void CGEMIT_Gen_Asm_Frame(INT64) {}
+// Source line output still requires independent debug support.
 void CGEMIT_Prn_File_Dir_In_Asm(USRCPOS, const char *, const char *) {}
 void CGEMIT_Prn_Line_Dir_In_Asm(USRCPOS) {}
 

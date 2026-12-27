@@ -2068,3 +2068,17 @@ QEMU checks passed for Open64 and reference callers linked to separate
 peers. These cover ordinary aggregate return and constructor completion.
 Throwing across a frame and unwinding are separate runtime checks. The frozen
 campaign scores remain historical evidence.
+
+## RV64 LP64D C++ frame recovery through shared CG, phase 1
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| A typed integer throw across an ordinary Open64 function aborted under QEMU at -O0, -O1, -O2 and -O3 (exit 134). | The assembly path provided no runtime frame entry. The unwinder could not recover the caller PC and saved registers. Save offsets vary with the allocated frame. | Use the shared PU and OP emission hooks and saved TNs. RV64 emits CFA, register, spill and restore directives at actual instruction boundaries. The same four binaries rebuilt with frame rules exited 0. |
+| An initial frame ended in a data section and the linked PC range was invalid. | PU data can switch sections before producer finalization. | Close the frame after the last emitted block in text. Verify linked frame coverage at every direct test call with both linker relaxation settings. |
+| A multi-function translation unit failed assembly at a backward section origin. | A fixed origin assumed a byte count for variable-width exception records. | Reuse shared x86-64 and Loongson symbolic placement for .except_table. Assemble all seven functions together and check seven FDEs. |
+
+OpenCTI passed 8/8 targeted checks. The four RISCV64FrameRecovery cases
+ran eight QEMU images with 96 successful typed catches. The C and C++
+aggregate controls and LP64 and LP64D extrema controls added 20 passing
+QEMU runs. The thrower and handler use Clang with LLVM libc++abi and
+libunwind. Open64-generated catch and cleanup landing pads remain open.

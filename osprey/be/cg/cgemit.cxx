@@ -243,7 +243,12 @@ extern BOOL PU_has_trampoline;  // defined in wn_lower.cxx
 #if defined(CGEMIT_ASSEMBLY_ONLY)
 BOOL CG_emit_asm_dwarf    = FALSE;
 BOOL CG_emit_unwind_info  = FALSE;
+#ifdef CGEMIT_ASM_CFI
+// Assembly CFI is independent of the legacy DWARF producer.
+BOOL CG_emit_unwind_directives = TRUE;
+#else
 BOOL CG_emit_unwind_directives = FALSE;
+#endif
 #elif defined(TARG_IA64)
 BOOL CG_emit_asm_dwarf    = TRUE;
 BOOL CG_emit_unwind_info  = TRUE;
@@ -2123,6 +2128,17 @@ static void r_assemble_list (
 #endif
   fprintf (Asm_File, " %s\n", vstr_str(comment));
   vstr_end(comment);
+
+#ifdef CGEMIT_ASM_CFI
+  // Unwind rows describe the PC after the save or restore. Use the same
+  // caller-value TNs that the shared spill and register allocators maintain.
+  if (CG_emit_unwind_directives) {
+    TN *save = OP_store(op) ? OP_opnd(op, 0) :
+               OP_results(op) ? OP_result(op, 0) : NULL;
+    if (save && (!TN_is_register(save) || !TN_is_save_reg(save))) save = NULL;
+    CGEMIT_Asm_Cfi_After_Op(op, save, Asm_File);
+  }
+#endif
 }
 
 /* ====================================================================
@@ -7971,7 +7987,9 @@ Change_Section_Origin (ST *base, INT64 ofst)
 #endif /* defined(BUILD_OS_DARWIN) */
 		}
 #ifndef TARG_MIPS
-#if defined(TARG_X8664) || defined(TARG_LOONGSON)
+#if defined(TARG_X8664) || defined(TARG_LOONGSON) || defined(CGEMIT_SYMBOLIC_EH_TABLE)
+        // LEB128 records have assembler-computed sizes. A fixed .org for
+        // the next PU could seek backward into the preceding call sites.
 		if (strcmp(ST_name(base), ".except_table"))
 #endif // TARG_X8664
 		if (!CG_file_scope_asm_seen)
@@ -9209,6 +9227,11 @@ EMT_Emit_PU ( ST *pu, DST_IDX pu_dst, WN *rwn )
     EMT_Assemble_BB (bb, rwn);
 #endif
   }
+#ifdef CGEMIT_ASM_CFI
+  // End the FDE in the same section as the function. PU data and the
+  // exception table below can switch sections before unwind finalization.
+  CGEMIT_End_Asm_Frame();
+#endif
 #ifdef TARG_IA64
   fprintf(Asm_File, "//PU cycle count: %f\n", pu_cycle_count);
 #endif
@@ -9545,7 +9568,8 @@ Get_Ism_Name (void)
 
 
 // Start shared output. Targets with only an assembly emitter reject
-// requests that require binary object, debug, or unwind production.
+// requests that require object or debug producers. Assembly CFI can
+// run independently on targets with a post-instruction frame hook.
 void
 EMT_Begin_File (
   char *process_name,	/* Back end process name */
@@ -9559,7 +9583,11 @@ EMT_Begin_File (
     return;
   }
   if (Debug_Level > 0 || CG_emit_asm_dwarf ||
-      CG_emit_unwind_info || CG_emit_unwind_directives) {
+      CG_emit_unwind_info
+#ifndef CGEMIT_ASM_CFI
+      || CG_emit_unwind_directives
+#endif
+      ) {
     ErrMsg(EC_Misc_User_Abort, "this target does not support debug or unwind output");
     return;
   }

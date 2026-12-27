@@ -81,6 +81,14 @@ CGEMIT_Prn_File_Dir_In_Asm(USRCPOS usrcpos,
 // Generate the .frame, .mask and the .fmask directives for the assembler.
 extern void CGEMIT_Gen_Asm_Frame (INT64 frame_len);
 
+#ifdef CGEMIT_ASM_CFI
+// Observe final allocated instructions after printing. The optional save TN
+// identifies a caller value from shared CG, never a new spill or allocation.
+extern void CGEMIT_Asm_Cfi_After_Op(OP *op, TN *save, FILE *file);
+// Finish the active frame before the PU emitter leaves its code section.
+extern void CGEMIT_End_Asm_Frame();
+#endif
+
 // Prepass before emit to fix up fp registers for IA-32.
 // Noop for every other target.
 extern void STACK_FP_Fixup_PU();
