@@ -7317,6 +7317,21 @@ Write_Symdiff (
 #ifdef KEY
 #include <map>
 std::map<const ST*, const ST*> st_to_pic_st;
+// The type encoding, catch-all width and live RTTI references must agree.
+// The assembler CFI producer binds a PC-relative LSDA even for a static
+// compilation unit subsequently linked into a position-independent image.
+static bool Indirect_EH_Typeinfo()
+{
+#ifdef CGEMIT_ASM_CFI
+  if (CGEMIT_Use_Asm_Cfi()) return true;
+#endif
+#if defined(TARG_X8664) || defined(TARG_LOONGSON)
+  return Gen_PIC_Call_Shared || Gen_PIC_Shared;
+#else
+  return false;
+#endif
+}
+
 // Emit PIC version of a symbol, here, a typeinfo symbol
 static Elf64_Word
 Emit_PIC_version (ST * st, Elf64_Word scn_ofst)
@@ -7410,13 +7425,10 @@ Write_INITV (INITV_IDX invidx, INT scn_idx, Elf64_Word scn_ofst)
       if (!emit_typeinfo)
       scn_ofst = Write_TCON (&tcon, scn_idx, scn_ofst, INITV_repeat2 (inv),
 				etable, format);
-#if defined(TARG_X8664) || defined(TARG_LOONGSON)
-      else if (Gen_PIC_Call_Shared || Gen_PIC_Shared) // emit_typeinfo
-      {
-  	fputs ("\t.long\t0\n", Asm_File);
-	scn_ofst += 4;
+      else if (Indirect_EH_Typeinfo()) {
+        fputs("\t.long\t0\n", Asm_File);
+        scn_ofst += 4;
       }
-#endif
       else
 #endif // TARG_IA64
       scn_ofst = Write_TCON (&tcon, scn_idx, scn_ofst, INITV_repeat2 (inv));
@@ -7490,11 +7502,10 @@ Write_INITV (INITV_IDX invidx, INT scn_idx, Elf64_Word scn_ofst)
 
     case INITVKIND_SYMOFF:
       st = &St_Table[INITV_st(inv)];
-#ifdef TARG_X8664
-      if ((Gen_PIC_Call_Shared || Gen_PIC_Shared) && emit_typeinfo)
-      { // handle it differently
-	scn_ofst = Emit_PIC_version (st, scn_ofst);
-      	break;
+#if defined(TARG_X8664) || defined(CGEMIT_ASM_CFI)
+      if (emit_typeinfo && Indirect_EH_Typeinfo()) {
+        scn_ofst = Emit_PIC_version(st, scn_ofst);
+        break;
       }
 #endif
       switch (ST_sclass(st)) {
@@ -7881,6 +7892,7 @@ if(Dwarf_Language == DW_LANG_Java)				//lsj
 
 #else // TARG_IA64
 #ifdef KEY
+// Advertise the same type representation that Write_INITV emits for this PU.
 static Elf64_Xword
 Generate_Exception_Table_Header (INT scn_idx,
                                  Elf64_Xword scn_ofst,
@@ -8063,12 +8075,9 @@ Generate_Exception_Table_Header (INT scn_idx, Elf64_Xword scn_ofst, LABEL_IDX *l
 
     // Generate TType format
     TCON ttype;
-#if defined(TARG_X8664) || defined(TARG_LOONGSON)
-    if (Gen_PIC_Call_Shared || Gen_PIC_Shared)
-    	ttype = Host_To_Targ (MTYPE_I1, 0x9b);
-    else
-#endif
-    if(Dwarf_Language == DW_LANG_Java) {
+    if (Indirect_EH_Typeinfo())
+      ttype = Host_To_Targ(MTYPE_I1, 0x9b);
+    else if (Dwarf_Language == DW_LANG_Java) {
 	ttype = Host_To_Targ (MTYPE_I1, 3);
     } else {
 	ttype = Host_To_Targ (MTYPE_I1, 0);

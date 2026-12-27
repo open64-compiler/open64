@@ -46,3 +46,22 @@ retain the throwing PC, table, landing address and action. Compare those
 with *-disassembly.stdout and *.elf-frames.stdout. When runtime CFI is
 disabled, a cleanup requires the explicit error stored in disabled/reject.stderr.
 Transit-only disabled-CFI cases remain successful compilation controls.
+
+## Open64 typed catches, throws and rethrows
+
+Select o0-typed through o3-typed using the same environment as cleanup.
+Open64 compiles typed.cc with GNU C++17 and PIC. A separate Clang++ translation
+unit supplies the ABI peer, object destructor and checks. The dispatch test
+distinguishes long, int, Item by reference and a double caught by catch-all.
+It also requires a normal return, a balanced active exception stack, and
+exactly one destructor per Item. The peer catches Open64 exceptions, observes
+a mutation through a rethrown int reference and checks an unmatched long.
+The last call uses an Open64 thrower and handler in the same translation unit.
+
+For each ELF, compare *-typed.txt against the linked frames, disassembly and
+symbol dump. Decode the dispatch call-site action, landing address and
+backwards type entries. The signed displacements must resolve to the DW.ref
+symbols, including any padding inside their sections. The final catch-all
+entry must be zero. Both linker relaxation modes must exit zero under QEMU.
+The previous aggregate-return control checks the same header encoding with
+an empty landing pad. Cross-target comparisons in the design are by source.

@@ -200,6 +200,18 @@ Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty) 
   return st;
 }
 
+// Runtime operations have a fixed ABI even for a zero-argument helper.
+// Reuse the ordinary TYLIST producer without changing unprototyped clients.
+ST *
+Create_eh_function(const char *name, TY_IDX result, INT count,
+                   TY_IDX *arguments, SRCPOS spos)
+{
+  ST *function = Create_function(name, result, count, arguments);
+  Set_TY_has_prototype(ST_pu_type(function));
+  Set_ST_Srcpos(*function, spos);
+  return function;
+}
+
 // Accept exact binary16 literals, including implicit integer conversions
 // to the __fp16 parameter type Clang uses for its half builtins.
 bool

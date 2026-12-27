@@ -3533,13 +3533,13 @@ WhirlExprBuilder::ConvertCXXTemporaryObjectExpr(const CXXTemporaryObjectExpr *ex
   return ConvertCXXConstructExpr(expr, dest, CXXCtorType::Ctor_Complete);
 }
 
+// Release the allocation if construction of the thrown object fails.
 Result
 WhirlExprBuilder::EmitCXXFreeException(WN *wn) {
+  TY_IDX pointer = Make_Pointer_Type(MTYPE_To_TY(MTYPE_V));
   static ST *cxa_free_exception =
-    Create_function("__cxa_free_exception",
-                    MTYPE_To_TY(MTYPE_V),
-                    Make_Pointer_Type(MTYPE_To_TY(MTYPE_V)),
-                    TY_IDX_ZERO);
+    Create_eh_function("__cxa_free_exception", MTYPE_To_TY(MTYPE_V), 1,
+                       &pointer, GetSrcPos());
   WN *call = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 1);
   WN_Set_Linenum(call, GetSrcPos());
   WN_st_idx(call) = ST_st_idx(cxa_free_exception);
@@ -3551,6 +3551,8 @@ WhirlExprBuilder::EmitCXXFreeException(WN *wn) {
   return Result::nwNode(call, 0);
 }
 
+// Allocate the payload through the ABI size_t declaration and keep its
+// pointer live across expression evaluation and the final throw.
 Result
 WhirlExprBuilder::EmitCXXAllocateException(QualType type, SRCPOS spos) {
   TRACE_FUNC();
@@ -3558,13 +3560,12 @@ WhirlExprBuilder::EmitCXXAllocateException(QualType type, SRCPOS spos) {
       _builder->Context()->getTypeSizeInChars(type).getQuantity();
   WN *size_wn = WN_Intconst(Pointer_Mtype, type_size);
 
-  static ST *cxa_allocate_exeption =
-      Create_function("__cxa_allocate_exception",
-                       Make_Pointer_Type(MTYPE_To_TY(MTYPE_V)),
-                       MTYPE_To_TY(Pointer_Mtype),
-                       TY_IDX_ZERO);
+  TY_IDX size_ty = MTYPE_To_TY(Pointer_Mtype);
+  static ST *cxa_allocate_exception =
+    Create_eh_function("__cxa_allocate_exception",
+                       Make_Pointer_Type(MTYPE_To_TY(MTYPE_V)), 1, &size_ty, spos);
   WN *alloc_excep_call = WN_Create(OPR_CALL, Pointer_Mtype, MTYPE_V, 1);
-  WN_st_idx(alloc_excep_call) = ST_st_idx(cxa_allocate_exeption);
+  WN_st_idx(alloc_excep_call) = ST_st_idx(cxa_allocate_exception);
   WN_Set_Call_Default_Flags(alloc_excep_call);
   WN_kid0(alloc_excep_call) = WGEN_CreateParm(Pointer_Mtype,
                                               size_wn,
@@ -3679,6 +3680,8 @@ WhirlExprBuilder::EmitCXXConstructCall(const CXXConstructorDecl *decl, Result de
   return call_wn;
 }
 
+// Preserve protected calls for both throw forms. The runtime takes over
+// the initialized storage, its dynamic type and optional destruction callback.
 Result
 WhirlExprBuilder::ConvertCXXThrowExpr(const CXXThrowExpr *expr) {
   TRACE_FUNC();
@@ -3687,8 +3690,8 @@ WhirlExprBuilder::ConvertCXXThrowExpr(const CXXThrowExpr *expr) {
 
   // emit __cxa_rethrow
   if (!sub_expr) {
-    ST *cxa_rethrow = Create_function("__cxa_rethrow", MTYPE_To_TY(MTYPE_V),
-                                                       TY_IDX_ZERO);
+    static ST *cxa_rethrow =
+      Create_eh_function("__cxa_rethrow", MTYPE_To_TY(MTYPE_V), 0, NULL, spos);
     WN *call = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 0);
     WN_Set_Linenum(call, spos);
     WN_st_idx(call) = ST_st_idx(cxa_rethrow);
@@ -3739,13 +3742,10 @@ WhirlExprBuilder::ConvertCXXThrowExpr(const CXXThrowExpr *expr) {
     addr_ty = MTYPE_To_TY(Pointer_Mtype);
   }
 
-  static ST* cxa_throw;
-  if (cxa_throw == NULL)
-    cxa_throw = Create_function("__cxa_throw", MTYPE_To_TY(MTYPE_V),
-                                               MTYPE_To_TY(Pointer_Mtype),
-                                               MTYPE_To_TY(Pointer_Mtype),
-                                               MTYPE_To_TY(Pointer_Mtype),
-                                               TY_IDX_ZERO);
+  TY_IDX pointer = Make_Pointer_Type(MTYPE_To_TY(MTYPE_V));
+  TY_IDX parameters[] = {pointer, pointer, pointer};
+  static ST *cxa_throw =
+    Create_eh_function("__cxa_throw", MTYPE_To_TY(MTYPE_V), 3, parameters, spos);
   WN *call = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 3);
   WN_Set_Linenum(call, spos);
   WN_st_idx(call) = ST_st_idx(cxa_throw);

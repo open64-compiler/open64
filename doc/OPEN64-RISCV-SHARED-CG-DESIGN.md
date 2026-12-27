@@ -168,3 +168,37 @@ is required in RISCV. The tests qualify scalar LP64D cleanup and resume to a
 separately compiled typed handler. Native catch selection, RTTI dispatch,
 Open64-originated throw and rethrow, termination and asynchronous transfers
 are separate gates.
+
+## Typed handlers and throw expressions on RV64 LP64D
+
+The shared clang2whirl mapper owns generated C++ ABI declarations. It builds
+ordinary fixed prototypes for allocation, release, throw, rethrow, begin,
+end and resume. A catch-all still calls a pointer-returning begin helper.
+The handler's compound delimiter in the existing destructor stack marks
+where a return leaves the catch. Evaluate a returned value before cleanup,
+destroy handler locals, close the active catch, then unwind enclosing
+lexical scopes. A copy of the stack serves the return edge. Fallthrough
+closes the catch in the handler and exceptional exits use the EH region.
+This is semantic lowering at every level. The WHIRL image format is stable.
+
+For the assembler CFI path, shared CG uses the existing x86-64 PIC writer
+for type references. The LSDA type byte 0x9b describes a signed four-byte
+PC-relative displacement to a pointer slot. A null catch-all occupies four
+bytes. Header and entries must use the same policy. The ordinary range and
+action writers still choose the protected intervals and filters.
+
+Shared GRA extends the MIPS handler boundary convention. A pad re-enters
+the current procedure with the caller's frame intact. On register-return
+targets exposing exception inputs, seed the handler with the forced entry
+saves and any original caller FP save. The current PU owns those temporaries.
+The handler must never recapture the link register after an unwinder call.
+Saves reach the pad before normal liveness propagation. Existing uses and
+allocation determine whether restores survive. This requires no CFG rewrite
+or change to level controls. The MIPS GP rule stays local to its ABI.
+
+The qualification is synchronous C++17 on RV64GC LP64D with PIC, LLVM
+libc++abi and libunwind. Follow the typed cases in RISCV64FrameRecovery.
+The tests cover exact matching, a catch-all, nonmatching propagation,
+a nontrivial object, early return and bare rethrow. They leave inheritance
+adjustments, exception specifications and throwing constructors for separate
+qualification.

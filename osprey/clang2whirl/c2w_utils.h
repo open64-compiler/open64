@@ -76,6 +76,11 @@ ST *Create_function(const char* name, TY_IDX ret_ty, ...);
 
 ST *Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty);
 
+// Create a fixed C++ runtime declaration in the current global scope.
+// The caller owns the temporary argument list and supplies the first use site.
+ST *Create_eh_function(const char *name, TY_IDX result, INT count,
+                       TY_IDX *arguments, SRCPOS spos);
+
 // Return an exact F4 value for a binary16 literal operand. Leave the output
 // untouched when the AST requires a conversion with a rounding step.
 bool C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value);

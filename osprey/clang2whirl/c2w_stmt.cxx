@@ -1355,8 +1355,10 @@ void WhirlStmtBuilder::pop_dtor_for_copy_ctor_stack(WN *block, QualType ty) {
   }
 }
 
-// pop_dtor_call_for_return
-// generate destructor_call from dtor_call_stack for ReturnStmt
+static void Emit_end_catch(WN *block, SRCPOS spos);
+
+// The normal return edge owns its cleanup sequence. Keep the lexical
+// stack intact for other branches and for the exceptional cleanup path.
 void WhirlStmtBuilder::pop_dtor_call_for_return(WN *block) {
   DTOR_CALL_STACK may_cleanup = dtor_call_stack;
 
@@ -1369,6 +1371,19 @@ void WhirlStmtBuilder::pop_dtor_call_for_return(WN *block) {
       WN *call_wn = Emit_cxx_destructor_call(type, var_st);
       Is_True((call_wn != NULL), ("Invalid wn for destructor function"));
       WN_INSERT_BlockAfter(block, WN_last(block), call_wn);
+    }
+    else if (in_catch_stmt) {
+      // A compound delimiter comes after its locals but before enclosing
+      // objects. Match an active handler by AST identity, including nesting.
+      for (int i = scope_cleanup_i; i >= 0; --i) {
+        const Stmt *scope = scope_cleanup_stack[i].stmt;
+        if (const CXXCatchStmt *handler = dyn_cast_or_null<CXXCatchStmt>(scope)) {
+          if (item.first == handler->getHandlerBlock()) {
+            Emit_end_catch(block, GetSrcPos());
+            break;
+          }
+        }
+      }
     }
     may_cleanup.pop();
   }
@@ -1824,15 +1839,15 @@ Push_handler_info(const CXXTryStmt *handler, DTOR_ST_VECTOR *v,
   handler_info_stack [handler_info_i].outermost = outermost;
 }
 
-void
-Emit_end_catch(SRCPOS spos) {
-  static ST *cxa_end_catch = Create_function("__cxa_end_catch",
-                                              MTYPE_To_TY(MTYPE_V),
-                                              TY_IDX_ZERO);
+// Close the active catch on the shared normal and cleanup paths.
+static void
+Emit_end_catch(WN *block, SRCPOS spos) {
+  static ST *cxa_end_catch =
+    Create_eh_function("__cxa_end_catch", MTYPE_To_TY(MTYPE_V), 0, NULL, spos);
   WN * call_wn = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 0);
   WN_st_idx(call_wn) = ST_st_idx(cxa_end_catch);
   WN_Set_Call_Default_Flags(call_wn);
-  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), call_wn);
+  WN_INSERT_BlockLast(block, call_wn);
   WN_Set_Linenum(call_wn, spos);
 }
 
@@ -1840,7 +1855,7 @@ void
 WhirlStmtBuilder::Emit_cleanup(const QualType type, ST_IDX st_idx, bool need_region) {
   // emit __cxa_end_catch
   if (st_idx == END_CATCH_CLEANUP) {
-    Emit_end_catch(GetSrcPos());
+    Emit_end_catch(WhirlBlockUtil::getCurrentBlock(), GetSrcPos());
     return;
   }
 
@@ -2037,13 +2052,8 @@ WhirlStmtBuilder::Call_unwind(SRCPOS spos) {
   WN *parm_node = WN_Ldid(Pointer_Mtype, 0, ST_ptr(exc_ptr), ST_type(exc_ptr));
   WN *arg0 = WN_CreateParm(Pointer_Mtype, parm_node, arg_ty, WN_PARM_BY_VALUE);
 
-  static ST *unwind_resume = NULL;
-  if (!unwind_resume) {
-    unwind_resume = Create_function("_Unwind_Resume", MTYPE_To_TY(MTYPE_V),
-                                    arg_ty, TY_IDX_ZERO);
-    Set_TY_has_prototype(ST_pu_type(unwind_resume));
-    Set_ST_Srcpos(*unwind_resume, spos);
-  }
+  static ST *unwind_resume =
+    Create_eh_function("_Unwind_Resume", MTYPE_To_TY(MTYPE_V), 1, &arg_ty, spos);
   WN *call_wn = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 1);
   WN_kid0(call_wn) = arg0;
   WN_st_idx(call_wn) = ST_st_idx(unwind_resume);
@@ -2057,19 +2067,17 @@ WhirlStmtBuilder::Call_unwind(SRCPOS spos) {
 }
 
 
-// generate begin catch call wn
+// Preserve the adjusted-object result type even when catch(...) ignores
+// the result. Only a catch parameter consumes the returned object pointer.
 WN *
 Call_begin_catch(SRCPOS spos) {
   ST_IDX exc_ptr = TCON_uval(INITV_tc_val(INITO_val(PU_misc_info(Get_Current_PU()))));
-  WN* parm_node = WN_Ldid(Pointer_Mtype, 0, ST_ptr(exc_ptr), ST_type(exc_ptr));
-  TY_IDX idx = Make_Pointer_Type(ST_type(exc_ptr));
-  WN * arg0 = WN_CreateParm(Pointer_Mtype, parm_node, idx, WN_PARM_BY_VALUE);
-
-  static ST *cxa_begin_catch = Create_function("__cxa_begin_catch",
-                                               Make_Pointer_Type(MTYPE_To_TY(MTYPE_V)),
-                                               Make_Pointer_Type(MTYPE_To_TY(MTYPE_V)),
-                                               TY_IDX_ZERO);
-  WN * call_wn = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 1);
+  TY_IDX idx = Make_Pointer_Type(MTYPE_To_TY(MTYPE_V));
+  WN *parm_node = WN_Ldid(Pointer_Mtype, 0, ST_ptr(exc_ptr), ST_type(exc_ptr));
+  WN *arg0 = WN_CreateParm(Pointer_Mtype, parm_node, idx, WN_PARM_BY_VALUE);
+  static ST *cxa_begin_catch =
+    Create_eh_function("__cxa_begin_catch", idx, 1, &idx, spos);
+  WN *call_wn = WN_Create(OPR_CALL, Pointer_Mtype, MTYPE_V, 1);
   WN_kid0(call_wn) = arg0;
   WN_st_idx(call_wn) = ST_st_idx(cxa_begin_catch);
   WN_Set_Call_Default_Flags(call_wn);
@@ -2167,16 +2175,22 @@ void WhirlStmtBuilder::AppendStmt(const Stmt *stmt) {
   }
 }
 
+// Balance the ABI catch on fallthrough. Explicit returns run the same
+// operation at their lexical cleanup boundary and rethrows use the EH region.
 WN *WhirlStmtBuilder::ConvertCXXCatchStmt(const CXXCatchStmt *stmt) {
   TRACE_FUNC();
 
   Emit_begin_catch(stmt);
 
+  const BOOL outer_catch = in_catch_stmt;
   in_catch_stmt = TRUE;
   AppendStmt(stmt->getHandlerBlock());
-  in_catch_stmt = FALSE;
+  in_catch_stmt = outer_catch;
 
-  Emit_end_catch(SetSrcPos(getLocation(stmt)));
+  WN *block = WhirlBlockUtil::getCurrentBlock();
+  WN *last = WN_last(block);
+  if (!last || (WN_operator(last) != OPR_RETURN && WN_operator(last) != OPR_RETURN_VAL))
+    Emit_end_catch(block, SetSrcPos(getLocation(stmt)));
   return NULL;
 }
 
@@ -2970,6 +2984,7 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
   WN *ret = NULL;
   const Expr *retv = stmt->getRetValue();
   if (retv == NULL) {
+    if (in_catch_stmt) pop_dtor_call_for_return(WhirlBlockUtil::getCurrentBlock());
     return WGEN_CreateReturn(GetSrcPos());
   } else {
     TY_IDX ret_ty = _builder->TB().Convert_abi_value_type(retv->getType());
@@ -3071,12 +3086,14 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
         Is_True(OPERATOR_is_stmt(WN_operator(retw)), ("not a stmt"));
         WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), retw);
       }
+      if (in_catch_stmt) pop_dtor_call_for_return(WhirlBlockUtil::getCurrentBlock());
       return WGEN_CreateReturn(GetSrcPos());
     }
 
     if (retw == NULL && TY_mtype(ret_ty) != MTYPE_V) {
       Is_True(!dest.isNone(), ("dest is none"));
       retw = dest.GetRValue();
+      if (in_catch_stmt) pop_dtor_call_for_return(WhirlBlockUtil::getCurrentBlock());
       ret = WN_CreateReturn_Val(OPR_RETURN_VAL, TY_mtype(ret_ty),
                                 MTYPE_V, retw);
       WN_Set_Linenum(ret, GetSrcPos());
@@ -3109,12 +3126,13 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
         retw = WN_CreateComma(OPR_COMMA, mtype, MTYPE_V, blk, ldid);
       }
 
-      // create a temp so that return stmt is EH-free
+      // Materialize the result before cleanup can release the exception object
+      // or mutate a local read by the return expression.
       WN *call_wn = NULL;
       if (TY_mtype(ret_ty) != MTYPE_V &&
           _builder->Lang_CPP() && emit_exceptions && need_eh_region &&
           WN_operator(retw) != OPR_INTCONST &&
-          WN_operator(retw) != OPR_LDID) {
+          (in_catch_stmt || WN_operator(retw) != OPR_LDID)) {
         WN *tmp_wn = WGEN_StidTemp(ret_ty, retw, ".ret.val");
         WN_Set_Linenum(tmp_wn, GetSrcPos());
         WN_INSERT_BlockLast(cur_blk, tmp_wn);

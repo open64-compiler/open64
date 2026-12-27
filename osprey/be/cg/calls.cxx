@@ -176,6 +176,13 @@ static TN *Caller_Pfs_TN;
 static TN *ra_intsave_tn;
 #endif  // TARG_IA64
 
+// Expose the prologue's original save to shared exceptional liveness.
+// The entry/exit generator retains ownership and resets it on each PU.
+TN *CG_Caller_FP_Save(void)
+{
+  return Caller_FP_TN;
+}
+
 /* Keep track of a TN with the value of the current PU's stack pointer
  * adjustment (i.e. the frame length):
  */

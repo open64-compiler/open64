@@ -21,9 +21,9 @@ def check_initializer_table(folder, assembly):
         "-O", "binary", "open64.o", "call-site.bin",
     ])
     record = (folder / "call-site.bin").read_bytes()
-    # Omitted LPStart, absolute type encoding, displacement 8, ULEB call
+    # Omitted LPStart, indirect PC-relative sdata4 types, displacement 8, ULEB call
     # sites and a four-byte row. The start and length fit one byte here.
-    assert record[:5] == bytes([0xff, 0, 8, 1, 4]), record.hex()
+    assert record[:5] == bytes([0xff, 0x9b, 8, 1, 4]), record.hex()
     assert record[5] < 128 and 0 < record[6] < 128, record.hex()
     assert record[7:11] == bytes(4), record.hex()
 

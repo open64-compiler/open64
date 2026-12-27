@@ -2112,3 +2112,18 @@ cleanups and resumed into a Clang-generated handler. The other eight
 exceptions crossed the transit control. The independent normal-driver
 probe also passed eight QEMU executions with default inlining. Existing
 throw and typed-handler probes still fail call admission at -O0.
+
+## RV64 LP64D typed catches and throws, phase 3
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The same typed translation unit failed the fixed-prototype guard at every level. A catch-all also had a void begin call. | Generated C++ ABI declarations omitted the prototype bit and begin used different result types depending on whether the result was consumed. | Shared clang2whirl uses ordinary function types with fixed parameters for the exception runtime. All begin calls return a pointer. Four old-style negative controls still reject and four typed controls compile. |
+| A Clang exception could not select the Open64 handler in the linked PIE. | The table advertised absolute pointers. The linked handler needed signed PC-relative references to indirect RTTI slots, with matching catch-all width. | Shared CG reuses the x86-64 PIC symbol writer for assembler CFI. The linked verifier resolves three type slots and the null catch-all at both relaxation settings. The empty initializer control also checks the new 0x9b byte. |
+| Returning from a catch left an active exception or extended its lifetime. | Normal return bypassed the closing call at the end of the compound statement. A nested catch also cleared the parent flag. | Evaluate the result first, then emit end-catch at the active handler delimiters in the existing destructor walk. Restore the enclosing context and use the existing cleanup for rethrow. The peer checks lifetime, active type and mutated payload. |
+| At -O2 and -O3 a returning handler could loop after its final ABI call. | The pad has no normal predecessor. Global allocation lost the prologue definitions of the link and frame saves. | Extend the shared MIPS handler boundary rule to carry the forced saves and original FP into the handler. The optimized exit reloads the original link before returning. No extra CFG optimization is enabled. |
+
+Targeted RV64GC -O0 through -O3, PIC C++17. OpenCTI passed 16/16 including
+four new typed cases. QEMU passed 44/44 enrolled runs including all eight
+typed links. Eight separate focused probes passed 64/64 with inlining
+disabled and 64/64 with the normal driver. The Clang peer uses LLVM libc++abi
+and libunwind. These results cover the listed scalar paths under emulation.

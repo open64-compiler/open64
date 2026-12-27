@@ -1,4 +1,4 @@
-"""Inspect linked transit and cleanup frames, then execute them under QEMU."""
+"""Inspect linked transit, cleanup and typed frames, then execute them under QEMU."""
 import json
 import os
 from io import BytesIO
@@ -104,7 +104,7 @@ def check_cleanup(folder, level):
 
 
 def cleanup_sites(data, pos):
-    """Decode this fixture's cleanup-only ULEB ranges from final image bytes."""
+    """Decode the common ULEB call-site ranges from final image bytes."""
     def uleb():
         """Consume exactly one unsigned variable-length value."""
         result = 0
@@ -122,8 +122,11 @@ def cleanup_sites(data, pos):
     # then bound the reader to the call-site area, excluding action bytes.
     stream = BytesIO(data[pos:])
     assert stream.read(1) == bytes([0xff])
-    if stream.read(1) != bytes([0xff]):
-        uleb()
+    encoding = stream.read(1)
+    assert encoding in (b"\xff", b"\x9b")
+    if encoding != b"\xff":
+        displacement = uleb()
+        assert pos + stream.tell() + displacement <= len(data)
     assert stream.read(1) == bytes([1])
     size = uleb()
     records = stream.read(size)
@@ -175,7 +178,7 @@ def check_cleanup_rows(dump, assembly, folder, image):
 
 
 def link_and_execute(folder, check_rows):
-    """Use the same independent C++ peer toolchain and unwinder for both cases."""
+    """Use the same independent C++ peer toolchain and unwinder for all cases."""
     root = Path(os.environ["OPEN64_RV64_EH_SYSROOT"]).resolve()
     lib = root / "usr/lib"
     loader = "/lib/ld-musl-riscv64.so.1"
@@ -226,6 +229,65 @@ def check_call_rows(dump, assembly, folder, image):
             assert "X1=[CFA-" in row and "X8=[CFA-" in row, (name, pc, row)
 
 
+def check_typed(folder, level):
+    """Test both ABI directions, local dispatch, mismatch and rethrow."""
+    shutil.copy2("typed.cc", folder / "typed.cc")
+    shutil.copy2("typed-peer.cc", folder / "peer.cc")
+    asm, whirl = compile_open64(folder, folder / "typed.cc", "lp64d",
+                                extra_flags=["-std=gnu++17", "-fPIC"], optimization=level)
+    for name in ("__cxa_allocate_exception", "__cxa_throw", "__cxa_begin_catch",
+                 "__cxa_end_catch", "__cxa_rethrow", "_Unwind_Resume"):
+        assert any("CALL " in line and name in line for line in whirl.splitlines()), name
+        assert name in asm, name
+    for name in ("_ZTIi", "_ZTIl", "_ZTI4Item"):
+        assert re.search(r"\.long\s+DW\.ref\." + name + r"-\.", asm), name
+        assert asm.count("DW.ref." + name + ":") == 1
+    assert '"zPLR"' in inspect_frames(folder, "open64.o")
+    link_and_execute(folder, check_typed_rows)
+
+
+def check_typed_rows(dump, assembly, folder, image):
+    """Verify the linked dispatch range protects the call with a typed action."""
+    sections = (folder / (image + "-sections.stdout")).read_text()
+    section = re.search(r"\.except_table\s+PROGBITS\s+(\w+)\s+(\w+)\s+(\w+)", sections)
+    base, offset, size = (int(field, 16) for field in section.groups())
+    data = (folder / image).read_bytes()[offset:offset + size]
+    start = int(re.search(r"(?m)^([0-9a-f]+) <_Z8dispatchi>:", assembly)[1], 16)
+    entry = next(row for row in dump.split("FDE cie=")[1:]
+                 if re.search(r"pc=0*" + format(start, "x") + r"\.", row))
+    end = int(re.search(r"pc=[0-9a-f]+\.+([0-9a-f]+)", entry)[1], 16)
+    table = int(re.search(r"LSDA Address: (?:0x)?([0-9a-f]+)", entry)[1], 16)
+    assert base <= table < base + size and data[table - base:table - base + 2] == b"\xff\x9b"
+    # Resolve each slot by its symbol, since a linkonce section may have
+    # alignment padding before its pointer. The final catch-all stays null.
+    symbols = run(folder, image + "-symbols", [
+        llvm_tool("llvm-readelf"), "-sW", image,
+    ]).stdout
+    pos = table - base
+    assert data[pos + 2] < 128
+    type_base = pos + 3 + data[pos + 2]
+    for index, symbol in enumerate(("_ZTIl", "_ZTIi", "_ZTI4Item", None), 1):
+        slot = type_base - 4 * index
+        assert pos < slot and slot + 4 <= len(data)
+        delta = int.from_bytes(data[slot:slot + 4], "little", signed=True)
+        if symbol is None:
+            assert delta == 0
+        else:
+            ref = re.search(r"(?m)^\s*\d+:\s+([0-9a-f]+)\s+8\s+OBJECT.* DW\.ref\." +
+                            symbol + r"$", symbols)
+            assert ref and base + slot + delta == int(ref[1], 16), symbol
+    calls = [int(pc, 16) for pc in re.findall(
+        r"(?m)^\s*([0-9a-f]+):\s+jalr?\s+.*<_Z7foreigni>", assembly)
+             if start <= int(pc, 16) < end]
+    assert len(calls) == 1
+    rows = cleanup_sites(data, table - base)
+    hits = [(pad, action) for begin, width, pad, action in rows
+            if begin <= calls[0] - start < begin + width]
+    assert len(hits) == 1 and 0 < hits[0][0] < end - start and hits[0][1] > 0, hits
+    (folder / (image + "-typed.txt")).write_text(
+        f"dispatch call {calls[0]:#x} LSDA {table:#x} pad {start + hits[0][0]:#x} action {hits[0][1]}\n")
+
+
 def main():
     """Leave the enrolled source, compiler logs and ELF evidence beside each case."""
     case = Path(sys.argv[1])
@@ -233,7 +295,9 @@ def main():
     assert level in ("-O0", "-O1", "-O2", "-O3")
     folder = Path(case.name + ".artifacts").resolve()
     folder.mkdir()
-    if case.stem.endswith("-cleanup"):
+    if case.stem.endswith("-typed"):
+        check_typed(folder, level)
+    elif case.stem.endswith("-cleanup"):
         check_cleanup(folder, level)
     else:
         check_transit(folder, level)
