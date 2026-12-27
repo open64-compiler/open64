@@ -2040,3 +2040,17 @@ These are targeted results against the two GCC-pass/O1-pass O2 failures.
 Evidence under artifacts/review/riscv/shared-cg/rv64-o2-record-calls/
 uses review.md SHA-256
 `5b536aed9fc37d9055913c3eb910591707cdc4a42ecb1e2518d92a6a8cc5ccc1`.
+
+## Scalar Zicbop scheduling at `-O2`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `cmo-zicbop-1.c` (RV64GC_Zicbop/LP64) and `cmo-zicbop-2.c` (RV32GC_Zicbop/ILP32) stalled in the hyperblock scheduler. Both exceeded 12 seconds at `-O2` and `-O3` with identical saved inputs. Disabling local scheduling cleared both `-O2` stalls. | The generic scheduling machine used the sibling RV64GCV subset. The generator replaced all three prefetch rows with dummy reservations. The scheduler could never issue those candidates. | Select `generic_zicbop` on both widths using the existing one-issue model and retain the requested ISA and ABI. Like SimpLight and MIPS prefetch operations, each hint reserves issue at cycle zero. Both OpenCTI cases now schedule and emit one instruction, four read and four write hints apiece. |
+
+OpenCTI passed 51/51 RV64 and 19/19 RV32 checks, including
+`cmo-zicbop-1-lp64-o2` and `cmo-zicbop-2-o2`. All 96 suite QEMU
+executions passed. Separately, 14/14 focused QEMU checks passed across both
+widths. Eight replayed saved WHIRL at backend levels `-O0` through `-O3`,
+four ran the pointer functions from OpenCTI Open64 and GCC objects, and two
+used mapped buffers for all three hints. The original address-1 function
+received static checks only. QEMU establishes execution, not cache performance.

@@ -32,7 +32,7 @@ static void Describe_CORE_V_Machine(const char *name, ISA_SUBSET subset)
   Machine_Done();
 }
 
-// Use the same conservative model for the baseline and Zbkb. The
+// Use the same conservative model for the baseline, Zbkb and Zicbop. The
 // selected subset determines which TOPs receive active scheduling rows.
 static void Describe_Generic_Machine(const char *name, ISA_SUBSET subset)
 {
@@ -89,6 +89,9 @@ int main()
   Describe_CORE_V_Machine("generic_xcvmac", ISA_SUBSET_rv32i_xcvmac);
   Describe_CORE_V_Machine("generic_xcvelw", ISA_SUBSET_rv32i_xcvelw);
   Describe_Generic_Machine("generic_zbkb", ISA_SUBSET_rv64gc_zbkb);
+  // Zicbop is a sibling of the baseline scheduling subset. Its prefetch
+  // TOPs need their own active rows in the shared one-issue model.
+  Describe_Generic_Machine("generic_zicbop", ISA_SUBSET_rv64gc_zicbop);
   Targ_SI_Done("targ_si");
   return 0;
 }

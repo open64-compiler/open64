@@ -7,6 +7,6 @@
 int main()
 {
   PROC_Create("RISCV64", "generic", "generic_xcvalu", "generic_xcvmac", "generic_xcvelw",
-              "generic_zbkb", NULL);
+              "generic_zbkb", "generic_zicbop", NULL);
   return 0;
 }

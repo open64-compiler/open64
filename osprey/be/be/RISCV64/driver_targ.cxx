@@ -64,6 +64,10 @@ void Initialize_Targ_Info(void)
   if (subset == ISA_SUBSET_rv32i_xcvmac) processor = PROCESSOR_generic_xcvmac;
   if (subset == ISA_SUBSET_rv32i_xcvelw) processor = PROCESSOR_generic_xcvelw;
   if (subset == ISA_SUBSET_rv64gc_zbkb || subset == ISA_SUBSET_rv32gc_zbkb) processor = PROCESSOR_generic_zbkb;
+  // Both widths share the same prefetch TOPs. Keep the requested ISA
+  // for legality and use the Zicbop machine for resource reservations.
+  if (subset == ISA_SUBSET_rv64gc_zicbop || subset == ISA_SUBSET_rv32gc_zicbop)
+    processor = PROCESSOR_generic_zicbop;
   TI_Initialize(abi, subset, processor);
   Init_Targ_Sim();
 }
