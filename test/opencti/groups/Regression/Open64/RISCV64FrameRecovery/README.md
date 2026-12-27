@@ -21,3 +21,9 @@ payload, cleanup count, call sequence and live s4 and fs5 values. Exit codes
 10 through 27 encode 10 + 3 * bridge index + throw site in peer.cc.
 Inspect the case artifacts for mapped WHIRL, assembly, decoded frames,
 disassembly, link commands and QEMU exit codes.
+
+Each level also compiles transit.cc with -CG:emit_unwind_directives=off.
+The disabled directory holds the independent mapped image, phase trace
+and ELF control. The check requires the same nonempty .text bytes and
+zero control FDEs. The large frame forces a split address. Its physical
+store displacement alone cannot describe the saved caller register.

@@ -18,6 +18,25 @@ def inspect_frames(folder, image):
     ]).stdout
 
 
+def check_disabled(folder, level):
+    """Keep a second mapped image. Compare code bytes independently of CFI."""
+    control = folder / "disabled"
+    control.mkdir()
+    shutil.copy2(folder / "transit.cc", control / "transit.cc")
+    asm, _ = compile_open64(control, control / "transit.cc", "lp64d",
+                            extra_flags=["-std=gnu++17", "-Wb,-CG:emit_unwind_directives=off"],
+                            optimization=level)
+    assert ".cfi_" not in asm
+    assert "FDE cie=" not in inspect_frames(control, "open64.o")
+    for directory in (folder, control):
+        run(directory, "text", [
+            llvm_tool("llvm-objcopy"), "--dump-section=.text=text.bin",
+            "open64.o", "copy.o",
+        ])
+    code = (folder / "text.bin").read_bytes()
+    assert code and code == (control / "text.bin").read_bytes()
+
+
 def check_transit(folder, level):
     """Test cross-frame transfers with and without relaxation at one CG level."""
     root = Path(os.environ["OPEN64_RV64_EH_SYSROOT"]).resolve()
@@ -43,6 +62,14 @@ def check_transit(folder, level):
     assert frames.count("FDE cie=") == 7
     assert "DW_CFA_offset: X1 " in frames
     assert "DW_CFA_offset: X8 " in frames
+
+    # Verify the caller slot even when expansion split the address and
+    # the last store carries only a low displacement or a zero immediate.
+    large = asm.split("_Z5largev:", 1)[1].split(".cfi_endproc", 1)[0]
+    sizes = re.findall(r"\.cfi_def_cfa 2, ([0-9]+)", large)
+    assert any(int(size) >= 5000 for size in sizes)
+    assert ".cfi_offset 1, -" in large and ".cfi_offset 8, -" in large
+    check_disabled(folder, level)
 
     # The external C++ ABI peer is built separately. The payload has no
     # runtime headers and the link names every input, including the unwinder.

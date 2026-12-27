@@ -129,6 +129,9 @@
 
 #include "calls.h"
 #include "cgemit.h"
+#ifdef CGEMIT_ASM_CFI
+#include "cg_spill.h"
+#endif
 #include "cgtarget.h"
 #include "irbdata.h"
 #include "em_elf.h"
@@ -1818,12 +1821,139 @@ static void print_prefetch_info(
   }
 }
 
+#ifdef CGEMIT_ASM_CFI
+namespace {
+
+// One procedure at a time, in physical emission order. Address scratch
+// registers and instruction encodings are deliberately outside this model.
+static struct {
+  FILE *file;
+  INT64 length;
+  BB *block;
+  BOOL remembered;
+  BOOL established;
+} frame;
+
+// Translate an allocated TN using the same target ABI as the save rule.
+static INT Column(TN *tn)
+{
+  return CGEMIT_Dwarf_Column(TN_register_class(tn), TN_register(tn));
+}
+
+// Begin after the label. The completed layout supplies the fixed adjustment.
+static void Begin_Asm_Frame(INT64 length)
+{
+  if (!CG_emit_unwind_directives || !CGEMIT_Use_Asm_Cfi()) return;
+  frame.file = Asm_File;
+  frame.length = length;
+  frame.block = NULL;
+  frame.established = FALSE;
+  frame.remembered = FALSE;
+  fprintf(frame.file, "\t.cfi_startproc\n\t.cfi_def_cfa %d, 0\n", Column(SP_TN));
+}
+
+// Balance an exit followed only by empty blocks before leaving text.
+static void End_Asm_Frame()
+{
+  if (!frame.file) return;
+  if (frame.remembered) fprintf(frame.file, "\t.cfi_restore_state\n");
+  fprintf(frame.file, "\t.cfi_endproc\n");
+  frame.file = NULL;
+}
+
+// A textual exit must not change the rules on the next body path.
+static void Asm_Cfi_Before_Op(OP *op)
+{
+  if (!frame.file || !OP_bb(op) || OP_bb(op) == frame.block) return;
+  if (frame.remembered) {
+    fprintf(frame.file, "\t.cfi_restore_state\n");
+    frame.remembered = FALSE;
+  }
+  frame.block = OP_bb(op);
+  if (BB_exit(frame.block) && BB_next(frame.block)) {
+    fprintf(frame.file, "\t.cfi_remember_state\n");
+    frame.remembered = TRUE;
+  }
+}
+
+// Resolve the saved slot only after layout. The frame pointer denotes the
+// incoming SP and the fixed SP is one frame length below that address.
+static INT64 Caller_Slot_Offset(OP *op)
+{
+  ST *slot = CGSPILL_Frame_Slot(op);
+  FmtAssert(slot, ("CG unwind: missing caller save slot for OP %s", TOP_Name(OP_code(op))));
+  ST *base;
+  INT64 offset;
+  Base_Symbol_And_Offset(slot, &base, &offset);
+  FmtAssert(base == SP_Sym || base == FP_Sym,
+            ("CG unwind: save slot %s is outside the stack", ST_name(slot)));
+  return base == SP_Sym ? offset - frame.length : offset;
+}
+
+// Emit the row for the next PC. The entry annotation identifies the final
+// adjustment even when expansion takes several instructions. Follow the
+// physical SP definition before FP establishment as in SL and MIPS.
+static void Asm_Cfi_After_Op(OP *op)
+{
+  if (!frame.file || !OP_bb(op)) return;
+  FILE *file = frame.file;
+  BB *bb = OP_bb(op);
+  // A single-block PU owns both annotations. The epilogue restores
+  // the incoming SP and must never be counted as another allocation.
+  if (BB_exit(bb) && op == BB_exit_sp_adj_op(bb)) {
+    fprintf(file, "\t.cfi_def_cfa %d, 0\n", Column(SP_TN));
+  } else if (BB_entry(bb) && !frame.established) {
+    if (OP_Defs_TN(op, SP_TN))
+      fprintf(file, "\t.cfi_def_cfa %d, %lld\n", Column(SP_TN), (long long)frame.length);
+    if (op == BB_entry_sp_adj_op(bb)) {
+      if (OP_Defs_TN(op, FP_TN))
+        fprintf(file, "\t.cfi_def_cfa %d, 0\n", Column(FP_TN));
+      frame.established = TRUE;
+    }
+  }
+
+  if (OP_store(op)) {
+    const INT index = OP_find_opnd_use(op, OU_storeval);
+    if (index < 0) return;
+    TN *save = OP_opnd(op, index);
+    if (TN_is_register(save) && TN_is_save_reg(save))
+      fprintf(file, "\t.cfi_offset %d, %lld\n",
+              CGEMIT_Dwarf_Column(TN_save_rclass(save), TN_save_reg(save)),
+              (long long)Caller_Slot_Offset(op));
+    return;
+  }
+  if (!OP_results(op) || !(OP_load(op) || OP_copy(op))) return;
+  TN *result = OP_result(op, 0);
+  if (!TN_is_register(result)) return;
+  TN *save = TN_is_save_reg(result) ? result : NULL;
+  // A dedicated destination can lose the save tag on the final copy
+  // back from an allocated temporary. The source still owns that tag.
+  if (!save && OP_copy(op) && OP_opnds(op) > OP_COPY_OPND) {
+    TN *source = OP_opnd(op, OP_COPY_OPND);
+    if (TN_is_register(source) && TN_is_save_reg(source) &&
+        Column(result) == CGEMIT_Dwarf_Column(TN_save_rclass(source), TN_save_reg(source)))
+      save = source;
+  }
+  if (save) {
+    const INT reg = Column(result);
+    const INT original = CGEMIT_Dwarf_Column(TN_save_rclass(save), TN_save_reg(save));
+    if (reg != original)
+      fprintf(file, "\t.cfi_register %d, %d\n", original, reg);
+    else
+      fprintf(file, "\t.cfi_restore %d\n", original);
+  }
+}
+
+} // namespace
+#endif
 
 /* ====================================================================
  *
  * r_assemble_list
  *
  * Emit an assembly listing for the given OP, including any planned expansion.
+ * On assembler CFI targets, enclose it with the block boundary and the
+ * caller recovery rule that becomes effective at the following PC.
  *
  * ====================================================================
  */
@@ -1894,7 +2024,11 @@ static void r_assemble_list (
   }
 #endif
 
+#ifdef CGEMIT_ASM_CFI
+  Asm_Cfi_Before_Op(op);
+#else
   Emit_Unwind_Directives_For_OP(op, Asm_File);
+#endif
 
 #if defined(GAS_TAGS_WORKED) || defined(TARG_SL)
 // un-ifdef this when gas can handle tags inside explicit bundle
@@ -2130,14 +2264,7 @@ static void r_assemble_list (
   vstr_end(comment);
 
 #ifdef CGEMIT_ASM_CFI
-  // Unwind rows describe the PC after the save or restore. Use the same
-  // caller-value TNs that the shared spill and register allocators maintain.
-  if (CG_emit_unwind_directives) {
-    TN *save = OP_store(op) ? OP_opnd(op, 0) :
-               OP_results(op) ? OP_result(op, 0) : NULL;
-    if (save && (!TN_is_register(save) || !TN_is_save_reg(save))) save = NULL;
-    CGEMIT_Asm_Cfi_After_Op(op, save, Asm_File);
-  }
+  Asm_Cfi_After_Op(op);
 #endif
 }
 
@@ -9111,7 +9238,11 @@ EMT_Emit_PU ( ST *pu, DST_IDX pu_dst, WN *rwn )
     }
 #endif
     Print_Label (Asm_File, pu, 0);
+#ifdef CGEMIT_ASM_CFI
+    Begin_Asm_Frame(Frame_Len);
+#else
     CGEMIT_Gen_Asm_Frame (Frame_Len);
+#endif
 #endif // NVISA
   }
 
@@ -9230,7 +9361,7 @@ EMT_Emit_PU ( ST *pu, DST_IDX pu_dst, WN *rwn )
 #ifdef CGEMIT_ASM_CFI
   // End the FDE in the same section as the function. PU data and the
   // exception table below can switch sections before unwind finalization.
-  CGEMIT_End_Asm_Frame();
+  End_Asm_Frame();
 #endif
 #ifdef TARG_IA64
   fprintf(Asm_File, "//PU cycle count: %f\n", pu_cycle_count);

@@ -79,7 +79,12 @@
 #include "stblock.h"
 #include "st_list.h"
 #include "cgexp.h"
+#include "config_asm.h"
 #include "cg_spill.h"
+#ifdef CGEMIT_ASM_CFI
+#include "cgemit.h"
+#include <map>
+#endif
 #include "cgprep.h"
 #include "cg_loop.h"
 #include "data_layout.h"
@@ -97,6 +102,20 @@
 static SPILL_SYM_INFO_MAP spill_sym_info_map;
 static void CGSPILL_Record_Spill (ST *spill_loc, OP *spill_op);
 void CGSPILL_Inc_Restore_Count (ST *spill_loc);
+#endif
+
+#ifdef CGEMIT_ASM_CFI
+// OP_MAP needs an attached BB. Spill expansion precedes BB insertion, so
+// retain the original slot by store identity through allocation and scheduling.
+// Address expansion may replace the address OP but must keep the store.
+static std::map<OP *, ST *> frame_slots;
+
+// Only emitted stores are queried. Dead stores disappear with the PU.
+ST *CGSPILL_Frame_Slot(OP *store)
+{
+  std::map<OP *, ST *>::const_iterator it = frame_slots.find(store);
+  return it == frame_slots.end() ? NULL : it->second;
+}
 #endif
 
 static BOOL Trace_Remat; /* Trace rematerialization */
@@ -482,13 +501,17 @@ CGSPILL_Initialize_For_PU(void)
  *
  *  CGSPILL_Finalize_For_PU
  *
- *  See interface description.
+ *  Drop PU-local store annotations before releasing spill storage.
  *
  * =======================================================================
  */
 void
 CGSPILL_Finalize_For_PU(void)
 {
+#ifdef CGEMIT_ASM_CFI
+  // Release borrowed OP and ST keys before the PU pools are reclaimed.
+  frame_slots.clear();
+#endif
   if (spill_ids) MEM_POOL_Pop(&spill_id_pool);
 }
 
@@ -938,7 +961,8 @@ CGSPILL_Load_From_Memory (TN *tn, ST *mem_loc, OPS *ops, CGSPILL_CLIENT client,
  *
  * CGSPILL_Store_To_Memory
  *
- * See interface description
+ * Append the requested store and retain its original caller register slot for
+ * assembly frame consumers before register allocation changes the address.
  *
  * ======================================================================*/
 void 
@@ -987,6 +1011,16 @@ CGSPILL_Store_To_Memory (TN *src_tn, ST *mem_loc, OPS *ops,
   }
 
   CGTARG_Store_To_Memory(src_tn, mem_loc, ops);
+#ifdef CGEMIT_ASM_CFI
+  // Preserve the allocator's exact slot even when the address displacement
+  // is already a literal. Do not change TN_spill or allocator decisions.
+  if (CG_emit_unwind_directives && TN_is_save_reg(src_tn)) {
+    OP *store = OPS_last(ops);
+    FmtAssert(store && OP_store(store),
+              ("CGSPILL: saved register must end in its memory store"));
+    frame_slots[store] = mem_loc;
+  }
+#endif
 #ifdef TARG_IA64
   st_2_st_spill (ops);
 #endif

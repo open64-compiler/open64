@@ -2082,3 +2082,16 @@ ran eight QEMU images with 96 successful typed catches. The C and C++
 aggregate controls and LP64 and LP64D extrema controls added 20 passing
 QEMU runs. The thrower and handler use Clang with LLVM libc++abi and
 libunwind. Open64-generated catch and cleanup landing pads remain open.
+
+## Shared CG frame recovery using allocated save slots
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Recovering a caller save depended on recognizing RV64 address instructions. In the large -O0 frame the return-address store had displacement 920, yet the correct caller offset was -24. | Expanding the stack address can leave only part of the displacement on the final store. The earlier emitter reconstructed the missing part from scratch registers. | Shared CGSPILL retains the slot symbol on the save store through allocation. Shared emission resolves it against the completed layout and frame length. Remove the RV64 instruction evaluator. |
+| The first shared version described a second stack allocation immediately before the restored SP in the leaf epilogue. | One block served as both entry and exit, so its SP restore triggered both rules. | Give the annotated exit adjustment priority and end prologue tracking at the shared entry adjustment. All four transit objects match the previous verified objects byte for byte. |
+
+The final targeted OpenCTI run passed 8/8 cases and 28/28 QEMU executions,
+including 96 typed catches through Open64 frames. At -O0 through -O3, turning
+frame rules off removed the FDEs and preserved every byte of .text.
+SimpLight and MIPS retain their existing producers. No live hardware run
+or Open64-generated handler was part of this check.

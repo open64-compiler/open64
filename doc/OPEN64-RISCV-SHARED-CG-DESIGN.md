@@ -93,21 +93,33 @@ addressing, scalar, and vector coverage follow the migration gates above.
 
 ## RV64 synchronous frame recovery (phase 1)
 
-At all optimization levels, shared CG owns PU layout, spills, save TNs and
-final OP order. The RV64 assembler path opens a frame at the function label.
-The pre-instruction hook restores the body state after a preceding exit.
-An optional post-instruction hook receives the allocated OP and its saved
-caller TN when available. It changes the row at the next PC. Shared CG closes
-the frame before switching to PU data. Variable-length exception records use
-the same symbolic section placement as x86-64 and Loongson.
+Shared CG owns frame recovery at every optimization level. CGSPILL
+captures the original stack symbol when the save expands, before its OP
+belongs to a BB. A PU-local table associates the final store with that
+symbol. OP_MAP requires an attached block and a TN can be split or renamed.
+The table borrows the OP and ST until CGSPILL_Finalize_For_PU. Address
+expansion may replace scratch definitions and displacements. It must preserve
+the save store, or a replacement must carry the same slot. Shared emission
+diagnoses a tagged save without a slot or with a non-frame base.
 
-SimpLight and MIPS walk allocated OPs in Build_Fde_For_Proc and identify
-saved registers with TN_is_save_reg. RV64 uses that ownership contract and
-lets the assembler calculate PC deltas. The target tracks SP and FP relative
-to the caller's stack pointer, forgets scratch addresses at block boundaries,
-and resolves legalized stack stores against final layout. A save without a
-known location fails compilation. No pass modifies WHIRL, schedules OPs or
-adds instructions for frame recovery.
+At the function label, the common emitter uses Frame_Len from final layout.
+An SP-based offset becomes offset minus frame length. An FP-based offset
+is already relative to the incoming SP under this contract. The common
+emitter consumes BB_entry_sp_adj_op and BB_exit_sp_adj_op and the definitions
+of SP_TN and FP_TN. The exit annotation takes priority for a single-block
+procedure. Caller saves use OU_storeval and TN_is_save_reg. Copies use
+OP_COPY_OPND. Before an exit, remember the body rules if more blocks
+follow. Emit each change after the associated OP and close the frame in
+text before PU data. The assembler calculates PC deltas.
+
+SimpLight and MIPS use these save tags and adjustment annotations in
+Build_Fde_For_Proc. Their store operands retain the slot symbol. An expanded
+RV64 store may have only the low displacement. The shared assembler service
+preserves the slot without interpreting arithmetic instructions. Targets
+select the supported ABI and map physical registers to DWARF columns.
+The service assumes fixed downward-growing frames, FP at incoming SP when
+established, and a stable memory OP for a save. Other producer paths keep
+their existing hooks. No pass changes WHIRL, register allocation or scheduling.
 
 The default RV64 assembly path produces .eh_frame through .cfi directives.
 Use -CG:emit_unwind_directives=off for a control. Integrated object and
