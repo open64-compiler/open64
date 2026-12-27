@@ -73,8 +73,11 @@ The separate pointer probe checks the stored value and neighboring bytes.
 
 The two o2-pr96759 cases use the original gcc.target/riscv/pr96759.c and
 g++.target/riscv/pr96759.C from the same testsuite root. The manifest pins
-both inputs. The C++ check uses GNU++17 and the exception-free campaign
-profile. Full RV64 exception tables are outside this profile.
+both inputs. The main GNU++17 check uses default C++ exceptions. It verifies the
+unsigned call-site fields, signed actions and assembled `.except_table`
+for the single initializer call. The `no-eh` subdirectory retains the
+exception-free mapping as a control. The linked test exercises normal
+constructor completion. It does not throw or unwind.
 
 Each executable links the unmodified caller or initializer against a separate
 GCC-built callee. The freestanding peer invokes the C entry or the C++

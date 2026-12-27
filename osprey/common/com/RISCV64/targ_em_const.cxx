@@ -8,6 +8,7 @@
 #include "targ_const.h"
 #include "targ_const_private.h"
 #include "strtab.h"
+#include "irbdata_defs.h"
 
 // Emit the exact requested bytes, including embedded and terminal zeros.
 void Targ_Emit_String(FILE *file, char *bytes, INT32 length, INTSC)
@@ -64,7 +65,27 @@ void Em_Targ_Emit_Const(void *, TCON, BOOL, INTSC)
   FmtAssert(FALSE, ("RV64 object constant requested after output validation"));
 }
 
-void Targ_Emit_EH_Const(FILE *, TCON, BOOL, INTSC, INTSC, INT)
+// Shared CG supplies the call-site and action records. The assembler
+// encodes the integer fields, including negative action displacements.
+void Targ_Emit_EH_Const(FILE *file, TCON value, BOOL add_null, INTSC count,
+                        INTSC offset, INT format)
 {
-  ErrMsg(EC_Misc_User_Abort, "RV64 shared CG does not support exception tables");
+  // The absolute type table uses fixed-width pointers, including a null
+  // catch-all. Non-null symbol relocations go through shared Write_Symoff.
+  if (format == INITVFLAGS_TYPEINFO) {
+    Targ_Emit_Const(file, value, add_null, count, offset);
+    return;
+  }
+  if (!MTYPE_is_integral(TCON_ty(value))) {
+    ErrMsg(EC_Inv_Mtype, Mtype_Name(TCON_ty(value)), "RISC-V Targ_Emit_EH_Const");
+    return;
+  }
+  // The common TCON reader extends narrow values according to their type.
+  const INT64 field = Targ_To_Host(value);
+  for (INTSC index = 0; index < count; ++index) {
+    if (format == INITVFLAGS_ACTION_REC)
+      fprintf(file, "\t.sleb128\t%lld\n", (long long)field);
+    else
+      fprintf(file, "\t.uleb128\t%llu\n", (unsigned long long)field);
+  }
 }
