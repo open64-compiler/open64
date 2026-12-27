@@ -861,6 +861,14 @@ fix_mask_ranges(void)
 }
 
 static ST * eh_pu_range_st;
+static ST *eh_landing_table;
+
+// The range writer consumes the supplemental STs. Keep the binding to
+// the actual table symbol so emission never has to walk dead supplements.
+extern ST *EH_Get_PU_Landing_Table(void)
+{
+  return eh_landing_table;
+}
 
 extern ST* EH_Get_PU_Range_ST(void)
 {
@@ -1784,8 +1792,8 @@ Create_INITO_For_Range_Table(ST * st, ST * pu)
 
 #else // TARG_IA64
 
-/* implementation on X8664. 
- */
+// Build the shared C++ ABI tables from final ranges. The PU owns the
+// INITOs. Record the LSDA binding only for an emitted nonzero pad.
 #ifdef KEY
 static void
 Create_INITO_For_Range_Table(ST * st, ST * pu)
@@ -1830,10 +1838,14 @@ Create_INITO_For_Range_Table(ST * st, ST * pu)
     	pad_label = INITV_lab (first_initv);
 
     INITV_IDX pad = New_INITV();
-    if (pad_label)
-    	INITV_Init_Symdiff (pad, pad_label, pu, !Use_Long_EH_Range_Offsets());
-    else
-	INITV_Set_ZERO (Initv_Table[pad], MTYPE_U4, 1);
+    if (pad_label) {
+      // Bind the table while emitting the actual pad. Cleanup-only rows
+      // have a zero action and still require an LSDA and personality.
+      eh_landing_table = st;
+      INITV_Init_Symdiff(pad, pad_label, pu, !Use_Long_EH_Range_Offsets());
+    } else {
+      INITV_Set_ZERO(Initv_Table[pad], MTYPE_U4, 1);
+    }
     Set_INITV_next (low_pc, pad);
 
     // first action index
@@ -2210,9 +2222,12 @@ struct SET_NOT_USED {
   }
 };
 
-void 
+// Publish this PU's final range table after pruning. An empty or excluded
+// procedure must never inherit the previous procedure's landing table.
+void
 EH_Write_Range_Table(WN * wn)
 {
+  eh_landing_table = NULL;
   if (range_list.size() == 0) {
     eh_pu_range_st = NULL;
     return;

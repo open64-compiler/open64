@@ -125,6 +125,46 @@ The default RV64 assembly path produces .eh_frame through .cfi directives.
 Use -CG:emit_unwind_directives=off for a control. Integrated object and
 debug producers retain the original diagnostic boundary. Qualification
 covers synchronous exception transit through scalar LP64D frames with an
-external thrower and catcher. Open64-owned landing pads, personality and
-cleanup actions require separate qualification. See
+external thrower and catcher. Phase 2 adds the cleanup path below. See
 test/opencti/groups/Regression/Open64/RISCV64FrameRecovery/README.md.
+
+## Shared C++ destructor cleanup and resume (phase 2)
+
+The normal C++ frontend supplies the existing protected regions, destructor
+calls, exception homes and resume operation. Its declaration for
+`_Unwind_Resume` has one pointer parameter, returns void and never returns
+control. No special symbol exception in call admission is needed. This is a
+correction to generated runtime WHIRL at construction. It introduces no new
+WHIRL operator, table field, binary contract or optimization permission.
+
+Landing-pad entry is a continuation in a live frame. The ABI descriptions in
+`osprey/common/com/<target>/targ_sim.h` supply the two dedicated input PREGs.
+Shared entry/exit lowering preserves the original label and writes both
+existing exception homes before calls can clobber them. x86-64 keeps RAX
+and RDX. IA-64 and Loongson retain their existing mappings. RV64 uses the
+first two integer parameters, a0 and a1. SimpLight and ordinary MIPS keep
+their existing opt-out. The old MIPS branch was inside an inactive gate.
+Shared entry generation preserves the original caller RA across a handler.
+The normal allocator can keep a live pointer in a temporary or spill it.
+An unused selector can die under the normal optimization rules.
+
+The shared range writer owns protected labels, cleanup action zero and the
+final table symbol. It records the symbol only when it emits an actual pad.
+The shared assembler frame emitter borrows that symbol for the current
+C++ procedure only, before the section switch. A procedure without scopes
+skips the query. The body of the table still uses the existing INITV writer.
+The assembler CFI path uses an indirect PC-relative signed four-byte C++
+personality reference through one hidden weak COMDAT pointer slot per file
+and a direct PC-relative signed four-byte LSDA reference. The personality
+slot resets for each assembly file. No compiler-side unwinder is linked.
+An explicit request to disable runtime frame rules with a retained cleanup
+is rejected. Ordinary transit keeps the phase 1 control.
+
+The x86-64 counterpart associates the FDE with the exception-table symbol in
+the shared DWARF producer. The SimpLight and MIPS legacy assembly producers
+describe debug frames and require a zero personality. Preserve those paths.
+No landing-pad opcode, address interpreter or new exception-table builder
+is required in RISCV. The tests qualify scalar LP64D cleanup and resume to a
+separately compiled typed handler. Native catch selection, RTTI dispatch,
+Open64-originated throw and rethrow, termination and asynchronous transfers
+are separate gates.

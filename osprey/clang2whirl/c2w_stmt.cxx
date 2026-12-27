@@ -2028,18 +2028,23 @@ WhirlStmtBuilder::Do_handlers(INT cleanups)
             ("EH Cleanup list not completely processed"));
 }
 
+// Resume cleanup with the original unwind object saved at handler entry.
+// The runtime takes a single pointer and never returns a value or control.
 void
 WhirlStmtBuilder::Call_unwind(SRCPOS spos) {
-  // generate unwind resume
   ST_IDX exc_ptr = TCON_uval(INITV_tc_val(INITO_val(PU_misc_info(Get_Current_PU()))));
-  WN* parm_node = WN_Ldid(Pointer_Mtype, 0, ST_ptr(exc_ptr), ST_type(exc_ptr));
-  TY_IDX idx = Make_Pointer_Type(ST_type(exc_ptr));
-  WN *arg0 = WN_CreateParm(Pointer_Mtype, parm_node, idx, WN_PARM_BY_VALUE);
+  TY_IDX arg_ty = Make_Pointer_Type(MTYPE_To_TY(MTYPE_V));
+  WN *parm_node = WN_Ldid(Pointer_Mtype, 0, ST_ptr(exc_ptr), ST_type(exc_ptr));
+  WN *arg0 = WN_CreateParm(Pointer_Mtype, parm_node, arg_ty, WN_PARM_BY_VALUE);
 
-  static ST *unwind_resume = Create_function("_Unwind_Resume",
-                                             MTYPE_To_TY(MTYPE_V),
-                                             TY_IDX_ZERO);
-  WN * call_wn = WN_Create(OPR_CALL, Pointer_Mtype, MTYPE_V, 1);
+  static ST *unwind_resume = NULL;
+  if (!unwind_resume) {
+    unwind_resume = Create_function("_Unwind_Resume", MTYPE_To_TY(MTYPE_V),
+                                    arg_ty, TY_IDX_ZERO);
+    Set_TY_has_prototype(ST_pu_type(unwind_resume));
+    Set_ST_Srcpos(*unwind_resume, spos);
+  }
+  WN *call_wn = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 1);
   WN_kid0(call_wn) = arg0;
   WN_st_idx(call_wn) = ST_st_idx(unwind_resume);
   WN_Set_Call_Never_Return(call_wn);

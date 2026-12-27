@@ -25,6 +25,11 @@
 
 #define First_Int_Preg_Return_Offset 11
 #define Last_Int_Preg_Return_Offset 12
+
+// Dedicated input PREGs installed by the unwinder at a landing pad.
+// Shared entry lowering saves both values before the first clobber.
+#define EH_Exception_Preg First_Int_Preg_Param_Offset
+#define EH_Selector_Preg (First_Int_Preg_Param_Offset + 1)
 #define First_Int_Preg_Param_Offset 11
 #define Last_Int_Preg_Param_Offset 18
 #define First_Float_Preg_Return_Offset (RISCV_Hard_Float_ABI() ? RV64_FIRST_FP_PARAM_PREG : 1)

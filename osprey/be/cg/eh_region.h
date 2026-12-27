@@ -63,6 +63,9 @@ extern void EH_Prune_Range_List(void);
 extern void EH_Write_Range_Table(WN *);
 
 extern ST * EH_Get_PU_Range_ST (void);
+// After EH_Write_Range_Table, borrow this PU's table only if an emitted
+// call-site range has a landing pad. Transit-only and empty ranges return NULL.
+extern ST *EH_Get_PU_Landing_Table(void);
 extern void EH_Print_Range_List(void);
 #if defined(TARG_IA64)
 extern INITO* EH_Get_PU_Range_INITO(bool);

@@ -1,5 +1,7 @@
-"""Inspect and execute independently linked RV64 transit frames through OpenCTI."""
+"""Inspect linked transit and cleanup frames, then execute them under QEMU."""
+import json
 import os
+from io import BytesIO
 from pathlib import Path
 import re
 import shutil
@@ -38,14 +40,7 @@ def check_disabled(folder, level):
 
 
 def check_transit(folder, level):
-    """Test cross-frame transfers with and without relaxation at one CG level."""
-    root = Path(os.environ["OPEN64_RV64_EH_SYSROOT"]).resolve()
-    lib = root / "usr/lib"
-    loader = "/lib/ld-musl-riscv64.so.1"
-    libraries = [lib / name for name in ("libc++.so.1", "libc++abi.so.1", "libunwind.so.1")]
-    for path in libraries + [root / loader[1:]]:
-        if not path.is_file():
-            raise RuntimeError(f"Missing RV64 scalar EH runtime {path}")
+    """Qualify plain frames without a personality and their disabled control."""
     for name in ("transit.cc", "peer.cc"):
         shutil.copy2(name, folder / name)
     asm, whirl = compile_open64(folder, folder / "transit.cc", "lp64d",
@@ -71,11 +66,128 @@ def check_transit(folder, level):
     assert ".cfi_offset 1, -" in large and ".cfi_offset 8, -" in large
     check_disabled(folder, level)
 
+    link_and_execute(folder, check_call_rows)
+
+
+def check_cleanup(folder, level):
+    """Require Open64 to own the destructor, call-site table and resume."""
+    shutil.copy2("cleanup.cc", folder / "cleanup.cc")
+    shutil.copy2("cleanup-peer.cc", folder / "peer.cc")
+    asm, whirl = compile_open64(folder, folder / "cleanup.cc", "lp64d",
+                                extra_flags=["-std=gnu++17"], optimization=level)
+    assert "VCALL" in whirl and "__Exc_Ptr__" in whirl and "REGION" in whirl
+    resumes = [line for line in whirl.splitlines() if "CALL " in line and "_Unwind_Resume" in line]
+    assert resumes and all("VCALL " in line for line in resumes)
+    assert "__cxa_begin_catch" not in asm and "__cxa_throw" not in asm
+    assert asm.count(".cfi_personality") == asm.count(".cfi_lsda") == 2
+    assert asm.count("DW.ref.__gxx_personality_v0:") == 1
+    assert ".cfi_lsda 0x1b, .range_table._Z7cleanupv" in asm
+    assert ".cfi_lsda 0x1b, .range_table._Z3twov" in asm
+    assert ".cfi_lsda" not in asm.split("_Z7transitv:", 1)[1].split(".cfi_endproc", 1)[0]
+    frames = inspect_frames(folder, "open64.o")
+    assert frames.count("LSDA Address:") == 2 and '"zPLR"' in frames
+    if level == "-O0":
+        # The entry stores are mandatory at every level. At higher levels
+        # the unused selector can die and the pointer can use an allocated TN.
+        pad = asm.split("Handler.", 1)[1].split("_Unwind_Resume", 1)[0]
+        assert re.search(r"sd x10,.*__Exc_Ptr__", pad)
+        assert re.search(r"sd x11,.*__Exc_Filter__", pad)
+        assert pad.index("__Exc_Ptr__") < pad.index("_ZN5GuardD1Ev") < pad.rindex("__Exc_Ptr__")
+    # A protected call with a real pad cannot silently lose its frame.
+    # Replay the recorded driver invocation without overwriting the positive.
+    negative = folder / "disabled"
+    negative.mkdir()
+    args = json.loads((folder / "open64.command.json").read_text())["argv"]
+    args.insert(1, "-Wb,-CG:emit_unwind_directives=off")
+    run(negative, "reject", args, rejection="C++ landing pads require runtime call-frame directives")
+    link_and_execute(folder, check_cleanup_rows)
+
+
+def cleanup_sites(data, pos):
+    """Decode this fixture's cleanup-only ULEB ranges from final image bytes."""
+    def uleb():
+        """Consume exactly one unsigned variable-length value."""
+        result = 0
+        for shift in range(0, 64, 7):
+            raw = stream.read(1)
+            if not raw:
+                raise AssertionError("truncated ULEB in linked cleanup table")
+            byte = raw[0]
+            result |= (byte & 127) << shift
+            if byte < 128:
+                return result
+        raise AssertionError("oversized ULEB in linked call-site record")
+
+    # The LPStart is the procedure address. Skip the unused type base and
+    # then bound the reader to the call-site area, excluding action bytes.
+    stream = BytesIO(data[pos:])
+    assert stream.read(1) == bytes([0xff])
+    if stream.read(1) != bytes([0xff]):
+        uleb()
+    assert stream.read(1) == bytes([1])
+    size = uleb()
+    records = stream.read(size)
+    assert len(records) == size
+    stream = BytesIO(records)
+    rows = []
+    while stream.tell() < size:
+        rows.append(tuple(uleb() for _ in range(4)))
+    return rows
+
+
+def check_cleanup_rows(dump, assembly, folder, image):
+    """Require the protected call and its cleanup row in the same linked PU."""
+    sections = (folder / (image + "-sections.stdout")).read_text()
+    section = re.search(r"\.except_table\s+PROGBITS\s+(\w+)\s+(\w+)\s+(\w+)", sections)
+    base, offset, size = (int(field, 16) for field in section.groups())
+    data = (folder / image).read_bytes()[offset:offset + size]
+    frames = {}
+    for entry in dump.split("FDE cie=")[1:]:
+        bounds = re.search(r"pc=([0-9a-fA-F]+)\.+([0-9a-fA-F]+)", entry)
+        start, end = (int(value, 16) for value in bounds.groups())
+        table = re.search(r"LSDA Address: (?:0x)?([0-9a-fA-F]+)", entry)
+        frames[start] = (end, int(table[1], 16) if table else None)
+    tables = set()
+    resumes = [int(pc, 16) for pc in re.findall(
+        r"(?m)^\s*([0-9a-f]+):\s+jalr?\s+.*<_Unwind_Resume", assembly)]
+    for name in ("_Z7cleanupv", "_Z3twov", "_Z7transitv", "_ZN5GuardD1Ev"):
+        start = int(re.search(r"(?m)^([0-9a-f]+) <" + name + r">:", assembly)[1], 16)
+        end, table = frames[start]
+        if name in ("_Z7transitv", "_ZN5GuardD1Ev"):
+            assert table is None, name
+            continue
+        assert base <= table < base + size and table not in tables
+        tables.add(table)
+        calls = [int(pc, 16) for pc in re.findall(
+            r"(?m)^\s*([0-9a-f]+):\s+jalr?\s+.*<_Z7foreignv>", assembly)
+                 if start <= int(pc, 16) < end]
+        assert len(calls) == 1, name
+        entries = cleanup_sites(data, table - base)
+        covered = [(pad, action) for begin, width, pad, action in entries
+                   if begin <= calls[0] - start < begin + width]
+        assert len(covered) == 1 and covered[0][1] == 0, covered
+        landing = start + covered[0][0]
+        assert start < landing < end and re.search(r"(?m)^\s*" + format(landing, "x") + ":", assembly)
+        assert any(landing <= pc < end for pc in resumes), name
+        with (folder / (image + "-pads.txt")).open("a") as report:
+            print(name, "call", hex(calls[0]), "LSDA", hex(table),
+                  "pad", hex(landing), "action", covered[0][1], file=report)
+
+
+def link_and_execute(folder, check_rows):
+    """Use the same independent C++ peer toolchain and unwinder for both cases."""
+    root = Path(os.environ["OPEN64_RV64_EH_SYSROOT"]).resolve()
+    lib = root / "usr/lib"
+    loader = "/lib/ld-musl-riscv64.so.1"
+    libraries = [lib / name for name in ("libc++.so.1", "libc++abi.so.1", "libunwind.so.1")]
+    for path in libraries + [root / loader[1:]]:
+        if not path.is_file():
+            raise RuntimeError(f"Missing RV64 scalar EH runtime {path}")
     # The external C++ ABI peer is built separately. The payload has no
     # runtime headers and the link names every input, including the unwinder.
     run(folder, "peer", [
         llvm_tool("clang++"), "--target=riscv64-linux-musl", "-march=rv64gc",
-        "-mabi=lp64d", "-O2", "-fPIC", "-fexceptions", "-nostdinc++",
+        "-mabi=lp64d", "-O2", "-std=gnu++17", "-fPIC", "-fexceptions", "-nostdinc++",
         "-c", "peer.cc", "-o", "peer.o",
     ])
     for relax in ("relax", "no-relax"):
@@ -90,12 +202,12 @@ def check_transit(folder, level):
         disassembly = run(folder, relax + "-disassembly", [
             llvm_tool("llvm-objdump"), "--no-show-raw-insn", "-d", elf,
         ]).stdout
-        check_call_rows(linked, disassembly)
+        check_rows(linked, disassembly, folder, elf)
         run(folder, relax + "-qemu", [os.environ["OPEN64_QEMU_RISCV64"], "-L", root, elf])
 
 
-def check_call_rows(dump, assembly):
-    """Use linked addresses because assembler compression changes PC deltas."""
+def check_call_rows(dump, assembly, folder, image):
+    """Match plain frames by linked PC. The shared linker owns the image files."""
     spans = {}
     for entry in dump.split("FDE cie=")[1:]:
         bounds = re.search(r"pc=([a-fA-F0-9]+)\.+([a-fA-F0-9]+)", entry)
@@ -121,7 +233,10 @@ def main():
     assert level in ("-O0", "-O1", "-O2", "-O3")
     folder = Path(case.name + ".artifacts").resolve()
     folder.mkdir()
-    check_transit(folder, level)
+    if case.stem.endswith("-cleanup"):
+        check_cleanup(folder, level)
+    else:
+        check_transit(folder, level)
     print("PASS", case.name)
 
 

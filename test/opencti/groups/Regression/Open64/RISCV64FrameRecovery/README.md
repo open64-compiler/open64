@@ -27,3 +27,22 @@ The disabled directory holds the independent mapped image, phase trace
 and ELF control. The check requires the same nonempty .text bytes and
 zero control FDEs. The large frame forces a split address. Its physical
 store displacement alone cannot describe the saved caller register.
+
+## Destructor cleanup and resume
+
+The four additional o[0123]-cleanup cases use the same test driver and ABI.
+Open64 compiles cleanup.cc, including the destructor definition, one guard,
+two guards and an adjacent transit-only function. The independent Clang
+peer owns the throw and typed catch. Its observer records the guard tag and
+clobbers a0 and a1. Check the original exception's identity and payload,
+destructor order, single call and precisely one exception release. A normal
+return and a throw are required for each function.
+
+For every relaxed and unrelaxed image, read the linked FDE by procedure PC,
+locate its LSDA, decode the protected call-site rows, and require a nonzero
+landing address inside the same procedure with action zero. The neighboring
+transit function and destructor must have no LSDA. The *-pads.txt reports
+retain the throwing PC, table, landing address and action. Compare those
+with *-disassembly.stdout and *.elf-frames.stdout. When runtime CFI is
+disabled, a cleanup requires the explicit error stored in disabled/reject.stderr.
+Transit-only disabled-CFI cases remain successful compilation controls.

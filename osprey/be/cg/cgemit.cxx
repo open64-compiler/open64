@@ -1840,16 +1840,52 @@ static INT Column(TN *tn)
   return CGEMIT_Dwarf_Column(TN_register_class(tn), TN_register(tn));
 }
 
-// Begin after the label. The completed layout supplies the fixed adjustment.
+// Emit one link-once personality slot per file. The indirect reference
+// keeps runtime relocations in writable data outside the read-only CIE.
+static BOOL cxx_personality_emitted;
+
+// Bind a retained LSDA to the current function only. Borrow the final ST
+// while its table still belongs to this PU and keep section ownership intact.
+static void Bind_Cxx_Landing_Table(FILE *file, ST *table)
+{
+  const char *slot = "DW.ref.__gxx_personality_v0";
+  if (!cxx_personality_emitted) {
+    const INT width = Pointer_Size;
+    fprintf(file, "\t.hidden %s\n\t.weak %s\n", slot, slot);
+    fprintf(file, "\t.pushsection .data.%s,\"awG\",@progbits,%s,comdat\n",
+            slot, slot);
+    fprintf(file, "\t.balign %d\n\t.type %s, @object\n\t.size %s, %d\n",
+            width, slot, slot, width);
+    fprintf(file, "%s:\n\t%s __gxx_personality_v0\n\t.popsection\n",
+            slot, AS_ADDRESS);
+    cxx_personality_emitted = TRUE;
+  }
+  // Indirect PC-relative sdata4 personality, direct PC-relative sdata4 LSDA.
+  fprintf(file, "\t.cfi_personality 0x9b, %s\n\t.cfi_lsda 0x1b, ", slot);
+  EMT_Write_Qualified_Name(file, table);
+  fputc('\n', file);
+}
+
+// Begin after the label with the completed layout. A C++ landing pad
+// requires an active frame bound to the range writer's exact symbol.
+// Reject disabled CFI before a handler could be emitted without runtime data.
 static void Begin_Asm_Frame(INT64 length)
 {
-  if (!CG_emit_unwind_directives || !CGEMIT_Use_Asm_Cfi()) return;
+  // A PU without exception scopes never calls EH_Write_Range_Table.
+  ST *table = PU_has_exc_scopes(Get_Current_PU()) && PU_cxx_lang(Get_Current_PU())
+              ? EH_Get_PU_Landing_Table() : NULL;
+  if (!CG_emit_unwind_directives || !CGEMIT_Use_Asm_Cfi()) {
+    if (table)
+      ErrMsg(EC_Misc_User_Abort, "C++ landing pads require runtime call-frame directives");
+    return;
+  }
   frame.file = Asm_File;
   frame.length = length;
   frame.block = NULL;
   frame.established = FALSE;
   frame.remembered = FALSE;
   fprintf(frame.file, "\t.cfi_startproc\n\t.cfi_def_cfa %d, 0\n", Column(SP_TN));
+  if (table) Bind_Cxx_Landing_Table(frame.file, table);
 }
 
 // Balance an exit followed only by empty blocks before leaving text.
@@ -9701,12 +9737,16 @@ Get_Ism_Name (void)
 // Start shared output. Targets with only an assembly emitter reject
 // requests that require object or debug producers. Assembly CFI can
 // run independently on targets with a post-instruction frame hook.
+// Each assembly file owns its own C++ personality reference.
 void
 EMT_Begin_File (
   char *process_name,	/* Back end process name */
   char *options)	/* Option string used for compilation */
 {
   char *buff;
+#ifdef CGEMIT_ASM_CFI
+  cxx_personality_emitted = FALSE;
+#endif
 
 #if defined(CGEMIT_ASSEMBLY_ONLY)
   if (Object_Code || !Assembly) {

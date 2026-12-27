@@ -73,6 +73,11 @@ extern "C" {
 /* The offsets for return registers are fixed: */
 #define First_Int_Preg_Return_Offset	RAX
 #define Last_Int_Preg_Return_Offset	RDX
+
+// Dedicated input PREGs installed by the unwinder at a landing pad.
+// Shared entry lowering saves both values before the first clobber.
+#define EH_Exception_Preg RAX
+#define EH_Selector_Preg RDX
 #define First_Float_Preg_Return_Offset	XMM0
 #define Last_Float_Preg_Return_Offset	XMM1
 #define Stack_Pointer_Preg_Offset	RSP

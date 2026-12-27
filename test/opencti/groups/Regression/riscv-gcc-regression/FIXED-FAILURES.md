@@ -2095,3 +2095,20 @@ including 96 typed catches through Open64 frames. At -O0 through -O3, turning
 frame rules off removed the FDEs and preserved every byte of .text.
 SimpLight and MIPS retain their existing producers. No live hardware run
 or Open64-generated handler was part of this check.
+
+## RV64 LP64D Open64 destructor cleanup and resume, phase 2
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The isolated C++ guard failed the RV64 fixed-prototype check at -O0 through -O3. Mapped WHIRL showed a pointer result from _Unwind_Resume. | The frontend declared zero formal arguments without a prototype, supplied one actual with an extra pointer level and emitted a pointer-valued call. | Generate a fixed void(pointer) helper and a nonreturning VCALL with one pointer actual. The ordinary unprototyped scalar call still fails and its typed control compiles. |
+| The pad reloaded an uninitialized exception slot after the destructor. | Entry/exit lowering selected targets by name and excluded RV64. The unwinder's two inputs had no definitions in the exception homes. | Reuse shared label lowering with ABI-provided PREGs. Save the unwind object and selector before the first clobber. The runtime peer overwrites both registers and verifies the original payload and object address outside the Open64 frame. |
+| The first generated pad saved the unwinder's incoming RA into the caller's original return-address slot. | The return-address copy in shared entry generation was outside the existing handler test. | Skip the normal entry RA save for a handler. Keep the established stack and caller rules through every destructor and resume. |
+| The plain transit frame had valid CFA rules, but no function-to-cleanup association. | The assembler frame path had no personality or LSDA binding. A cleanup-only call site uses action zero even when its pad is nonzero. | Publish the retained PU table on emission of a nonzero pad and attach the exact symbol in shared CG. Check linked call coverage, unique table ownership, a real in-function pad and action zero. Reject disabled frame directives for protected cleanups. |
+
+Targeted OpenCTI passed 12/12 cases and QEMU passed 36/36 executions.
+Eight new images exercised normal and exceptional paths for one guard,
+two guards and a transit control. Sixteen exceptional paths ran Open64
+cleanups and resumed into a Clang-generated handler. The other eight
+exceptions crossed the transit control. The independent normal-driver
+probe also passed eight QEMU executions with default inlining. Existing
+throw and typed-handler probes still fail call admission at -O0.
