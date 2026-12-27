@@ -2189,3 +2189,15 @@ Counterparts by file
 | The two-arm reproducer exited 46 at every level. It ran destructors for both arms, including when initialization threw. | Both cleanup snapshots included storage for objects that never completed construction. | Emit a per-object local, set it only after success, test and clear it on either exit before invoking the destructor. Keep a reference-extended object on its lexical stack. |
 | An inner arm could lose its cleanup and a skipped logical operand could still construct its object. | Region lookup saw a composite statement instead of individual calls. Operand statements escaped the short-circuit edge. | Visit nested branches, retain RHS effects and the value-producing call together, and save the condition before destroying its objects. |
 | A lexical object could die ahead of a temporary. A failed suffix match could reverse a saved pad. Explicit throw skipped an earlier live temporary. | Snapshot collection appended expression entries after lexical ones. Suffix testing mutated both lists. The exception transfer excluded the entire temporary stack. | Schedule expression cleanups first, compare suffixes through reverse iterators, and retain guarded obligations across exception transfer. The temporary cases passed at all four levels with both link modes and 49 paths per run. |
+
+### C++ scope exits on RV64GC LP64D, -O0 through -O3
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `goto_out` and `break_out` recorded 2 instead of 12. `continue_out` recorded 2 instead of 112. | The frontend emitted the body's destructor on lexical fallthrough. Each unconditional branch jumped past it. | Reuse return cleanup up to the destination depth before emitting the jump. All 12 level/case pairs passed with both linker modes. |
+| `goto_inside` recorded 1 instead of 21. | The branch left the inner scope without destroying its object. The outer object survived to the label. | Preserve the common lexical prefix and destroy just the inner object before the GOTO. All four levels passed with both linker modes. |
+| A same-scope control destroyed live locals early during development. A loop initializer survived into the statement after the loop. | Cached translation-unit parents missed a later function body. The initializer shared the enclosing compound's lifetime. | Resolve labels per function and end the initializer at the shared loop exit. All 11 paths in each transfer image passed, including catch release and cleanup interrupted by a throw. |
+
+At -O0 through -O3 the five families passed 20/20 OpenCTI and 40/40 QEMU runs.
+The full FrameRecovery group passed 64/64 OpenCTI and 164/164 QEMU,
+including those focused results.

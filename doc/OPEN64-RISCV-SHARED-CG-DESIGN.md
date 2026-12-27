@@ -314,3 +314,26 @@ emits the guard, protected call, frame stores and unwind transfer. The
 x86-64, SimpLight and MIPS counterparts use this same producer for C++
 WHIRL, subject to their own exception runtime support. The execution
 contract here is the scalar RV64 OpenCTI FrameRecovery temporary family.
+
+### Direct C++ scope exits
+
+In clang2whirl, the destination of a direct transfer owns a prefix of
+the active destructor stack. Emit_exit_cleanups walks the remaining
+objects in reverse construction order before the WHIRL GOTO. It reuses
+the return path, including catch release. While emitting a destructor
+call, the existing EH machinery sees the objects still owed if that call
+throws. Restore the stack for sibling paths. A compound ending in a direct
+transfer drops its registrations without repeating the normal cleanup.
+
+Break uses the innermost loop or switch depth. Continue skips switches.
+A for initializer stays live until the shared loop exit. A direct goto
+finds the innermost active owner enclosing its label using a per-function
+Clang parent map. For a visited label, cap the retained prefix at its
+recorded depth so jumping back over a declaration ends that lifetime.
+A nested function saves and restores the enclosing function's label state.
+
+This follows WGEN's Cleanup_To_Scope and handler exit model. x86-64,
+SimpLight and MIPS share the same frontend lowering. Ordinary calls,
+EH regions and branches carry the behavior at every optimization level.
+The existing WOPT and CG paths consume those nodes unchanged. Coverage
+here is for direct labels, compound locals and classic for initializers.

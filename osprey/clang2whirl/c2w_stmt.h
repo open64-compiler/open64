@@ -44,6 +44,7 @@ typedef struct break_continue_info_t {
   clang::Stmt::StmtClass       tree_code;
   LABEL_IDX break_label_idx;
   LABEL_IDX continue_label_idx;
+  size_t cleanup_depth;  // active lexical prefix at the control boundary
 } BREAK_CONTINUE_INFO;
 
 static INT32                break_continue_info_i = -1;
@@ -236,7 +237,9 @@ private:
 
   WN *ConvertCXXDeleteExpr(const clang::CXXDeleteExpr *stmt);
 
-  void pop_dtor_call_for_return(WN *block);
+  // Emit the outgoing edge's actions above the retained stack depth.
+  // Restore lexical ownership for other paths, including nested catch exits.
+  void Emit_exit_cleanups(WN *block, size_t retain = 0);
 
   void pop_dtor_call_stack(WN *block, bool gen_dtor);
   

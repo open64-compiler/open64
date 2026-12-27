@@ -136,3 +136,18 @@ the test precedes the clear, which precedes the destructor. A second
 throw during unwinding uses the existing terminal pad. Failed paths
 report the one-based index for a missed throw, 50 + index for a wrong payload,
 100 + index for another type and 150 + index for a lifetime mismatch.
+
+## Direct C++ scope exits
+
+At each level from -O0 through -O3, goto_out, break_out, continue_out
+and goto_inside retain the four original survey inputs. The separate
+peer expects 12, 12, 112 and 21 respectively. Each digit records an
+observation in execution order. Inspect the exercise function in the
+mapped WHIRL dump for a Mark destructor before the first GOTO.
+Run the linked images with and without relaxation.
+
+The transfer case checks 11 paths per image. It exercises both sides of
+a conditional jump, forward and backward jumps in one compound, switch
+break versus loop continue, catch exits with and without a local, a
+throwing destructor and two for-initializer lifetimes. Exit codes 11
+through 23 identify the first failed assertion in transfer-control.cc.

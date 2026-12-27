@@ -266,6 +266,45 @@ def check_dynamic_rows(dump, assembly, folder, image):
             print(hex(pc), hex(table), rule, file=report)
 
 
+# Retain independent verdicts for the four original lifetime-matrix sources.
+EXIT_TRACES = {"goto_out": 12, "break_out": 12, "continue_out": 112,
+               "goto_inside": 21}
+
+
+def check_transfer_frame(dump, assembly, folder, image):
+    """Require linked call frames and the peer's exception boundary. A
+    noexcept-only transfer fixture has no reason to originate a throw.
+    """
+    assert '"zPLR"' in dump and "LSDA Address:" in dump
+    assert "_Z8exercisev" in assembly and "__cxa_begin_catch" in assembly
+
+
+def check_transfer(folder, level, name):
+    """Preserve the frozen payload. Compile its observer separately and
+    check the ordered side effects on both linked RV64 images.
+    """
+    source = folder / (name + ".cc")
+    shutil.copy2(name + ".cc", source)
+    if name in EXIT_TRACES:
+        peer = Path("transfer-peer.cc").read_text()
+        (folder / "peer.cc").write_text(peer.replace("EXPECTED_TRACE", str(EXIT_TRACES[name])))
+    else:
+        shutil.copy2("transfer-control.cc", folder / "peer.cc")
+    asm, whirl = compile_open64(folder, source, "lp64d",
+                                extra_flags=["-std=gnu++17", "-fPIC"], optimization=level)
+    if name in EXIT_TRACES:
+        # The first normal edge in this exercise must destroy its body
+        # object before transferring. Later handler-only calls cannot count.
+        body = whirl.split("_Z8exercisev>", 1)[1].split("FUNC_ENTRY", 1)[0]
+        assert "_ZN4MarkD1Ev>" in body.split("GOTO L", 1)[0]
+        assert "GOTO L" in body and "_Z8exercisev" in asm
+        link_and_execute(folder, check_transfer_frame)
+        return
+    else:
+        assert "_Unwind_Resume" in whirl and "__cxa_end_catch" in asm
+    link_and_execute(folder, check_exception_frame)
+
+
 def check_contract(folder, level, name):
     """Compile one ABI contract, inspect its ownership evidence and run its peer."""
     shutil.copy2(name + ".cc", folder / (name + ".cc"))
@@ -436,7 +475,9 @@ def main():
     folder = Path(case.name + ".artifacts").resolve()
     folder.mkdir()
     family = case.stem.split("-", 1)[1]
-    if family in ("diamond", "lifetime", "boundary", "dynamic", "prefix", "temporary"):
+    if family in EXIT_TRACES or family == "transfer":
+        check_transfer(folder, level, family)
+    elif family in ("diamond", "lifetime", "boundary", "dynamic", "prefix", "temporary"):
         check_contract(folder, level, family)
     elif case.stem.endswith("-bases"):
         check_bases(folder, level)
