@@ -2054,3 +2054,17 @@ widths. Eight replayed saved WHIRL at backend levels `-O0` through `-O3`,
 four ran the pointer functions from OpenCTI Open64 and GCC objects, and two
 used mapped buffers for all three hints. The original address-1 function
 received static checks only. QEMU establishes execution, not cache performance.
+
+## RV64 LP64D C++ initializer exception table
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The normal driver rejected `g++.target/riscv/pr96759.C` at `-O0` through `-O3`. With exceptions disabled it emitted an object. | Shared CG had already emitted the table header and call range. The RISC-V constant hook aborted on the zero landing-pad field. Disabling inlining still reached that hook. | Reuse the shared layout and typed constant reader. Emit unsigned LEB128 call-site fields and signed LEB128 actions, preserving fixed-width type entries. The original source now produces RV64 ELF objects at all four levels with default exceptions. |
+
+OpenCTI passed both `o2-pr96759-c` and `o2-pr96759-cxx`. The GNU++17
+initializer test checks the object bytes and both encoding directives.
+The exception-free control retained its original behavior. Four local
+QEMU checks passed for Open64 and reference callers linked to separate
+peers. These cover ordinary aggregate return and constructor completion.
+Throwing across a frame and unwinding are separate runtime checks. The frozen
+campaign scores remain historical evidence.
