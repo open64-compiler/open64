@@ -338,6 +338,22 @@ OWNERSHIP = {"array_normal": (0, 321), "array_simple": (0, 321),
              "member_edges": ("0,41,41,41,41", "3214,4,14,214,3214")}
 
 
+def check_catch_parameter(folder, level, name):
+    """Check parameter construction before handler entry and both exit paths."""
+    source = folder / (name + ".cc")
+    shutil.copy2(source.name, source)
+    shutil.copy2(name + "-peer.cc", folder / "peer.cc")
+    asm, whirl = compile_open64(folder, source, "lp64d",
+                                extra_flags=["-std=gnu++17", "-fPIC"], optimization=level)
+    ctor = "_ZN1BC1ERKS_" if name == "catch_copy" else "_ZN5ValueC1ERKS_"
+    query = whirl.index("__cxa_get_exception_ptr>")
+    copy = whirl.index(ctor + ">", query)
+    assert query < copy < whirl.index("__cxa_begin_catch>", copy)
+    assert "_ZSt9terminatev" in asm and "__cxa_end_catch" in asm
+    modes = ("", "2") if name == "catch_edges" else ("",)
+    link_and_execute(folder, check_exception_frame, modes=modes)
+
+
 def check_ownership(folder, level, name):
     """Build the frozen lifetime source and check its peer in both link modes."""
     payload, trace = OWNERSHIP[name]
@@ -528,7 +544,9 @@ def main():
     folder = Path(case.name + ".artifacts").resolve()
     folder.mkdir()
     family = case.stem.split("-", 1)[1]
-    if family in OWNERSHIP:
+    if family in ("catch_copy", "catch_edges"):
+        check_catch_parameter(folder, level, family)
+    elif family in OWNERSHIP:
         check_ownership(folder, level, family)
     elif family in SPECIAL_TRACES:
         check_special(folder, level, family)

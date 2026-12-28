@@ -192,3 +192,17 @@ deletion, each construction boundary, allocation failure (92), teardown
 failure in the middle element and both null deletes. It checks the original
 address and outstanding storage separately. A later throw detects stale
 actions left armed after normal completion.
+
+### Catch parameter construction and cleanup
+
+The catch_copy study catches a derived exception as a base by value. The
+separately compiled observer requires 2133. Construction (2) must precede
+the handler (1), then both the parameter and original object must die (33).
+Check reopened WHIRL for the adjusted source, selected complete constructor
+and catch entry in that order.
+
+catch_edges distinguishes an empty handler (234), a borrowed reference
+(44) and a handler local destroyed before the parameter (21534). It tests
+fallthrough, return and propagation of 41. A separate process throws 41
+during the copy. Only the installed termination handler may report success,
+after seeing the copy attempt alone. Both link modes run both processes.

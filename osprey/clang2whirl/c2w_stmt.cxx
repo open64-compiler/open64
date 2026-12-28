@@ -1872,7 +1872,15 @@ void WhirlStmtBuilder::SetEHRegionForCall(WN *blk, WN *wn) {
 // lowered. Generate fallthrough cleanup only when the last edge needs it.
 WN *WhirlStmtBuilder::ConvertCompoundStmt(const CompoundStmt *stmt, ST_IDX st_idx) {
   TRACE_FUNC();
-  if (stmt->body_empty())
+  // A handler parameter outlives all body locals, including on return
+  // and rethrow. Register it below those locals, never as a temporary.
+  const CXXCatchStmt *owner = scope_cleanup_i >= 0
+    ? dyn_cast_or_null<CXXCatchStmt>(scope_cleanup_stack[scope_cleanup_i].stmt) : NULL;
+  const VarDecl *param = owner && owner->getHandlerBlock() == stmt
+                           ? owner->getExceptionDecl() : NULL;
+  const CXXRecordDecl *record = param ? param->getType()->getAsCXXRecordDecl() : NULL;
+  bool destroy_param = record && !record->hasTrivialDestructor();
+  if (stmt->body_empty() && !destroy_param)
     return NULL;
   ScopeHelper<const CompoundStmt*> shlp(_builder->Scope(), stmt);
   WN *block = WhirlBlockUtil::nwBlock();
@@ -1880,6 +1888,14 @@ WN *WhirlStmtBuilder::ConvertCompoundStmt(const CompoundStmt *stmt, ST_IDX st_id
   current_stmt = stmt;
   Push_dtor_call_stack(QualType(), ST_IDX_ZERO);
 
+  if (destroy_param)
+    Push_dtor_call_stack(param->getType(), _builder->SB().ConvertSymbol(param));
+  if (stmt->body_empty()) {
+    pop_dtor_call_stack(block, true);
+    current_stmt = orig_stmt;
+    WhirlBlockUtil::popCurrentBlock();
+    return block;
+  }
   Push_scope_cleanup(stmt);
 
   // get last stmt
@@ -2348,7 +2364,8 @@ WhirlStmtBuilder::Do_handlers(INT cleanups)
             ("EH Cleanup list not completely processed"));
 }
 
-WN *Call_begin_catch(SRCPOS spos);
+// Query the adjusted source without entering the catch during parameter copying.
+WN *Call_begin_catch(SRCPOS spos, bool query_only = false);
 
 // The nonthrowing boundary behaves as a final catch-all. Publish the
 // exception to the runtime before invoking the installed terminate handler.
@@ -2392,25 +2409,29 @@ WhirlStmtBuilder::Call_unwind(SRCPOS spos) {
 }
 
 
-// Preserve the adjusted-object result type even when catch(...) ignores
-// the result. Only a catch parameter consumes the returned object pointer.
+// Both ABI calls consume the active exception header. The query leaves
+// the exception uncaught until the by-value parameter has been constructed.
 WN *
-Call_begin_catch(SRCPOS spos) {
+Call_begin_catch(SRCPOS spos, bool query_only) {
   ST_IDX exc_ptr = TCON_uval(INITV_tc_val(INITO_val(PU_misc_info(Get_Current_PU()))));
   TY_IDX idx = Make_Pointer_Type(MTYPE_To_TY(MTYPE_V));
   WN *parm_node = WN_Ldid(Pointer_Mtype, 0, ST_ptr(exc_ptr), ST_type(exc_ptr));
   WN *arg0 = WN_CreateParm(Pointer_Mtype, parm_node, idx, WN_PARM_BY_VALUE);
+  static ST *get_exception_ptr = NULL;
+  if (query_only && !get_exception_ptr)
+    get_exception_ptr = Create_eh_function("__cxa_get_exception_ptr", idx, 1, &idx, spos);
   static ST *cxa_begin_catch =
     Create_eh_function("__cxa_begin_catch", idx, 1, &idx, spos);
   WN *call_wn = WN_Create(OPR_CALL, Pointer_Mtype, MTYPE_V, 1);
   WN_kid0(call_wn) = arg0;
-  WN_st_idx(call_wn) = ST_st_idx(cxa_begin_catch);
+  WN_st_idx(call_wn) = ST_st_idx(query_only ? get_exception_ptr : cxa_begin_catch);
   WN_Set_Call_Default_Flags(call_wn);
   WN_Set_Linenum(call_wn, spos);
 
   return call_wn;
 }
 
+// Initialize the handler parameter before publishing its lexical cleanup.
 void
 WhirlStmtBuilder::Emit_begin_catch(const CXXCatchStmt *stmt) {
   VarDecl *CatchParam = stmt->getExceptionDecl();
@@ -2429,15 +2450,45 @@ WhirlStmtBuilder::Emit_begin_catch(const CXXCatchStmt *stmt) {
     ret_ty = Make_Pointer_Type(catch_ty);
     need_iload = true;
   }
-  if (caught_ty->isRecordType()) {
-    const CXXRecordDecl *record_decl = caught_ty->getAsCXXRecordDecl();
-    if (record_decl && !record_decl->hasTrivialDestructor()) {
-      ST_IDX var_st = _builder->SB().ConvertSymbol(CatchParam);
-      Push_dtor_for_copy_ctor(caught_ty, var_st);
+  SRCPOS spos = SetSrcPos(getLocation(stmt));
+  // Clang supplies the selected copy constructor and an opaque lvalue.
+  // Its address is the personality-adjusted subobject, even for a base
+  // at a nonzero offset. A failed parameter copy must terminate directly.
+  const CXXConstructExpr *copy = dyn_cast_or_null<CXXConstructExpr>(CatchParam->getInit());
+  if (copy && !copy->getConstructor()->isTrivial()) {
+    WN *block = WhirlBlockUtil::getCurrentBlock();
+    WN_INSERT_BlockLast(block, Call_begin_catch(spos, true));
+    // Preserve the adjusted address across calls in default arguments.
+    WN *address = WN_Ldid(Pointer_Mtype, -1, Return_Val_Preg, ret_ty);
+    WN *saved = WGEN_StidTemp(ret_ty, address, ".catch.source");
+    WN_Set_Linenum(saved, spos);
+    WN_INSERT_BlockLast(block, saved);
+    ST_IDX param = _builder->SB().ConvertSymbol(CatchParam);
+    WhirlExprBuilder expr(_builder);
+    Mark_call_region(CALL_REGION_STACK_MARK);
+    WN *init = WhirlBlockUtil::nwBlock();
+    WN_VECTOR args;
+    args.push_back(std::make_pair(WN_Ldid(Pointer_Mtype, WN_offset(saved),
+                                          WN_st(saved), ret_ty), ret_ty));
+    for (unsigned i = 1; i < copy->getNumArgs(); ++i) {
+      const Expr *arg = copy->getArg(i);
+      WN *value = expr.ConvertToNode(arg);
+      TY_IDX ty = _builder->TB().ConvertType(arg->getType());
+      args.push_back(std::make_pair(value, arg->isGLValue() ? Make_Pointer_Type(ty) : ty));
     }
+    WN *ctor = expr.EmitCXXConstructCall(copy->getConstructor(), Result::nwSym(param, catch_ty),
+                                         CXXCtorType::Ctor_Complete, args);
+    WN_Set_Linenum(ctor, spos);
+    WN_INSERT_BlockLast(init, ctor);
+    WhirlBlockUtil::popCurrentBlock();
+    if (emit_exceptions && Check_call_region())
+      init = Setup_eh_region(init, spos, false, false, true);
+    Unmark_call_region();
+    WN_INSERT_BlockLast(block, init);
+    WN_INSERT_BlockLast(block, Call_begin_catch(spos));
+    return;
   }
 
-  SRCPOS spos = SetSrcPos(getLocation(stmt));
   WN *blk = WN_CreateBlock();
   WN *wn = Call_begin_catch(spos);
   WN_set_rtype(wn, TY_mtype(ret_ty));

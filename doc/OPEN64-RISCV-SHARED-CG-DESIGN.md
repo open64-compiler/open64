@@ -392,3 +392,23 @@ These actions use the existing cleanup stack and WHIRL exception regions at
 every optimization level. The array bounds are frontend bookkeeping and
 ordinary WHIRL operands. The shared frontend serves RISC-V, x86-64, SimpLight
 and MIPS. WOPT and CG consume the existing calls and regions unchanged.
+
+### By-value C++ catch parameters
+
+A nontrivial handler copy belongs to clang2whirl. Clang selects the
+constructor. The runtime query returns the address already adjusted for
+the matched type. Save it across argument evaluation and use the existing
+complete-object constructor emitter with the catch symbol as destination.
+Place potentially throwing initialization inside the existing terminal
+exception region. A failed copy terminates before handler entry.
+
+On success, enter the catch and register the parameter destructor in the
+handler compound scope beneath its body locals. Even an empty body owns
+that cleanup. A reference borrows the exception. Scalar and trivial copies
+keep their existing initialization path. The lexical destructor stack and
+the ABI end-catch cleanup retain their ordinary exit and unwind roles.
+
+This is common language lowering at every optimization level for RISC-V,
+x86-64, SimpLight and MIPS. It reuses the existing EH region, adjusted
+object and call contracts. No new WHIRL representation or target hook is
+required. See catch_copy and catch_edges in the frame recovery group.

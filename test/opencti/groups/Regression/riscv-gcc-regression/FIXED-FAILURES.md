@@ -2249,3 +2249,19 @@ Of 164 executions, catch_copy returned 233 at all four levels. The other
 16 builds stopped before execution. static_ok and static_retry reached
 the fixed scalar call restriction, result and result_ok the aggregate ABI
 restriction. The study uses the same source and observer hashes throughout.
+
+### C++ catch by value, RV64 LP64D, -O0 through -O3
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| catch_copy returned 233 at every level. The body ran before any copy, producing 133 instead of 2133. | The mapper always loaded the adjusted object as plain data and bypassed Clang's selected nontrivial copy constructor. | Query the adjusted exception address, initialize the parameter with the shared complete constructor emitter and enter the handler on success. All four observers now accept 2133. |
+| A catch parameter was treated as a temporary. An empty handler had no compound cleanup scope. | The temporary stack ends at a full expression. Handler lifetime spans the entire body, including its exit edges. | Place the completed parameter on the existing lexical destructor stack below body locals. Empty, borrowed-reference, fallthrough, return and exceptional exits pass the independent observer. |
+| A copy that throws must terminate before handler entry. | Ordinary handler propagation would treat the failed copy as a live parameter and could expose the new exception to the outer handler. | Use the existing terminal region during construction. The separate process verifies exception 41, only event 2 and no propagation or premature destruction. |
+
+OpenCTI passed 128/128 and both link modes together passed 300/300 QEMU
+runs. The two focused checks account for 8 checks and 24 runs. Independent
+GCC and Clang replays each passed 4/4. The separate 45-program study
+advanced from 160 to 164 passes in 180 entries. All 164 executables passed,
+41 per level. The four remaining programs at each level stop in RV64 CG
+before QEMU. Two require static initialization guard calls and two require
+aggregate result handling. No earlier pass regressed.
