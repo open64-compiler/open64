@@ -2425,6 +2425,22 @@ WhirlExprBuilder::ConvertConstantArray(TY_IDX ty_ele, WN *bound, WN* stmt, WN **
   return block;
 }
 
+// Build the selected ordinary deallocation call. Storage is the original
+// allocation address, not an adjusted element cursor. The call owns its
+// operands and may be retained as a detached exceptional action.
+static WN *
+Make_deallocation_call(ST_IDX symbol, TY_IDX pointer, WN *storage,
+                       SRCPOS pos) {
+  WN *call = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 1);
+  WN_st_idx(call) = symbol;
+  WN_Set_Call_Default_Flags(call);
+  WN_kid0(call) = WGEN_CreateParm(Pointer_Mtype, storage, pointer);
+  WN_Set_Linenum(call, pos);
+  return call;
+}
+
+// Allocate before publishing ownership. Protect only the initialization
+// edge with the matching deallocator, releasing its template on success.
 Result
 WhirlExprBuilder::ConvertCXXNewExpr(const clang::CXXNewExpr *expr) {
   QualType type = expr->getAllocatedType();
@@ -2510,6 +2526,24 @@ WhirlExprBuilder::ConvertCXXNewExpr(const clang::CXXNewExpr *expr) {
     return Result::nwSym(ST_st_idx(tmp_st), ty_idx);
   }
 
+  // Allocation has returned. Capture the unadjusted address before an
+  // array cookie can advance the user pointer. Never re-evaluate placement
+  // arguments or guess a deallocation overload from the object type.
+  const FunctionDecl *release = expr->getOperatorDelete();
+  WN *rollback = NULL;
+  if (emit_exceptions && release && !p_arg_n && release->getNumParams() == 1) {
+    TY_IDX ptr = _builder->TB().ConvertType(release->getParamDecl(0)->getType());
+    WN *storage = WN_Ldid(Pointer_Mtype, 0, tmp_st, ST_type(tmp_st));
+    if (expr->isArray()) {
+      ST *raw = Create_tmp_sym(ptr, ".new.raw", spos);
+      WN *save = WN_Stid(Pointer_Mtype, 0, raw, ptr, storage);
+      WN_Set_Linenum(save, spos);
+      WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
+      storage = WN_Ldid(Pointer_Mtype, 0, raw, ptr);
+    }
+    rollback = Make_deallocation_call(_builder->Get_func_st(release), ptr, storage, spos);
+  }
+
   const Expr *init = expr->getInitializer();
   if (!expr->isArray()) {
     if (!isa<CXXConstructExpr>(init)) {
@@ -2533,28 +2567,30 @@ WhirlExprBuilder::ConvertCXXNewExpr(const clang::CXXNewExpr *expr) {
     if (!ctor_decl->isTrivial()) {
       WN *ldid = WN_Ldid(TY_mtype(ty_idx), 0, tmp_st, ty_idx);
       Result dest = Result::nwNode(ldid, ty_idx);
+      // The constructor mapper can emit directly into the active block
+      // and return the destination. Include argument evaluation in that
+      // same lexical snapshot, but keep allocation outside the region.
+      const size_t depth = EH_action_depth();
+      if (rollback)
+        EH_register_cleanup(rollback);
+      Mark_call_region(CALL_REGION_STACK_MARK);
+      WN *block = WhirlBlockUtil::nwBlock();
       Result ret = ConvertExpr(init, dest);
-      if (ret.isNode()) {
-        WN *ret_wn = ret.Node();
-        if (WN_operator(ret_wn) == OPR_CALL) {
-          Is_True(WN_operator(WN_kid0(ret_wn)) == OPR_PARM,
-                  ("not parm"));
-          Is_True(WN_operator(WN_kid0(WN_kid0(ret_wn))) == OPR_LDID &&
-                  WN_st(WN_kid0(WN_kid0(ret_wn))) == tmp_st,
-                  ("not the same st"));
-        }
-        if (ret_wn != ldid) {
-          Is_True(OPERATOR_is_stmt(WN_operator(ret_wn)), ("not stmt"));
-          WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), ret_wn);
-          WN_Set_Linenum(ret_wn, spos);
-        }
+      if (ret.isNode() && ret.Node() != ldid) {
+        WN *node = ret.Node();
+        Is_True(OPERATOR_is_stmt(WN_operator(node)), ("unexpected scalar new initializer"));
+        WN_INSERT_BlockLast(block, node);
+        WN_Set_Linenum(node, spos);
       }
-      else if (ret.isSym()) {
-        return ret;
-      }
-      else {
-        Is_True(FALSE, ("invalid return wn for construct expr"));
-      }
+      WhirlBlockUtil::popCurrentBlock();
+      WN *parent = WhirlBlockUtil::getCurrentBlock();
+      if (emit_exceptions && Check_call_region()) {
+        WhirlStmtBuilder eh(_builder);
+        eh.SetEHRegionForCall(parent, block);
+      } else if (!WN_block_empty(block))
+        WN_INSERT_BlockLast(parent, block);
+      Unmark_call_region();
+      EH_release_cleanups(depth);
     }
     else if (ctor_expr->requiresZeroInitialization()) {
       WN *mstore = WN_CreateMstore(0, ty_idx, WN_Intconst(MTYPE_I4, 0),
@@ -2625,14 +2661,30 @@ WhirlExprBuilder::ConvertCXXNewExpr(const clang::CXXNewExpr *expr) {
       if (!_builder->DeclBuilder().Call_nothrow(ctor_decl))
         Mark_call_region(ctor_call);
 
-      WN *stid = WGEN_StidTemp(ty_idx,
-                               WN_Ldid(TY_mtype(ty_idx), 0, tmp_st, ty_idx),
-                               "nam.iter");
+      // Both the loop and the pad use the first unconstructed element.
+      // The shared loop advances it only after the protected call returns.
+      const bool protect = emit_exceptions &&
+                           !_builder->DeclBuilder().Call_nothrow(ctor_decl);
+      const bool prefix = protect && !ctor_decl->getParent()->hasTrivialDestructor();
+      ST *next = prefix ? Create_tmp_sym(ty_idx, ".array.next", spos) : NULL;
+      WN *first = WN_Ldid(Pointer_Mtype, 0, tmp_st, ty_idx);
+      WN *stid = next ? WN_Stid(Pointer_Mtype, 0, next, ty_idx, first)
+                      : WGEN_StidTemp(ty_idx, first, ".array.iter");
       WN_INSERT_BlockLast(blk, stid);
       WN_Set_Linenum(stid, spos);
-      ldid = WN_Ldid(Pointer_Mtype, WN_offset(st_wn), WN_st(st_wn), ty_idx);
-      WN_kid(ctor_call, 0) = WGEN_CreateParm(Pointer_Mtype,
-                                             ldid, ty_idx);
+      ldid = WN_Ldid(Pointer_Mtype, WN_offset(stid), WN_st(stid), ty_idx);
+      WN_kid0(ctor_call) = WGEN_CreateParm(Pointer_Mtype, ldid, ty_idx);
+      if (protect && (rollback || prefix)) {
+        const size_t depth = EH_action_depth();
+        if (rollback)
+          EH_register_cleanup(rollback);
+        WhirlStmtBuilder eh(_builder);
+        ctor_call = next
+            ? eh.Protect_array_element(ctor_call, type,
+                                       WN_Ldid(Pointer_Mtype, 0, tmp_st, ty_idx), next, spos)
+            : eh.Setup_eh_region(ctor_call, spos, false);
+        EH_release_cleanups(depth);
+      }
       WN *parm[1] = { stid };
       WN *loop = ConvertConstantArray(TY_pointed(ty_idx), elem_count, ctor_call, parm, 1);
       WN_INSERT_BlockLast(blk, loop);
@@ -2769,10 +2821,12 @@ WhirlExprBuilder::ConvertCXXConstructExpr(const CXXConstructExpr *expr,
     const CXXRecordDecl *record = ctor_decl->getParent();
     bool rollback = emit_exceptions && !record->hasTrivialDestructor() &&
                     !_builder->DeclBuilder().Call_nothrow(ctor_decl) &&
-                    WN_operator(targ_wn) == OPR_LDA &&
-                    ST_sclass(WN_st(targ_wn)) == SCLASS_AUTO &&
-                    TY_kind(ST_type(WN_st(targ_wn))) == KIND_ARRAY;
+                    (WN_operator(targ_wn) == OPR_ILDA ||
+                     (WN_operator(targ_wn) == OPR_LDA &&
+                      ST_sclass(WN_st(targ_wn)) == SCLASS_AUTO &&
+                      TY_kind(ST_type(WN_st(targ_wn))) == KIND_ARRAY));
     ST *next = rollback ? Create_tmp_sym(ptr_ty, ".array.next", spos) : NULL;
+    WN *first = next ? WN_COPY_Tree(targ_wn) : NULL;
     WN *st_wn = next ? WN_Stid(Pointer_Mtype, 0, next, ptr_ty, targ_wn)
                      : WGEN_StidTemp(ptr_ty, targ_wn, (".targ.iter"));
     WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), st_wn);
@@ -2784,8 +2838,8 @@ WhirlExprBuilder::ConvertCXXConstructExpr(const CXXConstructExpr *expr,
                               num_elem);
     if (next) {
       WhirlStmtBuilder stmts(_builder);
-      call_wn = stmts.Protect_array_element(call_wn, expr->getType(),
-                                             WN_st_idx(targ_wn), next, spos);
+      call_wn = stmts.Protect_array_element(call_wn, cat->getElementType(),
+                                             first, next, spos);
     }
     WN *parm[1] = { st_wn };
     call_wn = ConvertConstantArray(ele_ty, elem_wn, call_wn, parm, 1);
@@ -2829,10 +2883,11 @@ WhirlExprBuilder::ConvertCXXConstructExpr(const CXXConstructExpr *expr,
   return dest;
 }
 
+// The non-null arm owns teardown and release. Each call snapshots only
+// the actions it still owes, including release if a destructor escapes.
 Result
 WhirlExprBuilder::ConvertCXXDeleteExpr(const clang::CXXDeleteExpr *expr) {
   FunctionDecl *del_decl = expr->getOperatorDelete();
-  TY_IDX ret_ty_idx = _builder->TB().ConvertType(del_decl->getReturnType());
   TY_IDX parm_ty =
     _builder->TB().ConvertType(del_decl->getParamDecl(0)->getType());
 
@@ -2850,10 +2905,18 @@ WhirlExprBuilder::ConvertCXXDeleteExpr(const clang::CXXDeleteExpr *expr) {
   Is_True(OPERATOR_is_expression(WN_operator(ldid_wn)),
           ("not expr"));
 
-  INT offset = MTYPE_byte_size(Pointer_Mtype);
-  ldid_wn = Handle_expr_for_copy(WhirlBlockUtil::getCurrentBlock(),
-                                 ldid_wn, ptr_ty, spos, ".dl.ptr");
-
+  // Evaluate the operand once. Only a non-null object owns a destructor,
+  // a possible array cookie and the paired storage release.
+  ST *saved = Create_tmp_sym(ptr_ty, ".delete.ptr", spos);
+  WN *store = WN_Stid(Pointer_Mtype, 0, saved, ptr_ty, ldid_wn);
+  WN_Set_Linenum(store, spos);
+  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), store);
+  ldid_wn = WN_Ldid(Pointer_Mtype, 0, saved, ptr_ty);
+  WN *present = WN_NE(Pointer_Mtype, WN_COPY_Tree(ldid_wn),
+                      WN_Intconst(Pointer_Mtype, 0));
+  WN *body = WhirlBlockUtil::nwBlock();
+  const INT offset = MTYPE_byte_size(Pointer_Mtype);
+  WN *release = NULL;
   // call destructor before convert delete expr
   const Type *type = expr->getDestroyedType().getTypePtr();
   const CXXRecordDecl *record_decl = type->getAsCXXRecordDecl();
@@ -2868,56 +2931,51 @@ WhirlExprBuilder::ConvertCXXDeleteExpr(const clang::CXXDeleteExpr *expr) {
     WN_Set_Linenum(dtor_call, SetSrcPos(getLocation(expr)));
     WN_st_idx(dtor_call) = st_idx;
     WN_Set_Call_Default_Flags(dtor_call);
-    if (!_builder->DeclBuilder().Call_nothrow(dtor_decl))
-      Mark_call_region(dtor_call);
+    WN_Set_Call_Is_Destructor(dtor_call);
+    const bool protect = emit_exceptions &&
+                         !_builder->DeclBuilder().Call_nothrow(dtor_decl);
 
     // get destroyed obj type
     TY_IDX obj_ty = _builder->TB().ConvertType(getTagTypeForDecl(record_decl));
     Is_True(TY_kind(obj_ty) == KIND_STRUCT, ("not struct type"));
     TY_IDX obj_ptr_ty = Make_Pointer_Type(obj_ty);
 
+    // A throwing destructor still owes release. Capture the raw pointer
+    // before teardown, including the count slot when this is delete[].
+    WN *object = WN_COPY_Tree(ldid_wn);
+    if (expr->isArrayForm())
+      ldid_wn = WN_Sub(Pointer_Mtype, ldid_wn, WN_Intconst(Pointer_Mtype, offset));
+    release = Make_deallocation_call(del_func_sym_idx, parm_ty, ldid_wn, spos);
+    const size_t depth = EH_action_depth();
+    if (protect)
+      EH_register_cleanup(release);
+    WhirlStmtBuilder eh(_builder);
+    WN_kid0(dtor_call) = WGEN_CreateParm(Pointer_Mtype, WN_COPY_Tree(object), obj_ptr_ty);
     if (expr->isArrayForm()) {
-      // store first obj to tmp
-      WN *st_wn = WGEN_StidTemp(ptr_ty, ldid_wn, ".da.iter");
-      WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), st_wn);
-      WN_Set_Linenum(st_wn, spos);
-
-      // get element count if it is delete[]
-      WN* ilod_wn = WN_Iload(Pointer_Mtype, -offset, ptr_ty,
-                             WN_COPY_Tree(ldid_wn));
-      WN *sz_wn = WGEN_StidTemp(ptr_ty, ilod_wn, ".da.size");
-      WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), sz_wn);
-      WN_Set_Linenum(sz_wn, spos);
-      WN *elem = WN_Ldid(Pointer_Mtype, WN_offset(sz_wn), WN_st(sz_wn), ptr_ty);
-
-      // adjust ldid wn for call to operator delete
-      ldid_wn = WN_Sub(Pointer_Mtype, WN_COPY_Tree(ldid_wn),
-                       WN_Intconst(Pointer_Mtype, offset));
-
-      // generate a loop to destruct all elements
-      WN *obj_wn = WN_Ldid(Pointer_Mtype, WN_offset(st_wn), WN_st(st_wn), ptr_ty);
-      WN_kid(dtor_call, 0) = WGEN_CreateParm(Pointer_Mtype, obj_wn, obj_ptr_ty);
-      WN *parm[1] = { st_wn };
-      WN *loop = ConvertConstantArray(obj_ty, elem, dtor_call, parm, 1);
-      WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), loop);
-    }
-    else {
-      // call dtor on this object
-      WN_kid(dtor_call, 0) = WGEN_CreateParm(WN_rtype(ldid_wn),
-                                             WN_COPY_Tree(ldid_wn),
-                                             WN_ty(ldid_wn));
-      WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), dtor_call);
-    }
+      WN *count = WN_Iload(Pointer_Mtype, -offset, ptr_ty, WN_COPY_Tree(object));
+      WN *size = WN_Mpy(Pointer_Mtype, count, WN_Intconst(Pointer_Mtype, TY_size(obj_ty)));
+      WN *end = WN_Add(Pointer_Mtype, WN_COPY_Tree(object), size);
+      dtor_call = eh.Reverse_array(dtor_call, object, end, obj_ptr_ty, TY_size(obj_ty),
+                                   false, protect);
+    } else if (protect)
+      dtor_call = eh.Setup_eh_region(dtor_call, spos, false, true);
+    EH_release_cleanups(depth);
+    WN_INSERT_BlockLast(body, dtor_call);
   }
-  // call operator delete
-  WN *call_wn = WN_Create(OPR_CALL, TY_mtype(ret_ty_idx), MTYPE_V, 1);
-  WN_Set_Linenum(call_wn, SetSrcPos(getLocation(del_decl)));
-  WN_st_idx(call_wn) = del_func_sym_idx;
-  if (!_builder->DeclBuilder().Call_nothrow(del_decl))
-    Mark_call_region(call_wn);
-
-  WN_kid(call_wn, 0) = WGEN_CreateParm(TY_mtype(parm_ty), ldid_wn, parm_ty);
-  return Result::nwNode(call_wn, 0);
+  // The unwind edge has already taken its own snapshot. The normal
+  // path now consumes the same detached call without protecting itself.
+  WN *call_wn = release ? release : Make_deallocation_call(del_func_sym_idx, parm_ty,
+                                                          ldid_wn, spos);
+  if (emit_exceptions && !_builder->DeclBuilder().Call_nothrow(del_decl)) {
+    WhirlStmtBuilder eh(_builder);
+    call_wn = eh.Setup_eh_region(call_wn, spos, false);
+  }
+  WN_INSERT_BlockLast(body, call_wn);
+  WhirlBlockUtil::popCurrentBlock();
+  WN *guard = WN_CreateIf(present, body, WN_CreateBlock());
+  WN_Set_Linenum(guard, spos);
+  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), guard);
+  return Result::nwNone();
 }
 
 Result
@@ -4842,24 +4900,41 @@ WhirlExprBuilder::EmitArrayInitialization(const clang::InitListExpr *expr, Resul
     elems.reserve(num_element);
     _builder->DeclBuilder().CollectInitListItems(expr, elems);
 
-    // only handle non trivial initializer here
-    if (isa<CXXConstructExpr>(elems[0]) &&
-        _builder->DeclBuilder().GetNonTrivialInitializer(elems[0])) {
+    // A C++17 bound prvalue of this exact type is the array element.
+    // The array, not an extra full-expression temporary, owns its lifetime.
+    if (_builder->Context()->getLangOpts().CPlusPlus17) {
+      for (const Expr *&value : elems) {
+        const Expr *item = value;
+        if (const CXXFunctionalCastExpr *conversion =
+                dyn_cast_or_null<CXXFunctionalCastExpr>(item))
+          if (conversion->getCastKind() == CK_ConstructorConversion)
+            item = conversion->getSubExpr();
+        if (const CXXBindTemporaryExpr *bound = dyn_cast_or_null<CXXBindTemporaryExpr>(item))
+          if (_builder->Context()->hasSameUnqualifiedType(bound->getType(), cat->getElementType()) &&
+              isa<CXXConstructExpr>(bound->getSubExpr()))
+            value = bound->getSubExpr();
+      }
+    }
 
+    if (!elems.empty() && isa_and_nonnull<CXXConstructExpr>(elems.front()) &&
+        _builder->DeclBuilder().GetNonTrivialInitializer(elems.front())) {
       TY_IDX ele_pty = Make_Pointer_Type(ty_ele);
       ST *fst = Gen_Temp_Symbol(ele_pty, ".init.ptr");
-      WN *st_wn = WN_Stid(MTYPE_U8, 0, fst, ele_pty, lda_wn);
+      // Save both bounds in addressable locals. EH pads cannot consume
+      // an iterator PREG or reevaluate a field or base address expression.
+      const bool rollback = emit_exceptions && !record->hasTrivialDestructor() &&
+                            cat->getElementType()->isRecordType();
+      ST *begin = rollback ? Create_tmp_sym(ele_pty, ".init.begin", spos) : NULL;
+      if (begin) {
+        WN *save = WN_Stid(Pointer_Mtype, 0, begin, ele_pty, lda_wn);
+        WN_Set_Linenum(save, spos);
+        WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), save);
+        lda_wn = WN_Ldid(Pointer_Mtype, 0, begin, ele_pty);
+      }
+      WN *st_wn = WN_Stid(Pointer_Mtype, 0, fst, ele_pty, lda_wn);
       WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), st_wn);
       WN_Set_Linenum(st_wn, spos);
-  
-      TY_IDX num_ty = MTYPE_To_TY(idx_mty);
-      ST *num_st = MTYPE_To_PREG(idx_mty);
-      PREG_NUM num_ofst = Create_Preg(idx_mty, ".init.idx");
-      st_wn = WN_Stid(idx_mty, num_ofst, num_st, num_ty,
-                      WN_Intconst(idx_mty, num_element -1));
-      WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), st_wn);
-      WN_Set_Linenum(st_wn, spos);
-  
+
       const Expr *init_expr;
       for (UINT i = 0; i < elems.size(); ++i) {
         init_expr = elems[i];
@@ -4871,17 +4946,28 @@ WhirlExprBuilder::EmitArrayInitialization(const clang::InitListExpr *expr, Resul
         // convert init whirl node
         Result tmp = Result::nwSym(ST_st_idx(fst), ele_pty);
         tmp.SetDeref();
+        WN *element_block = WhirlBlockUtil::nwBlock();
         WN *init_wn = ConvertToNode(init_expr, tmp);
         if (init_wn && !OPERATOR_is_expression(WN_operator(init_wn))) {
-          WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), init_wn);
+          WN_INSERT_BlockLast(element_block, init_wn);
           WN_Set_Linenum(init_wn, spos);
         }
-  
+        WhirlBlockUtil::popCurrentBlock();
+        // Snapshot before committing this element. On success the increment
+        // below makes it part of the next constructor's rollback interval.
+        if (begin && i) {
+          WhirlStmtBuilder eh(_builder);
+          WN *start = WN_Ldid(Pointer_Mtype, 0, begin, ele_pty);
+          element_block = eh.Protect_array_element(element_block, cat->getElementType(),
+                                                   start, fst, spos);
+        }
+        WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), element_block);
+
         // adjust offset for next initialize
-        WN *ld = WN_Ldid(MTYPE_U8, 0, fst, ele_pty);
+        WN *ld = WN_Ldid(Pointer_Mtype, 0, fst, ele_pty);
         WN *add_wn = WN_Add(WN_rtype(ld), ld,
-                            WN_Intconst(MTYPE_U8,
-                                        TY_size(ty_arr) / elems.size()));
+                            WN_Intconst(Pointer_Mtype,
+                                        TY_size(ty_ele)));
         WN *st_wn = WN_Stid(WN_rtype(add_wn), 0, fst, ele_pty, add_wn);
         WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), st_wn);
         WN_Set_Linenum(st_wn, spos);

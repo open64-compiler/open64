@@ -508,6 +508,11 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   bool Success = CompilerInvocation::CreateFromArgs(
     Clang->getInvocation(), Argv.begin(), Argv.end(), Diags);
 #endif
+  // Open64 passes -fcxx-exceptions directly to cc1. Clang also needs
+  // the general EH language bit during Sema to resolve the matching
+  // deallocator of a new-expression. Preserve exception-disabled inputs.
+  if (Success && Clang->getLangOpts().CPlusPlus && Clang->getLangOpts().CXXExceptions)
+    Clang->getLangOpts().Exceptions = true;
 #ifdef TARG_RISCV64
   Success = Success && !Diags.hasErrorOccurred();
   const llvm::Triple triple(Clang->getTargetOpts().Triple);

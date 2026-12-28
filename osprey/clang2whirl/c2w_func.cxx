@@ -1078,8 +1078,9 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
       // Only successful initialization publishes ownership. A delegate
       // owns the whole object in the target constructor's ABI variant.
       const bool delegated = I->isDelegatingInitializer();
-      const CXXRecordDecl *part = delegated ? record_decl
-                                            : init->getType()->getAsCXXRecordDecl();
+      QualType initialized = init->getType();
+      QualType leaf = _builder->Context()->getBaseElementType(initialized);
+      const CXXRecordDecl *part = delegated ? record_decl : leaf->getAsCXXRecordDecl();
       if (emit_exceptions && part && part->hasNonTrivialDestructor() &&
           part->getDestructor() && (base_spec || I->isMemberInitializer() || delegated)) {
         const bool base = base_spec ||
@@ -1087,7 +1088,11 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
         CXXDtorType variant = base ? CXXDtorType::Dtor_Base : CXXDtorType::Dtor_Complete;
         WN *cleanup = EmitDestructorCall(part->getDestructor(), variant, field_id);
         WN_Set_Linenum(cleanup, srcpos);
-        EH_register_cleanup(cleanup);
+        if (initialized->isConstantArrayType())
+          EH_register_cleanup(cleanup, TY_size(_builder->TB().ConvertType(initialized)),
+                              TY_size(_builder->TB().ConvertType(leaf)));
+        else
+          EH_register_cleanup(cleanup);
       }
     }
     // initial vtable field
@@ -1157,17 +1162,22 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
         EH_register_cleanup(dtor_ret);
       }
     }
-    // call field's destructor
+    // Register the full member once. Its element type selects the
+    // destructor while the declared field supplies the storage extent.
     for (const FieldDecl *Field : record_decl->fields()) {
-      if (Field->getType()->getTypeClass() != Type::Record)
-        continue;
-      fld_decl = Field->getType()->getAsCXXRecordDecl();
+      QualType field = Field->getType();
+      QualType element = _builder->Context()->getBaseElementType(field);
+      fld_decl = element->getAsCXXRecordDecl();
       field_id = _builder->TB().GetFieldIDFromDecl(Field);
       if (fld_decl && fld_decl->hasNonTrivialDestructor() &&
           fld_decl->getDestructor()) {
         dtor_ret = EmitDestructorCall(fld_decl->getDestructor(),
                                       CXXDtorType::Dtor_Complete, field_id);
-        EH_register_cleanup(dtor_ret);
+        if (field->isConstantArrayType())
+          EH_register_cleanup(dtor_ret, TY_size(_builder->TB().ConvertType(field)),
+                              TY_size(_builder->TB().ConvertType(element)));
+        else
+          EH_register_cleanup(dtor_ret);
       }
     }
   }
@@ -1184,8 +1194,7 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
     while (EH_action_depth() > initial_depth) {
       WN *call = EH_take_destructor();
       WN_Set_Linenum(call, srcpos);
-      if (emit_exceptions)
-        call = eh.Setup_eh_region(call, srcpos, false, true);
+      call = eh.Emit_subobject_cleanup(call, false);
       WN_INSERT_BlockLast(body, call);
     }
   }

@@ -2225,3 +2225,27 @@ the study. The delegating and base cases are supplemental. Six programs
 still fail at runtime (member and automatic arrays, scalar and array new,
 delete, catch by value). Static initialization and aggregate return each
 block two programs at compilation. The latter four never reached QEMU.
+
+### C++ array and allocation cleanup, RV64 LP64D, -O0 through -O3
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| array_normal left no destructor events. | Member lookup treated the array type as a record and missed the element destructor. | Register a completed field with its extent and stride. Expand the existing reverse cleanup at each exit. Trace 321. |
+| array_simple destroyed the same elements twice at lower levels and returned 130 at -O3. | A same-type C++17 prvalue acquired a temporary cleanup in addition to array ownership. | Construct in the destination slot and commit each element after success. Trace 321 exactly once. |
+| new_one propagated 41 after event 1 without release. | Clang lacked the general EH flag for matching delete lookup. Initializer calls also needed a protected storage action. | Enable lookup with C++ EH and arm the selected ordinary release between allocation and completed initialization. Trace 13. |
+| new_array lost both completed elements and storage when element three threw. | The loop had no committed prefix for the pad and cookie adjustment moved the user pointer beyond the allocation base. | Save the raw pointer, unwind the live prefix in reverse and release once. Trace 213 with payload 41. |
+| delete_one propagated 41 after event 1 without releasing storage. Successful array delete ran forward. | Deallocation followed destruction only on fallthrough. The array loop started at the first element. | Guard null, protect destruction with the existing cleanup stack and walk backwards. Scalar trace 13. Array teardown completes earlier elements even after a normal-path destructor throws. |
+
+The shared clang2whirl producer covers x86-64, SimpLight, MIPS and RISC-V.
+No target hook, WOPT or CG changes. Scope covers ordinary single-pointer
+deallocation. Placement, sized and aligned overloads need separate coverage.
+
+OpenCTI passed 120/120 with 276/276 QEMU runs, including 20/20 original
+checks and 8/8 boundary checks in two link modes. Independent GCC and Clang
+reference runs passed 20/20 each. The separate 45-program study improved
+from 140 to 160 passes out of 180. Each level passed 40/45 without losses.
+Four concurrent compile timeouts prompted a complete isolated rerun.
+Of 164 executions, catch_copy returned 233 at all four levels. The other
+16 builds stopped before execution. static_ok and static_retry reached
+the fixed scalar call restriction, result and result_ok the aggregate ABI
+restriction. The study uses the same source and observer hashes throughout.

@@ -111,6 +111,9 @@ struct EH_FUNCTION_STATE {
   // A special member must discharge subobjects before its own handlers.
   const CXXTryStmt *function_try;
   std::vector<WN *> actions;
+  // A field can denote an entire array. Keep its detached element call
+  // label-free until each pad or normal exit requests its own loop.
+  std::map<WN *, std::pair<UINT64, UINT64> > array_fields;
   // Pads are emitted after the expression stack is popped. Keep the
   // symbol association until PU exit, including through nested emission.
   std::map<ST_IDX, ST_IDX> temporary_live;
@@ -129,6 +132,7 @@ void EH_enter_function(bool nonthrowing) {
   outer_eh.push_back(current_eh);
   current_eh.function_try = NULL;
   current_eh.actions.clear();
+  current_eh.array_fields.clear();
   current_eh.temporary_live.clear();
   current_eh.label_depth.clear();
   current_eh.label_parents.reset();
@@ -146,10 +150,16 @@ void EH_leave_function() {
 // Query the current PU's exceptional ownership before entering an initializer.
 size_t EH_action_depth() { return current_eh.actions.size(); }
 
-// Each entry is a template in the active WHIRL pool. Pads copy it only
-// when needed, so no child node is shared between output trees.
-void EH_register_cleanup(WN *call) {
+// Record a detached obligation for the active PU. An array field owns
+// one template plus its byte extent and stride, never a shared label.
+void
+EH_register_cleanup(WN *call, UINT64 bytes, UINT64 stride) {
   Is_True(call && WN_operator(call) == OPR_CALL, ("invalid EH cleanup call"));
+  if (stride) {
+    Is_True(WN_Call_Is_Destructor(call) && bytes % stride == 0,
+            ("invalid member array layout"));
+    current_eh.array_fields[call] = std::make_pair(bytes, stride);
+  }
   current_eh.actions.push_back(call);
 }
 
@@ -944,13 +954,91 @@ WN *WhirlStmtBuilder::Emit_cxx_constructor_call(const VarDecl *decl) {
   return call_wn;
 }
 
+// Consume the half-open range [first, end) in reverse. The caller owns
+// the bounds until transfer here. Each expansion gets a fresh exit label
+// and a private cursor so nested pads cannot reenter a completed element.
+WN *
+WhirlStmtBuilder::Reverse_array(WN *call_wn, WN *arg_wn, WN *adjust_wn,
+                                TY_IDX arg_ptr_ty, UINT64 length,
+                                bool unwinding, bool protect) {
+  WN *wn = NULL;
+  WN *blk = WN_CreateBlock();
+  // Advance before each call. Only a throwing normal exit exposes the
+  // cursor to its cleanup pad. All other paths can keep the existing PREG.
+  const bool resume = emit_exceptions && protect && !unwinding;
+  ST *tmp_st = resume ? Create_tmp_sym(arg_ptr_ty, ".array.remaining", GetSrcPos())
+                      : MTYPE_To_PREG(Pointer_Mtype);
+  PREG_NUM tmp_ofst = resume ? 0 : Create_Preg(Pointer_Mtype, ".ptr.");
+  wn = WN_Stid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty, adjust_wn);
+  WN_INSERT_BlockLast(blk, wn);
+  WN_Set_Linenum(wn, GetSrcPos());
+
+  WN *body_blk = WN_CreateBlock();
+  wn = WN_CreateWhileDo(WN_Intconst(Boolean_type, 1), body_blk);
+  WN_INSERT_BlockLast(blk, wn);
+
+  WN *cond_wn = WN_EQ(Pointer_Mtype,
+                      WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty),
+                      arg_wn);
+  LABEL_IDX lab;
+  New_LABEL (CURRENT_SYMTAB, lab);
+  WN *lab_wn = WN_CreateLabel((ST_IDX) 0, lab, 0, NULL);
+  WN_INSERT_BlockLast(body_blk, WN_CreateTruebr(lab, cond_wn));
+
+  // handle array element
+  adjust_wn = WN_Sub(Pointer_Mtype,
+                     WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty),
+                     WN_Intconst(Pointer_Mtype, length));
+  wn = WN_Stid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty, adjust_wn);
+  WN_INSERT_BlockLast(body_blk, wn);
+  WN_Set_Linenum(wn, GetSrcPos());
+
+  WN *ldid_wn = WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty);
+  WN_kid0(WN_kid0(call_wn)) = ldid_wn;
+  if (resume) {
+    // A normal element destructor may throw. Destroy just the earlier
+    // elements before releasing storage or resuming older obligations.
+    WN *cursor = WN_Ldid(Pointer_Mtype, 0, tmp_st, arg_ptr_ty);
+    WN *remaining = Reverse_array(WN_COPY_Tree(call_wn), WN_COPY_Tree(arg_wn),
+                                  cursor, arg_ptr_ty, length, true, true);
+    current_eh.actions.push_back(remaining);
+    call_wn = Setup_eh_region(call_wn, GetSrcPos(), false, true);
+    current_eh.actions.pop_back();
+  } else if (protect && emit_exceptions)
+    call_wn = Setup_eh_region(call_wn, GetSrcPos(), false, true, true);
+  WN_INSERT_BlockLast(body_blk, call_wn);
+
+  WN_INSERT_BlockLast(blk, lab_wn);
+  return blk;
+}
+
+// Copy the action before inserting it. The same registration may have
+// been snapshotted by several initializers and by the destructor body.
+WN *
+WhirlStmtBuilder::Emit_subobject_cleanup(WN *action, bool unwinding) {
+  WN *call = WN_COPY_Tree(action);
+  auto range = current_eh.array_fields.find(action);
+  if (range != current_eh.array_fields.end()) {
+    WN *parm = WN_kid0(call);
+    WN *first = WN_kid0(parm);
+    WN *end = WN_Add(Pointer_Mtype, WN_COPY_Tree(first),
+                     WN_Intconst(Pointer_Mtype, range->second.first));
+    return Reverse_array(call, first, end, WN_ty(parm), range->second.second,
+                         unwinding, true);
+  }
+  return emit_exceptions ? Setup_eh_region(call, GetSrcPos(), false, true, unwinding)
+                         : call;
+}
+
 // The loop owns labels and can belong to only one pad. Register it
 // after building any terminal destructor region and release it as soon
 // as the element call snapshots the current PU's pending actions.
 WN *
-WhirlStmtBuilder::Protect_array_element(WN *call, QualType type, ST_IDX array,
+WhirlStmtBuilder::Protect_array_element(WN *call, QualType type, WN *first,
                                         ST *next, SRCPOS spos) {
-  WN *prefix = Emit_cxx_destructor_call(type, array, true, next);
+  if (!FindCallWn(call))
+    return call;
+  WN *prefix = Emit_cxx_destructor_call(type, ST_IDX_ZERO, true, next, first);
   Is_True(WN_operator(prefix) == OPR_BLOCK, ("expected reverse array loop"));
   current_eh.actions.push_back(prefix);
   WN *region = Setup_eh_region(call, spos, false);
@@ -963,7 +1051,7 @@ WhirlStmtBuilder::Protect_array_element(WN *call, QualType type, ST_IDX array,
 // Reuse the normal reverse loop for rollback. The first unconstructed
 // element is its exclusive upper bound on entry to the cleanup pad.
 WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st,
-                                               bool unwinding, ST *next) {
+                                               bool unwinding, ST *next, WN *first) {
   WN *arg_wn, *decl_wn, *call_wn, *index_wn = NULL;
   UINT length = 0;
 
@@ -1046,7 +1134,14 @@ WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st,
   TY_IDX arg_ptr_ty = TY_IDX_ZERO;
   TY_IDX arg_ty = TY_IDX_ZERO;
   ST *st;
-  if (is_variable_array) {
+  if (first) {
+    Is_True(unwinding && next && record_decl, ("expected element rollback bounds"));
+    arg_ty = _builder->TB().ConvertType(type);
+    arg_ptr_ty = Make_Pointer_Type(arg_ty);
+    arg_mtype = Pointer_Mtype;
+    arg_wn = decl_wn = first;
+    length = TY_size(arg_ty);
+  } else if (is_variable_array) {
     Is_True(decl_wn != NULL,
             ("decl_wn should not be NUll for VariableArrayType"));
     arg_mtype = WN_rtype(decl_wn);
@@ -1074,56 +1169,16 @@ WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st,
   if (iopc != INTRINSIC_NONE)
     return call_wn;
 
-  if (is_constant_array || is_variable_array) {
+  if (first || is_constant_array || is_variable_array) {
     Is_True(arg_ty != TY_IDX_ZERO && arg_ptr_ty != TY_IDX_ZERO,
             ("invalid arg_ty or arg_ptr_ty"));
-    Is_True(decl_wn != NULL && index_wn != NULL,
+    Is_True(decl_wn != NULL && (next || index_wn),
             ("WN should not be NULL for ConstantArrayType or VariableArrayType"));
-    // destructors for elements of an array are called
-    // in reverse order of their construction
-    WN *wn = NULL;
-    WN *blk = WN_CreateBlock();
-    ST *tmp_st = MTYPE_To_PREG(Pointer_Mtype);
-    PREG_NUM tmp_ofst = Create_Preg(Pointer_Mtype, ".ptr.");
-    Is_True(!next || (unwinding && is_constant_array),
-            ("partial destruction requires a fixed array cleanup"));
-    WN *adjust_wn = next
-        ? WN_Ldid(Pointer_Mtype, 0, next, ST_type(next))
-        : WN_Add(Pointer_Mtype, WN_COPY_Tree(arg_wn), WN_COPY_Tree(index_wn));
+    WN *end = next ? WN_Ldid(Pointer_Mtype, 0, next, ST_type(next))
+                   : WN_Add(Pointer_Mtype, WN_COPY_Tree(arg_wn), index_wn);
+    return Reverse_array(call_wn, arg_wn, end, arg_ptr_ty, length, unwinding,
+                         unwinding && !_builder->DeclBuilder().Call_nothrow(dtor_decl));
 
-    wn = WN_Stid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty, adjust_wn);
-    WN_INSERT_BlockLast(blk, wn);
-    WN_Set_Linenum(wn, GetSrcPos());
-
-    WN *body_blk = WN_CreateBlock();
-    wn = WN_CreateWhileDo(WN_Intconst(Boolean_type, 1), body_blk);
-    WN_INSERT_BlockLast(blk, wn);
-
-    WN *cond_wn = WN_EQ(Pointer_Mtype,
-                        WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty),
-                        arg_wn);
-    LABEL_IDX lab;
-    New_LABEL (CURRENT_SYMTAB, lab);
-    WN *lab_wn = WN_CreateLabel((ST_IDX) 0, lab, 0, NULL);
-    WN_INSERT_BlockLast(body_blk, WN_CreateTruebr(lab, cond_wn));
-
-    // handle array element
-    adjust_wn = WN_Sub(Pointer_Mtype,
-                       WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty),
-                       WN_Intconst(Pointer_Mtype, length));
-    wn = WN_Stid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty, adjust_wn);
-    WN_INSERT_BlockLast(body_blk, wn);
-    WN_Set_Linenum(wn, GetSrcPos());
-
-    WN *ldid_wn = WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty);
-    WN_kid0(WN_kid0(call_wn)) = ldid_wn;
-    if (unwinding && emit_exceptions &&
-        !_builder->DeclBuilder().Call_nothrow(dtor_decl))
-      call_wn = Setup_eh_region(call_wn, GetSrcPos(), false, true, true);
-    WN_INSERT_BlockLast(body_blk, call_wn);
-
-    WN_INSERT_BlockLast(blk, lab_wn);
-    return blk;
   }
   // A nonthrowing destructor already enforces its boundary in the callee.
   // Only a second escaping exception needs a handler in the cleanup pad.
@@ -2233,8 +2288,7 @@ WhirlStmtBuilder::Do_cleanups_for_eh(INT from)
       {
         if (WN_operator(*action) != OPR_CALL || !WN_Call_Is_Destructor(*action))
           continue;
-        WN *call = Setup_eh_region(WN_COPY_Tree(*action), GetSrcPos(),
-                                  false, true, true);
+        WN *call = Emit_subobject_cleanup(*action, true);
         WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), call);
       }
     }

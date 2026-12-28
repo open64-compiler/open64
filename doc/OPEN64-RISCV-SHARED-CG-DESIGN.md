@@ -368,3 +368,27 @@ for x86-64, SimpLight, MIPS and RISC-V. The corresponding legacy producer
 is WGEN_Expand_Try in osprey/wgen/wgen_stmt.cxx. WOPT and CG continue to
 consume their existing region, exposed-use and landing-pad contracts. Each invocation must
 produce the specified lifetime trace and preserve the propagated exception.
+
+### C++ array lifetime and storage ownership in clang2whirl
+
+The frontend represents a live array as the half-open range from its first
+element to its first unconstructed element. Advance the cursor only after a
+constructor returns. For a complete field the existing subobject action
+carries its byte extent and element stride in the current procedure. Each
+use expands a fresh reverse loop, including fresh labels. Decrement before
+the destructor call so exceptional continuation visits only earlier live
+elements. An already unwinding cleanup retains the existing terminate rule.
+A C++17 same-type prvalue constructs its destination element directly.
+
+When C++ exceptions are enabled, cc1 sets the general exception language
+flag for Clang's deallocation lookup. For ordinary single-pointer delete
+functions selected by Sema, the mapper registers the original allocation
+address after acquisition and before initialization. The completed prefix
+is younger than storage and unwinds first. Successful initialization removes
+the rollback action. Explicit deletion guards null, protects destruction
+with storage release and consumes the release once on either exit.
+
+These actions use the existing cleanup stack and WHIRL exception regions at
+every optimization level. The array bounds are frontend bookkeeping and
+ordinary WHIRL operands. The shared frontend serves RISC-V, x86-64, SimpLight
+and MIPS. WOPT and CG consume the existing calls and regions unchanged.

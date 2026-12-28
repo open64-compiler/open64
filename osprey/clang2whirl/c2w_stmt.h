@@ -136,7 +136,7 @@ void EH_leave_function();
 WN *EH_take_destructor();
 // Register a detached call only after its resource becomes live.
 // Disarm the suffix at depth when ownership transfers to the caller.
-void EH_register_cleanup(WN *call);
+void EH_register_cleanup(WN *call, UINT64 bytes = 0, UINT64 stride = 0);
 void EH_release_cleanups(size_t depth);
 
 namespace wgen {
@@ -294,13 +294,23 @@ public:
 
   // Give a single constructor region ownership of the reverse prefix
   // loop. The enclosing scope registers the full array only on success.
-  WN *Protect_array_element(WN *call, clang::QualType type, ST_IDX array,
+  WN *Protect_array_element(WN *call, clang::QualType type, WN *first,
                             ST *next, SRCPOS spos);
 
   // During unwinding, stop at the completed prefix when next is supplied.
   // A second exception terminates. Normal exits own the whole object.
   WN *Emit_cxx_destructor_call(clang::QualType type, ST_IDX arg_st,
-                               bool unwinding = false, ST *next = NULL);
+                               bool unwinding = false, ST *next = NULL,
+                               WN *first = NULL);
+
+  // Expand one committed action at its exit, retaining the detached template
+  // for older snapshots. Exceptional calls enforce the termination boundary.
+  WN *Emit_subobject_cleanup(WN *action, bool unwinding);
+
+  // Take a detached destructor call and two owned, stable pointer expressions.
+  // The output block owns all loop labels and its normal or unwind policy.
+  WN *Reverse_array(WN *call, WN *first, WN *end, TY_IDX ptr_ty,
+                    UINT64 stride, bool unwinding, bool protect);
 
   WN *ConvertExpr(const clang::Expr *stmt, Result target = Result::nwNone());
 

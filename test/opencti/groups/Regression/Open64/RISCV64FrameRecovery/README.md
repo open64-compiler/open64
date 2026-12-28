@@ -175,3 +175,20 @@ member before the handler and reach the outer catch with the original value.
 Inspect the corresponding .T, linked frames and the two QEMU receipts.
 The source order of a detached landing pad in the dump does not establish
 execution order. Follow its branch to the handler's filter label.
+
+### Array and allocation lifetime checks
+
+At each level from -O0 through -O3 the five study sources use an independent
+exception observer (ownership-peer.cc). The event sequence for array_normal
+and array_simple must be 321 exactly once. For new_one and delete_one expect
+13, for new_array expect 213. The final 3 in these allocation cases denotes
+release of the original address. The peer catches 41 and rejects any other
+exception. Both link modes run the complete check.
+
+The ownership-control.cc peer drives member_edges through normal exit,
+failure at each of three element positions and a body throw. The older member
+must die last (4). allocation_edges checks successful transfer and explicit
+deletion, each construction boundary, allocation failure (92), teardown
+failure in the middle element and both null deletes. It checks the original
+address and outstanding storage separately. A later throw detects stale
+actions left armed after normal completion.

@@ -330,6 +330,34 @@ def check_special(folder, level, name):
     link_and_execute(folder, check_transfer_frame)
 
 
+# The peer checks the payload and the complete sequence independently.
+OWNERSHIP = {"array_normal": (0, 321), "array_simple": (0, 321),
+             "new_one": (41, 13), "new_array": (41, 213),
+             "delete_one": (41, 13),
+             "allocation_edges": ("41,41,41,41,41,92,41,41", "3213,3,13,213,13,0,3213,0"),
+             "member_edges": ("0,41,41,41,41", "3214,4,14,214,3214")}
+
+
+def check_ownership(folder, level, name):
+    """Build the frozen lifetime source and check its peer in both link modes."""
+    payload, trace = OWNERSHIP[name]
+    source = folder / (name + ".cc")
+    shutil.copy2(source.name, source)
+    observer = "ownership-control.cc" if name.endswith("_edges") else "ownership-peer.cc"
+    peer = Path(observer).read_text().replace("EXPECTED_PAYLOADS", str(payload))
+    peer = peer.replace("EXPECTED_PAYLOAD", str(payload)).replace("EXPECTED_TRACE", str(trace))
+    (folder / "peer.cc").write_text(peer)
+    asm, whirl = compile_open64(folder, source, "lp64d",
+                                extra_flags=["-std=gnu++17", "-fPIC"], optimization=level)
+    assert "_Z8exercisev" in asm and "REGION" in whirl
+    if name == "array_simple":
+        assert ".cxx.bind." not in whirl
+    if name in ("new_one", "new_array", "delete_one"):
+        assert "_Unwind_Resume" in asm
+        assert ("_ZN1AdaEPv" if name == "new_array" else "_ZN1AdlEPv") in asm
+    link_and_execute(folder, check_transfer_frame)
+
+
 def check_contract(folder, level, name):
     """Compile one ABI contract, inspect its ownership evidence and run its peer."""
     shutil.copy2(name + ".cc", folder / (name + ".cc"))
@@ -500,7 +528,9 @@ def main():
     folder = Path(case.name + ".artifacts").resolve()
     folder.mkdir()
     family = case.stem.split("-", 1)[1]
-    if family in SPECIAL_TRACES:
+    if family in OWNERSHIP:
+        check_ownership(folder, level, family)
+    elif family in SPECIAL_TRACES:
         check_special(folder, level, family)
     elif family in EXIT_TRACES or family == "transfer":
         check_transfer(folder, level, family)
