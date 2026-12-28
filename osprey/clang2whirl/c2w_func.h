@@ -64,6 +64,8 @@ private:
 
   void EmitVTableFieldInitialization(WN *blk, const clang::CXXRecordDecl *record_decl);
 
+  // Return a detached call on the selected subobject, or on this when
+  // field_id is zero. Its owner decides when to snapshot the EH actions.
   WN  *EmitDestructorCall(const clang::CXXDestructorDecl *decl,
                           clang::CXXDtorType dtor, UINT32 field_id);
 

@@ -2068,3 +2068,225 @@ QEMU checks passed for Open64 and reference callers linked to separate
 peers. These cover ordinary aggregate return and constructor completion.
 Throwing across a frame and unwinding are separate runtime checks. The frozen
 campaign scores remain historical evidence.
+
+## RV64 LP64D C++ frame recovery through shared CG, phase 1
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| A typed integer throw across an ordinary Open64 function aborted under QEMU at -O0, -O1, -O2 and -O3 (exit 134). | The assembly path provided no runtime frame entry. The unwinder could not recover the caller PC and saved registers. Save offsets vary with the allocated frame. | Use the shared PU and OP emission hooks and saved TNs. RV64 emits CFA, register, spill and restore directives at actual instruction boundaries. The same four binaries rebuilt with frame rules exited 0. |
+| An initial frame ended in a data section and the linked PC range was invalid. | PU data can switch sections before producer finalization. | Close the frame after the last emitted block in text. Verify linked frame coverage at every direct test call with both linker relaxation settings. |
+| A multi-function translation unit failed assembly at a backward section origin. | A fixed origin assumed a byte count for variable-width exception records. | Reuse shared x86-64 and Loongson symbolic placement for .except_table. Assemble all seven functions together and check seven FDEs. |
+
+OpenCTI passed 8/8 targeted checks. The four RISCV64FrameRecovery cases
+ran eight QEMU images with 96 successful typed catches. The C and C++
+aggregate controls and LP64 and LP64D extrema controls added 20 passing
+QEMU runs. The thrower and handler use Clang with LLVM libc++abi and
+libunwind. Open64-generated catch and cleanup landing pads remain open.
+
+## Shared CG frame recovery using allocated save slots
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Recovering a caller save depended on recognizing RV64 address instructions. In the large -O0 frame the return-address store had displacement 920, yet the correct caller offset was -24. | Expanding the stack address can leave only part of the displacement on the final store. The earlier emitter reconstructed the missing part from scratch registers. | Shared CGSPILL retains the slot symbol on the save store through allocation. Shared emission resolves it against the completed layout and frame length. Remove the RV64 instruction evaluator. |
+| The first shared version described a second stack allocation immediately before the restored SP in the leaf epilogue. | One block served as both entry and exit, so its SP restore triggered both rules. | Give the annotated exit adjustment priority and end prologue tracking at the shared entry adjustment. All four transit objects match the previous verified objects byte for byte. |
+
+The final targeted OpenCTI run passed 8/8 cases and 28/28 QEMU executions,
+including 96 typed catches through Open64 frames. At -O0 through -O3, turning
+frame rules off removed the FDEs and preserved every byte of .text.
+SimpLight and MIPS retain their existing producers. No live hardware run
+or Open64-generated handler was part of this check.
+
+## RV64 LP64D Open64 destructor cleanup and resume, phase 2
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The isolated C++ guard failed the RV64 fixed-prototype check at -O0 through -O3. Mapped WHIRL showed a pointer result from _Unwind_Resume. | The frontend declared zero formal arguments without a prototype, supplied one actual with an extra pointer level and emitted a pointer-valued call. | Generate a fixed void(pointer) helper and a nonreturning VCALL with one pointer actual. The ordinary unprototyped scalar call still fails and its typed control compiles. |
+| The pad reloaded an uninitialized exception slot after the destructor. | Entry/exit lowering selected targets by name and excluded RV64. The unwinder's two inputs had no definitions in the exception homes. | Reuse shared label lowering with ABI-provided PREGs. Save the unwind object and selector before the first clobber. The runtime peer overwrites both registers and verifies the original payload and object address outside the Open64 frame. |
+| The first generated pad saved the unwinder's incoming RA into the caller's original return-address slot. | The return-address copy in shared entry generation was outside the existing handler test. | Skip the normal entry RA save for a handler. Keep the established stack and caller rules through every destructor and resume. |
+| The plain transit frame had valid CFA rules, but no function-to-cleanup association. | The assembler frame path had no personality or LSDA binding. A cleanup-only call site uses action zero even when its pad is nonzero. | Publish the retained PU table on emission of a nonzero pad and attach the exact symbol in shared CG. Check linked call coverage, unique table ownership, a real in-function pad and action zero. Reject disabled frame directives for protected cleanups. |
+
+Targeted OpenCTI passed 12/12 cases and QEMU passed 36/36 executions.
+Eight new images exercised normal and exceptional paths for one guard,
+two guards and a transit control. Sixteen exceptional paths ran Open64
+cleanups and resumed into a Clang-generated handler. The other eight
+exceptions crossed the transit control. The independent normal-driver
+probe also passed eight QEMU executions with default inlining. Existing
+throw and typed-handler probes still fail call admission at -O0.
+
+## RV64 LP64D typed catches and throws, phase 3
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The same typed translation unit failed the fixed-prototype guard at every level. A catch-all also had a void begin call. | Generated C++ ABI declarations omitted the prototype bit and begin used different result types depending on whether the result was consumed. | Shared clang2whirl uses ordinary function types with fixed parameters for the exception runtime. All begin calls return a pointer. Four old-style negative controls still reject and four typed controls compile. |
+| A Clang exception could not select the Open64 handler in the linked PIE. | The table advertised absolute pointers. The linked handler needed signed PC-relative references to indirect RTTI slots, with matching catch-all width. | Shared CG reuses the x86-64 PIC symbol writer for assembler CFI. The linked verifier resolves three type slots and the null catch-all at both relaxation settings. The empty initializer control also checks the new 0x9b byte. |
+| Returning from a catch left an active exception or extended its lifetime. | Normal return bypassed the closing call at the end of the compound statement. A nested catch also cleared the parent flag. | Evaluate the result first, then emit end-catch at the active handler delimiters in the existing destructor walk. Restore the enclosing context and use the existing cleanup for rethrow. The peer checks lifetime, active type and mutated payload. |
+| At -O2 and -O3 a returning handler could loop after its final ABI call. | The pad has no normal predecessor. Global allocation lost the prologue definitions of the link and frame saves. | Extend the shared MIPS handler boundary rule to carry the forced saves and original FP into the handler. The optimized exit reloads the original link before returning. No extra CFG optimization is enabled. |
+
+Targeted RV64GC -O0 through -O3, PIC C++17. OpenCTI passed 16/16 including
+four new typed cases. QEMU passed 44/44 enrolled runs including all eight
+typed links. Eight separate focused probes passed 64/64 with inlining
+disabled and 64/64 with the normal driver. The Clang peer uses LLVM libc++abi
+and libunwind. These results cover the listed scalar paths under emulation.
+
+## RV64 LP64D inheritance and base adjustments
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The Clang peer caught the second public base but read the wrong value from the Open64 throw. Both links exited 11 at -O0. Member-by-member construction passed. | The runtime aggregate initializer walked named members first. It assigned the first base initializer to the trailing member and lost the two actual base payloads. | Consume the direct bases before members through the existing field map and initialization path. Mapped WHIRL now stores 11, 77 and 33 at offsets 0, 8 and 16. Clang reads 77 through the adjusted second base. |
+| A repeated nonvirtual base had flag 2. A diamond with a nonvirtual child under the shared root had flag 3. | Open64 reversed the two Itanium VMI masks. After fixing the masks, revisiting a virtual base descended into its children again and falsely marked repetition. | Use bit 0 for distinct repeated subobjects and bit 1 for a diamond. Stop descending on another path to an already visited virtual subobject. Inspect the unlinked RTTI and check private and ambiguous rejection plus the shared virtual match. |
+| A leaf handler could load a base member after releasing the exception. | The return temporary depended on a call-region predicate. A simple field read has no call, even though leaving the handler ends the exception lifetime. | Evaluate the result with the existing temporary builder before lexical cleanup on catch returns. Check the load and save before end-catch in mapped WHIRL and verify the payload and destructor count under QEMU. |
+
+Targeted OpenCTI at -O0 through -O3 passed 20/20 cases and 52/52 enrolled
+QEMU executions. Eight of those executions are the new inheritance images.
+The independent default-inlining check passed 8/8 more. Replacing only the
+frontend with the parent compiler on the final fixture reproduced exit 11 in
+8/8 baseline runs. Each pair comprises one relaxed and one unrelaxed image.
+All results are scalar RV64GC emulation with the existing LP64 controls.
+
+## RV64 C++ construction, rollback, termination and dynamic frames
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The Open64 virtual diamond compiled, but LLD rejected absolute references from its vtable in a PIE. | The RV64 constant section lacked a writable relocation phase. | Select .data.rel.ro through the existing shared allocator and RV64 section table. Verify the actual vtable section, adjusted address on both paths and rethrow to Clang. |
+| A failed member initializer left the successful base alive. The parent returned 32. | A protected call saw the lexical scope without the completed constructor prefix. | Snapshot completed direct bases and members at each call. Destroy the prefix in reverse order only when the exception escapes. Check all four failure points and normal destruction. |
+| A failed thrown-object constructor could destroy an unconstructed temporary or leak exception storage. | Initialization and runtime ownership transfer shared a cleanup lifetime. | Construct in ABI storage and free it on failed initialization before local or external dispatch. Transfer ownership only on success. Wrappers check the two failed allocations and one successful object. |
+| An int escaped noexcept or a second exception reached the caller during cleanup. The parent returned 73. | A missing terminal action let the search pass the function or reuse lexical handlers while unwinding. | Try local handlers first, enforce the nonthrowing boundary and give a throwing phase-two destructor its own terminal pad. Keep declared nonthrowing cleanups on their direct path. |
+| A dynamically aligned frame left an unresolved alloca_with_align call. | The builtin fell through to an external call before the normal dynamic frame path. | Use the existing alloca operator and round the result inside its allocation. Verify the frame pointer CFA at the linked call and pad, register saves, alignment and resume. |
+| Prior inheritance tests left complete-object construction with the peer. | A passing handler alone could hide object placement, lifetime and frame defects. | Enroll independent ownership, lifetime, termination and dynamic-frame checks at every level. Recheck the original EH and scalar controls and the four scalar C++ campaign inputs. |
+
+The integrated run passed 36/36 OpenCTI checks and 108/108 QEMU invocations.
+This includes 32 EH checks with 88 invocations and four existing controls with
+20 invocations. Three extra staged OpenCTI checks and four QEMU runs completed
+the scalar RISC-V C++ inventory at -O2 alongside the enrolled aggregate test.
+With the default inliner the four new contracts passed 56/56 further runs.
+The parent failed 16 links and 24 of 40 executions. The remaining 16 parent
+executions passed. Preserve the frozen campaign verdicts separately.
+
+Counterparts by file
+* sections.h, data_layout.cxx and RISCV64/sections.cxx use the section-table
+  mechanism from x8664/sections.cxx. SimpLight selects ordinary data for
+  constants and MIPS uses the read-only fallback. Their tables retain their
+  own indices. Only RV64 opts into the new vtable placement rule.
+* c2w_func.cxx and its header share subobject addressing. c2w_expr.cxx owns
+  exception storage. c2w_stmt.cxx and its header own lexical cleanup and
+  terminal actions. x8664, SL and MIPS consume ordinary EH regions through
+  shared cg/eh_region.cxx and cg/calls.cxx. SL and MIPS frame producers
+  restrict personalities. Their target runtimes were not exercised.
+* c2w_builtin.cxx uses shared WHIRL alloca and cg/whirl2ops.cxx. The x8664,
+  SL and MIPS cgdwarf_targ.cxx files describe their own frames. No new
+  target unwind interpreter or compiler library was required.
+
+### C++ automatic fixed-size arrays, partial construction
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Throwing in the third constructor of a four-element array skipped destruction of elements 2 and 1 (one-based). The cleanup-only reproducer returned 100 at all four levels. | The frontend used a loop PREG and registered the entire array only on completion. The protected constructor had no cleanup for the live prefix. | Advance an automatic pointer after each successful return. Protect the element call with a prefix cleanup, reuse the reverse loop and resume the original exception. The four OpenCTI prefix cases passed at -O0 through -O3 with both linker modes, including first through last failures, full success, a later throw and an older lexical guard. |
+
+### Conditional temporaries in a C++ full expression
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The two-arm reproducer exited 46 at every level. It ran destructors for both arms, including when initialization threw. | Both cleanup snapshots included storage for objects that never completed construction. | Emit a per-object local, set it only after success, test and clear it on either exit before invoking the destructor. Keep a reference-extended object on its lexical stack. |
+| An inner arm could lose its cleanup and a skipped logical operand could still construct its object. | Region lookup saw a composite statement instead of individual calls. Operand statements escaped the short-circuit edge. | Visit nested branches, retain RHS effects and the value-producing call together, and save the condition before destroying its objects. |
+| A lexical object could die ahead of a temporary. A failed suffix match could reverse a saved pad. Explicit throw skipped an earlier live temporary. | Snapshot collection appended expression entries after lexical ones. Suffix testing mutated both lists. The exception transfer excluded the entire temporary stack. | Schedule expression cleanups first, compare suffixes through reverse iterators, and retain guarded obligations across exception transfer. The temporary cases passed at all four levels with both link modes and 49 paths per run. |
+
+### C++ scope exits on RV64GC LP64D, -O0 through -O3
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `goto_out` and `break_out` recorded 2 instead of 12. `continue_out` recorded 2 instead of 112. | The frontend emitted the body's destructor on lexical fallthrough. Each unconditional branch jumped past it. | Reuse return cleanup up to the destination depth before emitting the jump. All 12 level/case pairs passed with both linker modes. |
+| `goto_inside` recorded 1 instead of 21. | The branch left the inner scope without destroying its object. The outer object survived to the label. | Preserve the common lexical prefix and destroy just the inner object before the GOTO. All four levels passed with both linker modes. |
+| A same-scope control destroyed live locals early during development. A loop initializer survived into the statement after the loop. | Cached translation-unit parents missed a later function body. The initializer shared the enclosing compound's lifetime. | Resolve labels per function and end the initializer at the shared loop exit. All 11 paths in each transfer image passed, including catch release and cleanup interrupted by a throw. |
+
+At -O0 through -O3 the five families passed 20/20 OpenCTI and 40/40 QEMU runs.
+The full FrameRecovery group passed 64/64 OpenCTI and 164/164 QEMU,
+including those focused results.
+
+### C++ constructor and destructor unwind order, RV64GC LP64D
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `init_try` recorded 1 instead of 13. The initializer failure bypassed the constructor handler. | The frontend opened the try region after initialization and skipped an empty written body. | Enter the existing try scope before initialization. Destroy only the completed member before dispatch. Trace 13 and payload 41 passed at all four levels. |
+| `ctortry` returned 95. The constructor swallowed the exception after its handler. | Rollback occurred outside the protected body and handler fallthrough closed the active catch normally. | Roll back the completed base before dispatch and rethrow on handler fallthrough. The peer saw 123 and caught 41. |
+| `ctor_explicit` recorded 213 at -O0 and -O1 and timed out at -O2 and -O3. | The local handler received control before the member cleanup. The frontend also described the rethrow as a returning call. | Transfer through the rollback pad before the handler and use the common nonreturning rethrow call. All four levels reached the outer handler with 123 and 41. The two changes were verified together. |
+| `delegate` recorded 1 instead of 12. | The completed delegation target transferred no destruction action to the delegating body. | Register the object destructor only after target success. The body failure recorded 12. The failed-target and normal controls recorded 14 and 123. |
+| `dtor_body` recorded 3 instead of 321. | The frontend built member calls after the written destructor body, leaving the exceptional edge without pending member destructors. | Register the existing calls before body emission and pop each before normal invocation. Unwinding recorded 321. The throwing-member control recorded 32145 without repeating the failing destructor. |
+| `dtor_try` returned 95. The destructor handler missed the member cleanup and consumed the exception. | Teardown lay outside the function-try boundary and handler fallthrough followed ordinary catch rules. | Include teardown in the protected region and use the existing catch cleanup on rethrow. The peer saw 12 and caught 41. |
+
+At -O0 through -O3 the six inputs passed 24/24 OpenCTI cases and 48/48
+QEMU runs. The additional subobject controls passed 4/4 and 8/8. The full
+FrameRecovery group includes both subsets and passed 92/92 and 220/220.
+An independent default-inliner replay passed 24/24. GCC and Clang reference
+replays passed 24/24 each with the frozen payloads and observers.
+
+The 45-program lifetime study advanced from 124/180 to 140/180, with
+35/45 at each level and no losses. Four of these six programs belong to
+the study. The delegating and base cases are supplemental. Six programs
+still fail at runtime (member and automatic arrays, scalar and array new,
+delete, catch by value). Static initialization and aggregate return each
+block two programs at compilation. The latter four never reached QEMU.
+
+### C++ array and allocation cleanup, RV64 LP64D, -O0 through -O3
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| array_normal left no destructor events. | Member lookup treated the array type as a record and missed the element destructor. | Register a completed field with its extent and stride. Expand the existing reverse cleanup at each exit. Trace 321. |
+| array_simple destroyed the same elements twice at lower levels and returned 130 at -O3. | A same-type C++17 prvalue acquired a temporary cleanup in addition to array ownership. | Construct in the destination slot and commit each element after success. Trace 321 exactly once. |
+| new_one propagated 41 after event 1 without release. | Clang lacked the general EH flag for matching delete lookup. Initializer calls also needed a protected storage action. | Enable lookup with C++ EH and arm the selected ordinary release between allocation and completed initialization. Trace 13. |
+| new_array lost both completed elements and storage when element three threw. | The loop had no committed prefix for the pad and cookie adjustment moved the user pointer beyond the allocation base. | Save the raw pointer, unwind the live prefix in reverse and release once. Trace 213 with payload 41. |
+| delete_one propagated 41 after event 1 without releasing storage. Successful array delete ran forward. | Deallocation followed destruction only on fallthrough. The array loop started at the first element. | Guard null, protect destruction with the existing cleanup stack and walk backwards. Scalar trace 13. Array teardown completes earlier elements even after a normal-path destructor throws. |
+
+The shared clang2whirl producer covers x86-64, SimpLight, MIPS and RISC-V.
+No target hook, WOPT or CG changes. Scope covers ordinary single-pointer
+deallocation. Placement, sized and aligned overloads need separate coverage.
+
+OpenCTI passed 120/120 with 276/276 QEMU runs, including 20/20 original
+checks and 8/8 boundary checks in two link modes. Independent GCC and Clang
+reference runs passed 20/20 each. The separate 45-program study improved
+from 140 to 160 passes out of 180. Each level passed 40/45 without losses.
+Four concurrent compile timeouts prompted a complete isolated rerun.
+Of 164 executions, catch_copy returned 233 at all four levels. The other
+16 builds stopped before execution. static_ok and static_retry reached
+the fixed scalar call restriction, result and result_ok the aggregate ABI
+restriction. The study uses the same source and observer hashes throughout.
+
+### C++ catch by value, RV64 LP64D, -O0 through -O3
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| catch_copy returned 233 at every level. The body ran before any copy, producing 133 instead of 2133. | The mapper always loaded the adjusted object as plain data and bypassed Clang's selected nontrivial copy constructor. | Query the adjusted exception address, initialize the parameter with the shared complete constructor emitter and enter the handler on success. All four observers now accept 2133. |
+| A catch parameter was treated as a temporary. An empty handler had no compound cleanup scope. | The temporary stack ends at a full expression. Handler lifetime spans the entire body, including its exit edges. | Place the completed parameter on the existing lexical destructor stack below body locals. Empty, borrowed-reference, fallthrough, return and exceptional exits pass the independent observer. |
+| A copy that throws must terminate before handler entry. | Ordinary handler propagation would treat the failed copy as a live parameter and could expose the new exception to the outer handler. | Use the existing terminal region during construction. The separate process verifies exception 41, only event 2 and no propagation or premature destruction. |
+
+OpenCTI passed 128/128 and both link modes together passed 300/300 QEMU
+runs. The two focused checks account for 8 checks and 24 runs. Independent
+GCC and Clang replays each passed 4/4. The separate 45-program study
+advanced from 160 to 164 passes in 180 entries. All 164 executables passed,
+41 per level. The four remaining programs at each level stop in RV64 CG
+before QEMU. Two require static initialization guard calls and two require
+aggregate result handling. No earlier pass regressed.
+
+### Local-static guards and indirect C++ results, RV64 LP64D, -O0 through -O3
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| static_ok failed RV64 signature validation at all four levels. | The ordinary runtime helper had a parameter list but no prototype flag. The actual argument described an integer while passing its address. | Use the shared fixed-prototype runtime builder for acquire, release and abort. Use the address of the same guard for each operation. The observer records 12 after two visits. |
+| static_retry could leave a guard locked on constructor failure. A throwing scalar initializer in static_edges also caused libc++abi to diagnose recursive initialization on retry. | A symbol for abort existed without an exceptional call. In the scalar path the enclosing statement formed a call region after the guard action had expired. | Snapshot abort in the existing EH stack while lowering the initializer. Close the remaining initializer calls before dropping that action. Acquire is outside the retry region. Register any complete-object destructor with the actual object before release. Constructor retry records 112. The independent probe also checks successful reuse, scalar retry and one exit registration. |
+| result_ok and result failed aggregate admission even for a one-byte class. | The frontend had already made the function return void and inserted the result address as argument zero. The RV64 driver rejected the function flag unconditionally. | Validate the explicit first record pointer on the definition and call. Keep the existing legality checks for all other values. Shared lowering consumes that one address using the normal integer parameter bank. Open64 and Clang exchange a result and two scalar arguments in both directions. |
+| The admission-only build ran result_ok with status 100 and no destructor event. | Direct initialization by a class-returning call bypassed the constructor-expression branch that normally registers the automatic variable. | Protect the call with the prior owners. Push the destination on the lexical destructor stack only after successful completion. The normal observer sees 2 once. A failing producer leaves no completed caller object. |
+| The admission-only build ran result with status 101. The local destructor threw 41 after event 1 and the completed result leaked. | Only the callee knows the result is complete while local teardown is in progress. The caller has yet to complete initialization. | Arm a detached complete destructor at the existing result address after construction. Let exceptional exit pads snapshot it through teardown. Disarm it before successful transfer. The peer sees events 12 with payload 41 at each level. |
+
+The four original sources recovered 16/16 entries. The 45-program frozen
+study rose from 164/180 to 180/180 with all 45 passing at every level.
+The separate driver-default inline control passed 16/16. All enrolled
+OpenCTI checks passed (152/152, 348/348 RV64 user-mode QEMU runs).
+The six focused fixtures account for 24 checks and 48 of those runs.
+Their GCC reference replay for the four original sources passed 16/16.
+Clang passed 12/16. Its result executable returned 101 at each level.
+The existing observer and its cleanup order stayed fixed.
+
+The frontend and lifetime rules are shared. RV64 admission recognizes
+only an explicit, fixed-prototype result pointer on an otherwise legal
+LP64 signature. The separate target ABI rules for memory-classified
+aggregates, ordinary scalar returns and RV32 keep their existing checks.
+WOPT and target instruction expansion have no changes in this batch.

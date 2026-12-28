@@ -1,6 +1,6 @@
-// Implement the shared CG unwind hooks in RV64 assembly-only mode.
-// Output validation disables the legacy DWARF producer before PU emission.
-// See doc/OPEN64-RISCV-CG-RETARGETING-PLAN-v0.2.md.
+// RV64 supplies only ABI column numbers and enables the shared assembly
+// frame service for the qualified address size. See
+// doc/OPEN64-RISCV-SHARED-CG-DESIGN.md. No ELF producer is needed.
 
 #include "defs.h"
 #include "elf_stuff.h"
@@ -10,7 +10,27 @@
 #include "cgir.h"
 #include "cgdwarf_targ.h"
 #include "errors.h"
+#include "config.h"
+#include "glob.h"
+#include "register.h"
+#include "vstring.h"
+#include "cgemit_targ.h"
 
+// The RV32 frame ABI is outside the qualified transit profile.
+BOOL CGEMIT_Use_Asm_Cfi()
+{
+  return !Is_Target_32bit();
+}
+
+// The psABI DWARF columns use hardware numbers, not one-based CG registers.
+INT CGEMIT_Dwarf_Column(ISA_REGISTER_CLASS bank, REGISTER reg)
+{
+  const INT number = REGISTER_machine_id(bank, reg);
+  return bank == ISA_REGISTER_CLASS_float ? number + 32 : number;
+}
+
+// The shared assembly emitter owns frame state for this target. These
+// producer hooks stay inert when there is no integrated DWARF producer.
 void Init_Unwind_Info(BOOL) {}
 void Finalize_Unwind_Info() {}
 void Emit_Unwind_Directives_For_OP(OP *, FILE *) {}

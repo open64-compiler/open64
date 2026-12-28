@@ -245,6 +245,12 @@ extern void CGSPILL_Reset_Local_Spills (void);
 extern BOOL CGSPILL_TN_Can_Be_Spilled ( const TN* tn );
 extern ST * CGSPILL_Get_TN_Spill_Location (TN *tn, CGSPILL_CLIENT client);
 extern BOOL CGSPILL_Is_Spill_Location (ST *mem_loc);
+#ifdef CGEMIT_ASM_CFI
+// During final assembly, borrow the original caller register slot for this
+// surviving store. A missing entry returns NULL. The PU owns both objects.
+extern ST *CGSPILL_Frame_Slot(OP *store);
+#endif
+
 extern ST * CGSPILL_OP_Spill_Location (OP *op);
 inline BOOL CGSPILL_Is_Spill_Op (OP *op)
 {

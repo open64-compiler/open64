@@ -17,8 +17,15 @@
 #define ASM_CMNT "#"
 
 // Shared CG emits ELF assembly. The integrated object and DWARF producers
-// require target relocation and unwind support before they can be enabled.
+// remain disabled. The assembler builds runtime call frames separately.
 #define CGEMIT_ASSEMBLY_ONLY 1
+
+// GAS and LLVM MC can build runtime FDEs without the ELF/debug producer.
+// The frame hook further limits this capability to RV64.
+#define CGEMIT_ASM_CFI 1
+
+// Use shared label-relative placement for variable-width exception data.
+#define CGEMIT_SYMBOLIC_EH_TABLE 1
 
 #define Symbol_Name_Suffix ""
 #define User_Label_Format ".L_%s_%s"

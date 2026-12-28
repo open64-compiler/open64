@@ -227,10 +227,8 @@ static BOOL last_call_ff2c_abi; // whether the last outgoing call use this abi
  *			 Forward Declarations
  * ====================================================================
  */
-#ifdef LOW_LANDING_PAD
-#undef LOW_LANDING_PAD
-#endif
-#if defined(TARG_X8664) || defined(TARG_IA64) || defined(TARG_LOONGSON)
+// Enable shared pad capture only when the ABI describes both inputs.
+#if defined(EH_Exception_Preg) && defined(EH_Selector_Preg)
 #define LOW_LANDING_PAD
 #endif
 
@@ -16112,50 +16110,28 @@ static WN *lower_entry(WN *tree, LOWER_ACTIONS actions)
 }
 
 #ifdef LOW_LANDING_PAD
-// Figure out if we need anything similar for non-X8664
+// Keep the original entry label and immediately preserve both incoming
+// unwind registers in the existing PU homes. The unwinder owns the frame.
+// The caller replaces the label with this block during entry/exit lowering.
 static WN *lower_landing_pad_entry(WN *tree)
 {
-  WN * block = WN_CreateBlock();
-  WN_INSERT_BlockAfter (block, NULL, tree);
+  WN *block = WN_CreateBlock();
+  WN_INSERT_BlockAfter(block, NULL, tree);
+  INITV_IDX info = INITO_val(PU_misc_info(Get_Current_PU()));
+  ST_IDX exc_idx = TCON_uval(INITV_tc_val(info));
+  ST_IDX filter_idx = TCON_uval(INITV_tc_val(INITV_next(info)));
+  ST *exc = ST_ptr(exc_idx);
+  ST *filter = ST_ptr(filter_idx);
+  TYPE_ID word = Is_Target_64bit() ? MTYPE_U8 : MTYPE_U4;
+  WN *exc_ptr_stid = WN_Stid(Pointer_Mtype, 0, exc, ST_type(exc),
+                              WN_LdidPreg(Pointer_Mtype, EH_Exception_Preg));
+  WN *filter_stid = WN_Stid(word, 0, filter, ST_type(filter),
+                            WN_LdidPreg(word, EH_Selector_Preg));
 
-  ST_IDX exc_ptr_param = TCON_uval (INITV_tc_val (INITO_val (PU_misc_info (Get_Current_PU()))));
-  ST exc_ptr_st = St_Table[exc_ptr_param];
-  // Store rax into exc_ptr variable
-#ifdef TARG_X8664
-  WN *exc_ptr_rax = WN_LdidPreg (Pointer_Mtype, RAX);
-#elif defined(TARG_IA64)
-  WN *exc_ptr_rax = WN_LdidPreg (Pointer_Mtype, 15); // 15, eh_reg(0) 
-#elif defined(TARG_MIPS) || defined(TARG_LOONGSON)
-  // Store $4 into exc_ptr variable
-  WN *exc_ptr_rax = WN_LdidPreg (Pointer_Mtype, 4);
-#else
-#error ("TARG_IA64 not defined!")
-#endif
-
-  WN *exc_ptr_stid = WN_Stid (Pointer_Mtype, 0, &exc_ptr_st, 
-			ST_type(exc_ptr_st), exc_ptr_rax);
-
-  ST_IDX filter_param = TCON_uval (INITV_tc_val (INITV_next (INITO_val (PU_misc_info (Get_Current_PU())))));
-  ST filter_st = St_Table[filter_param];
-  // Store rdx into filter variable
-#ifdef TARG_X8664
-  WN *filter_rdx = WN_LdidPreg (Is_Target_64bit() ? MTYPE_U8 : MTYPE_U4, RDX);
-#elif defined(TARG_IA64)
-  WN *filter_rdx = WN_LdidPreg (Is_Target_64bit() ? MTYPE_U8 : MTYPE_U4, 16); // 16, eh_reg(1) 
-#elif defined(TARG_MIPS) || defined(TARG_LOONGSON)
-  // Store $5 into filter variable
-  WN *filter_rdx = WN_LdidPreg (Is_Target_64bit() ? MTYPE_U8 : MTYPE_U4, 5);
-#else
-#error ("TARG_IA64 not defined!")
-#endif
-
-  WN *filter_stid = WN_Stid (Is_Target_64bit() ? MTYPE_U8 : MTYPE_U4, 0, &filter_st, 
-			ST_type(filter_st), filter_rdx);
-
-  // Bug 1268 - copy linenumber when creating WNs.
-  WN_Set_Linenum(exc_ptr_stid, current_srcpos);  // Bug 1268
+  // Both definitions belong to the handler entry.
+  WN_Set_Linenum(exc_ptr_stid, current_srcpos);
   WN_INSERT_BlockLast (block, exc_ptr_stid);
-  WN_Set_Linenum(filter_stid, current_srcpos);  // Bug 1268
+  WN_Set_Linenum(filter_stid, current_srcpos);
   WN_INSERT_BlockLast (block, filter_stid);
   return block;
 }

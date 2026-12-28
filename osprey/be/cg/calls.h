@@ -123,6 +123,9 @@ extern INT32 Callee_Saved_Regs_Count;	/* Size of array */
 /* Special PREGs corresponding to special TNs */
 extern PREG_NUM *Callee_Saved_Pregs;
 extern PREG_NUM Caller_FP_Preg;
+// Borrow this PU's caller FP save through final allocation. A procedure
+// without a materialized caller frame pointer returns NULL.
+extern TN *CG_Caller_FP_Save(void);
 extern PREG_NUM Caller_GP_Preg;
 extern PREG_NUM Return_Preg;
 extern PREG_NUM GP_Preg;

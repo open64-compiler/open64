@@ -3651,6 +3651,12 @@ Allocate_Object ( ST *st )
     else if (ST_is_thread_local(st)) sec = _SEC_LDATA;
 #endif
     else if (ST_is_constant(st)) {
+#ifdef TARGET_VTABLE_SECTION
+      // ABI tables carry absolute references that the loader must relocate.
+      if (ST_is_vtable(st))
+        sec = TARGET_VTABLE_SECTION;
+      else
+#endif
 #if defined(TARG_X8664) || defined(TARG_LOONGSON)
       if (Gen_PIC_Shared)
 	sec = _SEC_DATA_REL_RO; // bug 6925

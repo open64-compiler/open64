@@ -77,8 +77,11 @@ enum _sec_kind {
   _SEC_EH_REGION,
   _SEC_EH_REGION_SUPP,
   _SEC_DISTR_ARRAY,
-#if defined(TARG_X8664) || defined(TARG_LOONGSON) || defined(TARG_UWASM)
+#if defined(TARG_X8664) || defined(TARG_LOONGSON) || defined(TARG_UWASM) || defined(TARG_RISCV64)
   _SEC_DATA_REL_RO,
+#ifdef TARG_RISCV64
+#define TARGET_VTABLE_SECTION _SEC_DATA_REL_RO
+#endif
 #endif
 #ifdef TARG_SL
   _SEC_SSDATA,

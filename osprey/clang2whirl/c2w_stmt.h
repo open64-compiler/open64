@@ -44,6 +44,7 @@ typedef struct break_continue_info_t {
   clang::Stmt::StmtClass       tree_code;
   LABEL_IDX break_label_idx;
   LABEL_IDX continue_label_idx;
+  size_t cleanup_depth;  // active lexical prefix at the control boundary
 } BREAK_CONTINUE_INFO;
 
 static INT32                break_continue_info_i = -1;
@@ -111,15 +112,38 @@ static INT32         handler_info_max = 32;
 static HANDLER_INFO *handler_info_stack =
     (HANDLER_INFO *) malloc (sizeof(HANDLER_INFO) * handler_info_max);;
 
-void Push_dtor_for_copy_ctor(clang::QualType ty, ST_IDX st);
+// Register full-expression destruction after initialization. Conditional
+// arms share an entry block that dominates all uses of their live bits.
+void Push_dtor_for_copy_ctor(clang::QualType ty, ST_IDX st, WN *entry = NULL);
 
-void Push_dtor_call_stack(clang::QualType ty, ST_IDX st);
+// Keep an extending reference on the ordinary scope stack. If supplied,
+// entry owns the bypass initialization, as for a full-expression cleanup.
+void Push_dtor_call_stack(clang::QualType ty, ST_IDX st, WN *entry = NULL);
 
 BOOL Is_dtor_call_stack_empty();
 
 bool Maybe_do_eh_cleanups();
 
+// The current PU owns these unwind-only templates. Save the depth before
+// acquiring a resource, then disarm to that depth on successful transfer.
+size_t EH_action_depth();
+
+// Begin and end a function's escape policy. Nested lexical handlers
+// resolve their own matches before the outer boundary can terminate.
+void EH_enter_function(bool nonthrowing);
+void EH_leave_function();
+// Return the next normal destructor and remove it from future pad snapshots.
+WN *EH_take_destructor();
+// Register a detached call only after its resource becomes live.
+// Disarm the suffix at depth when ownership transfers to the caller.
+void EH_register_cleanup(WN *call, UINT64 bytes = 0, UINT64 stride = 0);
+void EH_release_cleanups(size_t depth);
+
 namespace wgen {
+
+// Both explicit and implicit rethrows use this unowned ABI call.
+// The caller supplies its source position and attaches the lexical region.
+WN *Create_rethrow_call(SRCPOS pos);
 
 class WhirlBuilder;
 
@@ -157,7 +181,6 @@ private:
   
   void Pop_scope_and_do_cleanups();
 
-  void SetEHRegionForCall(WN *blk, WN *wn);
 
   WN *ConvertContinueStmt(const clang::ContinueStmt *stmt);
 
@@ -173,7 +196,9 @@ private:
 
   void AppendStmt(const clang::Stmt *stmt);
 
-  WN *ConvertCXXCatchStmt(const clang::CXXCatchStmt *stmt);
+  // Special member handlers resume the original exception on fallthrough.
+  WN *ConvertCXXCatchStmt(const clang::CXXCatchStmt *stmt,
+                          bool resume_on_exit = false);
   
   WN *ConvertCXXForRangeStmt(const clang::CXXForRangeStmt *stmt);
   
@@ -222,7 +247,9 @@ private:
 
   WN *ConvertCXXDeleteExpr(const clang::CXXDeleteExpr *stmt);
 
-  void pop_dtor_call_for_return(WN *block);
+  // Emit the outgoing edge's actions above the retained stack depth.
+  // Restore lexical ownership for other paths, including nested catch exits.
+  void Emit_exit_cleanups(WN *block, size_t retain = 0);
 
   void pop_dtor_call_stack(WN *block, bool gen_dtor);
   
@@ -236,6 +263,28 @@ private:
   void Gen_dealloca(ST *alloca_st, vector<ST*> *vars);
 
 public:
+  // Move this statement or block into the owning PU's destination, using
+  // the marked calls and current cleanup snapshot for protected edges.
+  void SetEHRegionForCall(WN *blk, WN *wn);
+
+  // Save lexical context while one ordinary or function try is active.
+  // The existing handler record takes ownership of both snapshots at exit.
+  struct TRY_CONTEXT {
+    const clang::CXXTryStmt *stmt;
+    const clang::CompoundStmt *enclosing;
+    vector<SCOPE_CLEANUP_INFO> *scope;
+    vector<BREAK_CONTINUE_INFO> *jumps;
+    int handler_count;
+  };
+
+  // Open a protected scope before any implicit or written operation.
+  // The caller must pair it with Finish_try in this PU after body emission.
+  TRY_CONTEXT Begin_try(const clang::CXXTryStmt *stmt, bool special_member);
+
+  // Consume the protected block, restore the enclosing lexical boundary
+  // and dispatch through this try's existing handler and cleanup records.
+  void Finish_try(const TRY_CONTEXT &context, WN *body);
+
   WN *ConvertStmt(const clang::Stmt *stmt);
   
   WN *ConvertCompoundStmt(const clang::CompoundStmt *stmt, ST_IDX st_idx = ST_IDX_ZERO);
@@ -243,18 +292,44 @@ public:
   // The function will emit constructor call
   WN *Emit_cxx_constructor_call(const clang::VarDecl *decl);
 
-  // The function will emit destructor call
-  WN *Emit_cxx_destructor_call(clang::QualType type, ST_IDX arg_st);
+  // Give a single constructor region ownership of the reverse prefix
+  // loop. The enclosing scope registers the full array only on success.
+  WN *Protect_array_element(WN *call, clang::QualType type, WN *first,
+                            ST *next, SRCPOS spos);
+
+  // During unwinding, stop at the completed prefix when next is supplied.
+  // With first alone, return a detached action for caller-provided storage.
+  // The pad enforces termination on a second exception. Normal lexical
+  // exits own the whole object.
+  WN *Emit_cxx_destructor_call(clang::QualType type, ST_IDX arg_st,
+                               bool unwinding = false, ST *next = NULL,
+                               WN *first = NULL);
+
+  // Expand one committed action at its exit, retaining the detached template
+  // for older snapshots. Exceptional calls enforce the termination boundary.
+  WN *Emit_subobject_cleanup(WN *action, bool unwinding);
+
+  // Take a detached destructor call and two owned, stable pointer expressions.
+  // The output block owns all loop labels and its normal or unwind policy.
+  WN *Reverse_array(WN *call, WN *first, WN *end, TY_IDX ptr_ty,
+                    UINT64 stride, bool unwinding, bool protect);
 
   WN *ConvertExpr(const clang::Expr *stmt, Result target = Result::nwNone());
 
   void Build_eh_type_info();
 
-  WN *Setup_eh_region(WN *wn, SRCPOS spos, bool for_unwinding, bool is_dtor_or_ctor_call = FALSE);
+  // Protect a call using the current lexical policy, a resume edge or
+  // a terminal cleanup edge. The caller transfers the call into the region.
+  WN *Setup_eh_region(WN *wn, SRCPOS spos, bool for_unwinding,
+                      bool is_dtor_or_ctor_call = false, bool terminal = false);
 
   void Do_handlers(INT cleanups = 0);
 
-  void pop_dtor_for_copy_ctor_stack(WN *block, clang::QualType ret_ty = clang::QualType());
+  // Release only full-expression objects above depth. The caller saves
+  // any result and installs call regions before consuming those entries.
+  void pop_dtor_for_copy_ctor_stack(WN *block,
+                                    clang::QualType ret_ty = clang::QualType(),
+                                    size_t depth = 0);
 
   bool Set_current_scope_has_alloca(int &idx);
 

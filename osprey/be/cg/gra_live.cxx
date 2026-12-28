@@ -77,6 +77,7 @@
 #include "cgir.h"
 #include "data_layout.h"
 #include "calls.h"
+#include "targ_sim.h"
 #include "tn_set.h"
 #include "tn_list.h"
 #include "gtn_universe.h"
@@ -1158,23 +1159,24 @@ Region_Boundary_Fixup(void)
 }
 
 
-#ifdef TARG_MIPS
-/* =======================================================================
- *
- *  Handler_Boundary_Fixup
- *
- *  For exception handler entries to the PU, mark the callee-save registers
- *  defreach_in at the entry BB.
- *
- * =======================================================================
- */
+#if defined(TARG_MIPS) || defined(EH_Exception_Preg)
+// A handler entry resumes a live frame without an ordinary incoming CFG
+// edge. Seed its reaching definitions from the entry saves before the
+// boundary is propagated. Normal live uses decide which saves are restored.
+// All sets and TNs belong to the current CG region.
 static void
 Handler_Boundary_Fixup(void)
 {
   BB *bb;
 
+#ifndef TARG_MIPS
+  // A stack return address needs no link-register definition at a pad.
+  if (!RA_TN) return;
+  TN *fp_save = CG_Caller_FP_Save();
+#endif
   for (bb = REGION_First_BB; bb != NULL; bb = BB_next(bb)) {
     if (BB_handler(bb)) {
+#ifdef TARG_MIPS
       if (SAVE_tn(Return_Address_Reg) != NULL) {
 	BB_defreach_in(bb) = GTN_SET_Union1D(BB_defreach_in(bb),
 					     SAVE_tn(Return_Address_Reg),
@@ -1185,6 +1187,16 @@ Handler_Boundary_Fixup(void)
 					     Caller_GP_TN,
 					     &liveness_pool);
       }
+#else
+      if (fp_save) {
+        GTN_UNIVERSE_Add_TN(fp_save);
+        BB_defreach_in(bb) = GTN_SET_Union1D(BB_defreach_in(bb), fp_save,
+                                             &liveness_pool);
+      }
+      // Compute_Force_TNs already includes the link save and callee saves.
+      BB_defreach_in(bb) = GTN_SET_UnionD(BB_defreach_in(bb), force_live_gtns,
+                                         &liveness_pool);
+#endif
     }
   }
 }
@@ -1605,8 +1617,8 @@ GRA_LIVE_Region_Compute_Global_Live_Info(void)
 
   Region_Boundary_Fixup();
 
-#ifdef TARG_MIPS
-  Handler_Boundary_Fixup();	// Bug 12703
+#if defined(TARG_MIPS) || defined(EH_Exception_Preg)
+  Handler_Boundary_Fixup();
 #endif
 
   /* We'll keep iterating so long as either the defreach or live

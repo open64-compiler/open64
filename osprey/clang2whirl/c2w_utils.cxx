@@ -200,6 +200,18 @@ Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty) 
   return st;
 }
 
+// Runtime operations have a fixed ABI even for a zero-argument helper.
+// Reuse the ordinary TYLIST producer without changing unprototyped clients.
+ST *
+Create_eh_function(const char *name, TY_IDX result, INT count,
+                   TY_IDX *arguments, SRCPOS spos)
+{
+  ST *function = Create_function(name, result, count, arguments);
+  Set_TY_has_prototype(ST_pu_type(function));
+  Set_ST_Srcpos(*function, spos);
+  return function;
+}
+
 // Accept exact binary16 literals, including implicit integer conversions
 // to the __fp16 parameter type Clang uses for its half builtins.
 bool
@@ -308,15 +320,16 @@ RV64_Emit_Binary16_Conversion(WN *argument, TY_IDX half_ty, bool widen, SRCPOS p
 }
 #endif
 
+// Use the ordinary runtime prototype builder for termination registration.
+// The callback receives the object address supplied by the registering PU.
 static ST_IDX
 Emit_cxa_atexit(SRCPOS spos) {
   const char *cxa_atexit = "__cxa_atexit";
   static ST *st;
   if (st == NULL) {
     TY_IDX pty = Make_Pointer_Type(MTYPE_To_TY(MTYPE_V));
-    st = Create_function(cxa_atexit,
-                         MTYPE_To_TY(MTYPE_I4),
-                         pty, pty, pty, TY_IDX_ZERO);
+    TY_IDX args[] = { pty, pty, pty };
+    st = Create_eh_function(cxa_atexit, MTYPE_To_TY(MTYPE_I4), 3, args, spos);
   }
   Set_ST_Srcpos(*st, spos);
   return ST_st_idx(st);
@@ -374,8 +387,10 @@ Clear_call_region() {
   }
 }
 
+// Register a complete local object, or a TU callback that already knows
+// its destination. The runtime retains the object until process exit.
 WN *
-Emit_dtor_call(ST_IDX st_idx) {
+Emit_dtor_call(ST_IDX st_idx, ST *object) {
   Is_True(st_idx != (ST_IDX)0, ("invalid symtab"));
   SRCPOS spos = ST_Srcpos(st_idx);
 
@@ -393,9 +408,18 @@ Emit_dtor_call(ST_IDX st_idx) {
   Set_ST_addr_passed(ST_ptr(st_idx));
   WN_kid0(atexit_call) = WGEN_CreateParm(WN_rtype(parm_1), parm_1, WN_ty(parm_1));
 
-  // set second parm
-  WN *parm_2 = WN_Intconst(MTYPE_U8, 0);
-  WN_kid1(atexit_call) = WGEN_CreateParm(WN_rtype(parm_2), parm_2, Make_Pointer_Type(MTYPE_To_TY(MTYPE_V)));
+  // File-scope thunks carry their own destination. A local complete
+  // destructor receives the initialized object as its implicit argument.
+  TY_IDX address_ty = Make_Pointer_Type(MTYPE_To_TY(MTYPE_V));
+  WN *address;
+  if (object) {
+    Set_ST_addr_saved(object);
+    Set_ST_addr_passed(object);
+    address = WN_CreateLda(OPR_LDA, Pointer_Mtype, MTYPE_V, 0, address_ty, object, 0);
+  } else {
+    address = WN_Intconst(Pointer_Mtype, 0);
+  }
+  WN_kid1(atexit_call) = WGEN_CreateParm(Pointer_Mtype, address, address_ty);
 
   // set third parm
   static ST *shared_obj;
@@ -411,68 +435,27 @@ Emit_dtor_call(ST_IDX st_idx) {
   return atexit_call;
 }
 
-static ST_IDX
-Emit_cxa_guard_acquire(SRCPOS spos) {
-  const char *str = "__cxa_guard_acquire";
-  static ST *st;
-  if (st == NULL) {
-    st = Create_function(str,
-                         MTYPE_To_TY(MTYPE_I4),
-                         Make_Pointer_Type(MTYPE_To_TY(MTYPE_I8)),
-                         TY_IDX_ZERO);
-  }
-  Set_ST_Srcpos(*st, spos);
-  return ST_st_idx(st);
+// Runtime guard operations have one common pointer type. Their calls own
+// separate operand trees so that exceptional snapshots can be cloned.
+static WN *
+Guard_call(const char *name, ST *guard, TYPE_ID result, SRCPOS spos) {
+  TY_IDX ptr = Make_Pointer_Type(ST_type(guard));
+  ST *fn = Create_eh_function(name, MTYPE_To_TY(result), 1, &ptr, spos);
+  WN *call = WN_Create(OPR_CALL, result, MTYPE_V, 1);
+  WN_st_idx(call) = ST_st_idx(fn);
+  WN_Set_Call_Default_Flags(call);
+  WN_Set_Linenum(call, spos);
+  WN_kid0(call) = WGEN_CreateParm(Pointer_Mtype, WN_Lda(Pointer_Mtype, 0, guard, 0), ptr);
+  return call;
 }
 
-static ST_IDX
-Emit_cxa_guard_abort(SRCPOS spos) {
-  const char *str = "__cxa_guard_abort";
-  static ST *st;
-  if (st == NULL) {
-    st = Create_function(str,
-                         MTYPE_To_TY(MTYPE_V),
-                         Make_Pointer_Type(MTYPE_To_TY(MTYPE_I1)),
-                         TY_IDX_ZERO);
-  }
-  Set_ST_Srcpos(*st, spos);
-  return ST_st_idx(st);
-}
-
-static ST_IDX
-Emit_cxa_guard_release(SRCPOS spos) {
-  const char *str = "__cxa_guard_release";
-  static ST *st;
-  if (st == NULL) {
-    st = Create_function(str,
-                         MTYPE_To_TY(MTYPE_V),
-                         Make_Pointer_Type(MTYPE_To_TY(MTYPE_I8)),
-                         TY_IDX_ZERO);
-  }
-  Set_ST_Srcpos(*st, spos);
-  return ST_st_idx(st);
-}
-
-// Itanium C++ ABI 3.3.2:
-//   The following is pseudo-code showing how these functions can be used:
-//     if (obj_guard.first_byte == 0) {
-//       if ( __cxa_guard_acquire (&obj_guard) ) {
-//         try {
-//           ... initialize the object ...;
-//         } catch (...) {
-//            __cxa_guard_abort (&obj_guard);
-//            throw;
-//         }
-//         ... queue object destructor with __cxa_atexit() ...;
-//         __cxa_guard_release (&obj_guard);
-//       }
-//     }
-WN *
-Emit_guarded_init(STR_IDX guard_str_idx, WN *ctor, ST_IDX dtor_st, SRCPOS spos) {
+// Allocate the guard before converting the initializer. Its address is
+// shared by normal release and the initializer's detached abort action.
+ST *
+Create_init_guard(STR_IDX guard_str_idx, SRCPOS spos) {
   Is_True(guard_str_idx != (STR_IDX)0,
-          ("Invalid mangled name for guarded initlized st"));
+          ("missing ABI name for local static guard"));
 
-  // create guard init st
   ST *guard_var_st = New_ST(GLOBAL_SYMTAB);
   TY_IDX guard_ty = MTYPE_To_TY(MTYPE_I8);
   ST_Init(guard_var_st, guard_str_idx, CLASS_VAR,
@@ -481,66 +464,41 @@ Emit_guarded_init(STR_IDX guard_str_idx, WN *ctor, ST_IDX dtor_st, SRCPOS spos) 
   Set_ST_Srcpos(*guard_var_st, spos);
   Set_ST_init_value_zero(guard_var_st);
 
-  // create st
-  ST_IDX guard_acquire = Emit_cxa_guard_acquire(spos);
-  ST_IDX guard_abort = Emit_cxa_guard_abort(spos);
-  ST_IDX guard_release = Emit_cxa_guard_release(spos);
-
-  // obj_guard.first_type
-  WN *obj_guard = WN_Iload(MTYPE_I4, 0, MTYPE_To_TY(MTYPE_I1),
-                           WN_Lda(Pointer_Mtype, 0, guard_var_st, 0), 0);
-  Set_ST_addr_saved(guard_var_st);
-  WN *cond1 = WN_EQ(MTYPE_I4, obj_guard, WN_Intconst(MTYPE_I4, 0));
-
-  // __cxa_guard_acquire (&obj_guard)
-  WN *call_blk = WhirlBlockUtil::nwBlock();
-  TY_IDX ret_ty_idx = MTYPE_To_TY(MTYPE_I4);
-  WN *call_acquire = WN_Create(OPR_CALL, TY_mtype(ret_ty_idx), MTYPE_V, 1);
-  WN_st_idx(call_acquire) = guard_acquire;
-  WN_Set_Linenum(call_acquire, spos);
-
   Set_ST_addr_saved(guard_var_st);
   Set_ST_addr_passed(guard_var_st);
-  WN *parm = WGEN_CreateParm(TY_mtype(guard_ty),
-                             WN_Lda(Pointer_Mtype, 0, guard_var_st, 0),
-                             guard_ty);
-  WN_kid(call_acquire, 0) = parm;
+  return guard_var_st;
+}
+
+// The caller registers this template only for initialization failures.
+WN *
+Guard_abort_action(ST *guard, SRCPOS spos) {
+  return Guard_call("__cxa_guard_abort", guard, MTYPE_V, spos);
+}
+
+// Use the runtime acquire operation for both the completed and uninitialized
+// states. A plain load cannot provide the required synchronization. Publish
+// the completed object only after registering any exit-time destructor.
+WN *
+Emit_guarded_init(ST *guard, WN *ctor, ST_IDX dtor_st, ST *object, SRCPOS spos) {
+  WN *call_blk = WhirlBlockUtil::nwBlock();
+  TY_IDX ret_ty_idx = MTYPE_To_TY(MTYPE_I4);
+  WN *call_acquire = Guard_call("__cxa_guard_acquire", guard, MTYPE_I4, spos);
   WN_INSERT_BlockLast(call_blk, call_acquire);
   WN *ldid = WN_Ldid(TY_mtype(ret_ty_idx), -1, Return_Val_Preg, ret_ty_idx);
   WN *comma = WGEN_CreateComma(WN_rtype(ldid), call_blk, ldid);
-  WN *cond2 = WN_NE(MTYPE_I4, comma, WN_Intconst(MTYPE_I4, 0));
+  WN *acquired = WN_NE(MTYPE_I4, comma, WN_Intconst(MTYPE_I4, 0));
   WhirlBlockUtil::popCurrentBlock();  // pop call_blk
 
-  // __cxa_guard_release
-  WN *call_release = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 1);
-  WN_st_idx(call_release) = guard_release;
-  WN_Set_Linenum(call_release, spos);
-
-  WN_kid(call_release, 0) = WN_COPY_Tree(parm);
-  WN_Set_Call_Default_Flags(call_release);
   WN *block = WhirlBlockUtil::nwBlock();
   if (ctor)
     WN_INSERT_BlockLast(block, ctor);
-  WN_INSERT_BlockLast(block, call_release);
-
-  // call dtor if exist
-  if (dtor_st) {
-    WN *atexit_call = Emit_dtor_call(dtor_st);
-    if (atexit_call) WN_INSERT_BlockLast(block, atexit_call);
-  }
-  WhirlBlockUtil::popCurrentBlock();  // pop block
-
-  // create WN
-  WN *qcquire_block = WN_CreateIf(cond2, block, WN_CreateBlock());
-  WN_Set_Linenum(qcquire_block, spos);
-
-  WN *guard_then_block = WhirlBlockUtil::nwBlock();
-  WN_INSERT_BlockLast(guard_then_block, qcquire_block);
-
-  WN *ret = WN_CreateIf(cond1, guard_then_block, WN_CreateBlock());
-  WN_Set_Linenum(ret, spos);
-  WhirlBlockUtil::popCurrentBlock();  // pop guard_then_block
-  return ret;
+  if (dtor_st)
+    WN_INSERT_BlockLast(block, Emit_dtor_call(dtor_st, object));
+  WN_INSERT_BlockLast(block, Guard_call("__cxa_guard_release", guard, MTYPE_V, spos));
+  WhirlBlockUtil::popCurrentBlock();
+  WN *branch = WN_CreateIf(acquired, block, WN_CreateBlock());
+  WN_Set_Linenum(branch, spos);
+  return branch;
 }
 
 // generate null const whirl node

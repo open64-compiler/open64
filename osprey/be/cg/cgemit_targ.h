@@ -81,6 +81,15 @@ CGEMIT_Prn_File_Dir_In_Asm(USRCPOS usrcpos,
 // Generate the .frame, .mask and the .fmask directives for the assembler.
 extern void CGEMIT_Gen_Asm_Frame (INT64 frame_len);
 
+#ifdef CGEMIT_ASM_CFI
+// Opt in only for downward-growing fixed frames with entry SP as CFA,
+// FP (when established) equal to that CFA, and stable shared spill stores.
+// Other ABIs retain the target's existing frame producer.
+extern BOOL CGEMIT_Use_Asm_Cfi();
+// Translate a physical ABI register to its assembler unwind column.
+extern INT CGEMIT_Dwarf_Column(ISA_REGISTER_CLASS bank, REGISTER reg);
+#endif
+
 // Prepass before emit to fix up fp registers for IA-32.
 // Noop for every other target.
 extern void STACK_FP_Fixup_PU();

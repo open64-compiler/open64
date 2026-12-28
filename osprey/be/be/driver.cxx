@@ -2168,12 +2168,40 @@ RV64_ABI_Value_Rejection(TY_IDX type, bool argument = false, bool outgoing = fal
   return NULL;
 }
 
-// Validate signatures before shared lowering. A null call denotes a
-// definition. Direct unprototyped calls can also carry indirect record
-// copies, whose addresses require no default argument promotions.
-static const char *
-RV64_Prototype_Rejection(TY_IDX type, const WN *call)
+// A language-mandated result slot already occupies formal zero. Validate
+// both ends before ordinary parameter lowering consumes that pointer once.
+// ABI-classified memory returns still go through Get_Return_Info.
+static bool
+RV64_Explicit_Result_Slot(TY_IDX type, const WN *site)
 {
+  if (!site || Is_Target_32bit() || !TY_has_prototype(type) || TY_is_varargs(type) ||
+      TY_mtype(TY_ret_type(type)) != MTYPE_V)
+    return false;
+  const TY_IDX slot = Tylist_Table[TY_parms(type)];
+  if (!slot || TY_kind(slot) != KIND_POINTER ||
+      TY_kind(TY_pointed(slot)) != KIND_STRUCT)
+    return false;
+  if (WN_operator(site) == OPR_FUNC_ENTRY) {
+    if (!WN_num_formals(site))
+      return false;
+    const TY_IDX formal = ST_type(WN_st(WN_formal(site, 0)));
+    return TY_kind(formal) == KIND_POINTER && TY_pointed(formal) == TY_pointed(slot);
+  }
+  if (!WN_num_actuals(site) || WN_rtype(site) != MTYPE_V)
+    return false;
+  const WN *addr = WN_actual(site, 0);
+  return addr && WN_operator(addr) == OPR_PARM && WN_Parm_By_Value(addr) &&
+         TY_kind(WN_ty(addr)) == KIND_POINTER &&
+         TY_pointed(WN_ty(addr)) == TY_pointed(slot);
+}
+
+// Validate signatures before shared lowering. Entries and calls share
+// ABI checks. Unprototyped direct calls may pass indirect record copies
+// because their addresses require no default argument promotions.
+static const char *
+RV64_Prototype_Rejection(TY_IDX type, const WN *site)
+{
+  const WN *call = WN_operator(site) == OPR_FUNC_ENTRY ? NULL : site;
   const bool variadic = TY_is_varargs(type);
   if (variadic && (!TY_has_prototype(type) || Tylist_Table[TY_parms(type)] == 0 ||
                    TY_mtype(TY_ret_type(type)) == MTYPE_M)) {
@@ -2194,7 +2222,8 @@ RV64_Prototype_Rejection(TY_IDX type, const WN *call)
         return "RV64 CG requires fixed, prototyped scalar calls";
     }
   }
-  if (TY_return_to_param(type) || TY_return_in_mem(result)) {
+  if (TY_return_in_mem(result) ||
+      (TY_return_to_param(type) && !RV64_Explicit_Result_Slot(type, site))) {
     return "RV64 CG does not support aggregate or wide calling conventions";
   }
   if (Is_Target_32bit() || (!RV64_Indirect_Aggregate(result) &&
@@ -2250,7 +2279,7 @@ RV64_Node_Rejection(const WN *wn)
       if (ST_asm_function_st(*WN_st(wn))) {
         return "RV64 CG does not support inline assembly";
       }
-      return RV64_Prototype_Rejection(ST_pu_type(WN_st(wn)), NULL);
+      return RV64_Prototype_Rejection(ST_pu_type(WN_st(wn)), wn);
     case OPR_DIV:
     case OPR_REM:
     case OPR_MOD:

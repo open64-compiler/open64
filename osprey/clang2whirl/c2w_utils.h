@@ -76,6 +76,11 @@ ST *Create_function(const char* name, TY_IDX ret_ty, ...);
 
 ST *Create_function(const char* name, TY_IDX ret_ty, INT parm_cnt, TY_IDX *parm_ty);
 
+// Create a fixed C++ runtime declaration in the current global scope.
+// The caller owns the temporary argument list and supplies the first use site.
+ST *Create_eh_function(const char *name, TY_IDX result, INT count,
+                       TY_IDX *arguments, SRCPOS spos);
+
 // Return an exact F4 value for a binary16 literal operand. Leave the output
 // untouched when the AST requires a conversion with a rounding step.
 bool C2W_Binary16_Literal_Operand(const clang::Expr *expr, float &value);
@@ -120,9 +125,15 @@ TY_IDX get_field_type(TY_IDX struct_type, UINT32 field_id);
 
 FLD_HANDLE get_fld_and_offset(TY_IDX ty_idx, UINT32 field_id, UINT32& cur_field_id, UINT64& offset);
 
-WN *Emit_dtor_call(ST_IDX st_idx);
+// Build exit registration. Only an existing TU thunk may omit its receiver.
+WN *Emit_dtor_call(ST_IDX st_idx, ST *object = NULL);
 
-WN *Emit_guarded_init(STR_IDX guard_str_idx, WN *ctor, ST_IDX dtor_st, SRCPOS spos);
+// Create the guard before initializer calls snapshot the PU cleanup stack.
+ST *Create_init_guard(STR_IDX guard_str_idx, SRCPOS spos);
+// Return a detached abort call owned by the protected initializer.
+WN *Guard_abort_action(ST *guard, SRCPOS spos);
+// Consume the initializer and publish it on successful acquisition only.
+WN *Emit_guarded_init(ST *guard, WN *ctor, ST_IDX dtor_st, ST *object, SRCPOS spos);
 
 WN *Gen_null_const(TY_IDX ty_idx);
 

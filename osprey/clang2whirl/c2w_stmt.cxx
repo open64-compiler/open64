@@ -29,6 +29,11 @@
 */
 
 #include "clanginc.h"
+#include "clang/AST/ParentMap.h"
+#include <algorithm>
+#include <map>
+#include <memory>
+#include "llvm/ADT/ScopeExit.h"
 #include "c2w_stmt.h"
 #include "c2w_builder.h"
 #include "c2w_expr.h"
@@ -48,8 +53,10 @@ using namespace clang;
 
 std::set<ST_IDX> eh_cleanup_set; // set of ST_IDX for EH cleanups
 
-static const CompoundStmt *current_stmt;
-typedef std::pair<const clang::CompoundStmt *, DTOR_ST_PAIR> DTOR_CALL_ITEM;
+// A lexical delimiter can be a compound or the declaration scope of
+// a for initializer. Both participate in ordinary and exceptional exits.
+static const Stmt *current_stmt;
+typedef std::pair<const clang::Stmt *, DTOR_ST_PAIR> DTOR_CALL_ITEM;
 typedef std::stack<DTOR_CALL_ITEM>  DTOR_CALL_STACK;
 DTOR_CALL_STACK dtor_call_stack;
 static const CompoundStmt *try_stmt;
@@ -97,7 +104,87 @@ static LABEL_INFO  *undefined_labels_stack =
 bool processing_handler = false;
 
 bool try_block_seen;
+// Constructor progress and uncommitted exception storage are not lexical
+// locals. Keep their required calls separately from ordinary scope exits.
+// The frontend can emit a nested declaration while mapping a caller.
+// Isolate active construction state just like the existing PU context.
+struct EH_FUNCTION_STATE {
+  // A special member must discharge subobjects before its own handlers.
+  const CXXTryStmt *function_try;
+  std::vector<WN *> actions;
+  // A field can denote an entire array. Keep its detached element call
+  // label-free until each pad or normal exit requests its own loop.
+  std::map<WN *, std::pair<UINT64, UINT64> > array_fields;
+  // Pads are emitted after the expression stack is popped. Keep the
+  // symbol association until PU exit, including through nested emission.
+  std::map<ST_IDX, ST_IDX> temporary_live;
+  // A backward edge may cross a declaration in the same compound.
+  std::map<const LabelDecl *, size_t> label_depth;
+  // Build parents lazily from this definition. A TU map may already be
+  // cached before the incremental reader sees the next function body.
+  std::shared_ptr<ParentMap> label_parents;
+  bool nonthrowing;
+};
+static EH_FUNCTION_STATE current_eh;
+static std::vector<EH_FUNCTION_STATE> outer_eh;
+
+// The caller establishes the PU. No WHIRL tree is copied across PUs.
+void EH_enter_function(bool nonthrowing) {
+  outer_eh.push_back(current_eh);
+  current_eh.function_try = NULL;
+  current_eh.actions.clear();
+  current_eh.array_fields.clear();
+  current_eh.temporary_live.clear();
+  current_eh.label_depth.clear();
+  current_eh.label_parents.reset();
+  current_eh.nonthrowing = nonthrowing;
+}
+
+// Pending actions must have committed or been disarmed before PU release.
+void EH_leave_function() {
+  Is_True(!outer_eh.empty() && current_eh.actions.empty(),
+          ("unbalanced C++ exception boundary at function exit"));
+  current_eh = outer_eh.back();
+  outer_eh.pop_back();
+}
+
+// Query the current PU's exceptional ownership before entering an initializer.
+size_t EH_action_depth() { return current_eh.actions.size(); }
+
+// Record a detached obligation for the active PU. An array field owns
+// one template plus its byte extent and stride, never a shared label.
+void
+EH_register_cleanup(WN *call, UINT64 bytes, UINT64 stride) {
+  Is_True(call && WN_operator(call) == OPR_CALL, ("invalid EH cleanup call"));
+  if (stride) {
+    Is_True(WN_Call_Is_Destructor(call) && bytes % stride == 0,
+            ("invalid member array layout"));
+    current_eh.array_fields[call] = std::make_pair(bytes, stride);
+  }
+  current_eh.actions.push_back(call);
+}
+
+// Consume one registered subobject on normal destruction. If the call
+// throws, the pad must see only the unconsumed suffix of the teardown.
+WN *
+EH_take_destructor() {
+  Is_True(!current_eh.actions.empty(), ("missing subobject destructor"));
+  WN *call = current_eh.actions.back();
+  Is_True(WN_operator(call) == OPR_CALL && WN_Call_Is_Destructor(call),
+          ("unexpected ownership at destructor exit"));
+  current_eh.actions.pop_back();
+  return call;
+}
+
+// Drop completed construction obligations without running their destructors.
+void EH_release_cleanups(size_t depth) {
+  Is_True(depth <= current_eh.actions.size(), ("unbalanced PU exception state"));
+  current_eh.actions.resize(depth);
+}
+
 typedef struct eh_cleanup_entry {
+  bool terminal;  // consume this exception after all pending actions
+  std::vector<WN *> actions;  // committed prefix at this protected call
   const Stmt        *tryhandler;  // just for comparison, at present
   DTOR_ST_VECTOR    *cleanups;    // emit (all cleanups)
   LABEL_IDX          pad;         // emit (landing pad WN_Set_Label_Is_Handler_Begin 2)
@@ -152,11 +239,36 @@ static vector<TYPE_FILTER_ENTRY>        type_filter_vector;
 typedef std::stack<DTOR_ST_PAIR> DTOR_COPY_STACK;
 DTOR_COPY_STACK dtor_for_copy_ctor_stack;
 
-void Push_dtor_for_copy_ctor(QualType ty, ST_IDX st) {
+// Initialize at the common entry, arm at the successful continuation,
+// and retain the AUTO for pads emitted later in this PU. Its ordinary
+// handler read uses the existing WOPT exposed-use mechanism.
+static void
+Commit_temporary(ST_IDX st, WN *entry) {
+  TY_IDX flag_ty = MTYPE_To_TY(MTYPE_I4);
+  SRCPOS spos = ST_Srcpos(*ST_ptr(st));
+  ST *live = wgen::Create_tmp_sym(flag_ty, ".temp.live", spos);
+  Is_True(WN_operator(entry) == OPR_BLOCK, ("invalid temporary entry"));
+  current_eh.temporary_live[st] = ST_st_idx(live);
+  WN *reset = WN_Stid(MTYPE_I4, 0, live, flag_ty, WN_Intconst(MTYPE_I4, 0));
+  WN_Set_Linenum(reset, spos);
+  WN_INSERT_BlockFirst(entry, reset);
+  WN *commit = WN_Stid(MTYPE_I4, 0, live, flag_ty, WN_Intconst(MTYPE_I4, 1));
+  WN_Set_Linenum(commit, spos);
+  WN_INSERT_BlockLast(wgen::WhirlBlockUtil::getCurrentBlock(), commit);
+}
+
+// The existing expression stack determines reverse order on both exits.
+void Push_dtor_for_copy_ctor(QualType ty, ST_IDX st, WN *entry) {
+  if (entry)
+    Commit_temporary(st, entry);
   dtor_for_copy_ctor_stack.push(std::make_pair(ty, st));
 }
 
-void Push_dtor_call_stack(QualType ty, ST_IDX st) {
+// A reference extends the lifetime to lexical exit. Delayed handler
+// emission must still see whether the selected constructor completed.
+void Push_dtor_call_stack(QualType ty, ST_IDX st, WN *entry) {
+  if (entry)
+    Commit_temporary(st, entry);
   dtor_call_stack.push(std::make_pair(current_stmt,
                          std::make_pair(ty, st)));
 }
@@ -187,9 +299,9 @@ bool Check_dtor_for_copy_ctor() {
   return false;
 }
 
-// check if cleanups may be called
+// A call can require a protected edge even before the first local exists.
 bool Maybe_do_eh_cleanups() {
-  if (try_stmt || in_catch_stmt ||
+  if (current_eh.nonthrowing || !current_eh.actions.empty() || try_stmt || in_catch_stmt ||
       Check_dtor_call() || Check_dtor_for_copy_ctor())
     return true;
   return false;
@@ -341,8 +453,11 @@ CreateIdnameFromReg(INT reg) {
 }
 #endif
 
+// Record the surviving lexical prefix after the loop initializer and
+// before the body. The handler snapshot copies this depth with the labels.
 static void
-Record_Loop_Switch(const Stmt::StmtClass stmt, LABEL_IDX break_label_idx, LABEL_IDX continue_label_idx) {
+Record_Loop_Switch(const Stmt::StmtClass stmt, LABEL_IDX break_label_idx,
+                   LABEL_IDX continue_label_idx) {
   INT32 i;
   Is_True(stmt == Stmt::CXXForRangeStmtClass ||
           stmt == Stmt::DoStmtClass ||
@@ -360,6 +475,8 @@ Record_Loop_Switch(const Stmt::StmtClass stmt, LABEL_IDX break_label_idx, LABEL_
                                        sizeof (BREAK_CONTINUE_INFO));
   }
 
+  break_continue_info_stack[break_continue_info_i].cleanup_depth =
+      dtor_call_stack.size();
   break_continue_info_stack
     [break_continue_info_i].tree_code          = stmt;
   break_continue_info_stack
@@ -649,6 +766,8 @@ WN *WhirlStmtBuilder::ConvertAttributedStmt(const AttributedStmt *stmt) {
   return NULL;
 }
 
+// A break targets the innermost loop or switch. Its enclosing objects
+// remain owned by the common continuation.
 WN *WhirlStmtBuilder::ConvertBreakStmt(const BreakStmt *stmt) {
   TRACE_FUNC();
   Is_True(break_continue_info_i >= 0, ("No break/continue info"));
@@ -662,8 +781,8 @@ WN *WhirlStmtBuilder::ConvertBreakStmt(const BreakStmt *stmt) {
     break_continue_info_stack[i].break_label_idx = label_idx;
   }
 
-  // TODO: cleanup
-
+  Emit_exit_cleanups(WhirlBlockUtil::getCurrentBlock(),
+                     break_continue_info_stack[i].cleanup_depth);
   WN *wn = WN_CreateGoto((ST_IDX)NULL, label_idx);
   WN_Set_Linenum(wn, SetSrcPos(getLocation(stmt)));
   return wn;
@@ -836,7 +955,106 @@ WN *WhirlStmtBuilder::Emit_cxx_constructor_call(const VarDecl *decl) {
   return call_wn;
 }
 
-WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st) {
+// Consume the half-open range [first, end) in reverse. The caller owns
+// the bounds until transfer here. Each expansion gets a fresh exit label
+// and a private cursor so nested pads cannot reenter a completed element.
+WN *
+WhirlStmtBuilder::Reverse_array(WN *call_wn, WN *arg_wn, WN *adjust_wn,
+                                TY_IDX arg_ptr_ty, UINT64 length,
+                                bool unwinding, bool protect) {
+  WN *wn = NULL;
+  WN *blk = WN_CreateBlock();
+  // Advance before each call. Only a throwing normal exit exposes the
+  // cursor to its cleanup pad. All other paths can keep the existing PREG.
+  const bool resume = emit_exceptions && protect && !unwinding;
+  ST *tmp_st = resume ? Create_tmp_sym(arg_ptr_ty, ".array.remaining", GetSrcPos())
+                      : MTYPE_To_PREG(Pointer_Mtype);
+  PREG_NUM tmp_ofst = resume ? 0 : Create_Preg(Pointer_Mtype, ".ptr.");
+  wn = WN_Stid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty, adjust_wn);
+  WN_INSERT_BlockLast(blk, wn);
+  WN_Set_Linenum(wn, GetSrcPos());
+
+  WN *body_blk = WN_CreateBlock();
+  wn = WN_CreateWhileDo(WN_Intconst(Boolean_type, 1), body_blk);
+  WN_INSERT_BlockLast(blk, wn);
+
+  WN *cond_wn = WN_EQ(Pointer_Mtype,
+                      WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty),
+                      arg_wn);
+  LABEL_IDX lab;
+  New_LABEL (CURRENT_SYMTAB, lab);
+  WN *lab_wn = WN_CreateLabel((ST_IDX) 0, lab, 0, NULL);
+  WN_INSERT_BlockLast(body_blk, WN_CreateTruebr(lab, cond_wn));
+
+  // handle array element
+  adjust_wn = WN_Sub(Pointer_Mtype,
+                     WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty),
+                     WN_Intconst(Pointer_Mtype, length));
+  wn = WN_Stid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty, adjust_wn);
+  WN_INSERT_BlockLast(body_blk, wn);
+  WN_Set_Linenum(wn, GetSrcPos());
+
+  WN *ldid_wn = WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty);
+  WN_kid0(WN_kid0(call_wn)) = ldid_wn;
+  if (resume) {
+    // A normal element destructor may throw. Destroy just the earlier
+    // elements before releasing storage or resuming older obligations.
+    WN *cursor = WN_Ldid(Pointer_Mtype, 0, tmp_st, arg_ptr_ty);
+    WN *remaining = Reverse_array(WN_COPY_Tree(call_wn), WN_COPY_Tree(arg_wn),
+                                  cursor, arg_ptr_ty, length, true, true);
+    current_eh.actions.push_back(remaining);
+    call_wn = Setup_eh_region(call_wn, GetSrcPos(), false, true);
+    current_eh.actions.pop_back();
+  } else if (protect && emit_exceptions)
+    call_wn = Setup_eh_region(call_wn, GetSrcPos(), false, true, true);
+  WN_INSERT_BlockLast(body_blk, call_wn);
+
+  WN_INSERT_BlockLast(blk, lab_wn);
+  return blk;
+}
+
+// Copy the action before inserting it. The same registration may have
+// been snapshotted by several initializers and by the destructor body.
+WN *
+WhirlStmtBuilder::Emit_subobject_cleanup(WN *action, bool unwinding) {
+  WN *call = WN_COPY_Tree(action);
+  auto range = current_eh.array_fields.find(action);
+  if (range != current_eh.array_fields.end()) {
+    WN *parm = WN_kid0(call);
+    WN *first = WN_kid0(parm);
+    WN *end = WN_Add(Pointer_Mtype, WN_COPY_Tree(first),
+                     WN_Intconst(Pointer_Mtype, range->second.first));
+    return Reverse_array(call, first, end, WN_ty(parm), range->second.second,
+                         unwinding, true);
+  }
+  return emit_exceptions ? Setup_eh_region(call, GetSrcPos(), false, true, unwinding)
+                         : call;
+}
+
+// The loop owns labels and can belong to only one pad. Register it
+// after building any terminal destructor region and release it as soon
+// as the element call snapshots the current PU's pending actions.
+WN *
+WhirlStmtBuilder::Protect_array_element(WN *call, QualType type, WN *first,
+                                        ST *next, SRCPOS spos) {
+  if (!FindCallWn(call))
+    return call;
+  WN *prefix = Emit_cxx_destructor_call(type, ST_IDX_ZERO, true, next, first);
+  Is_True(WN_operator(prefix) == OPR_BLOCK, ("expected reverse array loop"));
+  current_eh.actions.push_back(prefix);
+  WN *region = Setup_eh_region(call, spos, false);
+  current_eh.actions.pop_back();
+  return region;
+}
+
+// Build a complete-object call for a lexical exit. During phase two only
+// an escaping destructor requires a separate terminal pad.
+// An explicit result address without a cursor requests a detached complete
+// destructor template. Its eventual pad owns the unwind policy.
+// Reuse the normal reverse loop for rollback. The first unconstructed
+// element is its exclusive upper bound on entry to the cleanup pad.
+WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st,
+                                               bool unwinding, ST *next, WN *first) {
   WN *arg_wn, *decl_wn, *call_wn, *index_wn = NULL;
   UINT length = 0;
 
@@ -919,7 +1137,14 @@ WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st) {
   TY_IDX arg_ptr_ty = TY_IDX_ZERO;
   TY_IDX arg_ty = TY_IDX_ZERO;
   ST *st;
-  if (is_variable_array) {
+  if (first) {
+    Is_True(unwinding && record_decl && !arg_st, ("invalid indirect cleanup"));
+    arg_ty = _builder->TB().ConvertType(type);
+    arg_ptr_ty = Make_Pointer_Type(arg_ty);
+    arg_mtype = Pointer_Mtype;
+    arg_wn = decl_wn = first;
+    length = TY_size(arg_ty);
+  } else if (is_variable_array) {
     Is_True(decl_wn != NULL,
             ("decl_wn should not be NUll for VariableArrayType"));
     arg_mtype = WN_rtype(decl_wn);
@@ -944,59 +1169,60 @@ WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st) {
     WGEN_CreateParm(Mtype_comparison(arg_mtype), decl_wn,
                     arg_ptr_ty);
 
-  if (iopc != INTRINSIC_NONE)
+  if (iopc != INTRINSIC_NONE || (first && !next))
     return call_wn;
 
-  if (is_constant_array || is_variable_array) {
+  if (first || is_constant_array || is_variable_array) {
     Is_True(arg_ty != TY_IDX_ZERO && arg_ptr_ty != TY_IDX_ZERO,
             ("invalid arg_ty or arg_ptr_ty"));
-    Is_True(decl_wn != NULL && index_wn != NULL,
+    Is_True(decl_wn != NULL && (next || index_wn),
             ("WN should not be NULL for ConstantArrayType or VariableArrayType"));
-    // destructors for elements of an array are called
-    // in reverse order of their construction
-    WN *wn = NULL;
-    WN *blk = WN_CreateBlock();
-    ST *tmp_st = MTYPE_To_PREG(Pointer_Mtype);
-    PREG_NUM tmp_ofst = Create_Preg(Pointer_Mtype, ".ptr.");
-    WN *adjust_wn = WN_Add(Pointer_Mtype, WN_COPY_Tree(arg_wn),
-                           WN_COPY_Tree(index_wn));
+    WN *end = next ? WN_Ldid(Pointer_Mtype, 0, next, ST_type(next))
+                   : WN_Add(Pointer_Mtype, WN_COPY_Tree(arg_wn), index_wn);
+    return Reverse_array(call_wn, arg_wn, end, arg_ptr_ty, length, unwinding,
+                         unwinding && !_builder->DeclBuilder().Call_nothrow(dtor_decl));
 
-    wn = WN_Stid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty, adjust_wn);
-    WN_INSERT_BlockLast(blk, wn);
-    WN_Set_Linenum(wn, GetSrcPos());
-
-    WN *body_blk = WN_CreateBlock();
-    wn = WN_CreateWhileDo(WN_Intconst(Boolean_type, 1), body_blk);
-    WN_INSERT_BlockLast(blk, wn);
-
-    WN *cond_wn = WN_EQ(Pointer_Mtype,
-                        WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty),
-                        arg_wn);
-    LABEL_IDX lab;
-    New_LABEL (CURRENT_SYMTAB, lab);
-    WN *lab_wn = WN_CreateLabel((ST_IDX) 0, lab, 0, NULL);
-    WN_INSERT_BlockLast(body_blk, WN_CreateTruebr(lab, cond_wn));
-
-    // handle array element
-    adjust_wn = WN_Sub(Pointer_Mtype,
-                       WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty),
-                       WN_Intconst(Pointer_Mtype, length));
-    wn = WN_Stid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty, adjust_wn);
-    WN_INSERT_BlockLast(body_blk, wn);
-    WN_Set_Linenum(wn, GetSrcPos());
-
-    WN *ldid_wn = WN_Ldid(Pointer_Mtype, tmp_ofst, tmp_st, arg_ptr_ty);
-    WN_kid0(WN_kid0(call_wn)) = ldid_wn;
-    WN_INSERT_BlockLast(body_blk, call_wn);
-
-    WN_INSERT_BlockLast(blk, lab_wn);
-    return blk;
   }
-  // setup EH region here, since dtor may be called in _tcf_xx function
-  if (emit_exceptions /* && Maybe_do_eh_cleanups()*/)
+  // A nonthrowing destructor already enforces its boundary in the callee.
+  // Only a second escaping exception needs a handler in the cleanup pad.
+  auto pos = current_eh.temporary_live.find(arg_st);
+  // A full-expression temporary has already been popped. A lexical
+  // temporary is disarmed below. In either case keep older objects.
+  if (emit_exceptions && (!unwinding || !_builder->DeclBuilder().Call_nothrow(dtor_decl)))
     call_wn = Setup_eh_region(call_wn, GetSrcPos(), false /* for_unwinding */,
-                              true /* is_dtor_or_ctor_call */);
+                              pos == current_eh.temporary_live.end(), unwinding);
+  // Both normal and exceptional cleanup snapshots can contain the
+  // unselected arm. Disarm before the call in case a destructor throws.
+  if (pos != current_eh.temporary_live.end()) {
+    ST *live = ST_ptr(pos->second);
+    WN *test = WN_NE(MTYPE_I4, WN_Ldid(MTYPE_I4, 0, live, ST_type(live)),
+                     WN_Intconst(MTYPE_I4, 0));
+    WN *body = WN_CreateBlock();
+    WN *clear = WN_Stid(MTYPE_I4, 0, live, ST_type(live),
+                        WN_Intconst(MTYPE_I4, 0));
+    WN_Set_Linenum(clear, GetSrcPos());
+    WN_INSERT_BlockLast(body, clear);
+    WN_INSERT_BlockLast(body, call_wn);
+    call_wn = WN_CreateIf(test, body, WN_CreateBlock());
+    WN_Set_Linenum(call_wn, GetSrcPos());
+  }
   return call_wn;
+}
+
+// Reuse the ordinary catch-all filter for a language-mandated boundary.
+// The positive action makes the personality select this frame in phase one.
+static INITV_IDX
+Terminal_action()
+{
+  INITV_IDX iv = New_INITV();
+  INITV_Set_ONE(Initv_Table[iv], MTYPE_U4, 1);
+  TYPE_FILTER_ENTRY terminal;
+  terminal.st = ST_IDX_ZERO;
+  terminal.filter = type_filter_vector.size() + 1;
+  if (find(type_filter_vector.begin(), type_filter_vector.end(), terminal) ==
+      type_filter_vector.end())
+    type_filter_vector.push_back(terminal);
+  return iv;
 }
 
 // Get the handlers for the current try block. Move up in scope and append any
@@ -1049,14 +1275,22 @@ WhirlStmtBuilder::Create_handler_list(int scope_index)
     }
    }
   }
+  // Search local handlers first. An unmatched exception still reaches
+  // this PU's noexcept boundary before the personality visits its caller.
+  if (current_eh.nonthrowing && prev_type_st &&
+      INITV_kind(prev_type_st) != INITVKIND_ONE)
+    Set_INITV_next(prev_type_st, Terminal_action());
   return start;
 }
 
+// Snapshot the completed prefix before converting the next initializer.
 LABEL_IDX
 New_eh_cleanup_entry(const Stmt *t, DTOR_ST_VECTOR *v, LABEL_IDX goto_idx)
 {
   EH_CLEANUP_ENTRY e;
 
+  e.terminal = !goto_idx && current_eh.nonthrowing;
+  e.actions = current_eh.actions;
   e.tryhandler = t;
   e.cleanups = v;
   e.goto_idx = goto_idx;
@@ -1104,35 +1338,27 @@ Append_cleanup(INITV_IDX& iv)
     iv = cleanup;
 }
 
-// current: D1 D2 D3, prev: D1 D2 => emit D3 for current, goto prev
-// current: D1 D2 D3, prev: D1 D2 D4 => don't optimize now
+// Share a previously emitted suffix in execution order. A mismatch must
+// preserve both pad snapshots, especially the reverse order of temporaries.
 static bool
-Optimize_cleanups(DTOR_ST_VECTOR *current, DTOR_ST_VECTOR *prev)
+Optimize_cleanups(DTOR_ST_VECTOR *current, const DTOR_ST_VECTOR *prev)
 {
-  if (prev->size() >= current->size())
-        return false;
-  reverse(current->begin(), current->end());
-  reverse(prev->begin(), prev->end());
-  DTOR_ST_VECTOR::iterator c = current->begin();
-  for (DTOR_ST_VECTOR::iterator p = prev->begin(); p != prev->end(); ++p, ++c)
-    if (*p != *c)
-      return false;
-  // all cleanups in prev are in current, so remove them from current
-  // first reverse it back
-  reverse(current->begin(), current->end());
-  reverse(prev->begin(), prev->end());
-  for (int i=0; i<prev->size(); ++i)
-    current->pop_back();
+  if (prev->size() >= current->size() ||
+      !std::equal(prev->rbegin(), prev->rend(), current->rbegin()))
+    return false;
+  current->resize(current->size() - prev->size());
   return true;
 }
 
+// Resolve the lexical handler and snapshot ownership at this call. Share
+// a pad only if the handler, automatic objects and rollback prefix agree.
 LABEL_IDX
 WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_call) {
-  const Stmt *t;
+  const Stmt *t = NULL;
   iv = 0;
   DTOR_ST_VECTOR *cleanups = new DTOR_ST_VECTOR();
 
-  if (scope_cleanup_i == -1)
+  if (scope_cleanup_i == -1 && current_eh.actions.empty() && !current_eh.nonthrowing)
   {
     iv = New_INITV();
     INITV_Set_ZERO(Initv_Table[iv], MTYPE_U4, 1);
@@ -1153,6 +1379,41 @@ WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_ca
 
   int scope_index;
   LABEL_IDX goto_idx=0;
+
+  // The newest full expression ends before older automatic objects.
+  // Each eligible temporary still tests its own construction state.
+  if (scope_cleanup_i != -1 && Check_dtor_for_copy_ctor()) {
+    DTOR_COPY_STACK may_cleanup = dtor_for_copy_ctor_stack;
+    bool has_cleanup = false;
+    bool reset_eh_cleanup = false;
+    const bool direct = WN_operator(wn) == OPR_CALL;
+    const bool transferring = direct &&
+        !strcmp(ST_name(WN_st(wn)), "__cxa_throw");
+    if (direct && !transferring &&
+        eh_cleanup_set.find(WN_st_idx(wn)) != eh_cleanup_set.end())
+      reset_eh_cleanup = true;
+
+    while (!may_cleanup.empty()) {
+      const DTOR_ST_PAIR& item = may_cleanup.top();
+      if (item.second) {
+        if (reset_eh_cleanup) {
+          WN *arg0 = WN_kid0(WN_kid0(wn));
+          Is_True(WN_has_sym(arg0), ("whirl node should have st"));
+          if (WN_st_idx(arg0) == item.second)
+            has_cleanup = true;
+          else
+            if (has_cleanup)
+              cleanups->push_back(item);
+        } else if ((direct && !transferring) ||
+                   current_eh.temporary_live.count(item.second)) {
+          // Transferring the exception object never transfers an earlier
+          // conditional temporary. Its guard also applies to indirect calls.
+          cleanups->push_back(item);
+        }
+      }
+      may_cleanup.pop();
+    }
+  }
 
   if (scope_cleanup_i != -1 && Check_dtor_call()) {
     DTOR_CALL_STACK may_cleanup = dtor_call_stack;
@@ -1175,38 +1436,6 @@ WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_ca
     }
   }
 
-  // get cleanups from dtor_for_copy_ctor_stack
-  if (scope_cleanup_i != -1 && Check_dtor_for_copy_ctor()) {
-    DTOR_COPY_STACK may_cleanup = dtor_for_copy_ctor_stack;
-    bool has_cleanup = false;
-    bool reset_eh_cleanup = false;
-    if (WN_operator(wn) == OPR_CALL &&
-        strcmp(ST_name(WN_st(wn)), "__cxa_throw") &&
-        eh_cleanup_set.find(WN_st_idx(wn)) != eh_cleanup_set.end())
-      reset_eh_cleanup = true;
-
-    while (!may_cleanup.empty()) {
-      const DTOR_ST_PAIR& item = may_cleanup.top();
-      if (item.second) {
-        if (reset_eh_cleanup) {
-          WN *arg0 = WN_kid0(WN_kid0(wn));
-          Is_True(WN_has_sym(arg0), ("whirl node should have st"));
-          if (WN_st_idx(arg0) == item.second)
-            has_cleanup = true;
-          else
-            if (has_cleanup)
-              cleanups->push_back(item);
-        } else if (WN_operator(wn) == OPR_CALL &&
-                   strcmp(ST_name(WN_st(wn)), "__cxa_throw")) {
-          cleanups->push_back(item);
-          may_cleanup.pop();
-          continue;
-        }
-      }
-      may_cleanup.pop();
-    }
-  }
-
   const CXXCatchStmt *h = NULL;
   for (scope_index = scope_cleanup_i; scope_index >= 0; scope_index--)
   {
@@ -1222,17 +1451,22 @@ WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_ca
       h = cast<CXXCatchStmt>(t);
     }
   }
-  if (!isa<CXXTryStmt>(t) && h)
+  if (scope_index < 0 && h)
     t = h;
 
-  if (isa<CXXTryStmt>(t) && scope_index >= 0) {
+  if (scope_index >= 0 && isa<CXXTryStmt>(t)) {
         h = cast<CXXTryStmt>(t)->getHandler(0);
         iv = Create_handler_list(scope_index);
         goto_idx = scope_cleanup_stack[scope_index].cmp_idx;
   }
   else // no enclosing try block
   {
-    if (cleanups->empty() && !isa<CXXCatchStmt>(t))
+    // A nonthrowing edge needs a search-phase match, even if there are
+    // no automatic objects. Use the existing catch-all table entry and
+    // terminate only after the current frame has run its own cleanups.
+    if (current_eh.nonthrowing) {
+      iv = Terminal_action();
+    } else if (current_eh.actions.empty() && cleanups->empty() && !h)
     {
       iv = New_INITV();
       INITV_Set_ZERO(Initv_Table[iv], MTYPE_U4, 1);
@@ -1240,7 +1474,7 @@ WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_ca
     }
   }
 
-  if (!try_block_seen && manual_unwinding_needed())
+  if (scope_index >= 0 && !try_block_seen && manual_unwinding_needed())
     Set_PU_needs_manual_unwinding(Get_Current_PU());
 
   // the following 2 calls can change 'iv'.
@@ -1263,11 +1497,17 @@ WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_ca
   else {
     EH_CLEANUP_ENTRY e = cleanup_list_for_eh.back();
 
+    // Share a suffix only for identical construction states. Two bases
+    // may use the same destructor on different subobjects.
+    if (e.terminal != (!goto_idx && current_eh.nonthrowing) ||
+        e.actions != current_eh.actions)
+      return New_eh_cleanup_entry(h, cleanups, goto_idx);
+
     // check if we are not in any try-block
     if (h == NULL && e.tryhandler == 0 && !processing_handler &&
         cleanups->size() != e.cleanups->size())
     {
-      if (Optimize_cleanups(cleanups, e.cleanups))
+      if (e.actions.empty() && Optimize_cleanups(cleanups, e.cleanups))
         return New_eh_cleanup_entry(h, cleanups, e.start);
     }
 
@@ -1282,15 +1522,25 @@ WhirlStmtBuilder::Lookup_cleanups(WN *wn, INITV_IDX& iv, bool is_dtor_or_ctor_ca
   }
 }
 
+// Move the protected tree into the current PU's ordinary EH region.
+// A second exception bypasses lexical matching and cannot reenter this pad.
 WN *
-WhirlStmtBuilder::Setup_eh_region(WN *wn, SRCPOS spos, bool for_unwinding, bool is_dtor_or_ctor_call) {
+WhirlStmtBuilder::Setup_eh_region(WN *wn, SRCPOS spos, bool for_unwinding,
+                                 bool is_dtor_or_ctor_call, bool terminal) {
   Is_True(FindCallWn(wn) != NULL,
           ("EH region should enclose a function call at least"));
 
   INITV_IDX iv = 0;
   LABEL_IDX pad = 0;
 
-  if (!for_unwinding)
+  if (terminal) {
+    // A throwing cleanup cannot reuse its own pad. Make a leaf entry
+    // with no further actions, outside the lexical catch search.
+    iv = Terminal_action();
+    pad = New_eh_cleanup_entry(NULL, new DTOR_ST_VECTOR(), 0);
+    cleanup_list_for_eh.back().actions.clear();
+    cleanup_list_for_eh.back().terminal = true;
+  } else if (!for_unwinding)
     pad = Lookup_cleanups(wn, iv, is_dtor_or_ctor_call);
   else {
     iv = New_INITV();
@@ -1333,19 +1583,23 @@ WhirlStmtBuilder::Setup_eh_region(WN *wn, SRCPOS spos, bool for_unwinding, bool 
   return region;
 }
 
-void WhirlStmtBuilder::pop_dtor_for_copy_ctor_stack(WN *block, QualType ty) {
-  while (!dtor_for_copy_ctor_stack.empty()) {
+// Consume only this full expression, in reverse construction order.
+// An enclosing expression may have older temporaries below depth.
+void WhirlStmtBuilder::pop_dtor_for_copy_ctor_stack(WN *block, QualType ty,
+                                                    size_t depth) {
+  Is_True(depth <= dtor_for_copy_ctor_stack.size(), ("invalid temporary depth"));
+  while (dtor_for_copy_ctor_stack.size() > depth) {
     QualType type = dtor_for_copy_ctor_stack.top().first;
     ST_IDX copy_st = dtor_for_copy_ctor_stack.top().second;
     dtor_for_copy_ctor_stack.pop();
 
-    const Type *ty1;
-    const Type *ty2;
+    const Type *ty1 = NULL;
+    const Type *ty2 = NULL;
     if (!type.isNull())
       ty1 = type.getCanonicalType().getTypePtr();
     if (!ty.isNull())
       ty2 = ty.getCanonicalType().getTypePtr();
-    if (ty1 == ty2 && dtor_for_copy_ctor_stack.empty())
+    if (ty2 && ty1 == ty2 && dtor_for_copy_ctor_stack.empty())
       break;  // don't call destructor for the last one for return stmt
 
     WN *call_wn = Emit_cxx_destructor_call(type, copy_st);
@@ -1355,13 +1609,19 @@ void WhirlStmtBuilder::pop_dtor_for_copy_ctor_stack(WN *block, QualType ty) {
   }
 }
 
-// pop_dtor_call_for_return
-// generate destructor_call from dtor_call_stack for ReturnStmt
-void WhirlStmtBuilder::pop_dtor_call_for_return(WN *block) {
-  DTOR_CALL_STACK may_cleanup = dtor_call_stack;
+static void Emit_end_catch(WN *block, SRCPOS spos);
 
-  while (!may_cleanup.empty()) {
-    const DTOR_CALL_ITEM &item = may_cleanup.top();
+// Return consumes the whole active lexical sequence. A direct jump owns
+// only the suffix above its destination. While building a potentially
+// throwing destructor, expose the current object and its older siblings
+// to the ordinary EH lookup. Restore the source stack for sibling paths.
+void WhirlStmtBuilder::Emit_exit_cleanups(WN *block, size_t retain) {
+  Is_True(retain <= dtor_call_stack.size(), ("invalid exit cleanup depth"));
+  if (retain >= dtor_call_stack.size() || (!in_catch_stmt && !Check_dtor_call()))
+    return;
+  DTOR_CALL_STACK saved = dtor_call_stack;
+  while (dtor_call_stack.size() > retain) {
+    const DTOR_CALL_ITEM item = dtor_call_stack.top();
     if (item.second.second) {
       QualType type = item.second.first;
       ST_IDX var_st = item.second.second;
@@ -1370,8 +1630,22 @@ void WhirlStmtBuilder::pop_dtor_call_for_return(WN *block) {
       Is_True((call_wn != NULL), ("Invalid wn for destructor function"));
       WN_INSERT_BlockAfter(block, WN_last(block), call_wn);
     }
-    may_cleanup.pop();
+    else if (in_catch_stmt) {
+      // A compound delimiter comes after its locals but before enclosing
+      // objects. Match an active handler by AST identity, including nesting.
+      for (int i = scope_cleanup_i; i >= 0; --i) {
+        const Stmt *scope = scope_cleanup_stack[i].stmt;
+        if (const CXXCatchStmt *handler = dyn_cast_or_null<CXXCatchStmt>(scope)) {
+          if (item.first == handler->getHandlerBlock()) {
+            Emit_end_catch(block, GetSrcPos());
+            break;
+          }
+        }
+      }
+    }
+    dtor_call_stack.pop();
   }
+  dtor_call_stack.swap(saved);
 }
 
 // pop_dtor_call_stack
@@ -1492,7 +1766,8 @@ void WhirlStmtBuilder::Pop_scope_and_do_cleanups (void)
   }
 }
 
-// Setup EH region for wn that contains OPR_CALL/OPR_ICALL
+// Protect marked calls before moving statements to the output block.
+// Preserve existing regions and nested branch ownership.
 void WhirlStmtBuilder::SetEHRegionForCall(WN *blk, WN *wn) {
   Is_True(wn != NULL, ("invalid wn"));
   Is_True(blk != NULL && WN_operator(blk) == OPR_BLOCK,
@@ -1519,8 +1794,12 @@ void WhirlStmtBuilder::SetEHRegionForCall(WN *blk, WN *wn) {
     {
       WN *next = WN_next(node);
       WN *call_wn = NULL;
-      if ((call_wn = FindCallWn(node)) &&
-           Check_wn_from_call_region(call_wn)) {
+      // A nested conditional is a control node, not a call site. Visit
+      // its branches so each marked call sees its own temporary cleanups.
+      if (WN_operator(node) == OPR_IF) {
+        SetEHRegionForCall(blk, node);
+      } else if ((call_wn = FindCallWn(node)) &&
+                 Check_wn_from_call_region(call_wn)) {
         call_wn = Setup_eh_region(WN_COPY_Tree(node), GetSrcPos(),
                                   false/* for_unwinding */);
         WN_INSERT_BlockLast(blk, call_wn);
@@ -1592,16 +1871,34 @@ void WhirlStmtBuilder::SetEHRegionForCall(WN *blk, WN *wn) {
   }
 }
 
+// A lexical marker owns its registrations until all paths have been
+// lowered. Generate fallthrough cleanup only when the last edge needs it.
 WN *WhirlStmtBuilder::ConvertCompoundStmt(const CompoundStmt *stmt, ST_IDX st_idx) {
   TRACE_FUNC();
-  if (stmt->body_empty())
+  // A handler parameter outlives all body locals, including on return
+  // and rethrow. Register it below those locals, never as a temporary.
+  const CXXCatchStmt *owner = scope_cleanup_i >= 0
+    ? dyn_cast_or_null<CXXCatchStmt>(scope_cleanup_stack[scope_cleanup_i].stmt) : NULL;
+  const VarDecl *param = owner && owner->getHandlerBlock() == stmt
+                           ? owner->getExceptionDecl() : NULL;
+  const CXXRecordDecl *record = param ? param->getType()->getAsCXXRecordDecl() : NULL;
+  bool destroy_param = record && !record->hasTrivialDestructor();
+  if (stmt->body_empty() && !destroy_param)
     return NULL;
   ScopeHelper<const CompoundStmt*> shlp(_builder->Scope(), stmt);
   WN *block = WhirlBlockUtil::nwBlock();
-  const CompoundStmt *orig_stmt = current_stmt;
+  const Stmt *orig_stmt = current_stmt;
   current_stmt = stmt;
   Push_dtor_call_stack(QualType(), ST_IDX_ZERO);
 
+  if (destroy_param)
+    Push_dtor_call_stack(param->getType(), _builder->SB().ConvertSymbol(param));
+  if (stmt->body_empty()) {
+    pop_dtor_call_stack(block, true);
+    current_stmt = orig_stmt;
+    WhirlBlockUtil::popCurrentBlock();
+    return block;
+  }
   Push_scope_cleanup(stmt);
 
   // get last stmt
@@ -1692,13 +1989,19 @@ WN *WhirlStmtBuilder::ConvertCompoundStmt(const CompoundStmt *stmt, ST_IDX st_id
   }
 #endif
 
-  pop_dtor_call_stack(block, isa<ReturnStmt>(handle_stmt)? false : true);
+  // A direct terminator already emitted its edge cleanups. Pop the
+  // lexical registrations without manufacturing unreachable duplicates.
+  bool transferred = isa<ReturnStmt>(last_stmt) || isa<BreakStmt>(last_stmt) ||
+                     isa<ContinueStmt>(last_stmt) || isa<GotoStmt>(last_stmt);
+  pop_dtor_call_stack(block, !transferred);
   Pop_scope_and_do_cleanups();
   current_stmt = orig_stmt;
   WhirlBlockUtil::popCurrentBlock();
   return block;
 }
 
+// A continue crosses intervening switches. Its target is the enclosing
+// loop continuation, which retains objects created by the loop initializer.
 WN *WhirlStmtBuilder::ConvertContinueStmt(const ContinueStmt *stmt) {
   TRACE_FUNC();
   Is_True(break_continue_info_i >= 0, ("No break/continue info"));
@@ -1707,7 +2010,7 @@ WN *WhirlStmtBuilder::ConvertContinueStmt(const ContinueStmt *stmt) {
 
   // find the enclosing loop
   if (i != -1) {
-    while (break_continue_info_stack[i].tree_code == Stmt::SwitchStmtClass)
+    while (i >= 0 && break_continue_info_stack[i].tree_code == Stmt::SwitchStmtClass)
       --i;
     if (i != -1) {
       label_idx = break_continue_info_stack[i].continue_label_idx;
@@ -1720,6 +2023,8 @@ WN *WhirlStmtBuilder::ConvertContinueStmt(const ContinueStmt *stmt) {
   }
 
   Is_True(label_idx, ("null continue label idx"));
+  Emit_exit_cleanups(WhirlBlockUtil::getCurrentBlock(),
+                     break_continue_info_stack[i].cleanup_depth);
   WN *wn = WN_CreateGoto((ST_IDX)NULL, label_idx);
   WN_Set_Linenum(wn, SetSrcPos(getLocation(stmt)));
   return wn;
@@ -1824,29 +2129,33 @@ Push_handler_info(const CXXTryStmt *handler, DTOR_ST_VECTOR *v,
   handler_info_stack [handler_info_i].outermost = outermost;
 }
 
-void
-Emit_end_catch(SRCPOS spos) {
-  static ST *cxa_end_catch = Create_function("__cxa_end_catch",
-                                              MTYPE_To_TY(MTYPE_V),
-                                              TY_IDX_ZERO);
+// Close the active catch on the shared normal and cleanup paths.
+static void
+Emit_end_catch(WN *block, SRCPOS spos) {
+  static ST *cxa_end_catch =
+    Create_eh_function("__cxa_end_catch", MTYPE_To_TY(MTYPE_V), 0, NULL, spos);
   WN * call_wn = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 0);
   WN_st_idx(call_wn) = ST_st_idx(cxa_end_catch);
   WN_Set_Call_Default_Flags(call_wn);
-  WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), call_wn);
+  WN_INSERT_BlockLast(block, call_wn);
   WN_Set_Linenum(call_wn, spos);
 }
 
+// Finish the ABI catch or emit the object's exit call into the active block.
+// A destructor run on the unwind path must contain a second exception.
 void
 WhirlStmtBuilder::Emit_cleanup(const QualType type, ST_IDX st_idx, bool need_region) {
   // emit __cxa_end_catch
   if (st_idx == END_CATCH_CLEANUP) {
-    Emit_end_catch(GetSrcPos());
+    Emit_end_catch(WhirlBlockUtil::getCurrentBlock(), GetSrcPos());
     return;
   }
 
-  WN *call_wn = Emit_cxx_destructor_call(type, st_idx);
+  WN *call_wn = Emit_cxx_destructor_call(type, st_idx, need_region);
   WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), call_wn);
 }
+
+static void Emit_terminate(SRCPOS spos);
 
 // for a catch-all clause, pass a typeinfo of ZERO. This typeinfo needs
 // to be handled specially. Moreover, we must not pass 0 for any other
@@ -1912,13 +2221,16 @@ WhirlStmtBuilder::Expand_handlers_or_cleanup(const HANDLER_INFO &handler_info)
     // scope, which would be a handler in the same PU or a call to _Unwind_Resume
     for (DTOR_ST_VECTOR::iterator j=cleanups->begin();
          j!=cleanups->end();++j)
-      Emit_cleanup(j->first, j->second, false);
+      Emit_cleanup(j->first, j->second, true);
 
-    // generate a call to _Unwind_Resume(struct _Unwind_Exception *)
+    // At the final mismatch respect the function's escape specification.
     if (outermost)
     {
       Is_True(goto_idx == 0, ("Goto label should be 0"));
-      Call_unwind(GetSrcPos());
+      if (current_eh.nonthrowing)
+        Emit_terminate(GetSrcPos());
+      else
+        Call_unwind(GetSrcPos());
     }
     else {
       WN *goto_wn = WN_CreateGoto((ST_IDX) NULL, goto_idx);
@@ -1938,7 +2250,7 @@ WhirlStmtBuilder::Expand_handlers_or_cleanup(const HANDLER_INFO &handler_info)
     WN_Set_Linenum(label_wn, GetSrcPos());
 
     Push_scope_cleanup(stmt);
-    ConvertCXXCatchStmt(stmt);
+    ConvertCXXCatchStmt(stmt, t == current_eh.function_try);
     Pop_scope_and_do_cleanups();
 
     WN *goto_wn = WN_CreateGoto ((ST_IDX) NULL, label_idx);
@@ -1947,7 +2259,10 @@ WhirlStmtBuilder::Expand_handlers_or_cleanup(const HANDLER_INFO &handler_info)
   }
 }
 
-// Emit all cleanups, and emit a goto after each set of cleanups to the handler.
+// Emit the private prefix loop before older lexical cleanups. Copy
+// reusable actions into their pads, then transfer to local dispatch,
+// terminate at the boundary or resume unwinding. Terminal pads appended
+// while visiting a throwing destructor carry no further obligations.
 // FROM == 0, implies, process the entire list. Else, skip FROM cleanups
 // from the start of the list.
 void
@@ -1971,16 +2286,39 @@ WhirlStmtBuilder::Do_cleanups_for_eh(INT from)
     WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), start_wn);
     WN_Set_Linenum(start_wn, GetSrcPos());
 
+    // Prefix rollback and exception storage release precede local dispatch.
+    for (std::vector<WN *>::reverse_iterator action = e.actions.rbegin();
+         action != e.actions.rend(); ++action)
+      if (WN_operator(*action) == OPR_BLOCK)
+        WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), *action);
+      else if (!WN_Call_Is_Destructor(*action))
+        WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), WN_COPY_Tree(*action));
+
     for (DTOR_ST_VECTOR::iterator j=e.cleanups->begin();
                 j!=e.cleanups->end();++j)
       Emit_cleanup(j->first, j->second, true);
 
+    // Inner catches keep the subobjects alive. A function-try handler
+    // receives control only after rollback, just like the caller.
+    if (!e.goto_idx || (current_eh.function_try &&
+                        e.tryhandler == current_eh.function_try->getHandler(0))) {
+      for (std::vector<WN *>::reverse_iterator action = e.actions.rbegin();
+           action != e.actions.rend(); ++action)
+      {
+        if (WN_operator(*action) != OPR_CALL || !WN_Call_Is_Destructor(*action))
+          continue;
+        WN *call = Emit_subobject_cleanup(*action, true);
+        WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), call);
+      }
+    }
     if (e.goto_idx) {
       WN *goto_wn = WN_CreateGoto((ST_IDX) 0, e.goto_idx);
       WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), goto_wn);
       WN_Set_Linenum(goto_wn, GetSrcPos());
     }
-    else {
+    else if (e.terminal) {
+      Emit_terminate(GetSrcPos());
+    } else {
       Call_unwind(GetSrcPos());
     }
   }
@@ -1992,6 +2330,7 @@ WhirlStmtBuilder::Do_cleanups_for_eh(INT from)
 }
 
 
+// Finish handlers and their cleanup pads while this PU still owns the escape policy.
 void
 WhirlStmtBuilder::Do_handlers(INT cleanups)
 {
@@ -2028,18 +2367,39 @@ WhirlStmtBuilder::Do_handlers(INT cleanups)
             ("EH Cleanup list not completely processed"));
 }
 
+// Query the adjusted source without entering the catch during parameter copying.
+WN *Call_begin_catch(SRCPOS spos, bool query_only = false);
+
+// The nonthrowing boundary behaves as a final catch-all. Publish the
+// exception to the runtime before invoking the installed terminate handler.
+static void
+Emit_terminate(SRCPOS spos)
+{
+  WN *block = WhirlBlockUtil::getCurrentBlock();
+  WN *begin = Call_begin_catch(spos);
+  WN_INSERT_BlockLast(block, begin);
+  static ST *terminate =
+    Create_eh_function("_ZSt9terminatev", MTYPE_To_TY(MTYPE_V), 0, NULL, spos);
+  WN *call = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 0);
+  WN_st_idx(call) = ST_st_idx(terminate);
+  WN_Set_Call_Default_Flags(call);
+  WN_Set_Call_Never_Return(call);
+  WN_Set_Linenum(call, spos);
+  WN_INSERT_BlockLast(block, call);
+}
+
+// Resume cleanup with the original unwind object saved at handler entry.
+// The runtime takes a single pointer and never returns a value or control.
 void
 WhirlStmtBuilder::Call_unwind(SRCPOS spos) {
-  // generate unwind resume
   ST_IDX exc_ptr = TCON_uval(INITV_tc_val(INITO_val(PU_misc_info(Get_Current_PU()))));
-  WN* parm_node = WN_Ldid(Pointer_Mtype, 0, ST_ptr(exc_ptr), ST_type(exc_ptr));
-  TY_IDX idx = Make_Pointer_Type(ST_type(exc_ptr));
-  WN *arg0 = WN_CreateParm(Pointer_Mtype, parm_node, idx, WN_PARM_BY_VALUE);
+  TY_IDX arg_ty = Make_Pointer_Type(MTYPE_To_TY(MTYPE_V));
+  WN *parm_node = WN_Ldid(Pointer_Mtype, 0, ST_ptr(exc_ptr), ST_type(exc_ptr));
+  WN *arg0 = WN_CreateParm(Pointer_Mtype, parm_node, arg_ty, WN_PARM_BY_VALUE);
 
-  static ST *unwind_resume = Create_function("_Unwind_Resume",
-                                             MTYPE_To_TY(MTYPE_V),
-                                             TY_IDX_ZERO);
-  WN * call_wn = WN_Create(OPR_CALL, Pointer_Mtype, MTYPE_V, 1);
+  static ST *unwind_resume =
+    Create_eh_function("_Unwind_Resume", MTYPE_To_TY(MTYPE_V), 1, &arg_ty, spos);
+  WN *call_wn = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 1);
   WN_kid0(call_wn) = arg0;
   WN_st_idx(call_wn) = ST_st_idx(unwind_resume);
   WN_Set_Call_Never_Return(call_wn);
@@ -2052,27 +2412,29 @@ WhirlStmtBuilder::Call_unwind(SRCPOS spos) {
 }
 
 
-// generate begin catch call wn
+// Both ABI calls consume the active exception header. The query leaves
+// the exception uncaught until the by-value parameter has been constructed.
 WN *
-Call_begin_catch(SRCPOS spos) {
+Call_begin_catch(SRCPOS spos, bool query_only) {
   ST_IDX exc_ptr = TCON_uval(INITV_tc_val(INITO_val(PU_misc_info(Get_Current_PU()))));
-  WN* parm_node = WN_Ldid(Pointer_Mtype, 0, ST_ptr(exc_ptr), ST_type(exc_ptr));
-  TY_IDX idx = Make_Pointer_Type(ST_type(exc_ptr));
-  WN * arg0 = WN_CreateParm(Pointer_Mtype, parm_node, idx, WN_PARM_BY_VALUE);
-
-  static ST *cxa_begin_catch = Create_function("__cxa_begin_catch",
-                                               Make_Pointer_Type(MTYPE_To_TY(MTYPE_V)),
-                                               Make_Pointer_Type(MTYPE_To_TY(MTYPE_V)),
-                                               TY_IDX_ZERO);
-  WN * call_wn = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 1);
+  TY_IDX idx = Make_Pointer_Type(MTYPE_To_TY(MTYPE_V));
+  WN *parm_node = WN_Ldid(Pointer_Mtype, 0, ST_ptr(exc_ptr), ST_type(exc_ptr));
+  WN *arg0 = WN_CreateParm(Pointer_Mtype, parm_node, idx, WN_PARM_BY_VALUE);
+  static ST *get_exception_ptr = NULL;
+  if (query_only && !get_exception_ptr)
+    get_exception_ptr = Create_eh_function("__cxa_get_exception_ptr", idx, 1, &idx, spos);
+  static ST *cxa_begin_catch =
+    Create_eh_function("__cxa_begin_catch", idx, 1, &idx, spos);
+  WN *call_wn = WN_Create(OPR_CALL, Pointer_Mtype, MTYPE_V, 1);
   WN_kid0(call_wn) = arg0;
-  WN_st_idx(call_wn) = ST_st_idx(cxa_begin_catch);
+  WN_st_idx(call_wn) = ST_st_idx(query_only ? get_exception_ptr : cxa_begin_catch);
   WN_Set_Call_Default_Flags(call_wn);
   WN_Set_Linenum(call_wn, spos);
 
   return call_wn;
 }
 
+// Initialize the handler parameter before publishing its lexical cleanup.
 void
 WhirlStmtBuilder::Emit_begin_catch(const CXXCatchStmt *stmt) {
   VarDecl *CatchParam = stmt->getExceptionDecl();
@@ -2091,15 +2453,45 @@ WhirlStmtBuilder::Emit_begin_catch(const CXXCatchStmt *stmt) {
     ret_ty = Make_Pointer_Type(catch_ty);
     need_iload = true;
   }
-  if (caught_ty->isRecordType()) {
-    const CXXRecordDecl *record_decl = caught_ty->getAsCXXRecordDecl();
-    if (record_decl && !record_decl->hasTrivialDestructor()) {
-      ST_IDX var_st = _builder->SB().ConvertSymbol(CatchParam);
-      Push_dtor_for_copy_ctor(caught_ty, var_st);
+  SRCPOS spos = SetSrcPos(getLocation(stmt));
+  // Clang supplies the selected copy constructor and an opaque lvalue.
+  // Its address is the personality-adjusted subobject, even for a base
+  // at a nonzero offset. A failed parameter copy must terminate directly.
+  const CXXConstructExpr *copy = dyn_cast_or_null<CXXConstructExpr>(CatchParam->getInit());
+  if (copy && !copy->getConstructor()->isTrivial()) {
+    WN *block = WhirlBlockUtil::getCurrentBlock();
+    WN_INSERT_BlockLast(block, Call_begin_catch(spos, true));
+    // Preserve the adjusted address across calls in default arguments.
+    WN *address = WN_Ldid(Pointer_Mtype, -1, Return_Val_Preg, ret_ty);
+    WN *saved = WGEN_StidTemp(ret_ty, address, ".catch.source");
+    WN_Set_Linenum(saved, spos);
+    WN_INSERT_BlockLast(block, saved);
+    ST_IDX param = _builder->SB().ConvertSymbol(CatchParam);
+    WhirlExprBuilder expr(_builder);
+    Mark_call_region(CALL_REGION_STACK_MARK);
+    WN *init = WhirlBlockUtil::nwBlock();
+    WN_VECTOR args;
+    args.push_back(std::make_pair(WN_Ldid(Pointer_Mtype, WN_offset(saved),
+                                          WN_st(saved), ret_ty), ret_ty));
+    for (unsigned i = 1; i < copy->getNumArgs(); ++i) {
+      const Expr *arg = copy->getArg(i);
+      WN *value = expr.ConvertToNode(arg);
+      TY_IDX ty = _builder->TB().ConvertType(arg->getType());
+      args.push_back(std::make_pair(value, arg->isGLValue() ? Make_Pointer_Type(ty) : ty));
     }
+    WN *ctor = expr.EmitCXXConstructCall(copy->getConstructor(), Result::nwSym(param, catch_ty),
+                                         CXXCtorType::Ctor_Complete, args);
+    WN_Set_Linenum(ctor, spos);
+    WN_INSERT_BlockLast(init, ctor);
+    WhirlBlockUtil::popCurrentBlock();
+    if (emit_exceptions && Check_call_region())
+      init = Setup_eh_region(init, spos, false, false, true);
+    Unmark_call_region();
+    WN_INSERT_BlockLast(block, init);
+    WN_INSERT_BlockLast(block, Call_begin_catch(spos));
+    return;
   }
 
-  SRCPOS spos = SetSrcPos(getLocation(stmt));
   WN *blk = WN_CreateBlock();
   WN *wn = Call_begin_catch(spos);
   WN_set_rtype(wn, TY_mtype(ret_ty));
@@ -2162,16 +2554,32 @@ void WhirlStmtBuilder::AppendStmt(const Stmt *stmt) {
   }
 }
 
-WN *WhirlStmtBuilder::ConvertCXXCatchStmt(const CXXCatchStmt *stmt) {
+// Falling off a constructor or destructor handler rethrows while the
+// exception is still caught. The existing catch pad closes it on unwind.
+WN *
+WhirlStmtBuilder::ConvertCXXCatchStmt(const CXXCatchStmt *stmt,
+                                      bool resume_on_exit) {
   TRACE_FUNC();
 
   Emit_begin_catch(stmt);
 
+  const BOOL outer_catch = in_catch_stmt;
   in_catch_stmt = TRUE;
-  AppendStmt(stmt->getHandlerBlock());
-  in_catch_stmt = FALSE;
+  const CompoundStmt *handler = cast<CompoundStmt>(stmt->getHandlerBlock());
+  AppendStmt(handler);
+  if (resume_on_exit && (handler->body_empty() ||
+                         !isa<CXXThrowExpr>(handler->body_back()))) {
+    SRCPOS pos = SetSrcPos(getEndLocation(handler));
+    WN *call = Create_rethrow_call(pos);
+    WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(),
+                        Setup_eh_region(call, pos, false));
+  }
+  in_catch_stmt = outer_catch;
 
-  Emit_end_catch(SetSrcPos(getLocation(stmt)));
+  WN *block = WhirlBlockUtil::getCurrentBlock();
+  WN *last = WN_last(block);
+  if (!last || (WN_operator(last) != OPR_RETURN && WN_operator(last) != OPR_RETURN_VAL))
+    Emit_end_catch(block, SetSrcPos(getLocation(stmt)));
   return NULL;
 }
 
@@ -2224,6 +2632,7 @@ WN *WhirlStmtBuilder::ConvertCXXForRangeStmt(const CXXForRangeStmt *stmt) {
   return NULL;
 }
 
+// Delegate object initialization and transfer to the expression mapper.
 WN *WhirlStmtBuilder::ConvertCXXThrowExpr(const CXXThrowExpr *stmt) {
   WhirlExprBuilder expr_bldr(_builder);
   Result r = expr_bldr.ConvertExpr(stmt);
@@ -2274,17 +2683,22 @@ Get_break_continue_info()
   return info;
 }
 
-WN *WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
+// Ordinary try blocks protect their compound alone. A special member
+// enters the same scope from the function builder, before implicit calls.
+WN *
+WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
   TRACE_FUNC();
-
-  LABEL_IDX end_label_idx;
-  WN *      end_label_wn;
-
-  // Don't generate anything if there are no statements
-  // in the try-block
   if (stmt->getTryBlock()->body_empty())
     return NULL;
+  TRY_CONTEXT context = Begin_try(stmt, false);
+  Finish_try(context, ConvertCompoundStmt(stmt->getTryBlock()));
+  return NULL;
+}
 
+// Save the enclosing lexical boundary before any call takes a pad snapshot.
+// Empty written bodies may still have protected initializers or destructors.
+WhirlStmtBuilder::TRY_CONTEXT
+WhirlStmtBuilder::Begin_try(const CXXTryStmt *stmt, bool special_member) {
   if (!try_block_seen)
   {
     if (manual_unwinding_needed())
@@ -2296,23 +2710,26 @@ WN *WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
   Set_handler_labels(stmt);
   Push_scope_cleanup(stmt);
 
-  vector<SCOPE_CLEANUP_INFO> *scope_cleanup = Get_scope_info ();
-  vector<TEMP_CLEANUP_INFO> *temp_cleanup = 0;
-  vector<BREAK_CONTINUE_INFO> *break_continue = Get_break_continue_info();
-  int handler_count = 0;
-
-  // eh region body for try block
-  WN * region_body = NULL;
-  if (emit_exceptions) {
-    region_body = WN_CreateBlock();
-    handler_count = cleanup_list_for_eh.size();
-  }
-
+  TRY_CONTEXT context = {stmt, try_stmt, Get_scope_info(), Get_break_continue_info(),
+                         emit_exceptions ? static_cast<int>(cleanup_list_for_eh.size()) : 0};
   try_stmt = stmt->getTryBlock();
-  // generate code for the try-block
-  WN* ret = ConvertCompoundStmt(stmt->getTryBlock());
-  try_stmt = NULL;
+  if (special_member) {
+    Is_True(!current_eh.function_try, ("duplicate special member try in PU"));
+    current_eh.function_try = stmt;
+  }
+  return context;
+}
 
+// Attach the body to the standard WHIRL region and consume only pads
+// recorded since entry. Nested handlers leave their parent's state intact.
+void
+WhirlStmtBuilder::Finish_try(const TRY_CONTEXT &context, WN *ret) {
+  const CXXTryStmt *stmt = context.stmt;
+  Is_True(try_stmt == stmt->getTryBlock(), ("unpaired clang2whirl try boundary"));
+  const int handler_count = context.handler_count;
+  LABEL_IDX end_label_idx;
+  try_stmt = context.enclosing;
+  WN *region_body = emit_exceptions ? WN_CreateBlock() : NULL;
   if (region_body) {
     WN_INSERT_BlockLast(region_body, ret);
     WN_Set_Linenum(region_body, SetSrcPos(getLocation(stmt->getTryBlock())));
@@ -2389,15 +2806,15 @@ WN *WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
   WN_Set_Linenum(goto_end_wn, GetSrcPos());
   WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), goto_end_wn);
 
-  Push_handler_info(stmt, cleanups, scope_cleanup, temp_cleanup,
-                    break_continue, handler_list, eh_spec_list,
+  Push_handler_info(stmt, cleanups, context.scope, NULL,
+                    context.jumps, handler_list, eh_spec_list,
                     end_label_idx, outermost, cmp_idxs, goto_idx);
   Do_handlers(handler_count); // pass the # of cleanups to skip from start
   Append_label(end_label_idx, SetSrcPos(getEndLocation(stmt)));
-  return NULL;
 }
 
-// Initialize a variable in its declared representation. A half call
+// Initialization owns guard rollback or a caller slot until normal completion.
+// A local destructor becomes live after its initializer. A half call
 // returns ABI bits, so extract its payload just as for an assignment.
 WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
   WN *ret = NULL;
@@ -2429,9 +2846,35 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
       init = init_expr;
   }
 
+  // Snapshot abort before lowering any part of a guarded initializer.
+  // Region pads own their snapshots after the declaration has completed.
+  ST_IDX idx = _builder->SB().ConvertSymbol(decl);
+  ST *guard = NULL;
+  const size_t depth = EH_action_depth();
+  if (isStaticLocal) {
+    llvm::StringRef name;
+    STR_IDX key = _builder->DeclBuilder().ConvertName(decl, name, true);
+    guard = Create_init_guard(key, spos);
+    if (emit_exceptions)
+      EH_register_cleanup(Guard_abort_action(guard, spos));
+  }
+  auto restore = [guard, depth]() {
+    if (guard && emit_exceptions)
+      EH_release_cleanups(depth);
+  };
+  llvm::scope_exit<decltype(restore)> end_guard(std::move(restore));
   WN* init_blk = isStaticLocal ? WhirlBlockUtil::nwBlock()
                                : WhirlBlockUtil::getCurrentBlock();
-  ST_IDX idx = _builder->SB().ConvertSymbol(decl);
+  // Constructors already carry regions. Protect any remaining initializer
+  // calls here, before the enclosing statement loses the abort action. Keep
+  // acquire, registration and release outside this exceptional snapshot.
+  auto publish = [&](ST_IDX dtor) -> WN * {
+    Is_True(guard && init_blk, ("missing static initialization guard or body"));
+    WN *body = init_blk;
+    if (emit_exceptions && FindCallWn(body))
+      body = Setup_eh_region(body, spos, false);
+    return Emit_guarded_init(guard, body, dtor, ST_ptr(idx), spos);
+  };
   if (isa<CXXConstructExpr>(init)) {
     const CXXConstructExpr *expr = dyn_cast<CXXConstructExpr>(init);
     const CXXDestructorDecl *dtor = NULL;
@@ -2449,10 +2892,6 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
     // handle static local var
     if (decl->isStaticLocal()) {
       WN *ctor = ret;
-      // guard init str
-      llvm::StringRef name;
-      STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, name,
-                                                            /*is_guard*/true);
       ST_IDX dtor_st = (ST_IDX)0;
       if (dtor != NULL) {
         GlobalDecl gd(dtor, CXXDtorType::Dtor_Complete);
@@ -2464,7 +2903,7 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
       if (ctor != NULL)
         WN_INSERT_BlockLast(init_blk, ctor);
 
-      ret = Emit_guarded_init(str_idx, init_blk, dtor_st, spos);
+      ret = publish(dtor_st);
     } else {
       // handle ldid whirle node here
       if (ret && (!OPCODE_is_stmt(WN_opcode(ret)) || OPCODE_is_scf(WN_opcode(ret)))) {
@@ -2496,7 +2935,32 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
     if (decl->getType()->isReferenceType())
       tgt_r.SetRef();
     WhirlExprBuilder expr_bldr(_builder);
+    // A direct class prvalue can initialize its final address without a
+    // CXXConstructExpr. Protect the call with the old lexical owners; only
+    // normal completion makes this automatic variable a live object.
+    const CXXRecordDecl *record = decl->getType()->getAsCXXRecordDecl();
+    const Expr *value = init->IgnoreImplicit();
+    const bool owns_result = decl->hasLocalStorage() && record &&
+      !record->hasTrivialDestructor() && isa<CallExpr>(value) && value->isPRValue() &&
+      _builder->TB().NeedFakeParm(decl->getType());
+    if (owns_result) {
+      Mark_call_region(CALL_REGION_STACK_MARK);
+      WhirlBlockUtil::nwBlock();
+    }
     Result r = expr_bldr.ConvertExpr(init, tgt_r, TRUE);
+    if (owns_result) {
+      WN *calls = WhirlBlockUtil::getCurrentBlock();
+      if (r.isNode() && OPERATOR_is_stmt(WN_operator(r.Node()))) {
+        WN_INSERT_BlockLast(calls, r.Node());
+        r = Result::nwNone();
+      }
+      WhirlBlockUtil::popCurrentBlock();
+      if (emit_exceptions && Check_call_region())
+        calls = Setup_eh_region(calls, spos, false);
+      Unmark_call_region();
+      WN_INSERT_BlockLast(init_blk, calls);
+      Push_dtor_call_stack(decl->getType(), idx);
+    }
     Is_True(r.isNone() || r.isSym() || r.isNode() || r.isTCon() || r.isIntConst(),
             ("Invalid wn for initialize"));
 
@@ -2506,9 +2970,7 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
         if (isStaticLocal) {
           WhirlBlockUtil::popCurrentBlock();
           if (!WN_block_empty(init_blk)) {
-            llvm::StringRef name;
-            STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, name, true);
-            ret = Emit_guarded_init(str_idx, init_blk, ST_IDX_ZERO, spos);
+            ret = publish(ST_IDX_ZERO);
             WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), ret);
           }
         }
@@ -2519,9 +2981,7 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
         if (isStaticLocal) {
           WhirlBlockUtil::popCurrentBlock();
           WN_INSERT_BlockLast(init_blk, r.Node());
-          llvm::StringRef name;
-          STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, name, true);
-          ret = Emit_guarded_init(str_idx, init_blk, ST_IDX_ZERO, spos);
+          ret = publish(ST_IDX_ZERO);
           return ret;
         }
         return r.Node();
@@ -2601,9 +3061,7 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
           WhirlBlockUtil::popCurrentBlock();
           if (ret != NULL)
             WN_INSERT_BlockLast(init_blk, ret);
-          llvm::StringRef name;
-          STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, name, true);
-          ret = Emit_guarded_init(str_idx, init_blk, ST_IDX_ZERO, spos);
+          ret = publish(ST_IDX_ZERO);
           WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), ret);
         }
         return NULL;
@@ -2672,9 +3130,7 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
       WhirlBlockUtil::popCurrentBlock();
       if (ret != NULL)
         WN_INSERT_BlockLast(init_blk, ret);
-      llvm::StringRef name;
-      STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, name, true);
-      ret = Emit_guarded_init(str_idx, init_blk, ST_IDX_ZERO, spos);
+      ret = publish(ST_IDX_ZERO);
     }
   }
 
@@ -2762,19 +3218,25 @@ WhirlStmtBuilder::Get_label_idx(const Stmt* stmt)
   return label_idx;
 }
 
+// The initializer surrounds the loop, including its increment. A body
+// transfer keeps that prefix alive until the shared break/fallthrough
+// continuation. A direct goto or return can bypass the continuation.
 template<typename _T>
 WN *WhirlStmtBuilder::ConvertLoopStmt(const _T *stmt) {
   Is_True(stmt->getStmtClass() == Stmt::DoStmtClass ||
           stmt->getStmtClass() == Stmt::ForStmtClass ||
           stmt->getStmtClass() == Stmt::WhileStmtClass, ("bad stmt class"));
 
-  // handle init for for-loop
-  if (stmt->getStmtClass() == Stmt::ForStmtClass) {
-    const ForStmt *for_stmt = cast<ForStmt>(stmt);
-    if (for_stmt->getInit()) {
-      AppendStmt(for_stmt->getInit());
-    }
+  const ForStmt *loop = dyn_cast<ForStmt>(stmt);
+  const Stmt *init = loop ? loop->getInit() : NULL;
+  const bool owns_init = _builder->Lang_CPP() && isa_and_nonnull<DeclStmt>(init);
+  const Stmt *outer = current_stmt;
+  if (owns_init) {
+    current_stmt = stmt;
+    Push_dtor_call_stack(QualType(), ST_IDX_ZERO);
   }
+  if (init)
+    AppendStmt(init);
 
   // handle cond
   WN *cond_wn = NULL;
@@ -2849,6 +3311,11 @@ WN *WhirlStmtBuilder::ConvertLoopStmt(const _T *stmt) {
   if (break_label)
     Append_label(break_label, spos);
 
+  if (owns_init) {
+    pop_dtor_call_stack(WhirlBlockUtil::getCurrentBlock(), true);
+    current_stmt = outer;
+  }
+
   return NULL;
 }
 
@@ -2871,9 +3338,44 @@ WN *WhirlStmtBuilder::ConvertForStmt(const ForStmt *stmt) {
   return ConvertLoopStmt(stmt);
 }
 
+// A direct target can precede its use or still be unmapped. Walk the
+// target's lexical parents to the first active owner. A visited label
+// also bounds the prefix before later declarations in that same scope.
+// Clang has already rejected jumps entering a nontrivial lifetime.
+static size_t
+Goto_cleanup_depth(const LabelDecl *target) {
+  const Stmt *node = target->getStmt();
+  if (!current_eh.label_parents) {
+    Stmt *body = Decl::castFromDeclContext(target->getDeclContext())->getBody();
+    Is_True(body && node, ("missing containing function for direct goto"));
+    if (!body || !node)
+      return dtor_call_stack.size();
+    current_eh.label_parents.reset(new ParentMap(body));
+  }
+  while (node) {
+    if (isa<CompoundStmt>(node) || isa<ForStmt>(node)) {
+      DTOR_CALL_STACK live = dtor_call_stack;
+      while (!live.empty() && live.top().first != node)
+        live.pop();
+      if (!live.empty()) {
+        auto found = current_eh.label_depth.find(target);
+        return found == current_eh.label_depth.end()
+                   ? live.size() : std::min(live.size(), found->second);
+      }
+    }
+    node = current_eh.label_parents->getParent(node);
+  }
+  return 0;
+}
+
+// Emit only the leaving edge's destructors. Ordinary fallthrough uses
+// the same unmodified registration stack during further statement mapping.
 WN *WhirlStmtBuilder::ConvertGotoStmt(const GotoStmt *stmt) {
   TRACE_FUNC();
   LABEL_IDX label_idx = _builder->Get_label_idx(stmt->getLabel());
+  if (_builder->Lang_CPP() && (in_catch_stmt || Check_dtor_call()))
+    Emit_exit_cleanups(WhirlBlockUtil::getCurrentBlock(),
+                       Goto_cleanup_depth(stmt->getLabel()));
   WN* goto_wn = WN_CreateGoto(ST_IDX_ZERO, label_idx);
   WN_Set_Linenum(goto_wn, SetSrcPos(getLocation(stmt)));
   return goto_wn;
@@ -2893,6 +3395,8 @@ void WhirlStmtBuilder::HandleConditionVar(const Decl *decl) {
 }
 
 // Lower the predicate once, before entering either branch's statement block.
+// The condition is a full expression. Preserve its value across pending
+// destructor calls before lowering either statement in the branch.
 WN *WhirlStmtBuilder::ConvertIfStmt(const IfStmt *stmt) {
   TRACE_FUNC();
   TY_IDX cond_ty, then_ty, else_ty;
@@ -2903,9 +3407,24 @@ WN *WhirlStmtBuilder::ConvertIfStmt(const IfStmt *stmt) {
   if (stmt->getConditionVariable()) {
     HandleConditionVar(stmt->getConditionVariable());
   }
+  const size_t depth = dtor_for_copy_ctor_stack.size();
   WhirlExprBuilder expr_bldr(_builder);
   WN *cond_wn = expr_bldr.Convert_condition(stmt->getCond());
   Is_True(cond_wn != NULL, ("Child 0 of IF can not be NULL!"));
+
+  if (dtor_for_copy_ctor_stack.size() > depth) {
+    TYPE_ID mtype = WN_rtype(cond_wn);
+    TY_IDX ty = MTYPE_To_TY(mtype);
+    WN *saved = WGEN_StidTemp(ty, cond_wn, ".if.test");
+    WN_Set_Linenum(saved, GetSrcPos());
+    WN *block = WhirlBlockUtil::getCurrentBlock();
+    if (emit_exceptions && Check_call_region())
+      SetEHRegionForCall(block, saved);
+    else
+      WN_INSERT_BlockLast(block, saved);
+    cond_wn = WN_Ldid(mtype, WN_offset(saved), WN_st(saved), ty);
+    pop_dtor_for_copy_ctor_stack(block, QualType(), depth);
+  }
 
   WN *then_block = WhirlBlockUtil::nwBlock();
   if (stmt->getThen()) {
@@ -2945,26 +3464,35 @@ WN *WhirlStmtBuilder::ConvertIndirectGotoStmt(const IndirectGotoStmt *stmt) {
   return wn;
 }
 
+// Capture the depth before entering the labeled substatement. A back
+// edge to this label must retire later locals before reinitializing them.
 WN *
 WhirlStmtBuilder::ConvertLabelStmt(const LabelStmt *stmt) {
   TRACE_FUNC();
   LABEL_IDX label_idx = _builder->Get_label_idx(stmt->getDecl());
   SRCPOS spos = SetSrcPos(getLocation(stmt));
+  if (_builder->Lang_CPP())
+    current_eh.label_depth[stmt->getDecl()] = dtor_call_stack.size();
   Append_label(label_idx, spos);
   WN *wn = ConvertStmt(stmt->getSubStmt());
   return wn;
 }
 
-// Build the return and cleanup. RV64 binary16 literals use the ABI carrier
+// Lower return construction before exit cleanup. For a caller-supplied
+// result address, retain exceptional ownership through teardown only.
+// RV64 binary16 literals use the ABI carrier
 // selected for the procedure. Admitted arithmetic shares the F4 expression
 // path with assignments and narrows at the binary16 return boundary.
 // Constant builtins yield payloads for normal boxing. Only real calls
 // forward a call block and result read to shared return lowering.
+// Preserve result-slot ownership across return-expression and lexical
+// teardown, committing transfer only on the successful return edge.
 WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
   TRACE_FUNC();
   WN *ret = NULL;
   const Expr *retv = stmt->getRetValue();
   if (retv == NULL) {
+    if (in_catch_stmt) Emit_exit_cleanups(WhirlBlockUtil::getCurrentBlock());
     return WGEN_CreateReturn(GetSrcPos());
   } else {
     TY_IDX ret_ty = _builder->TB().Convert_abi_value_type(retv->getType());
@@ -2981,6 +3509,7 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
       dyn_cast<FunctionDecl>(decl)->getFunctionType()->getReturnType();
 
     // get real return ty and pass the fake parm st to return Expr
+    ST_IDX result_slot = ST_IDX_ZERO;
     if (!retv->isGLValue() && _builder->TB().NeedFakeParm(retv->getType())) {
       if (!rtype->isReferenceType() || retv->getType()->isReferenceType()) {
         ret_ty = TY_ret_type(Get_Current_PU_TY());
@@ -2990,6 +3519,7 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
         ST_IDX parm_st = WN_st_idx(first_formal);
         dest = Result::nwSym(parm_st, ST_type(parm_st));
         dest.SetRef();
+        result_slot = parm_st;
       }
     }
 
@@ -3066,12 +3596,14 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
         Is_True(OPERATOR_is_stmt(WN_operator(retw)), ("not a stmt"));
         WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), retw);
       }
+      if (in_catch_stmt) Emit_exit_cleanups(WhirlBlockUtil::getCurrentBlock());
       return WGEN_CreateReturn(GetSrcPos());
     }
 
     if (retw == NULL && TY_mtype(ret_ty) != MTYPE_V) {
       Is_True(!dest.isNone(), ("dest is none"));
       retw = dest.GetRValue();
+      if (in_catch_stmt) Emit_exit_cleanups(WhirlBlockUtil::getCurrentBlock());
       ret = WN_CreateReturn_Val(OPR_RETURN_VAL, TY_mtype(ret_ty),
                                 MTYPE_V, retw);
       WN_Set_Linenum(ret, GetSrcPos());
@@ -3085,10 +3617,20 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
 
     WN *cur_blk = WhirlBlockUtil::getCurrentBlock();
     if (retw == NULL) {
-      // pop dtor for copy ctor stack
+      // Construction has completed in the caller's storage. Until the
+      // return actually succeeds, a throwing exit cleanup must destroy
+      // that result after the remaining locals and before resuming.
+      const size_t depth = EH_action_depth();
+      const CXXRecordDecl *record = result_slot ? rtype->getAsCXXRecordDecl() : NULL;
+      if (emit_exceptions && record && !record->hasTrivialDestructor()) {
+        ST *slot = ST_ptr(result_slot);
+        WN *address = WN_Ldid(Pointer_Mtype, 0, slot, ST_type(slot));
+        WN *rollback = Emit_cxx_destructor_call(rtype, ST_IDX_ZERO, true, NULL, address);
+        EH_register_cleanup(rollback);
+      }
       pop_dtor_for_copy_ctor_stack(cur_blk, rtype);
-      // pop dtor call before return
-      pop_dtor_call_for_return(cur_blk);
+      Emit_exit_cleanups(cur_blk);
+      EH_release_cleanups(depth);
       return WGEN_CreateReturn(GetSrcPos());
     } else {
       TYPE_ID mtype = TY_mtype(ret_ty);
@@ -3104,12 +3646,14 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
         retw = WN_CreateComma(OPR_COMMA, mtype, MTYPE_V, blk, ldid);
       }
 
-      // create a temp so that return stmt is EH-free
+      // A leaf handler can need no call region. Materialize its result
+      // before end-catch releases a referenced base subobject
+      // or mutate a local read by the return expression.
       WN *call_wn = NULL;
       if (TY_mtype(ret_ty) != MTYPE_V &&
-          _builder->Lang_CPP() && emit_exceptions && need_eh_region &&
+          _builder->Lang_CPP() && emit_exceptions && (in_catch_stmt || need_eh_region) &&
           WN_operator(retw) != OPR_INTCONST &&
-          WN_operator(retw) != OPR_LDID) {
+          (in_catch_stmt || WN_operator(retw) != OPR_LDID)) {
         WN *tmp_wn = WGEN_StidTemp(ret_ty, retw, ".ret.val");
         WN_Set_Linenum(tmp_wn, GetSrcPos());
         WN_INSERT_BlockLast(cur_blk, tmp_wn);
@@ -3119,7 +3663,7 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
       // pop dtor for copy ctor stack
       pop_dtor_for_copy_ctor_stack(cur_blk, rtype);
       // pop dtor call before return
-      pop_dtor_call_for_return(cur_blk);
+      Emit_exit_cleanups(cur_blk);
 
       Is_True(OPERATOR_is_expression(WN_operator(retw)), ("ret is not value"));
 

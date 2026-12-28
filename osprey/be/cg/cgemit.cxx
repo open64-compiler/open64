@@ -129,6 +129,9 @@
 
 #include "calls.h"
 #include "cgemit.h"
+#ifdef CGEMIT_ASM_CFI
+#include "cg_spill.h"
+#endif
 #include "cgtarget.h"
 #include "irbdata.h"
 #include "em_elf.h"
@@ -243,7 +246,12 @@ extern BOOL PU_has_trampoline;  // defined in wn_lower.cxx
 #if defined(CGEMIT_ASSEMBLY_ONLY)
 BOOL CG_emit_asm_dwarf    = FALSE;
 BOOL CG_emit_unwind_info  = FALSE;
+#ifdef CGEMIT_ASM_CFI
+// Assembly CFI is independent of the legacy DWARF producer.
+BOOL CG_emit_unwind_directives = TRUE;
+#else
 BOOL CG_emit_unwind_directives = FALSE;
+#endif
 #elif defined(TARG_IA64)
 BOOL CG_emit_asm_dwarf    = TRUE;
 BOOL CG_emit_unwind_info  = TRUE;
@@ -1813,12 +1821,175 @@ static void print_prefetch_info(
   }
 }
 
+#ifdef CGEMIT_ASM_CFI
+namespace {
+
+// One procedure at a time, in physical emission order. Address scratch
+// registers and instruction encodings are deliberately outside this model.
+static struct {
+  FILE *file;
+  INT64 length;
+  BB *block;
+  BOOL remembered;
+  BOOL established;
+} frame;
+
+// Translate an allocated TN using the same target ABI as the save rule.
+static INT Column(TN *tn)
+{
+  return CGEMIT_Dwarf_Column(TN_register_class(tn), TN_register(tn));
+}
+
+// Emit one link-once personality slot per file. The indirect reference
+// keeps runtime relocations in writable data outside the read-only CIE.
+static BOOL cxx_personality_emitted;
+
+// Bind a retained LSDA to the current function only. Borrow the final ST
+// while its table still belongs to this PU and keep section ownership intact.
+static void Bind_Cxx_Landing_Table(FILE *file, ST *table)
+{
+  const char *slot = "DW.ref.__gxx_personality_v0";
+  if (!cxx_personality_emitted) {
+    const INT width = Pointer_Size;
+    fprintf(file, "\t.hidden %s\n\t.weak %s\n", slot, slot);
+    fprintf(file, "\t.pushsection .data.%s,\"awG\",@progbits,%s,comdat\n",
+            slot, slot);
+    fprintf(file, "\t.balign %d\n\t.type %s, @object\n\t.size %s, %d\n",
+            width, slot, slot, width);
+    fprintf(file, "%s:\n\t%s __gxx_personality_v0\n\t.popsection\n",
+            slot, AS_ADDRESS);
+    cxx_personality_emitted = TRUE;
+  }
+  // Indirect PC-relative sdata4 personality, direct PC-relative sdata4 LSDA.
+  fprintf(file, "\t.cfi_personality 0x9b, %s\n\t.cfi_lsda 0x1b, ", slot);
+  EMT_Write_Qualified_Name(file, table);
+  fputc('\n', file);
+}
+
+// Begin after the label with the completed layout. A C++ landing pad
+// requires an active frame bound to the range writer's exact symbol.
+// Reject disabled CFI before a handler could be emitted without runtime data.
+static void Begin_Asm_Frame(INT64 length)
+{
+  // A PU without exception scopes never calls EH_Write_Range_Table.
+  ST *table = PU_has_exc_scopes(Get_Current_PU()) && PU_cxx_lang(Get_Current_PU())
+              ? EH_Get_PU_Landing_Table() : NULL;
+  if (!CG_emit_unwind_directives || !CGEMIT_Use_Asm_Cfi()) {
+    if (table)
+      ErrMsg(EC_Misc_User_Abort, "C++ landing pads require runtime call-frame directives");
+    return;
+  }
+  frame.file = Asm_File;
+  frame.length = length;
+  frame.block = NULL;
+  frame.established = FALSE;
+  frame.remembered = FALSE;
+  fprintf(frame.file, "\t.cfi_startproc\n\t.cfi_def_cfa %d, 0\n", Column(SP_TN));
+  if (table) Bind_Cxx_Landing_Table(frame.file, table);
+}
+
+// Balance an exit followed only by empty blocks before leaving text.
+static void End_Asm_Frame()
+{
+  if (!frame.file) return;
+  if (frame.remembered) fprintf(frame.file, "\t.cfi_restore_state\n");
+  fprintf(frame.file, "\t.cfi_endproc\n");
+  frame.file = NULL;
+}
+
+// A textual exit must not change the rules on the next body path.
+static void Asm_Cfi_Before_Op(OP *op)
+{
+  if (!frame.file || !OP_bb(op) || OP_bb(op) == frame.block) return;
+  if (frame.remembered) {
+    fprintf(frame.file, "\t.cfi_restore_state\n");
+    frame.remembered = FALSE;
+  }
+  frame.block = OP_bb(op);
+  if (BB_exit(frame.block) && BB_next(frame.block)) {
+    fprintf(frame.file, "\t.cfi_remember_state\n");
+    frame.remembered = TRUE;
+  }
+}
+
+// Resolve the saved slot only after layout. The frame pointer denotes the
+// incoming SP and the fixed SP is one frame length below that address.
+static INT64 Caller_Slot_Offset(OP *op)
+{
+  ST *slot = CGSPILL_Frame_Slot(op);
+  FmtAssert(slot, ("CG unwind: missing caller save slot for OP %s", TOP_Name(OP_code(op))));
+  ST *base;
+  INT64 offset;
+  Base_Symbol_And_Offset(slot, &base, &offset);
+  FmtAssert(base == SP_Sym || base == FP_Sym,
+            ("CG unwind: save slot %s is outside the stack", ST_name(slot)));
+  return base == SP_Sym ? offset - frame.length : offset;
+}
+
+// Emit the row for the next PC. The entry annotation identifies the final
+// adjustment even when expansion takes several instructions. Follow the
+// physical SP definition before FP establishment as in SL and MIPS.
+static void Asm_Cfi_After_Op(OP *op)
+{
+  if (!frame.file || !OP_bb(op)) return;
+  FILE *file = frame.file;
+  BB *bb = OP_bb(op);
+  // A single-block PU owns both annotations. The epilogue restores
+  // the incoming SP and must never be counted as another allocation.
+  if (BB_exit(bb) && op == BB_exit_sp_adj_op(bb)) {
+    fprintf(file, "\t.cfi_def_cfa %d, 0\n", Column(SP_TN));
+  } else if (BB_entry(bb) && !frame.established) {
+    if (OP_Defs_TN(op, SP_TN))
+      fprintf(file, "\t.cfi_def_cfa %d, %lld\n", Column(SP_TN), (long long)frame.length);
+    if (op == BB_entry_sp_adj_op(bb)) {
+      if (OP_Defs_TN(op, FP_TN))
+        fprintf(file, "\t.cfi_def_cfa %d, 0\n", Column(FP_TN));
+      frame.established = TRUE;
+    }
+  }
+
+  if (OP_store(op)) {
+    const INT index = OP_find_opnd_use(op, OU_storeval);
+    if (index < 0) return;
+    TN *save = OP_opnd(op, index);
+    if (TN_is_register(save) && TN_is_save_reg(save))
+      fprintf(file, "\t.cfi_offset %d, %lld\n",
+              CGEMIT_Dwarf_Column(TN_save_rclass(save), TN_save_reg(save)),
+              (long long)Caller_Slot_Offset(op));
+    return;
+  }
+  if (!OP_results(op) || !(OP_load(op) || OP_copy(op))) return;
+  TN *result = OP_result(op, 0);
+  if (!TN_is_register(result)) return;
+  TN *save = TN_is_save_reg(result) ? result : NULL;
+  // A dedicated destination can lose the save tag on the final copy
+  // back from an allocated temporary. The source still owns that tag.
+  if (!save && OP_copy(op) && OP_opnds(op) > OP_COPY_OPND) {
+    TN *source = OP_opnd(op, OP_COPY_OPND);
+    if (TN_is_register(source) && TN_is_save_reg(source) &&
+        Column(result) == CGEMIT_Dwarf_Column(TN_save_rclass(source), TN_save_reg(source)))
+      save = source;
+  }
+  if (save) {
+    const INT reg = Column(result);
+    const INT original = CGEMIT_Dwarf_Column(TN_save_rclass(save), TN_save_reg(save));
+    if (reg != original)
+      fprintf(file, "\t.cfi_register %d, %d\n", original, reg);
+    else
+      fprintf(file, "\t.cfi_restore %d\n", original);
+  }
+}
+
+} // namespace
+#endif
 
 /* ====================================================================
  *
  * r_assemble_list
  *
  * Emit an assembly listing for the given OP, including any planned expansion.
+ * On assembler CFI targets, enclose it with the block boundary and the
+ * caller recovery rule that becomes effective at the following PC.
  *
  * ====================================================================
  */
@@ -1889,7 +2060,11 @@ static void r_assemble_list (
   }
 #endif
 
+#ifdef CGEMIT_ASM_CFI
+  Asm_Cfi_Before_Op(op);
+#else
   Emit_Unwind_Directives_For_OP(op, Asm_File);
+#endif
 
 #if defined(GAS_TAGS_WORKED) || defined(TARG_SL)
 // un-ifdef this when gas can handle tags inside explicit bundle
@@ -2123,6 +2298,10 @@ static void r_assemble_list (
 #endif
   fprintf (Asm_File, " %s\n", vstr_str(comment));
   vstr_end(comment);
+
+#ifdef CGEMIT_ASM_CFI
+  Asm_Cfi_After_Op(op);
+#endif
 }
 
 /* ====================================================================
@@ -7138,6 +7317,21 @@ Write_Symdiff (
 #ifdef KEY
 #include <map>
 std::map<const ST*, const ST*> st_to_pic_st;
+// The type encoding, catch-all width and live RTTI references must agree.
+// The assembler CFI producer binds a PC-relative LSDA even for a static
+// compilation unit subsequently linked into a position-independent image.
+static bool Indirect_EH_Typeinfo()
+{
+#ifdef CGEMIT_ASM_CFI
+  if (CGEMIT_Use_Asm_Cfi()) return true;
+#endif
+#if defined(TARG_X8664) || defined(TARG_LOONGSON)
+  return Gen_PIC_Call_Shared || Gen_PIC_Shared;
+#else
+  return false;
+#endif
+}
+
 // Emit PIC version of a symbol, here, a typeinfo symbol
 static Elf64_Word
 Emit_PIC_version (ST * st, Elf64_Word scn_ofst)
@@ -7231,13 +7425,10 @@ Write_INITV (INITV_IDX invidx, INT scn_idx, Elf64_Word scn_ofst)
       if (!emit_typeinfo)
       scn_ofst = Write_TCON (&tcon, scn_idx, scn_ofst, INITV_repeat2 (inv),
 				etable, format);
-#if defined(TARG_X8664) || defined(TARG_LOONGSON)
-      else if (Gen_PIC_Call_Shared || Gen_PIC_Shared) // emit_typeinfo
-      {
-  	fputs ("\t.long\t0\n", Asm_File);
-	scn_ofst += 4;
+      else if (Indirect_EH_Typeinfo()) {
+        fputs("\t.long\t0\n", Asm_File);
+        scn_ofst += 4;
       }
-#endif
       else
 #endif // TARG_IA64
       scn_ofst = Write_TCON (&tcon, scn_idx, scn_ofst, INITV_repeat2 (inv));
@@ -7311,11 +7502,10 @@ Write_INITV (INITV_IDX invidx, INT scn_idx, Elf64_Word scn_ofst)
 
     case INITVKIND_SYMOFF:
       st = &St_Table[INITV_st(inv)];
-#ifdef TARG_X8664
-      if ((Gen_PIC_Call_Shared || Gen_PIC_Shared) && emit_typeinfo)
-      { // handle it differently
-	scn_ofst = Emit_PIC_version (st, scn_ofst);
-      	break;
+#if defined(TARG_X8664) || defined(CGEMIT_ASM_CFI)
+      if (emit_typeinfo && Indirect_EH_Typeinfo()) {
+        scn_ofst = Emit_PIC_version(st, scn_ofst);
+        break;
       }
 #endif
       switch (ST_sclass(st)) {
@@ -7702,6 +7892,7 @@ if(Dwarf_Language == DW_LANG_Java)				//lsj
 
 #else // TARG_IA64
 #ifdef KEY
+// Advertise the same type representation that Write_INITV emits for this PU.
 static Elf64_Xword
 Generate_Exception_Table_Header (INT scn_idx,
                                  Elf64_Xword scn_ofst,
@@ -7884,12 +8075,9 @@ Generate_Exception_Table_Header (INT scn_idx, Elf64_Xword scn_ofst, LABEL_IDX *l
 
     // Generate TType format
     TCON ttype;
-#if defined(TARG_X8664) || defined(TARG_LOONGSON)
-    if (Gen_PIC_Call_Shared || Gen_PIC_Shared)
-    	ttype = Host_To_Targ (MTYPE_I1, 0x9b);
-    else
-#endif
-    if(Dwarf_Language == DW_LANG_Java) {
+    if (Indirect_EH_Typeinfo())
+      ttype = Host_To_Targ(MTYPE_I1, 0x9b);
+    else if (Dwarf_Language == DW_LANG_Java) {
 	ttype = Host_To_Targ (MTYPE_I1, 3);
     } else {
 	ttype = Host_To_Targ (MTYPE_I1, 0);
@@ -7971,7 +8159,9 @@ Change_Section_Origin (ST *base, INT64 ofst)
 #endif /* defined(BUILD_OS_DARWIN) */
 		}
 #ifndef TARG_MIPS
-#if defined(TARG_X8664) || defined(TARG_LOONGSON)
+#if defined(TARG_X8664) || defined(TARG_LOONGSON) || defined(CGEMIT_SYMBOLIC_EH_TABLE)
+        // LEB128 records have assembler-computed sizes. A fixed .org for
+        // the next PU could seek backward into the preceding call sites.
 		if (strcmp(ST_name(base), ".except_table"))
 #endif // TARG_X8664
 		if (!CG_file_scope_asm_seen)
@@ -9093,7 +9283,11 @@ EMT_Emit_PU ( ST *pu, DST_IDX pu_dst, WN *rwn )
     }
 #endif
     Print_Label (Asm_File, pu, 0);
+#ifdef CGEMIT_ASM_CFI
+    Begin_Asm_Frame(Frame_Len);
+#else
     CGEMIT_Gen_Asm_Frame (Frame_Len);
+#endif
 #endif // NVISA
   }
 
@@ -9209,6 +9403,11 @@ EMT_Emit_PU ( ST *pu, DST_IDX pu_dst, WN *rwn )
     EMT_Assemble_BB (bb, rwn);
 #endif
   }
+#ifdef CGEMIT_ASM_CFI
+  // End the FDE in the same section as the function. PU data and the
+  // exception table below can switch sections before unwind finalization.
+  End_Asm_Frame();
+#endif
 #ifdef TARG_IA64
   fprintf(Asm_File, "//PU cycle count: %f\n", pu_cycle_count);
 #endif
@@ -9545,13 +9744,18 @@ Get_Ism_Name (void)
 
 
 // Start shared output. Targets with only an assembly emitter reject
-// requests that require binary object, debug, or unwind production.
+// requests that require object or debug producers. Assembly CFI can
+// run independently on targets with a post-instruction frame hook.
+// Each assembly file owns its own C++ personality reference.
 void
 EMT_Begin_File (
   char *process_name,	/* Back end process name */
   char *options)	/* Option string used for compilation */
 {
   char *buff;
+#ifdef CGEMIT_ASM_CFI
+  cxx_personality_emitted = FALSE;
+#endif
 
 #if defined(CGEMIT_ASSEMBLY_ONLY)
   if (Object_Code || !Assembly) {
@@ -9559,7 +9763,11 @@ EMT_Begin_File (
     return;
   }
   if (Debug_Level > 0 || CG_emit_asm_dwarf ||
-      CG_emit_unwind_info || CG_emit_unwind_directives) {
+      CG_emit_unwind_info
+#ifndef CGEMIT_ASM_CFI
+      || CG_emit_unwind_directives
+#endif
+      ) {
     ErrMsg(EC_Misc_User_Abort, "this target does not support debug or unwind output");
     return;
   }

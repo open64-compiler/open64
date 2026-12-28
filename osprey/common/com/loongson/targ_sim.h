@@ -52,6 +52,11 @@ extern "C" {
 /* The offsets for return registers are fixed: */
 #define First_Int_Preg_Return_Offset	2	/* register v0 */
 #define Last_Int_Preg_Return_Offset	3	/* register v1 */
+
+// Dedicated input PREGs installed by the unwinder at a landing pad.
+// Shared entry lowering saves both values before the first clobber.
+#define EH_Exception_Preg First_Int_Preg_Param_Offset
+#define EH_Selector_Preg (First_Int_Preg_Param_Offset + 1)
 #define First_Float_Preg_Return_Offset	32	/* register f0 */
 #define Last_Float_Preg_Return_Offset	34	/* register f2 */
 #define Stack_Pointer_Preg_Offset	29	/* register sp */

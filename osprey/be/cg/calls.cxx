@@ -176,6 +176,13 @@ static TN *Caller_Pfs_TN;
 static TN *ra_intsave_tn;
 #endif  // TARG_IA64
 
+// Expose the prologue's original save to shared exceptional liveness.
+// The entry/exit generator retains ownership and resets it on each PU.
+TN *CG_Caller_FP_Save(void)
+{
+  return Caller_FP_TN;
+}
+
 /* Keep track of a TN with the value of the current PU's stack pointer
  * adjustment (i.e. the frame length):
  */
@@ -528,6 +535,9 @@ struct Save_user_allocated_saved_regs
  *
  * Generate_Entry
  *
+ * For a handler, retain the frame and return address saved on real entry.
+ * In particular, the unwinder's transfer is not a new caller.
+ *
  * Generate entry code (in SGIR form) in the given BB for the given
  * entry symbol.  This currently includes the following:
  *
@@ -704,11 +714,10 @@ Generate_Entry (BB *bb, BOOL gra_run )
     }
   }
 
-  /* If the return address builtin is required, save RA_TN to the 
-   * memory location for __return_address. Otherwise, we copy RA_TN
-   * to the save-tn for it. 
-   */
-  if (NULL != RA_TN) {
+  // A landing pad resumes the existing frame. The incoming RA belongs
+  // to the unwinder. Preserve the original entry save through cleanup.
+  // A normal entry still saves the builtin's slot or the allocator save TN.
+  if (RA_TN != NULL && !BB_handler(bb)) {
     if ( PU_has_return_address(Get_Current_PU()) ) {
 #ifndef TARG_NVISA
       // This is broken for IA-32.  On IA-32, the return address is always
