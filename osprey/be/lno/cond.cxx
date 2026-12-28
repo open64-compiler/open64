@@ -2245,15 +2245,21 @@ index variable, we transform it into:
   }
   Label:
 *************************************************************/
+// Return TRUE only when a legal early exit was inserted. Use the original
+// statement and loop metadata until the caller has finished visiting the loop.
 static BOOL Gen_Early_Exit(const WN *if_stmt, WN *loop)
 {
-   WN *empty_block = WN_else(if_stmt);
-   if(!Block_is_empty(empty_block))
-       empty_block = WN_then(if_stmt); //second try
-   if(!Block_is_empty(empty_block))
-       return FALSE; //nothing to do
+   // The loop index changes on every iteration. A false test at one
+   // iteration cannot justify skipping later iterations.
+   if (Find_Symbol(WN_if_test(if_stmt), SYMBOL(WN_index(loop))))
+     return FALSE;
 
-   if(!Find_Symbol(WN_if_test(if_stmt),SYMBOL(WN_index(loop)))){
+   WN *empty_block = WN_else(if_stmt);
+   if (!Block_is_empty(empty_block))
+     empty_block = WN_then(if_stmt);
+   if (!Block_is_empty(empty_block))
+     return FALSE;
+
     WN *parent = LWN_Get_Parent(loop);
     if(WN_operator(parent) != OPR_BLOCK)
       return FALSE;//should never happen?
@@ -2282,7 +2288,8 @@ static BOOL Gen_Early_Exit(const WN *if_stmt, WN *loop)
      }//end if do_loop
      parent = LWN_Get_Parent(parent);
     }//end while
- }
+   return TRUE;
+
 }
 
 // Called by LNO unswitching 2nd phase.
@@ -2372,10 +2379,9 @@ static BOOL Loop_Simple_Unswitch_InnerDo (WN * wn)
   if (WN_operator (stmt) != OPR_IF)
     return FALSE; // No if-statement to switch
 
-  if (!Is_Loop_Invariant_Exp(WN_if_test(stmt), wn)){
-     Gen_Early_Exit(stmt,wn); //bug 12007
-    return FALSE; //not unswithced
-  }
+  // Report an inserted exit so the shared LNO driver refreshes loop metadata.
+  if (!Is_Loop_Invariant_Exp(WN_if_test(stmt), wn))
+    return Gen_Early_Exit(stmt, wn);
 
   // Make 2 copies of the original loop and update DU information
   WN * then_loop_copy = LWN_Copy_Tree (wn, TRUE, LNO_Info_Map);

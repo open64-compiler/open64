@@ -2310,3 +2310,16 @@ RV64GC/LP64. Holding the ABI fixed isolates the F/D profile difference.
 Backend replays accepted 16 and 32 on RV64GC, rejected 17 and rejected
 positive FP budgets on RV64IMAC. The shared parser warns and uses its
 default for an out-of-range request such as 33.
+
+### Scalar -O3 shared LNO register pressure and loop unswitching
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The unsigned reduction in the integer-only RV64IMAC/LP64 control reached register estimation in inner-loop fission and raised SIGFPE. | The register model charged an FP pipeline reservation against a zero FP budget. The spill calculation divided by the number of live FP values, which was zero. The loop cost model had the same calculation. | Shared LNO discounts the FP reservation for a register class with no demand. Both models now use the same spill estimate for integer and FP pressure. The control compiles at -O3 with fission enabled. |
+| The saved bit-extraction loop crashed during the second loop-unswitching phase. | The early-exit helper fell through its BOOL contract for a loop-dependent index test and the caller lost the change indication on insertions. The failed profile ran through the unswitching code even after the preceding FP budget correction. | Reject index-dependent conditions before updating WHIRL. Return success only for an inserted exit and pass the result to the shared optimizer. The original scalar loop emits an RV64 object at -O3. |
+
+The five-case OpenCTI rerun at -O3 compiled all four GCC inputs and the
+integer-only reduction with loop fission and unswitching enabled. The
+three RV64GC cases recovered by the FP budget change still pass. This is a
+focused compile-only run. Vectors remain deferred. The MIPS and SL LNO paths
+use the same register and loop transformation source files.

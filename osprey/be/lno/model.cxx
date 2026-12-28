@@ -1284,6 +1284,16 @@ LOOP_MODEL::Try_Unroll(BOOL* can_be_unrolled, INT inner, INT num_loops,
   }
 }
 
+// Estimate pressure for one register class. Pipeline reservations consume
+// capacity but cannot themselves cause spills when the loop has no demand.
+static INT Estimate_Register_Spills(INT demand, INT refs, INT pressure, INT budget)
+{
+  // Spilled references are charged only to live values. Both cost models
+  // count pipeline resources separately from the values that can spill.
+  if (demand <= 0 || pressure <= budget) return 0;
+  return (INT)((pressure - budget) * ((double)refs / demand));
+}
+
 //  Given that we've unrolled the loop all we will (a factor of unroll
 //  product), model this nest, setting inner_loop, num_cycles and
 //  block_number if we've found a new best candidate.  Set *can_reg_allocate
@@ -1404,14 +1414,16 @@ LOOP_MODEL::Evaluate(INT inner, INT num_loops, INT* unroll_factors,
     num_fp_regs = 0;
   }
      
+  // Do not reserve FP pipeline registers on an integer-only loop.
+  if (Target_FPRs == 0 && num_fp_regs + _scalar_fp_regs == 0)
+    new_base_regs = 0;
+
   *can_reg_allocate = TRUE;
-  if (num_fp_regs + new_base_regs +_scalar_fp_regs > Target_FPRs) { 
+  if (num_fp_regs + new_base_regs + _scalar_fp_regs > Target_FPRs) {
     if (!did_unroll) { // penalty
-      double fp_refs_per_reg = (_num_fp_array_refs + _num_fp_scalar_refs)
-                             / (num_fp_regs + _scalar_fp_regs);
-      num_fp_spills = 
-	(INT)((num_fp_regs+new_base_regs+_scalar_fp_regs-Target_FPRs) 
-	      * fp_refs_per_reg);
+      num_fp_spills = Estimate_Register_Spills(
+          num_fp_regs + _scalar_fp_regs, _num_fp_array_refs + _num_fp_scalar_refs,
+          num_fp_regs + new_base_regs + _scalar_fp_regs, Target_FPRs);
       num_fp_refs += num_fp_spills;
     }
     if (debug_model) {
@@ -1421,11 +1433,9 @@ LOOP_MODEL::Evaluate(INT inner, INT num_loops, INT* unroll_factors,
   }
   if (num_int_regs + _base_int_regs + _scalar_int_regs > Target_INTRs) { 
     if (!did_unroll) { // penalty
-      double int_refs_per_reg = (_num_int_array_refs + _num_int_scalar_refs)
-                              / (num_int_regs + _scalar_int_regs);
-      num_int_spills = 
-        (INT)((num_int_regs + _base_int_regs + _scalar_int_regs - Target_INTRs)
-	      * int_refs_per_reg);
+      num_int_spills = Estimate_Register_Spills(
+          num_int_regs + _scalar_int_regs, _num_int_array_refs + _num_int_scalar_refs,
+          num_int_regs + _base_int_regs + _scalar_int_regs, Target_INTRs);
       num_int_refs += num_int_spills;
     }
     if (debug_model) {
@@ -4493,26 +4503,26 @@ REGISTER_MODEL::Evaluate(WN* inner,
                           // as pipelines
   }
 
+  // As in the loop model, a pipeline reservation must not invent FP demand.
+  if (Target_FPRs == 0 && num_fp_regs + scalar_fp_regs == 0)
+    base_fp_regs = 0;
+
   fp_regs_used = base_fp_regs + scalar_fp_regs + num_fp_regs;
   int_regs_used = base_int_regs + scalar_int_regs + num_int_regs;
 
   BOOL can_reg_allocate = TRUE;
   if (fp_regs_used > Target_FPRs) {
-    double fp_refs_per_reg = (num_fp_array_refs + num_fp_scalar_refs)/
-                            (num_fp_regs +scalar_fp_regs);
-    num_fp_spills =
-         (INT)((num_fp_regs+base_fp_regs+scalar_fp_regs - Target_FPRs) *
-                        fp_refs_per_reg);
+    num_fp_spills = Estimate_Register_Spills(
+        num_fp_regs + scalar_fp_regs, num_fp_array_refs + num_fp_scalar_refs,
+        fp_regs_used, Target_FPRs);
     num_fp_refs += num_fp_spills;
     can_reg_allocate = FALSE;
   }
   if (int_regs_used > Target_INTRs) {
   
-    double int_refs_per_reg = (num_int_array_refs + num_int_scalar_refs)/
-                            (num_int_regs +scalar_int_regs);
-    num_int_spills =
-         (INT)((num_int_regs+base_int_regs+scalar_int_regs - Target_INTRs)*
-                        int_refs_per_reg);
+    num_int_spills = Estimate_Register_Spills(
+        num_int_regs + scalar_int_regs, num_int_array_refs + num_int_scalar_refs,
+        int_regs_used, Target_INTRs);
     num_int_refs += num_int_spills;
     can_reg_allocate = FALSE;
   }
