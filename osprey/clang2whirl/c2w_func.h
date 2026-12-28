@@ -64,10 +64,10 @@ private:
 
   void EmitVTableFieldInitialization(WN *blk, const clang::CXXRecordDecl *record_decl);
 
-  // The caller inserts the ordinary region or retains the detached
-  // destructor template until a protected constructor call needs it.
+  // Return a detached call on the selected subobject, or on this when
+  // field_id is zero. Its owner decides when to snapshot the EH actions.
   WN  *EmitDestructorCall(const clang::CXXDestructorDecl *decl,
-                          clang::CXXDtorType dtor, UINT32 field_id, bool cleanup = false);
+                          clang::CXXDtorType dtor, UINT32 field_id);
 
   SRCPOS  SetSrcPos(clang::SourceLocation sl) { return _builder->SetSrcPos(sl); }
   SRCPOS  GetSrcPos(void)                     { return _builder->GetSrcPos(); }

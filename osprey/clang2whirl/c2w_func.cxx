@@ -174,12 +174,12 @@ Setup_entry_for_eh(void)
                     New_INITO(ST_st_idx(etable), exc_ptr_iv));
 }
 
-// Build the normal subobject call or a detached unwind template using
-// the same this/field addressing. The caller owns placement of the latter.
+// Build a detached call on this object (field zero) or one subobject.
+// The action stack owns the template until a normal exit consumes it or
+// an exceptional pad copies it. Only the consumer knows the correct region.
 WN *
 WhirlFuncBuilder::EmitDestructorCall(const CXXDestructorDecl *decl,
-                                       CXXDtorType dtor, UINT32 field_id, bool cleanup)
-{
+                                     CXXDtorType dtor, UINT32 field_id) {
   // add destructor to deferred list if not handled before
   GlobalDecl gd(decl, dtor);
   ST_IDX st = _builder->Get_func_st(gd);
@@ -195,17 +195,12 @@ WhirlFuncBuilder::EmitDestructorCall(const CXXDestructorDecl *decl,
   Is_True(this_st, ("'this' symbol must have created"));
   Result dest = Result::nwSym(this_st, this_ty);
   dest.SetRef();
-  dest.SetFieldId(field_id);
+  if (field_id)
+    dest.SetFieldId(field_id);
   WN *ld_wn = dest.GetLValue();
   WN_kid0(ret) = WGEN_CreateParm(WN_rtype(ld_wn), ld_wn, this_ty);
   WN_set_kid_count(ret, 1);
 
-  if (emit_exceptions && !cleanup) {
-    WhirlStmtBuilder stmt_bldr(_builder);
-    ret = stmt_bldr.Setup_eh_region(ret, GetSrcPos(),
-                                    false /* for_unwinding */,
-                                    true /* is_dtor_or_ctor_call */);
-  }
   return ret;
 }
 
@@ -739,8 +734,9 @@ WhirlFuncBuilder::EmitVTableFieldInitialization(WN *blk, const CXXRecordDecl *de
   }
 }
 
-// Build the PU for a function definition and lower Clang's implicit return
-// semantics as part of the function body.
+// Lower this definition into its PU. Include implicit subobject lifetimes
+// in the special member's protected body, disarm before handler emission
+// and supply Clang's implicit return on the normal continuation.
 PU_Info *
 WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
   const FunctionDecl *decl = cast<FunctionDecl>(gd.getDecl());
@@ -902,6 +898,18 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
                     _builder->DeclBuilder().Call_nothrow(decl));
   const size_t initial_depth = EH_action_depth();
   WhirlStmtBuilder eh(_builder);
+  // A function-try-block on a special member also protects its implicit
+  // work. Keep the PU body as the destination for the handlers themselves.
+  const CXXTryStmt *protected_try = NULL;
+  WhirlStmtBuilder::TRY_CONTEXT context = {};
+  WN *function_body = body;
+  if (append_this && isa<CXXConstructorDecl, CXXDestructorDecl>(decl))
+    protected_try = dyn_cast_or_null<CXXTryStmt>(decl->getBody());
+  if (protected_try) {
+    context = eh.Begin_try(protected_try, true);
+    body = WhirlBlockUtil::nwBlock();
+  }
+
   // call field's constructor from initializer list, which is the order of declaration
   if (append_this && isa<CXXConstructorDecl>(decl)) {
     const CXXConstructorDecl *ctor_decl = cast<CXXConstructorDecl>(decl);
@@ -909,10 +917,9 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
     Expr *init;
     bool need_zero_init = false;
     //bool decl_has_base = false;
-    const CXXBaseSpecifier * base_spec = NULL;
     bool handle_vtable = false;
     for (const CXXCtorInitializer *I : ctor_decl->inits()) {
-      base_spec = NULL;
+      const CXXBaseSpecifier *base_spec = NULL;
       // get field id
       UINT32 field_id = 0;
       if (I->isBaseInitializer()) {
@@ -941,7 +948,8 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
       // create dest
       Result dest = Result::nwSym(ST_st_idx(this_st), this_ptr_ty);
       dest.SetRef();
-      dest.SetFieldId(field_id);
+      if (!I->isDelegatingInitializer())
+        dest.SetFieldId(field_id);
 
       // handle initializer
       init = I->getInit();
@@ -1067,13 +1075,17 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
         WN_INSERT_BlockLast(body, blk);
       Unmark_call_region();
 
-      const CXXRecordDecl *part = init->getType()->getAsCXXRecordDecl();
+      // Only successful initialization publishes ownership. A delegate
+      // owns the whole object in the target constructor's ABI variant.
+      const bool delegated = I->isDelegatingInitializer();
+      const CXXRecordDecl *part = delegated ? record_decl
+                                            : init->getType()->getAsCXXRecordDecl();
       if (emit_exceptions && part && part->hasNonTrivialDestructor() &&
-          part->getDestructor() && (base_spec || I->isMemberInitializer())) {
-        WN *cleanup = EmitDestructorCall(part->getDestructor(),
-                                         base_spec ? CXXDtorType::Dtor_Base
-                                                   : CXXDtorType::Dtor_Complete,
-                                         field_id, true);
+          part->getDestructor() && (base_spec || I->isMemberInitializer() || delegated)) {
+        const bool base = base_spec ||
+                          (delegated && gd.getCtorType() == CXXCtorType::Ctor_Base);
+        CXXDtorType variant = base ? CXXDtorType::Dtor_Base : CXXDtorType::Dtor_Complete;
+        WN *cleanup = EmitDestructorCall(part->getDestructor(), variant, field_id);
         WN_Set_Linenum(cleanup, srcpos);
         EH_register_cleanup(cleanup);
       }
@@ -1113,22 +1125,10 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
     EmitVTableFieldInitialization(body, record_decl);
   }
 
-  // expand body
-  if (Stmt *stmt = decl->getBody()) {
-    WhirlStmtBuilder stmt_bldr(_builder);
-    WN *ret = stmt_bldr.ConvertStmt(stmt);
-    if (ret) WN_INSERT_BlockLast(body, ret); //TODO
-  }
-  else {
-    Is_True(false, ("Other kind of func body"));
-  }
-
-  EH_release_cleanups(initial_depth);
-
-  // call field's destructor in the inverted order of declaration
+  // The normal epilogue and exceptional exit own the same subobjects.
+  // Register in construction order before the body can throw.
   if (append_this && isa<CXXDestructorDecl>(decl)) {
     WN *dtor_ret = NULL;
-    WN *dtor_blk = WhirlBlockUtil::nwBlock();
     const CXXRecordDecl *fld_decl = NULL;
     UINT32 field_id = 0;
     // call vbase's destructor if necessary
@@ -1140,7 +1140,7 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
             fld_decl->getDestructor()) {
           dtor_ret = EmitDestructorCall(fld_decl->getDestructor(),
                                         CXXDtorType::Dtor_Base, field_id);
-          if (dtor_ret) WN_INSERT_BlockFirst(dtor_blk, dtor_ret);
+          EH_register_cleanup(dtor_ret);
         }
       }
     }
@@ -1154,7 +1154,7 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
           fld_decl->getDestructor()) {
         dtor_ret = EmitDestructorCall(fld_decl->getDestructor(),
                                       CXXDtorType::Dtor_Base, field_id);
-        if (dtor_ret) WN_INSERT_BlockFirst(dtor_blk, dtor_ret);
+        EH_register_cleanup(dtor_ret);
       }
     }
     // call field's destructor
@@ -1167,12 +1167,35 @@ WhirlFuncBuilder::ConvertFunction(GlobalDecl gd, ST_IDX st_idx) {
           fld_decl->getDestructor()) {
         dtor_ret = EmitDestructorCall(fld_decl->getDestructor(),
                                       CXXDtorType::Dtor_Complete, field_id);
-        if (dtor_ret) WN_INSERT_BlockFirst(dtor_blk, dtor_ret);
+        EH_register_cleanup(dtor_ret);
       }
     }
-    if (dtor_blk) WN_INSERT_BlockLast(body, dtor_blk);
-    WhirlBlockUtil::popCurrentBlock();
   }
+
+  const Stmt *written = protected_try ? protected_try->getTryBlock()
+                                      : decl->getBody();
+  Is_True(written, ("missing function body"));
+  if (WN *ret = eh.ConvertStmt(written))
+    WN_INSERT_BlockLast(body, ret);
+
+  // Pop before the call so an escaping destructor consumes only the
+  // remaining actions. Constructor success transfers the entire prefix.
+  if (isa<CXXDestructorDecl>(decl)) {
+    while (EH_action_depth() > initial_depth) {
+      WN *call = EH_take_destructor();
+      WN_Set_Linenum(call, srcpos);
+      if (emit_exceptions)
+        call = eh.Setup_eh_region(call, srcpos, false, true);
+      WN_INSERT_BlockLast(body, call);
+    }
+  }
+  EH_release_cleanups(initial_depth);
+  if (protected_try) {
+    WhirlBlockUtil::popCurrentBlock();
+    eh.Finish_try(context, body);
+    body = function_body;
+  }
+
   // Supply the result prescribed by Clang for a fall-through function
   // such as hosted main. Explicit returns are already in the body.
   WN *wn = WN_last(body);

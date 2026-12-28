@@ -108,6 +108,8 @@ bool try_block_seen;
 // The frontend can emit a nested declaration while mapping a caller.
 // Isolate active construction state just like the existing PU context.
 struct EH_FUNCTION_STATE {
+  // A special member must discharge subobjects before its own handlers.
+  const CXXTryStmt *function_try;
   std::vector<WN *> actions;
   // Pads are emitted after the expression stack is popped. Keep the
   // symbol association until PU exit, including through nested emission.
@@ -125,6 +127,7 @@ static std::vector<EH_FUNCTION_STATE> outer_eh;
 // The caller establishes the PU. No WHIRL tree is copied across PUs.
 void EH_enter_function(bool nonthrowing) {
   outer_eh.push_back(current_eh);
+  current_eh.function_try = NULL;
   current_eh.actions.clear();
   current_eh.temporary_live.clear();
   current_eh.label_depth.clear();
@@ -148,6 +151,18 @@ size_t EH_action_depth() { return current_eh.actions.size(); }
 void EH_register_cleanup(WN *call) {
   Is_True(call && WN_operator(call) == OPR_CALL, ("invalid EH cleanup call"));
   current_eh.actions.push_back(call);
+}
+
+// Consume one registered subobject on normal destruction. If the call
+// throws, the pad must see only the unconsumed suffix of the teardown.
+WN *
+EH_take_destructor() {
+  Is_True(!current_eh.actions.empty(), ("missing subobject destructor"));
+  WN *call = current_eh.actions.back();
+  Is_True(WN_operator(call) == OPR_CALL && WN_Call_Is_Destructor(call),
+          ("unexpected ownership at destructor exit"));
+  current_eh.actions.pop_back();
+  return call;
 }
 
 // Drop completed construction obligations without running their destructors.
@@ -2161,7 +2176,7 @@ WhirlStmtBuilder::Expand_handlers_or_cleanup(const HANDLER_INFO &handler_info)
     WN_Set_Linenum(label_wn, GetSrcPos());
 
     Push_scope_cleanup(stmt);
-    ConvertCXXCatchStmt(stmt);
+    ConvertCXXCatchStmt(stmt, t == current_eh.function_try);
     Pop_scope_and_do_cleanups();
 
     WN *goto_wn = WN_CreateGoto ((ST_IDX) NULL, label_idx);
@@ -2209,9 +2224,10 @@ WhirlStmtBuilder::Do_cleanups_for_eh(INT from)
                 j!=e.cleanups->end();++j)
       Emit_cleanup(j->first, j->second, true);
 
-    // Lexical objects in the body die first. A local handler still owns
-    // the frame. Only an escaping exception rolls back the constructor.
-    if (!e.goto_idx) {
+    // Inner catches keep the subobjects alive. A function-try handler
+    // receives control only after rollback, just like the caller.
+    if (!e.goto_idx || (current_eh.function_try &&
+                        e.tryhandler == current_eh.function_try->getHandler(0))) {
       for (std::vector<WN *>::reverse_iterator action = e.actions.rbegin();
            action != e.actions.rend(); ++action)
       {
@@ -2430,16 +2446,26 @@ void WhirlStmtBuilder::AppendStmt(const Stmt *stmt) {
   }
 }
 
-// Balance the ABI catch on fallthrough. Explicit returns run the same
-// operation at their lexical cleanup boundary and rethrows use the EH region.
-WN *WhirlStmtBuilder::ConvertCXXCatchStmt(const CXXCatchStmt *stmt) {
+// Falling off a constructor or destructor handler rethrows while the
+// exception is still caught. The existing catch pad closes it on unwind.
+WN *
+WhirlStmtBuilder::ConvertCXXCatchStmt(const CXXCatchStmt *stmt,
+                                      bool resume_on_exit) {
   TRACE_FUNC();
 
   Emit_begin_catch(stmt);
 
   const BOOL outer_catch = in_catch_stmt;
   in_catch_stmt = TRUE;
-  AppendStmt(stmt->getHandlerBlock());
+  const CompoundStmt *handler = cast<CompoundStmt>(stmt->getHandlerBlock());
+  AppendStmt(handler);
+  if (resume_on_exit && (handler->body_empty() ||
+                         !isa<CXXThrowExpr>(handler->body_back()))) {
+    SRCPOS pos = SetSrcPos(getEndLocation(handler));
+    WN *call = Create_rethrow_call(pos);
+    WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(),
+                        Setup_eh_region(call, pos, false));
+  }
   in_catch_stmt = outer_catch;
 
   WN *block = WhirlBlockUtil::getCurrentBlock();
@@ -2549,17 +2575,22 @@ Get_break_continue_info()
   return info;
 }
 
-WN *WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
+// Ordinary try blocks protect their compound alone. A special member
+// enters the same scope from the function builder, before implicit calls.
+WN *
+WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
   TRACE_FUNC();
-
-  LABEL_IDX end_label_idx;
-  WN *      end_label_wn;
-
-  // Don't generate anything if there are no statements
-  // in the try-block
   if (stmt->getTryBlock()->body_empty())
     return NULL;
+  TRY_CONTEXT context = Begin_try(stmt, false);
+  Finish_try(context, ConvertCompoundStmt(stmt->getTryBlock()));
+  return NULL;
+}
 
+// Save the enclosing lexical boundary before any call takes a pad snapshot.
+// Empty written bodies may still have protected initializers or destructors.
+WhirlStmtBuilder::TRY_CONTEXT
+WhirlStmtBuilder::Begin_try(const CXXTryStmt *stmt, bool special_member) {
   if (!try_block_seen)
   {
     if (manual_unwinding_needed())
@@ -2571,23 +2602,26 @@ WN *WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
   Set_handler_labels(stmt);
   Push_scope_cleanup(stmt);
 
-  vector<SCOPE_CLEANUP_INFO> *scope_cleanup = Get_scope_info ();
-  vector<TEMP_CLEANUP_INFO> *temp_cleanup = 0;
-  vector<BREAK_CONTINUE_INFO> *break_continue = Get_break_continue_info();
-  int handler_count = 0;
-
-  // eh region body for try block
-  WN * region_body = NULL;
-  if (emit_exceptions) {
-    region_body = WN_CreateBlock();
-    handler_count = cleanup_list_for_eh.size();
-  }
-
+  TRY_CONTEXT context = {stmt, try_stmt, Get_scope_info(), Get_break_continue_info(),
+                         emit_exceptions ? static_cast<int>(cleanup_list_for_eh.size()) : 0};
   try_stmt = stmt->getTryBlock();
-  // generate code for the try-block
-  WN* ret = ConvertCompoundStmt(stmt->getTryBlock());
-  try_stmt = NULL;
+  if (special_member) {
+    Is_True(!current_eh.function_try, ("duplicate special member try in PU"));
+    current_eh.function_try = stmt;
+  }
+  return context;
+}
 
+// Attach the body to the standard WHIRL region and consume only pads
+// recorded since entry. Nested handlers leave their parent's state intact.
+void
+WhirlStmtBuilder::Finish_try(const TRY_CONTEXT &context, WN *ret) {
+  const CXXTryStmt *stmt = context.stmt;
+  Is_True(try_stmt == stmt->getTryBlock(), ("unpaired clang2whirl try boundary"));
+  const int handler_count = context.handler_count;
+  LABEL_IDX end_label_idx;
+  try_stmt = context.enclosing;
+  WN *region_body = emit_exceptions ? WN_CreateBlock() : NULL;
   if (region_body) {
     WN_INSERT_BlockLast(region_body, ret);
     WN_Set_Linenum(region_body, SetSrcPos(getLocation(stmt->getTryBlock())));
@@ -2664,12 +2698,11 @@ WN *WhirlStmtBuilder::ConvertCXXTryStmt(const CXXTryStmt *stmt) {
   WN_Set_Linenum(goto_end_wn, GetSrcPos());
   WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), goto_end_wn);
 
-  Push_handler_info(stmt, cleanups, scope_cleanup, temp_cleanup,
-                    break_continue, handler_list, eh_spec_list,
+  Push_handler_info(stmt, cleanups, context.scope, NULL,
+                    context.jumps, handler_list, eh_spec_list,
                     end_label_idx, outermost, cmp_idxs, goto_idx);
   Do_handlers(handler_count); // pass the # of cleanups to skip from start
   Append_label(end_label_idx, SetSrcPos(getEndLocation(stmt)));
-  return NULL;
 }
 
 // Initialize a variable in its declared representation. A half call

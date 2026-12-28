@@ -151,3 +151,27 @@ a conditional jump, forward and backward jumps in one compound, switch
 break versus loop continue, catch exits with and without a local, a
 throwing destructor and two for-initializer lifetimes. Exit codes 11
 through 23 identify the first failed assertion in transfer-control.cc.
+
+## Constructor and destructor unwind order
+
+The following six exercise functions are the original lifetime inputs.
+Open64 owns the special members. A separately compiled Clang peer records
+each event as a decimal digit and checks that the integer 41 escapes.
+Run every case at -O0 through -O3 in both linker relaxation modes.
+
+| Case | Required trace | Ownership boundary |
+| --- | --- | --- |
+| init_try | 13 | A later initializer throws. Destroy the first member before the handler, then rethrow implicitly. |
+| ctortry | 123 | Construct the base, roll it back, then enter the constructor handler. |
+| ctor_explicit | 123 | Destroy the member, enter the function handler and explicitly rethrow to an outer handler. |
+| delegate | 12 | The target succeeded, so a delegating-body failure destroys the complete object once. |
+| dtor_body | 321 | After the destructor body throws, destroy the second and first members in that order. |
+| dtor_try | 12 | Destroy the member before the destructor handler. Falling through must rethrow. |
+
+The subobject control handles its exceptions locally. It checks 14 after
+target failure, 123 on normal delegation, and 32145 when the second
+member throws during normal teardown. The last path must visit the first
+member before the handler and reach the outer catch with the original value.
+Inspect the corresponding .T, linked frames and the two QEMU receipts.
+The source order of a detached landing pad in the dump does not establish
+execution order. Follow its branch to the handler's filter label.

@@ -337,3 +337,34 @@ SimpLight and MIPS share the same frontend lowering. Ordinary calls,
 EH regions and branches carry the behavior at every optimization level.
 The existing WOPT and CG paths consume those nodes unchanged. Coverage
 here is for direct labels, compound locals and classic for initializers.
+
+### Constructor and destructor unwind boundaries
+
+The clang2whirl function builder and statement builder share one try scope.
+Begin_try records the enclosing compound, control targets and pad count.
+Finish_try attaches the protected body to the usual WHIRL try region, then
+uses the existing handler list and dispatch. Special members enter before
+evaluating any initializer and leave after the implicit epilogue, even for
+an empty written compound. A nested ordinary try retains the enclosing
+object's subobjects until execution actually leaves the special member.
+
+Each potentially throwing call snapshots the PU's live cleanup actions.
+Acquire a base or member after successful initialization. For delegation,
+the target owns rollback until it returns. The delegating body then owns
+one destructor for this object, using the constructor's base or complete
+variant. On success, disarm constructor obligations before emitting catches.
+On exit from a throwing destructor body, drain the live subobjects in
+reverse order. Normal teardown pops each template before protecting its
+call so an exception from that call can destroy the remaining objects once.
+
+A function-try landing pad runs the completed subobject cleanups before
+dispatch. A catch that falls through in a constructor or destructor resumes
+the original exception through the same protected, nonreturning ABI call as
+an explicit rethrow. The existing catch cleanup closes the catch on unwind.
+Ordinary handlers keep their ordinary fallthrough behavior.
+
+The shared mapper produces the same REGION, CALL, label and cleanup inputs
+for x86-64, SimpLight, MIPS and RISC-V. The corresponding legacy producer
+is WGEN_Expand_Try in osprey/wgen/wgen_stmt.cxx. WOPT and CG continue to
+consume their existing region, exposed-use and landing-pad contracts. Each invocation must
+produce the specified lifetime trace and preserve the propagated exception.

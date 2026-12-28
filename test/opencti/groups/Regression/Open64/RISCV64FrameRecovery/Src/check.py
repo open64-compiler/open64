@@ -305,6 +305,31 @@ def check_transfer(folder, level, name):
     link_and_execute(folder, check_exception_frame)
 
 
+# The first six inputs retain the original ABI study's exact source.
+SPECIAL_TRACES = {"init_try": 13, "ctortry": 123, "ctor_explicit": 123,
+                  "delegate": 12, "dtor_body": 321, "dtor_try": 12,
+                  "subobject": 0}
+
+
+def check_special(folder, level, name):
+    """Require Open64 to own the protected calls and the appropriate ABI
+    operations. The independent observer checks cleanup, propagation and order.
+    """
+    source = folder / (name + ".cc")
+    shutil.copy2(source.name, source)
+    peer = Path("special-peer.cc").read_text()
+    (folder / "peer.cc").write_text(peer.replace("EXPECTED_EVENTS", str(SPECIAL_TRACES[name])))
+    asm, whirl = compile_open64(folder, source, "lp64d",
+                                extra_flags=["-std=gnu++17", "-fPIC"], optimization=level)
+    assert "REGION" in whirl and "_Unwind_Resume" in asm
+    if name in ("init_try", "ctortry", "dtor_try", "ctor_explicit"):
+        assert "__cxa_begin_catch" in asm and "__cxa_end_catch" in asm
+        assert "__cxa_rethrow" in asm
+    if name == "delegate":
+        assert "_ZN4ItemD1Ev" in whirl.split("_ZN4ItemC1Ev>", 1)[1].split("FUNC_ENTRY", 1)[0]
+    link_and_execute(folder, check_transfer_frame)
+
+
 def check_contract(folder, level, name):
     """Compile one ABI contract, inspect its ownership evidence and run its peer."""
     shutil.copy2(name + ".cc", folder / (name + ".cc"))
@@ -475,7 +500,9 @@ def main():
     folder = Path(case.name + ".artifacts").resolve()
     folder.mkdir()
     family = case.stem.split("-", 1)[1]
-    if family in EXIT_TRACES or family == "transfer":
+    if family in SPECIAL_TRACES:
+        check_special(folder, level, family)
+    elif family in EXIT_TRACES or family == "transfer":
         check_transfer(folder, level, family)
     elif family in ("diamond", "lifetime", "boundary", "dynamic", "prefix", "temporary"):
         check_contract(folder, level, family)

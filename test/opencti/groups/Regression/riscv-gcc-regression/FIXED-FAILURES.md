@@ -2201,3 +2201,27 @@ Counterparts by file
 At -O0 through -O3 the five families passed 20/20 OpenCTI and 40/40 QEMU runs.
 The full FrameRecovery group passed 64/64 OpenCTI and 164/164 QEMU,
 including those focused results.
+
+### C++ constructor and destructor unwind order, RV64GC LP64D
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `init_try` recorded 1 instead of 13. The initializer failure bypassed the constructor handler. | The frontend opened the try region after initialization and skipped an empty written body. | Enter the existing try scope before initialization. Destroy only the completed member before dispatch. Trace 13 and payload 41 passed at all four levels. |
+| `ctortry` returned 95. The constructor swallowed the exception after its handler. | Rollback occurred outside the protected body and handler fallthrough closed the active catch normally. | Roll back the completed base before dispatch and rethrow on handler fallthrough. The peer saw 123 and caught 41. |
+| `ctor_explicit` recorded 213 at -O0 and -O1 and timed out at -O2 and -O3. | The local handler received control before the member cleanup. The frontend also described the rethrow as a returning call. | Transfer through the rollback pad before the handler and use the common nonreturning rethrow call. All four levels reached the outer handler with 123 and 41. The two changes were verified together. |
+| `delegate` recorded 1 instead of 12. | The completed delegation target transferred no destruction action to the delegating body. | Register the object destructor only after target success. The body failure recorded 12. The failed-target and normal controls recorded 14 and 123. |
+| `dtor_body` recorded 3 instead of 321. | The frontend built member calls after the written destructor body, leaving the exceptional edge without pending member destructors. | Register the existing calls before body emission and pop each before normal invocation. Unwinding recorded 321. The throwing-member control recorded 32145 without repeating the failing destructor. |
+| `dtor_try` returned 95. The destructor handler missed the member cleanup and consumed the exception. | Teardown lay outside the function-try boundary and handler fallthrough followed ordinary catch rules. | Include teardown in the protected region and use the existing catch cleanup on rethrow. The peer saw 12 and caught 41. |
+
+At -O0 through -O3 the six inputs passed 24/24 OpenCTI cases and 48/48
+QEMU runs. The additional subobject controls passed 4/4 and 8/8. The full
+FrameRecovery group includes both subsets and passed 92/92 and 220/220.
+An independent default-inliner replay passed 24/24. GCC and Clang reference
+replays passed 24/24 each with the frozen payloads and observers.
+
+The 45-program lifetime study advanced from 124/180 to 140/180, with
+35/45 at each level and no losses. Four of these six programs belong to
+the study. The delegating and base cases are supplemental. Six programs
+still fail at runtime (member and automatic arrays, scalar and array new,
+delete, catch by value). Static initialization and aggregate return each
+block two programs at compilation. The latter four never reached QEMU.

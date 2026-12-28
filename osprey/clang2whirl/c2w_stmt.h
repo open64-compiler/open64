@@ -132,10 +132,18 @@ size_t EH_action_depth();
 // resolve their own matches before the outer boundary can terminate.
 void EH_enter_function(bool nonthrowing);
 void EH_leave_function();
+// Return the next normal destructor and remove it from future pad snapshots.
+WN *EH_take_destructor();
+// Register a detached call only after its resource becomes live.
+// Disarm the suffix at depth when ownership transfers to the caller.
 void EH_register_cleanup(WN *call);
 void EH_release_cleanups(size_t depth);
 
 namespace wgen {
+
+// Both explicit and implicit rethrows use this unowned ABI call.
+// The caller supplies its source position and attaches the lexical region.
+WN *Create_rethrow_call(SRCPOS pos);
 
 class WhirlBuilder;
 
@@ -188,7 +196,9 @@ private:
 
   void AppendStmt(const clang::Stmt *stmt);
 
-  WN *ConvertCXXCatchStmt(const clang::CXXCatchStmt *stmt);
+  // Special member handlers resume the original exception on fallthrough.
+  WN *ConvertCXXCatchStmt(const clang::CXXCatchStmt *stmt,
+                          bool resume_on_exit = false);
   
   WN *ConvertCXXForRangeStmt(const clang::CXXForRangeStmt *stmt);
   
@@ -256,6 +266,24 @@ public:
   // Move this statement or block into the owning PU's destination, using
   // the marked calls and current cleanup snapshot for protected edges.
   void SetEHRegionForCall(WN *blk, WN *wn);
+
+  // Save lexical context while one ordinary or function try is active.
+  // The existing handler record takes ownership of both snapshots at exit.
+  struct TRY_CONTEXT {
+    const clang::CXXTryStmt *stmt;
+    const clang::CompoundStmt *enclosing;
+    vector<SCOPE_CLEANUP_INFO> *scope;
+    vector<BREAK_CONTINUE_INFO> *jumps;
+    int handler_count;
+  };
+
+  // Open a protected scope before any implicit or written operation.
+  // The caller must pair it with Finish_try in this PU after body emission.
+  TRY_CONTEXT Begin_try(const clang::CXXTryStmt *stmt, bool special_member);
+
+  // Consume the protected block, restore the enclosing lexical boundary
+  // and dispatch through this try's existing handler and cleanup records.
+  void Finish_try(const TRY_CONTEXT &context, WN *body);
 
   WN *ConvertStmt(const clang::Stmt *stmt);
   

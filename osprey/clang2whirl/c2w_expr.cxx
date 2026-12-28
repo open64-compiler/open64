@@ -3735,6 +3735,20 @@ WhirlExprBuilder::EmitCXXConstructCall(const CXXConstructorDecl *decl, Result de
   return call_wn;
 }
 
+// Use the same ABI entry for throw; and for a special member handler's
+// implicit rethrow. Each use owns its call and supplies its own region.
+WN *
+Create_rethrow_call(SRCPOS spos) {
+  static ST *cxa_rethrow =
+    Create_eh_function("__cxa_rethrow", MTYPE_To_TY(MTYPE_V), 0, NULL, spos);
+  WN *call = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 0);
+  WN_Set_Linenum(call, spos);
+  WN_st_idx(call) = ST_st_idx(cxa_rethrow);
+  WN_Set_Call_Default_Flags(call);
+  WN_Set_Call_Never_Return(call);
+  return call;
+}
+
 // Preserve protected calls for both throw forms. The runtime takes over
 // the initialized storage, its dynamic type and optional destruction callback.
 Result
@@ -3743,14 +3757,8 @@ WhirlExprBuilder::ConvertCXXThrowExpr(const CXXThrowExpr *expr) {
   const Expr *sub_expr = expr->getSubExpr();
   SRCPOS spos = SetSrcPos(getLocation(expr));
 
-  // emit __cxa_rethrow
   if (!sub_expr) {
-    static ST *cxa_rethrow =
-      Create_eh_function("__cxa_rethrow", MTYPE_To_TY(MTYPE_V), 0, NULL, spos);
-    WN *call = WN_Create(OPR_CALL, MTYPE_V, MTYPE_V, 0);
-    WN_Set_Linenum(call, spos);
-    WN_st_idx(call) = ST_st_idx(cxa_rethrow);
-    WN_Set_Call_Default_Flags(call);
+    WN *call = Create_rethrow_call(spos);
     Mark_call_region(call);
     return Result::nwNode(call, 0);
   }
