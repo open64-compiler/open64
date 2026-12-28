@@ -125,9 +125,15 @@ TY_IDX get_field_type(TY_IDX struct_type, UINT32 field_id);
 
 FLD_HANDLE get_fld_and_offset(TY_IDX ty_idx, UINT32 field_id, UINT32& cur_field_id, UINT64& offset);
 
-WN *Emit_dtor_call(ST_IDX st_idx);
+// Build exit registration. Only an existing TU thunk may omit its receiver.
+WN *Emit_dtor_call(ST_IDX st_idx, ST *object = NULL);
 
-WN *Emit_guarded_init(STR_IDX guard_str_idx, WN *ctor, ST_IDX dtor_st, SRCPOS spos);
+// Create the guard before initializer calls snapshot the PU cleanup stack.
+ST *Create_init_guard(STR_IDX guard_str_idx, SRCPOS spos);
+// Return a detached abort call owned by the protected initializer.
+WN *Guard_abort_action(ST *guard, SRCPOS spos);
+// Consume the initializer and publish it on successful acquisition only.
+WN *Emit_guarded_init(ST *guard, WN *ctor, ST_IDX dtor_st, ST *object, SRCPOS spos);
 
 WN *Gen_null_const(TY_IDX ty_idx);
 

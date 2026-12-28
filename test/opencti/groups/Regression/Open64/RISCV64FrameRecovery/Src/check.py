@@ -338,6 +338,37 @@ OWNERSHIP = {"array_normal": (0, 321), "array_simple": (0, 321),
              "member_edges": ("0,41,41,41,41", "3214,4,14,214,3214")}
 
 
+RESULT_LIFETIMES = {"static_ok", "static_retry", "result", "result_ok", "slot_abi", "static_edges"}
+
+
+def check_result_lifetime(folder, level, name):
+    """Verify slot or guard lowering before the linked observer checks ownership."""
+    source = folder / (name + ".cc")
+    shutil.copy2(source.name, source)
+    shutil.copy2(name + "-peer.cc", folder / "peer.cc")
+    asm, whirl = compile_open64(folder, source, "lp64d",
+                                extra_flags=["-std=gnu++17", "-fPIC"], optimization=level)
+    if name.startswith("static_"):
+        acquire = whirl.index("__cxa_guard_acquire>")
+        release = whirl.index("__cxa_guard_release>", acquire)
+        assert acquire < release
+        if name != "static_ok":
+            assert "__cxa_guard_abort" in asm
+        if name == "static_edges":
+            assert whirl.count("__cxa_guard_abort> #") >= 3
+            register = whirl.index("__cxa_atexit>", acquire)
+            assert acquire < register < release
+    elif name == "slot_abi":
+        assert "_Z7produceii" in asm and "_Z9from_peerii" in asm
+    else:
+        assert ".arg0" in whirl and "_Z1gv" in asm and "_ZN1RD1Ev" in asm
+        if name == "result":
+            assert "_Unwind_Resume" in asm and "_ZN1GD1Ev" in asm
+    flags = ["--wrap=__cxa_atexit"] if name == "static_edges" else []
+    link_and_execute(folder, check_exception_frame, flags)
+
+
+
 def check_catch_parameter(folder, level, name):
     """Check parameter construction before handler entry and both exit paths."""
     source = folder / (name + ".cc")
@@ -544,7 +575,9 @@ def main():
     folder = Path(case.name + ".artifacts").resolve()
     folder.mkdir()
     family = case.stem.split("-", 1)[1]
-    if family in ("catch_copy", "catch_edges"):
+    if family in RESULT_LIFETIMES:
+        check_result_lifetime(folder, level, family)
+    elif family in ("catch_copy", "catch_edges"):
         check_catch_parameter(folder, level, family)
     elif family in OWNERSHIP:
         check_ownership(folder, level, family)

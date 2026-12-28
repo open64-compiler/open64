@@ -412,3 +412,38 @@ This is common language lowering at every optimization level for RISC-V,
 x86-64, SimpLight and MIPS. It reuses the existing EH region, adjusted
 object and call contracts. No new WHIRL representation or target hook is
 required. See catch_copy and catch_edges in the frame recovery group.
+
+### Guarded local initialization and explicit C++ result addresses
+
+The mapper uses the existing fixed runtime prototype builder. For an
+Itanium-style function-local static, all guard operations consume a pointer
+to the same guard. Call acquire even on repeat visits to preserve the
+runtime's ordering guarantee. This trades a plain-load shortcut for a
+runtime call. Only the acquired branch runs the initializer. The detached
+abort action is present while initializer calls capture their EH pads.
+A preexisting constructor region keeps its own snapshot. Wrap remaining
+calls, including scalar calls, before leaving that scope. Register a
+complete destructor with its receiver before publishing with release.
+The guard belongs to the declaration, and cleanup snapshots belong to its PU.
+
+For a language-required indirect result, the WHIRL type builder has
+already represented the destination as pointer formal zero. The definition
+returns void. The producer constructs into that address. An initializer
+failure precedes result ownership. After successful construction, retain a
+complete-object rollback action through temporary and local teardown.
+A pad runs it after remaining lexical cleanups on exceptional exit. The
+ordinary caller registers a lexical destructor only after a successful call.
+
+The RV64 driver validates this shape at entry and call admission. ABI
+classification, incoming formals and outgoing placements continue to use
+the shared parameter-location machinery. In particular Get_Return_Info
+must not manufacture an additional pointer for a void return. x86-64,
+SimpLight and MIPS already recognize the frontend's return-to-parameter
+flag in their parameter setup. Their variadic accounting belongs to those
+ABIs. This change covers fixed prototypes and uses ordinary RV64 pointer
+transport, without a second assignment of argument registers.
+
+The lexical cleanup and result contracts live in clang2whirl at all
+levels. Existing WHIRL operators, REGION tables, optimization scopes and
+CG expansion contracts apply. The frame recovery group exercises both
+ownership boundaries, mixed compiler calls and guard retry.

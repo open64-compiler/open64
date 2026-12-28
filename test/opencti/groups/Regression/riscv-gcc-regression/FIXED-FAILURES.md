@@ -2265,3 +2265,28 @@ advanced from 160 to 164 passes in 180 entries. All 164 executables passed,
 41 per level. The four remaining programs at each level stop in RV64 CG
 before QEMU. Two require static initialization guard calls and two require
 aggregate result handling. No earlier pass regressed.
+
+### Local-static guards and indirect C++ results, RV64 LP64D, -O0 through -O3
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| static_ok failed RV64 signature validation at all four levels. | The ordinary runtime helper had a parameter list but no prototype flag. The actual argument described an integer while passing its address. | Use the shared fixed-prototype runtime builder for acquire, release and abort. Use the address of the same guard for each operation. The observer records 12 after two visits. |
+| static_retry could leave a guard locked on constructor failure. A throwing scalar initializer in static_edges also caused libc++abi to diagnose recursive initialization on retry. | A symbol for abort existed without an exceptional call. In the scalar path the enclosing statement formed a call region after the guard action had expired. | Snapshot abort in the existing EH stack while lowering the initializer. Close the remaining initializer calls before dropping that action. Acquire is outside the retry region. Register any complete-object destructor with the actual object before release. Constructor retry records 112. The independent probe also checks successful reuse, scalar retry and one exit registration. |
+| result_ok and result failed aggregate admission even for a one-byte class. | The frontend had already made the function return void and inserted the result address as argument zero. The RV64 driver rejected the function flag unconditionally. | Validate the explicit first record pointer on the definition and call. Keep the existing legality checks for all other values. Shared lowering consumes that one address using the normal integer parameter bank. Open64 and Clang exchange a result and two scalar arguments in both directions. |
+| The admission-only build ran result_ok with status 100 and no destructor event. | Direct initialization by a class-returning call bypassed the constructor-expression branch that normally registers the automatic variable. | Protect the call with the prior owners. Push the destination on the lexical destructor stack only after successful completion. The normal observer sees 2 once. A failing producer leaves no completed caller object. |
+| The admission-only build ran result with status 101. The local destructor threw 41 after event 1 and the completed result leaked. | Only the callee knows the result is complete while local teardown is in progress. The caller has yet to complete initialization. | Arm a detached complete destructor at the existing result address after construction. Let exceptional exit pads snapshot it through teardown. Disarm it before successful transfer. The peer sees events 12 with payload 41 at each level. |
+
+The four original sources recovered 16/16 entries. The 45-program frozen
+study rose from 164/180 to 180/180 with all 45 passing at every level.
+The separate driver-default inline control passed 16/16. All enrolled
+OpenCTI checks passed (152/152, 348/348 RV64 user-mode QEMU runs).
+The six focused fixtures account for 24 checks and 48 of those runs.
+Their GCC reference replay for the four original sources passed 16/16.
+Clang passed 12/16. Its result executable returned 101 at each level.
+The existing observer and its cleanup order stayed fixed.
+
+The frontend and lifetime rules are shared. RV64 admission recognizes
+only an explicit, fixed-prototype result pointer on an otherwise legal
+LP64 signature. The separate target ABI rules for memory-classified
+aggregates, ordinary scalar returns and RV32 keep their existing checks.
+WOPT and target instruction expansion have no changes in this batch.

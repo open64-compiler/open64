@@ -298,7 +298,9 @@ public:
                             ST *next, SRCPOS spos);
 
   // During unwinding, stop at the completed prefix when next is supplied.
-  // A second exception terminates. Normal exits own the whole object.
+  // With first alone, return a detached action for caller-provided storage.
+  // The pad enforces termination on a second exception. Normal lexical
+  // exits own the whole object.
   WN *Emit_cxx_destructor_call(clang::QualType type, ST_IDX arg_st,
                                bool unwinding = false, ST *next = NULL,
                                WN *first = NULL);

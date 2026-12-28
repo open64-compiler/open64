@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include "llvm/ADT/ScopeExit.h"
 #include "c2w_stmt.h"
 #include "c2w_builder.h"
 #include "c2w_expr.h"
@@ -1048,6 +1049,8 @@ WhirlStmtBuilder::Protect_array_element(WN *call, QualType type, WN *first,
 
 // Build a complete-object call for a lexical exit. During phase two only
 // an escaping destructor requires a separate terminal pad.
+// An explicit result address without a cursor requests a detached complete
+// destructor template. Its eventual pad owns the unwind policy.
 // Reuse the normal reverse loop for rollback. The first unconstructed
 // element is its exclusive upper bound on entry to the cleanup pad.
 WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st,
@@ -1135,7 +1138,7 @@ WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st,
   TY_IDX arg_ty = TY_IDX_ZERO;
   ST *st;
   if (first) {
-    Is_True(unwinding && next && record_decl, ("expected element rollback bounds"));
+    Is_True(unwinding && record_decl && !arg_st, ("invalid indirect cleanup"));
     arg_ty = _builder->TB().ConvertType(type);
     arg_ptr_ty = Make_Pointer_Type(arg_ty);
     arg_mtype = Pointer_Mtype;
@@ -1166,7 +1169,7 @@ WN *WhirlStmtBuilder::Emit_cxx_destructor_call(QualType type, ST_IDX arg_st,
     WGEN_CreateParm(Mtype_comparison(arg_mtype), decl_wn,
                     arg_ptr_ty);
 
-  if (iopc != INTRINSIC_NONE)
+  if (iopc != INTRINSIC_NONE || (first && !next))
     return call_wn;
 
   if (first || is_constant_array || is_variable_array) {
@@ -2810,7 +2813,8 @@ WhirlStmtBuilder::Finish_try(const TRY_CONTEXT &context, WN *ret) {
   Append_label(end_label_idx, SetSrcPos(getEndLocation(stmt)));
 }
 
-// Initialize a variable in its declared representation. A half call
+// Initialization owns guard rollback or a caller slot until normal completion.
+// A local destructor becomes live after its initializer. A half call
 // returns ABI bits, so extract its payload just as for an assignment.
 WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
   WN *ret = NULL;
@@ -2842,9 +2846,35 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
       init = init_expr;
   }
 
+  // Snapshot abort before lowering any part of a guarded initializer.
+  // Region pads own their snapshots after the declaration has completed.
+  ST_IDX idx = _builder->SB().ConvertSymbol(decl);
+  ST *guard = NULL;
+  const size_t depth = EH_action_depth();
+  if (isStaticLocal) {
+    llvm::StringRef name;
+    STR_IDX key = _builder->DeclBuilder().ConvertName(decl, name, true);
+    guard = Create_init_guard(key, spos);
+    if (emit_exceptions)
+      EH_register_cleanup(Guard_abort_action(guard, spos));
+  }
+  auto restore = [guard, depth]() {
+    if (guard && emit_exceptions)
+      EH_release_cleanups(depth);
+  };
+  llvm::scope_exit<decltype(restore)> end_guard(std::move(restore));
   WN* init_blk = isStaticLocal ? WhirlBlockUtil::nwBlock()
                                : WhirlBlockUtil::getCurrentBlock();
-  ST_IDX idx = _builder->SB().ConvertSymbol(decl);
+  // Constructors already carry regions. Protect any remaining initializer
+  // calls here, before the enclosing statement loses the abort action. Keep
+  // acquire, registration and release outside this exceptional snapshot.
+  auto publish = [&](ST_IDX dtor) -> WN * {
+    Is_True(guard && init_blk, ("missing static initialization guard or body"));
+    WN *body = init_blk;
+    if (emit_exceptions && FindCallWn(body))
+      body = Setup_eh_region(body, spos, false);
+    return Emit_guarded_init(guard, body, dtor, ST_ptr(idx), spos);
+  };
   if (isa<CXXConstructExpr>(init)) {
     const CXXConstructExpr *expr = dyn_cast<CXXConstructExpr>(init);
     const CXXDestructorDecl *dtor = NULL;
@@ -2862,10 +2892,6 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
     // handle static local var
     if (decl->isStaticLocal()) {
       WN *ctor = ret;
-      // guard init str
-      llvm::StringRef name;
-      STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, name,
-                                                            /*is_guard*/true);
       ST_IDX dtor_st = (ST_IDX)0;
       if (dtor != NULL) {
         GlobalDecl gd(dtor, CXXDtorType::Dtor_Complete);
@@ -2877,7 +2903,7 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
       if (ctor != NULL)
         WN_INSERT_BlockLast(init_blk, ctor);
 
-      ret = Emit_guarded_init(str_idx, init_blk, dtor_st, spos);
+      ret = publish(dtor_st);
     } else {
       // handle ldid whirle node here
       if (ret && (!OPCODE_is_stmt(WN_opcode(ret)) || OPCODE_is_scf(WN_opcode(ret)))) {
@@ -2909,7 +2935,32 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
     if (decl->getType()->isReferenceType())
       tgt_r.SetRef();
     WhirlExprBuilder expr_bldr(_builder);
+    // A direct class prvalue can initialize its final address without a
+    // CXXConstructExpr. Protect the call with the old lexical owners; only
+    // normal completion makes this automatic variable a live object.
+    const CXXRecordDecl *record = decl->getType()->getAsCXXRecordDecl();
+    const Expr *value = init->IgnoreImplicit();
+    const bool owns_result = decl->hasLocalStorage() && record &&
+      !record->hasTrivialDestructor() && isa<CallExpr>(value) && value->isPRValue() &&
+      _builder->TB().NeedFakeParm(decl->getType());
+    if (owns_result) {
+      Mark_call_region(CALL_REGION_STACK_MARK);
+      WhirlBlockUtil::nwBlock();
+    }
     Result r = expr_bldr.ConvertExpr(init, tgt_r, TRUE);
+    if (owns_result) {
+      WN *calls = WhirlBlockUtil::getCurrentBlock();
+      if (r.isNode() && OPERATOR_is_stmt(WN_operator(r.Node()))) {
+        WN_INSERT_BlockLast(calls, r.Node());
+        r = Result::nwNone();
+      }
+      WhirlBlockUtil::popCurrentBlock();
+      if (emit_exceptions && Check_call_region())
+        calls = Setup_eh_region(calls, spos, false);
+      Unmark_call_region();
+      WN_INSERT_BlockLast(init_blk, calls);
+      Push_dtor_call_stack(decl->getType(), idx);
+    }
     Is_True(r.isNone() || r.isSym() || r.isNode() || r.isTCon() || r.isIntConst(),
             ("Invalid wn for initialize"));
 
@@ -2919,9 +2970,7 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
         if (isStaticLocal) {
           WhirlBlockUtil::popCurrentBlock();
           if (!WN_block_empty(init_blk)) {
-            llvm::StringRef name;
-            STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, name, true);
-            ret = Emit_guarded_init(str_idx, init_blk, ST_IDX_ZERO, spos);
+            ret = publish(ST_IDX_ZERO);
             WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), ret);
           }
         }
@@ -2932,9 +2981,7 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
         if (isStaticLocal) {
           WhirlBlockUtil::popCurrentBlock();
           WN_INSERT_BlockLast(init_blk, r.Node());
-          llvm::StringRef name;
-          STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, name, true);
-          ret = Emit_guarded_init(str_idx, init_blk, ST_IDX_ZERO, spos);
+          ret = publish(ST_IDX_ZERO);
           return ret;
         }
         return r.Node();
@@ -3014,9 +3061,7 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
           WhirlBlockUtil::popCurrentBlock();
           if (ret != NULL)
             WN_INSERT_BlockLast(init_blk, ret);
-          llvm::StringRef name;
-          STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, name, true);
-          ret = Emit_guarded_init(str_idx, init_blk, ST_IDX_ZERO, spos);
+          ret = publish(ST_IDX_ZERO);
           WN_INSERT_BlockLast(WhirlBlockUtil::getCurrentBlock(), ret);
         }
         return NULL;
@@ -3085,9 +3130,7 @@ WN *WhirlStmtBuilder::Init_var_decl(const VarDecl *decl) {
       WhirlBlockUtil::popCurrentBlock();
       if (ret != NULL)
         WN_INSERT_BlockLast(init_blk, ret);
-      llvm::StringRef name;
-      STR_IDX str_idx = _builder->DeclBuilder().ConvertName(decl, name, true);
-      ret = Emit_guarded_init(str_idx, init_blk, ST_IDX_ZERO, spos);
+      ret = publish(ST_IDX_ZERO);
     }
   }
 
@@ -3435,11 +3478,15 @@ WhirlStmtBuilder::ConvertLabelStmt(const LabelStmt *stmt) {
   return wn;
 }
 
-// Build the return and cleanup. RV64 binary16 literals use the ABI carrier
+// Lower return construction before exit cleanup. For a caller-supplied
+// result address, retain exceptional ownership through teardown only.
+// RV64 binary16 literals use the ABI carrier
 // selected for the procedure. Admitted arithmetic shares the F4 expression
 // path with assignments and narrows at the binary16 return boundary.
 // Constant builtins yield payloads for normal boxing. Only real calls
 // forward a call block and result read to shared return lowering.
+// Preserve result-slot ownership across return-expression and lexical
+// teardown, committing transfer only on the successful return edge.
 WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
   TRACE_FUNC();
   WN *ret = NULL;
@@ -3462,6 +3509,7 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
       dyn_cast<FunctionDecl>(decl)->getFunctionType()->getReturnType();
 
     // get real return ty and pass the fake parm st to return Expr
+    ST_IDX result_slot = ST_IDX_ZERO;
     if (!retv->isGLValue() && _builder->TB().NeedFakeParm(retv->getType())) {
       if (!rtype->isReferenceType() || retv->getType()->isReferenceType()) {
         ret_ty = TY_ret_type(Get_Current_PU_TY());
@@ -3471,6 +3519,7 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
         ST_IDX parm_st = WN_st_idx(first_formal);
         dest = Result::nwSym(parm_st, ST_type(parm_st));
         dest.SetRef();
+        result_slot = parm_st;
       }
     }
 
@@ -3568,10 +3617,20 @@ WN *WhirlStmtBuilder::ConvertReturnStmt(const ReturnStmt *stmt) {
 
     WN *cur_blk = WhirlBlockUtil::getCurrentBlock();
     if (retw == NULL) {
-      // pop dtor for copy ctor stack
+      // Construction has completed in the caller's storage. Until the
+      // return actually succeeds, a throwing exit cleanup must destroy
+      // that result after the remaining locals and before resuming.
+      const size_t depth = EH_action_depth();
+      const CXXRecordDecl *record = result_slot ? rtype->getAsCXXRecordDecl() : NULL;
+      if (emit_exceptions && record && !record->hasTrivialDestructor()) {
+        ST *slot = ST_ptr(result_slot);
+        WN *address = WN_Ldid(Pointer_Mtype, 0, slot, ST_type(slot));
+        WN *rollback = Emit_cxx_destructor_call(rtype, ST_IDX_ZERO, true, NULL, address);
+        EH_register_cleanup(rollback);
+      }
       pop_dtor_for_copy_ctor_stack(cur_blk, rtype);
-      // pop dtor call before return
       Emit_exit_cleanups(cur_blk);
+      EH_release_cleanups(depth);
       return WGEN_CreateReturn(GetSrcPos());
     } else {
       TYPE_ID mtype = TY_mtype(ret_ty);

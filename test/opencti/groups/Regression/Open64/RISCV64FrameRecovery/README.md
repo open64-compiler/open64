@@ -206,3 +206,23 @@ catch_edges distinguishes an empty handler (234), a borrowed reference
 fallthrough, return and propagation of 41. A separate process throws 41
 during the copy. Only the installed termination handler may report success,
 after seeing the copy attempt alone. Both link modes run both processes.
+
+### Local static initialization and result-slot ownership
+
+The frozen study programs static_ok, static_retry, result_ok and result
+run with their original observers. A successful initializer commits once.
+The first attempt in static_retry fails, the second commits and the third
+does no work. The ABI passes the address of the final result directly.
+result_ok checks the caller's destructor. In result, the local G throws
+41 during exit from g. The observer requires event 1 followed by 2 and
+the original payload. A successful construction and a successful return
+are separate lifetime boundaries.
+
+Two additional controls share the same four optimization levels and both
+link modes. static_edges checks neighboring guards, repeated initialization
+after both constructor and scalar failure, and later throws after release.
+The separately compiled observer wraps application exit registration to
+verify the live receiver and callback. slot_abi exchanges a nontrivial
+record with a Clang peer in both directions. It checks the arguments after
+the hidden destination, object contents, failed construction and exactly
+one successful destructor. The fixtures require scalar RV64 LP64D.
