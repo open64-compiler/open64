@@ -1,5 +1,41 @@
 # Common Execution Planning For AI Building Blocks
 
+## Three-layer retargeting convention
+
+[Optimization design v0.16](AI_compiler_optimization_design_v0.16.md) adopts
+architecture description tables, one common optimization algorithm, and
+architecture-specific virtual API implementations. The
+[H20 lowering plan](AI-COMPILER-H20-GENERAL-TILING-LOWERING-PLAN-v0.1.md#41-three-retargeting-abstractions)
+defines the table/interface/directory boundary and proposed class hierarchy.
+The [G0-G6 queue](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#three-layer-retargeting-and-h20-general-framework-correction)
+is open; this amendment implements no class, directory, default or target.
+
+Work Partition, Resource Lifetime and Execution Events are target-neutral.
+NVIDIA methods supply arithmetic/layout/fragment/protocol constraints and
+selected realization; common services retain composition, resource assignment,
+event scheduling, aggregate profitability and selection. BF16 shared datatype
+traits remain common, with target-specific operation guarantees. H20 selects a
+Hopper implementation and resolved profile, not a new optimizer subclass.
+
+NVIDIA and TPU are separate configured output-target compiler builds. Reuse
+existing configure/build/target-info source selection and keep additional
+description data beside the existing ISA/ABI/processor tables. Only the selected
+family's implementation is linked; architecture/profile selection cannot load
+another vendor. An x86 build host is distinct from a NVIDIA output target.
+
+VHO-specific NVIDIA APIs belong in `be/vho/NVISA/`, with `HOPPER/` and
+`BLACKWELL/` as sibling specializations sharing only genuine common helpers.
+H20 remains a device profile for Hopper; TPU remains independent in
+`be/vho/TPU/`. No second `be/vho/NVIDIA/` or H20 optimizer tree is introduced.
+CG instruction expansion and `whirl2c` spelling keep their existing owners.
+
+TPU is an independent next target, not NVIDIA-derived. Common views must not
+require a CUDA warp/CTA, an HBM/SMEM/RF hierarchy, TMA/WGMMA, a GPU-named context
+or CUDA output. A synthetic non-NVIDIA provider tests this boundary without
+claiming TPU support. Source/tensor semantics, native phase ownership and
+selected WHIRL authority remain unchanged. Earlier dated updates below retain
+their historical scope; permanent target/datatype bypasses are not adopted.
+
 H4 implementation update: [GEMM hierarchy v1.0](AI-COMPILER-H4-GEMM-HIERARCHY-v1.0.md) consumes H2/H3 ownership and finite request budgets to compare staged B scalar retention with the existing consumers. The saved shared/issue work and extra RF reservation are explicit; no source/global traffic reduction or hardware speedup is inferred. Fixed selected application and COMMENT generation stay in the existing VHO/driver path. See [plan v1.5](AI-COMPILER-H20-MEMORY-HIERARCHY-IMPLEMENTATION-PLAN-v1.5.md).
 
 
