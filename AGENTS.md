@@ -732,18 +732,50 @@ native representation, compatibility, verification, inspection, and lowering.
 
 ## Near-Term Coding Priorities
 
-1. Stabilize native DSL/common infrastructure before adding Python package
-   code.
-2. Add or maintain native tests under `osprey/common/com/tests` for tensor
-   types, tensor constants, `common.add`, `common.matmul`, and
-   `ir_b2a -st -src`
-   visibility.
-3. Keep the first builder API narrow. Python-facing bindings should pass opaque
-   handles and values; C++ should create real WHIRL objects.
-4. Use existing mapped-image / ELF WHIRL mechanisms for binary artifacts before
-   inventing any new file format.
-5. Defer combined `opencc -frontend=torch2whirl ...` driver integration until
-   the binary WHIRL artifact boundary is stable and inspectable.
+Initial Python/native-builder bring-up is no longer the coding queue. Use the
+current domain implementation plan for milestone status; the priorities below
+set direction and do not mark proposed infrastructure implemented.
+
+1. Maintain and extend the existing `openpy` -> `torch2whirl` -> native builder
+   -> binary WHIRL -> backend pipeline. Do not defer the existing combined
+   driver path as future work. Keep Python behind opaque native APIs, C++ in
+   charge of WHIRL construction, and the mapped-image artifact inspectable
+   across process boundaries; see `osprey/torch2whirl/README.md` and
+   `doc/TORCH2WHIRL-WHIRL-DSL-API-CONTRACT.md`.
+2. Drive the AI tiling correction through G0-G6 in
+   `doc/AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md`, following design
+   `doc/AI_compiler_optimization_design_v0.16.md` and
+   `doc/AI-COMPILER-H20-GENERAL-TILING-LOWERING-PLAN-v0.1.md`. Complete the
+   reference, numerical-policy and interface review before coding. These
+   correction gates remain open; historical forced-path results do not close
+   general-framework milestones.
+3. Implement the reviewed three-layer retargeting boundary: architecture facts
+   beside existing `common/targ_info` tables, common planning in `be/vho`, and
+   specialized constraints/selected realization in `be/vho/NVISA` with sibling
+   `HOPPER` and `BLACKWELL` implementations. H20 is profile data, not another
+   optimizer. TPU remains an independent future target and configured compiler
+   build, not a CUDA-derived specialization or runtime vendor switch. Target
+   APIs must not take over common profitability or selection.
+4. Generalize typed candidates and lowering rather than adding a BF16 bypass.
+   Preserve BF16 inputs/output with FP32 accumulation and versioned NVIDIA
+   default arithmetic binding, explicit stricter contracts and old-image
+   semantics. Gate complete tile/movement/compute plans on explicit costs;
+   retain alternatives until selection, then lower the selected plan into
+   WHIRL. Ordinary O3 with the resolved H20 profile and `sm_90a` is the goal;
+   retire duplicate paths only after the required reference parity evidence.
+5. Extend the analysis and transformation owner at the appropriate abstraction
+   and compilation scope. Reuse PREOPT canonicalization, WOPT analyses, LNO
+   loop/dependence/resource planning and IPA summaries where applicable; do not
+   build parallel optimizers in `common/com`, a target hook or a source emitter.
+   Apply the shared/differing-attribute review above before each repair.
+6. Expand focused tests with each changed contract, beyond initial add/matmul
+   probes: native representation and verification, frontend/driver propagation,
+   numerical and target legality, complete-plan selection, lowering, rollback
+   and contrasting cases as applicable. Retain option-controlled `.t` traces,
+   optimization summaries, mapped before/after WHIRL and emitted-source evidence
+   under the existing artifact policy. Compiler-only validation may advance
+   without a GPU, but must not be reported as device correctness or performance
+   qualification.
 
 ## Debugging And Triage
 
