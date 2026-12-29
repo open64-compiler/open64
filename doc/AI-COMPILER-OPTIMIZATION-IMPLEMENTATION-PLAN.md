@@ -1,5 +1,61 @@
 # AI Compiler Optimization Implementation Plan
 
+## Three-layer retargeting and H20 general-framework correction
+
+Adopt [optimization design v0.16](AI_compiler_optimization_design_v0.16.md)
+and the [detailed lowering/interface plan](AI-COMPILER-H20-GENERAL-TILING-LOWERING-PLAN-v0.1.md).
+Separate architecture description tables, the common optimization algorithm,
+and architecture-specific API implementations in target subdirectories. The
+common algorithm calls a small virtual target interface; a target cannot
+override common selection, resource allocation or pipeline scheduling.
+
+BF16 remains a common semantic datatype. NVIDIA BF16 arithmetic requirements
+are a versioned, operator-scoped default resolved through target APIs, with
+BF16 inputs/output and FP32 accumulation. Preserve explicit stricter and old
+source contracts. H20 uses Hopper behavior plus its resolved profile under
+`sm_90a`; it does not receive an optimizer subclass. TPU is an independent
+future peer, with no required CUDA warp/CTA, SMEM/RF hierarchy, TMA/WGMMA or
+GPU-context type in the common interface. TPU implementation is not claimed.
+
+The intended normal O3 path must reproduce the selected reference CUDA without
+special BF16/compute, tile, TMA, producer or packed-store options. Pilot SIMT
+and large packed cooperative TMA/WGMMA are the best documented Open64 references
+under the proposed synchronized warm-invocation objective; G0 freezes exact
+products and evidence. The reference must not supply a workload-keyed winner.
+
+This is a documentation-only adoption before coding. The architecture convention
+and implementation direction are established; detailed APIs/model prerequisites
+and reference manifests still need the review gates below. No gate is closed
+by this PR. Current compiler defaults, formats, code and hardware qualification
+remain unchanged. Historical sections below preserve their original evidence
+and completion scope; their permanent bypass/forced-only architecture is not
+the forward implementation strategy.
+
+### H20 correction queue G0-G6
+
+| Gate / status | Action and ownership | Acceptance evidence | What the tools must summarize |
+| --- | --- | --- | --- |
+| G0 - open | Approve composed architecture-table fields, target-neutral interface/directory boundary, numerical policy compatibility, objective and pinned pilot/large reference manifests | Exact sources/profile/toolchain/selected products, documented archive gaps and shared/differing-attribute review; no new GPU claim | Existing artifact/manifest reports: reference identity, timing boundary, provenance, missing evidence and planned versus implemented capability. |
+| G1 - open | Extend common typed contraction characterization and precision binding; introduce only the approved interface/factory and Hopper implementation boundary, reusing current target-info services | FP32/BF16 semantic identity, default-policy and stricter/old-image cases, O-level/phase boundaries; synthetic non-NVIDIA provider exercises neutral context/execution/storage contracts | P0 `semantic.log`: source dtype/arithmetic/default policy and source lines. P1 `locality.log`: access/alias/reuse evidence. Existing target reports: exact description/profile/provider and refusals, never TPU support inferred from a mock. |
+| G2 - open | Adapt source-derived BF16 catalog members as ordinary common tile/fetch/compute/epilogue alternatives; one request-wide budget/cache owner | Complete detached SIMT/MMA candidates with no forced ladder, native allocations, shape-to-winner rule or invented timing | P6 `residency.log` and P7 `tile.log`: candidate lineage, datatype/representation/fragment differences, resource requirements, support and rejection reasons. |
+| G3 - open | Integrate common lifetime/event constraints and existing selected SIMT/WGMMA/TMA lowerers/verifiers under owning-phase transactions | Fixed-plan reference CUDA/host parity, independent address/numerical/protocol negatives, mapped before/after evidence and rollback; no automatic-selection claim yet | P8 `fetch-pipeline.log`: allocation, generation, copy visibility, MMA completion and release proof. Existing transformation report: actual selected WHIRL actions and source lines. |
+| G4 - open | Compose typed target service components, common work/resource/coverage and schedule-aware costs through one complete-plan selector | Common phase entry selects both references under O3/H20/sm_90a without recipe controls; justified analytical estimates are distinct from measured timing; unknowns and disagreement remain visible | P9 `physical-plan.log` and `tile.log`: every comparable complete cost, units/uncertainty, SIMT versus MMA, objective, explicit selected/fallback reason and unmodeled terms. |
+| G5 - open | Rejoin normal driver/phase routing, consume the selected common plan, then remove BF16-only detection, phase suppression and obsolete forced-option decisions after normal-path parity | Actual ordinary-command CUDA parity, same host contract, correct phase/scope trace, no production bypass callers, focused build/link/regression evidence; retained archives untouched | `optimization-summary.log` plus phase reports: common path reached, applied versus skipped phases, selected plan, actual transformations and bypass retirement. Report retired-option diagnostics explicitly. |
+| G6 - open | Reconcile accepted design/default/option documents and qualify changed native/GPU products as applicable through existing tools | Explicit offline/native/GPU dispositions, complete receipts and later paired H20 qualification; no historical result relabeled or fabricated calibration | P11 `feedback.log`: predicted versus observed evidence, profile applicability, calibration gaps and hardware status. `optimization-summary.log`: every G0-G6 and affected phase status. |
+
+P7.0-P7.11 remain jointly refined views through P8/P9, not irreversible local
+choices. Architecture tables describe facts; target methods refine constraints
+or realize a fixed plan; common services own total profitability and selection.
+Retain higher-level placement/partition context even for an identity partition;
+this correction implements neither distributed execution nor a TPU backend.
+
+Every listed phase log begins with `# What it summarizes:` and is derived from
+the existing option-controlled compact `.t` trace. Preserve raw traces, plan/PU/
+region/source/profile identities, independent `ir_b2a -st -src` before/after
+images and full diffs under the existing artifact policy. No new H20 trace
+authority, new backend library, persisted vtable or binary-layout change is
+authorized. No compiler build is needed to validate this documentation PR.
+
 ## Blackwell TMEM tiling design, 2026-12-07
 
 Adopt the [Blackwell TMEM multi-step design](AI-COMPILER-BLACKWELL-TMEM-TILING-DESIGN-v0.1.md)

@@ -86,6 +86,36 @@ only when the current task needs detail.
    demonstrated and documented.
 13. Follow the coding guidelines below for every touched file.
 
+## Semantic Generalization Before Repair
+
+This requirement applies to all compiler work, across source languages, domains,
+IRs, analyses, optimization phases, code generation, runtime interfaces, and
+targets. A failing case is evidence of a program-property class, not merely an
+isolated symptom to patch.
+
+1. Before implementing a fix, explicitly identify the governing language or
+   program semantics, analysis-derived attributes, or established architectural
+   contract. A testcase name, source spelling, or target name is not a cause.
+2. Examine related scenarios and explicitly identify their shared and differing
+   attributes before choosing the implementation. State the common invariant,
+   which differences require specialization, and a contrasting or boundary case
+   that limits the generalization. Similar syntax alone does not prove equivalent
+   semantics, and different syntax does not prove different semantics.
+3. Reuse or extend the existing component that owns the shared invariant. Do not
+   substitute cut-and-paste implementations, testcase-specific conditions, or a
+   target-local repair for missing shared semantics. Justify any separate path
+   by demonstrated semantic, ABI, resource, or phase-contract differences; do
+   not invent a broader abstraction without evidence either.
+4. Record a concise pre-implementation rationale covering the invariant, shared
+   and differing attributes, owning service, and intended validation. When the
+   evidence leaves architectural ownership or the abstraction boundary ambiguous,
+   bring the alternatives and recommendation to the user before committing to a
+   new path, representation, or ownership change.
+5. Validate representative members of the identified family, contrasting cases,
+   and relevant existing consumers, not only the original failure. If another
+   case contradicts the assumed common attributes, revisit the classification
+   and owning mechanism rather than accumulating one-case repairs.
+
 ## Commit-Ready Milestones
 
 1. End each completed coding milestone with focused validation, `git diff --check`,
