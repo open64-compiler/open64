@@ -7,6 +7,8 @@
 extern char *ABI_Name;
 extern char *ISA_Name;
 extern char *Processor_Name;
+// The parser writes INT32. Profile selection publishes the effective INT16 count.
+extern INT32 Requested_FPRs;
 extern INT16 Target_FPRs;
 extern BOOL Pure_ABI;
 extern BOOL Force_Memory_Dismiss;

@@ -2290,3 +2290,36 @@ only an explicit, fixed-prototype result pointer on an otherwise legal
 LP64 signature. The separate target ABI rules for memory-classified
 aggregates, ordinary scalar returns and RV32 keep their existing checks.
 WOPT and target instruction expansion have no changes in this batch.
+
+### RISC-V floating-point register budget, scalar -O3
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| `pr105666.c`, `pr111466.c`, `zba-adduw.c` raised SIGFPE during RV64GC/LP64D inner-loop fission. | RISC-V left Target_FPRs at zero. Shared LNO counted reserved registers as pressure and divided by zero when estimating spills. | Select the 32-register F/D budget with the ISA. The internal -TARG:fp_regs option accepts 16 or 32 on F/D profiles. All three emit RV64 objects at -O3. |
+| `zbs-bext-02.c` faults during loop unswitching. Disabling unswitching previously exposed the same divide by zero. | The phase-two early-exit helper can fall off a non-void function. Its separate register-model failure was masked by the first crash. | Open at default -O3. The budget change clears the second failure. Disabling unswitching alone now emits an object. |
+| The integer-only RV64IMAC/LP64 sum loop raises SIGFPE at -O3. | The ISA has zero FP registers. Shared LNO estimates spills using a zero divisor even without FP demand. | Open. Preserve the zero budget. The loop compiles through -O2 and at -O3 with fission disabled. |
+
+Focused OpenCTI compile-only replay with the merged develop baseline and
+the RISC-V target change produced 0/5 and 3/5 passes respectively. The
+four GCC fixtures used RV64GC/LP64D. The fifth case was a freestanding
+unsigned word reduction compiled for RV64IMAC/LP64. Phase controls are
+diagnostic replays and do not contribute to these totals.
+
+The same integer loop emitted an ELF64 soft-float object at -O3 with
+RV64GC/LP64. Holding the ABI fixed isolates the F/D profile difference.
+Backend replays accepted 16 and 32 on RV64GC, rejected 17 and rejected
+positive FP budgets on RV64IMAC. The shared parser warns and uses its
+default for an out-of-range request such as 33.
+
+### Scalar -O3 shared LNO register pressure and loop unswitching
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| The unsigned reduction in the integer-only RV64IMAC/LP64 control reached register estimation in inner-loop fission and raised SIGFPE. | The register model charged an FP pipeline reservation against a zero FP budget. The spill calculation divided by the number of live FP values, which was zero. The loop cost model had the same calculation. | Shared LNO discounts the FP reservation for a register class with no demand. Both models now use the same spill estimate for integer and FP pressure. The control compiles at -O3 with fission enabled. |
+| The saved bit-extraction loop crashed during the second loop-unswitching phase. | The early-exit helper fell through its BOOL contract for a loop-dependent index test and the caller lost the change indication on insertions. The failed profile ran through the unswitching code even after the preceding FP budget correction. | Reject index-dependent conditions before updating WHIRL. Return success only for an inserted exit and pass the result to the shared optimizer. The original scalar loop emits an RV64 object at -O3. |
+
+The five-case OpenCTI rerun at -O3 compiled all four GCC inputs and the
+integer-only reduction with loop fission and unswitching enabled. The
+three RV64GC cases recovered by the FP budget change still pass. This is a
+focused compile-only run. Vectors remain deferred. The MIPS and SL LNO paths
+use the same register and loop transformation source files.

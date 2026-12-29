@@ -110,8 +110,15 @@ static TARGET_ABI Default_ABI(INT isa)
   return RV64_Has_FD(isa) ? ABI_lp64d : ABI_lp64;
 }
 
-// Commit the ABI, pointer model and spill widths together. F/D spills depend on the
-// instruction set, independently of the ABI register convention.
+// Match the MIPS and SL budget choices, subject to the selected ISA.
+static BOOL Valid_FPR_Budget(BOOL has_fd)
+{
+  return Requested_FPRs == 0 ||
+         (has_fd && (Requested_FPRs == 16 || Requested_FPRs == 32));
+}
+
+// Validate the complete profile before publishing it to shared compiler phases.
+// The ISA determines FP capacity and spill widths even under a soft-float ABI.
 static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
 {
   const bool has_fd = RV64_Has_FD(isa);
@@ -125,6 +132,9 @@ static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
       (Target_ISA != TARGET_ISA_UNDEF && Target_ISA != isa)) {
     return FALSE;
   }
+  // A zero request means automatic. Zero effective FPRs is valid without F/D.
+  if (!Valid_FPR_Budget(has_fd)) return FALSE;
+  Target_FPRs = Requested_FPRs != 0 ? Requested_FPRs : (has_fd ? 32 : 0);
   Target_ABI = abi;
   Target_ISA = static_cast<TARGET_ISA>(isa);
   Target = TARGET_generic;
@@ -229,6 +239,12 @@ void Configure_Target(void)
   if (Processor_Name != NULL && strcmp(Processor_Name, "generic") != 0)
     ErrMsg(EC_Inv_TARG, "processor", Processor_Name);
   if (!Select_Target_Profile(!RISCV_Is_RV32_ISA(isa), isa, abi)) {
+    // A phase error alone would let the driver run without a selected target.
+    if (!Valid_FPR_Budget(RV64_Has_FD(isa))) {
+      ErrMsg(EC_Misc_User_Abort,
+             "Invalid -TARG:fp_regs: expected 16 or 32 on an F/D target");
+      return;
+    }
     ErrMsg(EC_Inv_TARG, "abi", Abi_Name(abi));
   }
 }
