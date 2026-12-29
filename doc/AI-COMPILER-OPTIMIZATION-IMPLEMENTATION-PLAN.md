@@ -56,7 +56,7 @@ the forward implementation strategy.
 | G2 - open | Adapt source-derived BF16 catalog members as ordinary common tile/fetch/compute/epilogue alternatives; one request-wide budget/cache owner | Complete detached SIMT/MMA candidates with no forced ladder, native allocations, shape-to-winner rule or invented timing | P6 `residency.log` and P7 `tile.log`: candidate lineage, datatype/representation/fragment differences, resource requirements, support and rejection reasons. |
 | G3 - open | Integrate common lifetime/event constraints and existing selected SIMT/WGMMA/TMA lowerers/verifiers under owning-phase transactions | Fixed-plan reference CUDA/host parity, independent address/numerical/protocol negatives, mapped before/after evidence and rollback; no automatic-selection claim yet | P8 `fetch-pipeline.log`: allocation, generation, copy visibility, MMA completion and release proof. Existing transformation report: actual selected WHIRL actions and source lines. |
 | G4 - open | Compose typed target service components, common work/resource/coverage and schedule-aware costs through one complete-plan selector | Common phase entry selects both references under O3/H20/sm_90a without recipe controls; justified analytical estimates are distinct from measured timing; unknowns and disagreement remain visible | P9 `physical-plan.log` and `tile.log`: every comparable complete cost, units/uncertainty, SIMT versus MMA, objective, explicit selected/fallback reason and unmodeled terms. |
-| G5 - open | Rejoin normal driver/phase routing, consume the selected common plan, then remove BF16-only detection, phase suppression and obsolete forced-option decisions after normal-path parity | Actual ordinary-command CUDA parity, same host contract, correct phase/scope trace, no production bypass callers, focused build/link/regression evidence; retained archives untouched | `optimization-summary.log` plus phase reports: common path reached, applied versus skipped phases, selected plan, actual transformations and bypass retirement. Report retired-option diagnostics explicitly. |
+| G5 - open | Rejoin normal driver/phase routing, consume the selected common plan, then execute the [mandatory BF16 bypass retirement checklist](#g5-mandatory-bf16-bypass-retirement-checklist) after normal-path parity | Every checklist item closed with evidence: actual ordinary-command CUDA parity, same host contract, correct phase/scope trace, no production bypass callers, focused build/link/regression evidence; retained archives untouched | `optimization-summary.log` plus phase reports: common path reached, applied versus skipped phases, selected plan, actual transformations and bypass retirement. Report retired-option diagnostics and checklist dispositions explicitly. |
 | G6 - open | Reconcile accepted design/default/option documents and qualify changed native/GPU products as applicable through existing tools | Explicit offline/native/GPU dispositions, complete receipts and later paired H20 qualification; no historical result relabeled or fabricated calibration | P11 `feedback.log`: predicted versus observed evidence, profile applicability, calibration gaps and hardware status. `optimization-summary.log`: every G0-G6 and affected phase status. |
 
 P7.0-P7.11 remain jointly refined views through P8/P9, not irreversible local
@@ -71,6 +71,96 @@ region/source/profile identities, independent `ir_b2a -st -src` before/after
 images and full diffs under the existing artifact policy. No new H20 trace
 authority, new backend library, persisted vtable or binary-layout change is
 authorized. No compiler build is needed to validate this documentation PR.
+
+### G5 mandatory BF16 bypass retirement checklist
+
+Status: **open; no item below is completed by this documentation change**.
+This is required G5 work, not optional cleanup deferred to G6. Complete G0-G4
+and accept ordinary-driver parity before deleting the production bypass;
+repeat the affected checks after deletion. The
+[detailed retirement contract](AI-COMPILER-H20-GENERAL-TILING-LOWERING-PLAN-v0.1.md#103-delete-decisions-preserve-legitimate-mechanisms)
+defines the same boundary: delete independent optimization decisions, not BF16
+support or legitimate target realization mechanisms.
+
+#### Entry and deletion inventory
+
+- [ ] G5-E1: Pin the accepted G0 reference manifests and G1-G4 evidence, including
+  the pilot SIMT and large packed cooperative TMA/WGMMA products, numerical
+  contracts, resolved H20 profile and complete common-plan selections. Prove
+  ordinary-driver parity before deleting the old path; fixed-plan injection or
+  forced-recipe output is not sufficient.
+- [ ] G5-E2: Record a bounded deletion/migration inventory of bypass symbols,
+  callers, option branches, build registrations and tests. Classify each as
+  delete, migrate to a named common/target owner, or retain with a justified
+  reusable contract. Trace reverse dependencies before removing shared APIs;
+  a BF16 filename or symbol prefix alone is not evidence of an obsolete path.
+
+#### Code and controls to remove
+
+- [ ] G5-D1: In `osprey/be/be/driver.cxx`, delete the BF16-only routing predicate
+  `BE_has_bf16_matmul()` and `bf16_cuda` branch once their bypass consumers are
+  removed. Delete the associated phase-disable block, including its changes to
+  `Run_*`, `VHO_DSL_Enable_WOPT` and `Emit_Global_Data`. Restore normal
+  driver-owned phase/scope processing; migrate still-required semantic or
+  target diagnostics to their proper owner rather than discarding checks.
+- [ ] G5-D2: Delete `Process_DSL_BF16_Gemm` and its checkpoint dispatch branch,
+  including bypass-only PU-context/pool setup and forced-request orchestration.
+  The driver retains ordinary PU lifetime management; common owning phases
+  create the selected WHIRL and existing emitters consume it.
+- [ ] G5-D3: Delete obsolete BF16 recipe-option ladders and independent
+  selection/fallback decisions, including the bypass's `gemm_compute` string
+  ladder and superseded request-driven selection in `dsl_bf16_plan_opt.*`.
+  Move reusable source-derived catalog entries into common candidate discovery;
+  do not replace the ladder with shape-to-winner rules or a hidden target hook.
+- [ ] G5-D4: Remove dead BF16-only plan wrappers, including
+  `DSL_BF16_FIXED_PLAN` / `DSL_BF16_FIXED_RECIPE` where common selected records
+  now replace them. Migrate legitimate callers and remove bypass-only helpers,
+  includes, source/build registrations and tests only after the inventory
+  proves them unused. No duplicate authoritative selected-plan representation
+  may remain solely to preserve the bypass.
+- [ ] G5-D5: Remove obsolete BF16-only recipe option branches/values or issue
+  explicit retirement diagnostics. Update their help, option documents and
+  affected tests. Preserve controls with legitimate other consumers; do not
+  delete a shared option wholesale or silently accept an ignored recipe.
+- [ ] G5-D6: Retain numerical conversions, descriptor/fragment construction,
+  TMA/WGMMA materializers, verifiers and architecture facts under their reviewed
+  common or target owners. They must accept the common selected plan, with no
+  independent profitability decision. Preserve BF16 inputs/output, FP32
+  accumulation, versioned NVIDIA default binding, explicit stricter contracts
+  and old-image semantics. Do not delete frozen reference or review archives.
+
+#### Exit criteria and required reports
+
+- [ ] G5-X1: After deletion, ordinary `openpy -O3` with the resolved H20 profile,
+  `gpu_arch=sm_90a` and normal CUDA output reproduces each frozen reference
+  `.cu` byte-for-byte under the approved parity rules, with matching host
+  allocation/movement/launch obligations. No special compute, tile, TMA,
+  producer, packed-store or experimental-acceptance recipe option is required.
+- [ ] G5-X2: Independently reopen before/after `.B` images using
+  `ir_b2a -st -src`; retain `.T`, raw WHIRL/CUDA diffs and selected-plan reports.
+  Prove the complete selected semantics live in WHIRL, not emitter inference,
+  and retain numerical, address, storage/event and rollback verification.
+- [ ] G5-X3: Retain a source/caller/build audit proving the named production
+  bypass is gone and no renamed equivalent remains reachable. Normal driver
+  traces must show the proper phase order, optimization-level and PU ownership,
+  with no dtype-triggered phase suppression or checkpoint shortcut.
+- [ ] G5-X4: Pass impact-selected native, driver, option-diagnostic, build/link
+  and regression checks for the changed consumers. Include ordinary BF16 and
+  FP32 paths, lower optimization levels, explicit stricter/old-image contracts,
+  rejected target/resource cases and retained legal fallback behavior. Record
+  exact commands, outcomes and any blockers; do not substitute a source audit
+  for execution of the affected tests.
+- [ ] G5-X5: Existing `.t`-derived `tile.log`, applicable phase reports and
+  `optimization-summary.log` summarize the common path, candidate costs and
+  selection reason, actual WHIRL actions, deleted/migrated/retained inventory,
+  retired-option diagnostics and every G5 checklist disposition with evidence
+  paths. Keep each log's `# What it summarizes:` first line and preserve raw
+  traces, source lines, identities, receipts and immutable reference artifacts.
+- [ ] G5-X6: Close G5 only when every item above has evidence; any unresolved
+  bypass caller, parity difference or required regression leaves G5 open.
+  Report offline/native evidence separately from GPU correctness, timing and
+  calibration. G6 hardware qualification remains a separate gate, not a reason
+  to defer proven compiler-side bypass retirement or claim unmeasured results.
 
 ## Blackwell TMEM tiling design, 2026-12-07
 
