@@ -52,12 +52,15 @@ DSL_TARGET_HOOKS
   +-- DSL_TPU_TARGET_HOOKS                    future independent peer
 ```
 
-The proposed description rows live beneath
-`osprey/common/targ_info/access/NVIDIA/` and, later, `TPU/`, behind the existing
-common queries. The initial semantic-planning interface/factory and common
-algorithm remain in their backend owner, `osprey/be/vho`; specialized API
-implementations live in `be/vho/NVIDIA/` and, later, `be/vho/TPU/`. The detailed
-plan's directory sketch does not authorize immediate wholesale file relocation.
+Keep additional descriptions beside the existing
+`osprey/common/targ_info/isa/<BUILD_TARGET_DIR>/`, `abi/<BUILD_TARGET_DIR>/` and
+`proc/<BUILD_TARGET_DIR>/` tables, behind shared queries in `targ_info/access`.
+Current AI rows are in `access/dsl_memory_hierarchy.cxx` and
+`access/dsl_compute_profile.cxx`; consolidate specialized values into the
+configured target description family rather than duplicate authoritative data.
+The initial semantic-planning interface/factory and common algorithm remain
+in `osprey/be/vho`; specialized APIs live in `be/vho/NVIDIA/` and, later,
+`be/vho/TPU/`. This does not authorize wholesale file relocation.
 
 Virtual methods resolve target numerical requirements, refine compatible
 compute/layout/event constraints, describe instruction-specific work, supply
@@ -65,12 +68,31 @@ service components, materialize a selected operation and verify it. Identical
 description access is nonvirtual. There is no virtual `Optimize`, `Select_plan`,
 `Allocate_storage`, `Schedule_pipeline` or `Emit_CUDA` replacement.
 
-A driver/request-owned immutable target-neutral context binds the exact
-implementation and data. Planning calls do not mutate native IR. Selected
+A driver/request-owned immutable target-neutral context binds exact data and
+supported in-family behavior. The configured output target determines which
+family implementation is linked; a profile cannot switch between NVIDIA and
+TPU. Planning calls do not mutate native IR. Selected
 realization borrows the owner's established PU inside its transaction; no
 target method switches PU or reopens search. Ordinary status/diagnostics and
 existing backend/DSO contracts apply; no runtime plugin ABI, persisted vtable,
 new RTTI requirement or cross-library exception protocol is introduced.
+
+### Separate compiler configurations
+
+Build NVIDIA and TPU compilers separately, as with existing RISC-V and x86
+output targets. Reuse `configure.ac`, `BUILD_TARGET`/`BUILD_TARGET_DIR`, target-info
+generation, backend source selection and phase/library installation paths.
+The build host is not the output target. Within a NVIDIA build, `sm_90a` and
+the resolved H20 profile select supported ISA/device variants, not a vendor.
+
+The existing make setup recognizes `NVISA`, with ISA/ABI/processor directories;
+the configure output-target switch still needs reviewed accelerator wiring.
+TPU registration is future work. Exact new triplets and any necessary NVIDIA
+alias require review. Do not infer modern H20 support from legacy dummy
+scheduling tables or use CPU cache defaults as GPU facts. G1 must prove table/
+header/phase identity, link isolation, wrong-family diagnostics and preservation
+of existing RISC-V/x86 configuration behavior. No build scripts change in this
+documentation PR.
 
 ## 4. TPU Is An Independent Target
 

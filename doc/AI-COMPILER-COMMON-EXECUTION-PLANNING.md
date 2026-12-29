@@ -17,6 +17,12 @@ event scheduling, aggregate profitability and selection. BF16 shared datatype
 traits remain common, with target-specific operation guarantees. H20 selects a
 Hopper implementation and resolved profile, not a new optimizer subclass.
 
+NVIDIA and TPU are separate configured output-target compiler builds. Reuse
+existing configure/build/target-info source selection and keep additional
+description data beside the existing ISA/ABI/processor tables. Only the selected
+family's implementation is linked; architecture/profile selection cannot load
+another vendor. An x86 build host is distinct from a NVIDIA output target.
+
 TPU is an independent next target, not NVIDIA-derived. Common views must not
 require a CUDA warp/CTA, an HBM/SMEM/RF hierarchy, TMA/WGMMA, a GPU-named context
 or CUDA output. A synthetic non-NVIDIA provider tests this boundary without

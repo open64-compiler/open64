@@ -9,6 +9,14 @@ and architecture-specific API implementations in target subdirectories. The
 common algorithm calls a small virtual target interface; a target cannot
 override common selection, resource allocation or pipeline scheduling.
 
+Use separate configured NVIDIA and TPU compiler builds, not a runtime vendor
+switch. Reuse `configure.ac`, `BUILD_TARGET`/`BUILD_TARGET_DIR`, existing target-
+info generators and backend source/phase installation selection. Keep added
+descriptions beside `targ_info/isa`, `abi` and `proc` target tables; common
+`access` APIs remain the queries. The current make setup recognizes legacy
+NVISA; accelerator configure registration and TPU support are still to be
+implemented. Virtual APIs are contracts within the configured target build.
+
 BF16 remains a common semantic datatype. NVIDIA BF16 arithmetic requirements
 are a versioned, operator-scoped default resolved through target APIs, with
 BF16 inputs/output and FP32 accumulation. Preserve explicit stricter and old
@@ -36,7 +44,7 @@ the forward implementation strategy.
 | Gate / status | Action and ownership | Acceptance evidence | What the tools must summarize |
 | --- | --- | --- | --- |
 | G0 - open | Approve composed architecture-table fields, target-neutral interface/directory boundary, numerical policy compatibility, objective and pinned pilot/large reference manifests | Exact sources/profile/toolchain/selected products, documented archive gaps and shared/differing-attribute review; no new GPU claim | Existing artifact/manifest reports: reference identity, timing boundary, provenance, missing evidence and planned versus implemented capability. |
-| G1 - open | Extend common typed contraction characterization and precision binding; introduce only the approved interface/factory and Hopper implementation boundary, reusing current target-info services | FP32/BF16 semantic identity, default-policy and stricter/old-image cases, O-level/phase boundaries; synthetic non-NVIDIA provider exercises neutral context/execution/storage contracts | P0 `semantic.log`: source dtype/arithmetic/default policy and source lines. P1 `locality.log`: access/alias/reuse evidence. Existing target reports: exact description/profile/provider and refusals, never TPU support inferred from a mock. |
+| G1 - open | Extend common typed characterization/precision and the approved interface/factory; wire separate configured-family tables and implementations through current build/target-info services | FP32/BF16/default/stricter/old-image and O-level cases; isolated build/host/output-family identities, source/header/phase/link checks, wrong-family rejection, existing RISC-V/x86 controls and synthetic non-NVIDIA interface tests | P0 `semantic.log`: source dtype/arithmetic/default policy and source lines. P1 `locality.log`: access/alias/reuse evidence. Existing target/build reports: configured family, exact table/profile/provider/phase paths and refusals; a mock never establishes TPU support. |
 | G2 - open | Adapt source-derived BF16 catalog members as ordinary common tile/fetch/compute/epilogue alternatives; one request-wide budget/cache owner | Complete detached SIMT/MMA candidates with no forced ladder, native allocations, shape-to-winner rule or invented timing | P6 `residency.log` and P7 `tile.log`: candidate lineage, datatype/representation/fragment differences, resource requirements, support and rejection reasons. |
 | G3 - open | Integrate common lifetime/event constraints and existing selected SIMT/WGMMA/TMA lowerers/verifiers under owning-phase transactions | Fixed-plan reference CUDA/host parity, independent address/numerical/protocol negatives, mapped before/after evidence and rollback; no automatic-selection claim yet | P8 `fetch-pipeline.log`: allocation, generation, copy visibility, MMA completion and release proof. Existing transformation report: actual selected WHIRL actions and source lines. |
 | G4 - open | Compose typed target service components, common work/resource/coverage and schedule-aware costs through one complete-plan selector | Common phase entry selects both references under O3/H20/sm_90a without recipe controls; justified analytical estimates are distinct from measured timing; unknowns and disagreement remain visible | P9 `physical-plan.log` and `tile.log`: every comparable complete cost, units/uncertainty, SIMT versus MMA, objective, explicit selected/fallback reason and unmodeled terms. |
