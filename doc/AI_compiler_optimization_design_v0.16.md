@@ -59,8 +59,27 @@ Current AI rows are in `access/dsl_memory_hierarchy.cxx` and
 `access/dsl_compute_profile.cxx`; consolidate specialized values into the
 configured target description family rather than duplicate authoritative data.
 The initial semantic-planning interface/factory and common algorithm remain
-in `osprey/be/vho`; specialized APIs live in `be/vho/NVIDIA/` and, later,
-`be/vho/TPU/`. This does not authorize wholesale file relocation.
+in `osprey/be/vho`. Specialized VHO APIs use the existing `NVISA` target key:
+
+```text
+be/vho/
+    common planning and dsl_target_hooks.h
+    NVISA/
+        shared NVIDIA API implementation/helpers
+        HOPPER/       Hopper behavior and selected WHIRL realization
+        BLACKWELL/    sibling behavior, not Hopper-derived
+    TPU/              independent configured target
+```
+
+Do not create a parallel `be/vho/NVIDIA/` tree or an H20 optimizer directory.
+H20 is a device/resource profile used by the Hopper specialization. Only
+genuinely common behavior belongs in the shared NVIDIA base; neither Hopper
+nor Blackwell inherits from the other. This does not authorize wholesale file
+relocation or claim any proposed directory/class is implemented.
+
+VHO-owned target constraints and selected WHIRL realization stay under VHO.
+Native instruction/OP expansion stays in CG, and CUDA spelling stays in
+`whirl2c`; target identity alone is not a reason to move those services.
 
 Virtual methods resolve target numerical requirements, refine compatible
 compute/layout/event constraints, describe instruction-specific work, supply

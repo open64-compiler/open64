@@ -51,6 +51,9 @@ newly executed or authenticated GPU results.
 8. Build NVIDIA-targeting and TPU-targeting compilers separately through the
    existing compiler configuration/target mechanism, like RISC-V and x86-64.
    Keep new architecture data beside existing ISA/processor descriptions.
+9. Keep VHO-owned specialized APIs in `be/vho/NVISA/`, with `HOPPER/` and
+   `BLACKWELL/` as sibling implementation subdirectories. H20 remains a device
+   profile using Hopper behavior; TPU is an independent `be/vho/TPU/` target.
 
 ### 1.2 What this draft proposes
 
@@ -247,12 +250,28 @@ osprey/be/vho/
     dsl_target_hooks.h            proposed abstract backend target interface
     dsl_target_factory.cxx        configured-family binding, not runtime vendor selection
     dsl_*_opt.cxx                 existing common optimization services
-    NVIDIA/                       proposed specialized API implementations
-        dsl_nvidia_target.*       genuinely shared NVIDIA behavior
-        dsl_hopper_target.*       Hopper behavior and selected realization
-        dsl_blackwell_target.*    future distinct behavior, when qualified
+    NVISA/                        existing NVIDIA configured-target identity
+        dsl_nvisa_target.*        genuinely shared NVIDIA behavior
+        HOPPER/
+            dsl_hopper_target.*   Hopper behavior and selected realization
+        BLACKWELL/
+            dsl_blackwell_target.*  sibling specialization, when qualified
     TPU/                          future peer implementation, not NVIDIA-derived
 ```
+
+`NVISA` is the existing build/directory key; do not introduce `be/vho/NVIDIA/`
+as a second target tree or create `H20/` or BF16 optimizer directories. The
+class names may describe the NVIDIA family without adding a new build identity.
+
+| Responsibility | Proposed owner/location |
+| --- | --- |
+| Common candidate composition, allocation/lifetime/event planning and selection | Existing common `be/vho` algorithm/services |
+| Shared NVIDIA numerical/representation helpers and target API implementation | `be/vho/NVISA/`, only for demonstrated common behavior |
+| Hopper descriptors, WGMMA fragments, completion and selected WHIRL realization | `be/vho/NVISA/HOPPER/` |
+| Blackwell-specific compute, TMEM lifetime/allocation and completion realization | `be/vho/NVISA/BLACKWELL/`, sibling of Hopper, not its subclass |
+| H20 capacities, visible resources, budgets and performance evidence | Resolved device/profile and adjacent `targ_info` description data, not a VHO optimizer subclass |
+| TPU-specific VHO constraints and selected realization | Independent configured `be/vho/TPU/` implementation, not NVIDIA-derived |
+| Native instruction/OP expansion and final CUDA spelling | Existing CG target implementation and `whirl2c`, respectively; not moved into VHO merely because they target NVIDIA |
 
 These paths describe the initial VHO-owned semantic-planning service, not an
 instruction to relocate every existing file. LNO/WOPT keep their analysis and
@@ -277,7 +296,7 @@ DSL_TARGET_HOOKS                      abstract target behavior interface
   +-- DSL_NVIDIA_TARGET_HOOKS         abstract shared NVIDIA implementation
   |     +-- DSL_NVIDIA_HOPPER_TARGET_HOOKS
   |     |       H20 selected by immutable description + resolved profile
-  |     +-- DSL_NVIDIA_BLACKWELL_TARGET_HOOKS   future, if behavior differs
+  |     +-- DSL_NVIDIA_BLACKWELL_TARGET_HOOKS   future sibling, when qualified
   +-- DSL_TPU_TARGET_HOOKS                    future independent peer
 ```
 
@@ -286,7 +305,10 @@ retain existing phase entries and services rather than introduce another
 monolithic manager. It must not duplicate those services under a new class.
 
 There is no `H20_PLANNER`, `BF16_PLANNER` or `NVIDIA_BF16_TARGET` subclass.
-Blackwell does not inherit Hopper's accumulator or completion assumptions.
+Hopper and Blackwell share only their genuinely common NVIDIA base/helpers.
+Neither derives from the other; Blackwell does not inherit Hopper's accumulator
+or completion assumptions. H20 profile changes alone do not change this class
+hierarchy or select a separate planning algorithm.
 Future descendants are not created as empty success-returning stubs: each
 requires a reviewed behavioral difference and implementation support contract.
 
@@ -583,7 +605,7 @@ supplied through existing records without creating new WHIRL operators.
 | A6 | F32 readiness and BF16 shadow costs do not provide one complete comparable production cost boundary | Factor shared work/resource/coverage derivation; use typed scalar/tensor services and event-derived exposed waiting with explicit uncertainty | One complete cost comparison accounts for pilot underfill and large-panel reuse; unknown terms cannot win or be silently set to zero. |
 | A7 | The BF16 driver checkpoint disables ordinary phases and rejects hierarchy/joint/P8 controls | Rejoin ordinary phase dispatch and source/device ownership; retain the driver only for context/lifetime/publication services | A BF16 descriptor no longer selects a replacement pipeline; source canonicalization and applicable analyses demonstrably run. |
 | A8 | Current parity gates preserve local products but do not prove general-framework selection | Add architecture-conformance evidence alongside CUDA/native/numerical parity; trace one selected plan through every relevant boundary | Both precisions use common characterization/selection services; target callbacks only refine or realize the selected plan. |
-| A9 | Target description values and specialized behavior are not separated by one reviewed retargeting/build boundary | Adopt sections 4.1-4.7: co-located ISA/processor descriptions, one common algorithm, and virtual implementations linked by configured output family | NVIDIA/TPU are separate configured compilers; H20 uses Hopper behavior plus its profile, with no board-specific optimizer, runtime vendor switch or replacement for common selection. |
+| A9 | Target description values and specialized behavior are not separated by one reviewed retargeting/build boundary | Adopt sections 4.1-4.7: co-located target data and VHO `NVISA/HOPPER` / `NVISA/BLACKWELL` sibling specializations linked by configured family | Separate NVIDIA/TPU compilers, H20 as a Hopper device profile, no `vho/NVIDIA` duplicate tree, board optimizer, runtime vendor switch or replacement for common selection. |
 | A10 | GPU-named context and CUDA-specific execution/storage fields can leak into purportedly common interfaces | Provide target-neutral context/plan views over existing records and isolate NVIDIA projections; use TPU as the next architectural boundary test | A synthetic non-NVIDIA provider exercises common planning without mandatory CUDA enums, warp/CTA topology, SMEM/RF hierarchy or TMA/WGMMA events. No TPU support is falsely claimed. |
 
 These are backend planning/API augmentations unless review demonstrates a need
@@ -660,7 +682,7 @@ HBT, GPU or automatic-selection qualification gate.
 | Gate | Work and bounded starting locations | Exit evidence |
 | --- | --- | --- |
 | G0 reference and architecture approval | Freeze section 2 references and objective; review the three retargeting abstractions, class/directory boundary, numerical default and A1-A10. Use H20 tracker/HBT archives without rerunning expensive suites | Approved reference manifests, archive gaps, old/new policy distinction, architecture-table fields and target-neutral interface/ownership contract. |
-| G1 typed semantic admission / numerical APIs | Extend common characterization/precision and target queries; add the approved interface/factory and configured-family source/table selection, no BF16 driver | FP32/BF16/default/old-image/strict cases, mapped preservation, O-level boundaries, build/host/target isolation, wrong-family refusal, link closure and synthetic non-NVIDIA interface checks. |
+| G1 typed semantic admission / numerical APIs | Extend common characterization/precision and target queries; bind VHO `NVISA` APIs with Hopper/Blackwell sibling placement, H20 profile data and independent TPU configuration, no BF16 driver | Typed/policy/image/O-level cases, sibling inheritance and module ownership checks, H20 data-versus-behavior distinction, configured source/table/link isolation, wrong-family refusal and synthetic non-NVIDIA tests. |
 | G2 complete candidate construction | Adapt `dsl_bf16_plan_opt.*` source-derived catalog and common tile/fetch/compute/epilogue joins; supply ordinary SIMT and MMA alternatives | Detached, compatible complete candidates; no forced-request dependence, native allocations, per-benchmark policy or timing invention. |
 | G3 storage/event and target lowering conformance | Reuse existing SIMT/WGMMA materializers and verifiers, extending their plan inputs instead of copying algorithms; integrate common lifetime/event proof | Fixed-plan pilot and large reference CUDA parity, exact host obligations, independent numerical/address/protocol oracles and failure/rollback tests. This alone does not prove automatic selection. |
 | G4 common automatic selection | Integrate typed work, resource, coverage, epilogue and schedule-aware costs with one budget/selector owner; pin required model evidence | The common phase entry under O3 controls, resolved H20 profile and sm_90a selects each reference with complete explanations, without special recipe options. This is phase-level evidence; G5 proves normal driver routing. Disagreement reports are reviewed rather than patched by shape. |
@@ -741,8 +763,9 @@ deleting production code does not authorize deleting review archives.
 5. Approve the three retargeting abstractions, directory convention and small
    virtual hierarchy in section 4. BF16 traits and H20 resource differences
    are data; a derived class requires a demonstrated behavioral difference.
-   Confirm TPU as an independent next target, with no NVIDIA-only contract in
-   the common interface and no implementation claim from a synthetic test.
+   Use `be/vho/NVISA/HOPPER/` and `BLACKWELL/` as siblings, H20 as a device
+   profile and TPU as an independent next target. No NVIDIA-only common
+   contract or TPU implementation claim follows from a synthetic test.
 6. Review the configured NVISA/NVIDIA versus TPU target mapping, description
    co-location, exact configure spellings and host-dispatch handoff in section
    4.7. Separate target builds are required; the factory is not a vendor loader.

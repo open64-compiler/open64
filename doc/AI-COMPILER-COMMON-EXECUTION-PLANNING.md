@@ -23,6 +23,12 @@ description data beside the existing ISA/ABI/processor tables. Only the selected
 family's implementation is linked; architecture/profile selection cannot load
 another vendor. An x86 build host is distinct from a NVIDIA output target.
 
+VHO-specific NVIDIA APIs belong in `be/vho/NVISA/`, with `HOPPER/` and
+`BLACKWELL/` as sibling specializations sharing only genuine common helpers.
+H20 remains a device profile for Hopper; TPU remains independent in
+`be/vho/TPU/`. No second `be/vho/NVIDIA/` or H20 optimizer tree is introduced.
+CG instruction expansion and `whirl2c` spelling keep their existing owners.
+
 TPU is an independent next target, not NVIDIA-derived. Common views must not
 require a CUDA warp/CTA, an HBM/SMEM/RF hierarchy, TMA/WGMMA, a GPU-named context
 or CUDA output. A synthetic non-NVIDIA provider tests this boundary without
