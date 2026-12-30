@@ -1,0 +1,906 @@
+{
+  "audit_version": "0.1",
+  "evidence_kind": "bounded_static_source_audit_not_runtime_leak_certification",
+  "baseline_commit": "0b59af3cfddd7cd97dd8e8f4489cfe2e168aabf0",
+  "report": "AI-COMPILER-DSL-MEMORY-OWNERSHIP-AUDIT-v0.1.md",
+  "scope": "MP-MEM1-A; compiler-process DSL ownership; no implementation change",
+  "governing_invariant": "Ownership, borrow expiry and cleanup are allocator-independent; pools implement reclamation, not semantic lifetime or rollback.",
+  "milestone_status": {
+    "MP-MEM1-A": "bounded_review_recorded",
+    "MP-MEM1": "open_remaining_coverage",
+    "MP-MEM2": "awaiting_architectural_review",
+    "MP-MEM3": "not_started"
+  },
+  "sources": {
+    "allocator": {
+      "path": "osprey/common/util/memory.c",
+      "ranges": [
+        [
+          1303,
+          1321
+        ]
+      ],
+      "sha256": "1b36c189bd716a2632f2e39751521af6e95e4a780e412dc65cccafa76ddf9970",
+      "physical_lines": 2368
+    },
+    "cxx_allocator": {
+      "path": "osprey/common/util/cxx_memory.cxx",
+      "ranges": [
+        [
+          126,
+          155
+        ]
+      ],
+      "sha256": "1698092dbbdd90192572fa1aaa82abe012ec71c1f74d1550232703fcf6b66e9f",
+      "physical_lines": 155
+    },
+    "pool_scopes": {
+      "path": "osprey/common/util/mempool.h",
+      "ranges": [
+        [
+          715,
+          805
+        ]
+      ],
+      "sha256": "cf36bbe2e12ec60a32a9a8d641b9301b6ae36b4329e1f3128eab743874af1961",
+      "physical_lines": 808
+    },
+    "pool_allocator": {
+      "path": "osprey/common/util/mempool_allocator.h",
+      "ranges": [
+        [
+          43,
+          99
+        ]
+      ],
+      "sha256": "47a50e5ac2dfdcfaadd4499ec5b29adf02702879dcc643803ed8703b496f98a7",
+      "physical_lines": 105
+    },
+    "cxx_delete": {
+      "path": "osprey/common/util/cxx_memory.h",
+      "ranges": [
+        [
+          178,
+          195
+        ]
+      ],
+      "sha256": "24eaeb9d200e449ed702b80ace419c9f72faf405e53fcf1772bd3d73cbffd3a6",
+      "physical_lines": 275
+    },
+    "wn_pool": {
+      "path": "osprey/common/com/wn.cxx",
+      "ranges": [
+        [
+          371,
+          405
+        ],
+        [
+          615,
+          630
+        ]
+      ],
+      "sha256": "19cb4aa8b627c2aea6e618bca84326d88d6ec4daaae6dea51369fb847832e787",
+      "physical_lines": 5152
+    },
+    "wn_map": {
+      "path": "osprey/common/com/wn_map.cxx",
+      "ranges": [
+        [
+          132,
+          175
+        ],
+        [
+          183,
+          201
+        ],
+        [
+          331,
+          356
+        ]
+      ],
+      "sha256": "cbb64270401519f9fdef9e4a134d445ca35278b81098b18b5a5348e1cd0a6c79",
+      "physical_lines": 521
+    },
+    "scope": {
+      "path": "osprey/common/com/symtab.cxx",
+      "ranges": [
+        [
+          4668,
+          4722
+        ]
+      ],
+      "sha256": "0dc0f28dfede57f06d9d33a01d7f2e04dcea895548fac6a0de00c01bc50cd5e6",
+      "physical_lines": 5146
+    },
+    "saved_scope": {
+      "path": "osprey/common/com/pu_info.cxx",
+      "ranges": [
+        [
+          388,
+          441
+        ]
+      ],
+      "sha256": "20d69f6dfb96f76f33eda68ee7d9e6aaa8d9b2dfdc07e1813cfc3be7ff4500b1",
+      "physical_lines": 497
+    },
+    "native_release": {
+      "path": "osprey/common/com/ir_bread.cxx",
+      "ranges": [
+        [
+          2052,
+          2065
+        ],
+        [
+          2111,
+          2123
+        ]
+      ],
+      "sha256": "06d77bb543b217d8b978ff73c1845a64cd423ad22278a036949aec830068a2c8",
+      "physical_lines": 2135
+    },
+    "driver": {
+      "path": "osprey/be/be/driver.cxx",
+      "ranges": [
+        [
+          2390,
+          2420
+        ],
+        [
+          2795,
+          2840
+        ],
+        [
+          2980,
+          3073
+        ],
+        [
+          3086,
+          3190
+        ],
+        [
+          3813,
+          3823
+        ],
+        [
+          4038,
+          4043
+        ]
+      ],
+      "sha256": "44f77ec6f3a788daf3196b3127ac5c3b9817b767800b3a6dc7abb9590ba2f2c1",
+      "physical_lines": 4058
+    },
+    "lower": {
+      "path": "osprey/be/vho/dsl_lower.cxx",
+      "ranges": [
+        [
+          2360,
+          2432
+        ],
+        [
+          3585,
+          3635
+        ],
+        [
+          4234,
+          4328
+        ],
+        [
+          4333,
+          4375
+        ],
+        [
+          4845,
+          4858
+        ],
+        [
+          4995,
+          5007
+        ],
+        [
+          5037,
+          5353
+        ]
+      ],
+      "sha256": "b66d830868f10fe8dffee00141d7321752e2fa45c1ed9464ebc94a8eb2820724",
+      "physical_lines": 5648
+    },
+    "compare": {
+      "path": "osprey/be/com/wn_compare.cxx",
+      "ranges": [
+        [
+          1,
+          107
+        ]
+      ],
+      "sha256": "5a421bc373c350f0ba0e002e2895fa852f7f83b94ed39c132efa118c5599f7b9",
+      "physical_lines": 107
+    },
+    "control": {
+      "path": "osprey/be/com/dsl_tensor_control_snapshot.cxx",
+      "ranges": [
+        [
+          137,
+          164
+        ]
+      ],
+      "sha256": "65defe367786a43ac52b78f7c52455f3df1dda655d21760e51a7efd536574841",
+      "physical_lines": 337
+    },
+    "graph": {
+      "path": "osprey/be/vho/dsl_tensor_evolution.cxx",
+      "ranges": [
+        [
+          160,
+          188
+        ]
+      ],
+      "sha256": "3f82d573235a627ab51935041f513680057b06d33c5cd478172340cc9e54eba8",
+      "physical_lines": 977
+    },
+    "facts": {
+      "path": "osprey/be/vho/dsl_tensor_analysis.cxx",
+      "ranges": [
+        [
+          242,
+          276
+        ]
+      ],
+      "sha256": "b3827b946335f4932750aa0a32a744c987efdb5d0a94926d4c856d89bd322201",
+      "physical_lines": 562
+    },
+    "locality": {
+      "path": "osprey/be/vho/dsl_tensor_locality.cxx",
+      "ranges": [
+        [
+          196,
+          231
+        ]
+      ],
+      "sha256": "2d2c8ceef8ebe985deecaf43be9818eaa468bd439523c89233197490b75c91ca",
+      "physical_lines": 523
+    },
+    "context": {
+      "path": "osprey/be/vho/dsl_opt_plan.cxx",
+      "ranges": [
+        [
+          395,
+          436
+        ]
+      ],
+      "sha256": "7947fd0f700cf1762cfa116dea640d9d18db81d5b16c05c45c68628c65fdc03e",
+      "physical_lines": 1045
+    },
+    "tile": {
+      "path": "osprey/be/vho/dsl_tile_candidate_opt.cxx",
+      "ranges": [
+        [
+          1290,
+          1351
+        ],
+        [
+          1358,
+          1420
+        ]
+      ],
+      "sha256": "75d27a2181e262569b3fb62891dbbc5245148b97e6d08cf1a1834b6fe7de3eff",
+      "physical_lines": 1781
+    },
+    "fetch": {
+      "path": "osprey/be/vho/dsl_fetch_pipeline_opt.cxx",
+      "ranges": [
+        [
+          1050,
+          1123
+        ],
+        [
+          1126,
+          1184
+        ]
+      ],
+      "sha256": "4d5cd6388132a965ad0520025ac7497945c96c7a253641bd28fc333f77a35ea6",
+      "physical_lines": 1554
+    },
+    "physical": {
+      "path": "osprey/be/vho/dsl_physical_plan_opt.cxx",
+      "ranges": [
+        [
+          450,
+          510
+        ],
+        [
+          513,
+          583
+        ]
+      ],
+      "sha256": "0a6cbc66e709d2ee322553d5146847ce6af481563f198162d0e6f3474d7df9f6",
+      "physical_lines": 804
+    },
+    "fusion": {
+      "path": "osprey/be/vho/dsl_fusion_candidate_opt.cxx",
+      "ranges": [
+        [
+          893,
+          937
+        ]
+      ],
+      "sha256": "40225f5eb2688a211a41602389f7d046af3e9aad5d6e4bbdc13123552cbe9bf5",
+      "physical_lines": 1274
+    },
+    "layout": {
+      "path": "osprey/be/vho/dsl_layout_candidate_opt.cxx",
+      "ranges": [
+        [
+          510,
+          548
+        ]
+      ],
+      "sha256": "c68847c95ad369c0bfd022b029f30496e945cbcd8b363470c6f38d9b940675a7",
+      "physical_lines": 1000
+    },
+    "distributed": {
+      "path": "osprey/be/vho/dsl_distributed_candidate_opt.cxx",
+      "ranges": [
+        [
+          658,
+          695
+        ]
+      ],
+      "sha256": "7ee262446e65ce4da2e207f03ccc7d6ae96c5a775480961f7e6e101450e164c6",
+      "physical_lines": 1173
+    },
+    "residency": {
+      "path": "osprey/be/vho/dsl_residency_candidate_opt.cxx",
+      "ranges": [
+        [
+          404,
+          441
+        ]
+      ],
+      "sha256": "3f49395e2866ffdd3bf67cc7781c435e5a0f70cb476599ba000a4edcacb872a5",
+      "physical_lines": 729
+    },
+    "runtime": {
+      "path": "osprey/be/vho/dsl_runtime_variant_opt.cxx",
+      "ranges": [
+        [
+          331,
+          368
+        ]
+      ],
+      "sha256": "2a368165329ce18599374d306eeec642773ad6ab0efbc9ba9294ba216fd67a0c",
+      "physical_lines": 900
+    },
+    "feedback": {
+      "path": "osprey/be/vho/dsl_telemetry_feedback_opt.cxx",
+      "ranges": [
+        [
+          92,
+          131
+        ]
+      ],
+      "sha256": "ced02b7781f687ddab26cb9d5e2e58adec4d240533acc86176b85d3b43436740",
+      "physical_lines": 513
+    },
+    "accumulation": {
+      "path": "osprey/be/vho/dsl_accumulation_opt.cxx",
+      "ranges": [
+        [
+          49,
+          126
+        ],
+        [
+          253,
+          285
+        ]
+      ],
+      "sha256": "40298eefbeafefe6423d267f2a69f08545b220cb66e46a1e913040e5e84055ea",
+      "physical_lines": 285
+    },
+    "tile_ir": {
+      "path": "osprey/be/vho/dsl_tile_candidate.cxx",
+      "ranges": [
+        [
+          312,
+          343
+        ]
+      ],
+      "sha256": "c41910f3b7680d50638d3f183d9b15100dc350668c485dfbee559dac9df3081b",
+      "physical_lines": 474
+    },
+    "fetch_ir": {
+      "path": "osprey/be/vho/dsl_fetch_pipeline.cxx",
+      "ranges": [
+        [
+          371,
+          405
+        ]
+      ],
+      "sha256": "02751439aa0f7b1ed59e623f24834ea0baa91df4608e2d42df1ae7ff7612fef6",
+      "physical_lines": 588
+    },
+    "physical_ir": {
+      "path": "osprey/be/vho/dsl_physical_plan.cxx",
+      "ranges": [
+        [
+          176,
+          206
+        ]
+      ],
+      "sha256": "8509418853af1e775970f4599583b09f1b33abdd6ffa7f06e27c2ad71b912e77",
+      "physical_lines": 465
+    },
+    "region": {
+      "path": "osprey/be/com/dsl_region.cxx",
+      "ranges": [
+        [
+          60,
+          100
+        ]
+      ],
+      "sha256": "5eec62f921a59cf725ecc0a9259179ba5f23d6853d49cdb13c14a624d228b0b7",
+      "physical_lines": 1424
+    },
+    "region_store": {
+      "path": "osprey/common/ir_image/dsl_region_image.cxx",
+      "ranges": [
+        [
+          39,
+          102
+        ],
+        [
+          149,
+          163
+        ],
+        [
+          176,
+          258
+        ]
+      ],
+      "sha256": "5e33dbd8f13d6276eceb58a4e6a048eac138eb11da6c61f115763c71d1282346",
+      "physical_lines": 368
+    },
+    "transaction": {
+      "path": "osprey/be/com/dsl_pu_transaction.cxx",
+      "ranges": [
+        [
+          74,
+          92
+        ],
+        [
+          177,
+          275
+        ],
+        [
+          1126,
+          1266
+        ]
+      ],
+      "sha256": "07fd7b5f214962b483ed9cea1e0092a0e8303c0b7d311a8c4d0ac5ca99f62467",
+      "physical_lines": 1266
+    },
+    "transaction_contract": {
+      "path": "osprey/be/com/dsl_pu_transaction.h",
+      "ranges": [
+        [
+          78,
+          128
+        ]
+      ],
+      "sha256": "3210b20b04d80b144c384d5aeca0c45775281d7a70990e4d4c98fb93f08d9d19",
+      "physical_lines": 147
+    },
+    "cloner": {
+      "path": "osprey/be/com/clone.cxx",
+      "ranges": [
+        [
+          295,
+          310
+        ],
+        [
+          468,
+          488
+        ],
+        [
+          653,
+          683
+        ]
+      ],
+      "sha256": "19f7174a8ccfca3417f095de6bf5015633036cc9ff732525f4739a1e1842d3ab",
+      "physical_lines": 1103
+    },
+    "cloner_contract": {
+      "path": "osprey/be/com/clone.h",
+      "ranges": [
+        [
+          252,
+          267
+        ],
+        [
+          413,
+          424
+        ]
+      ],
+      "sha256": "7fab41785befde48a64140827064c739ca52282b06073e6e1d5cacfeacc5231c",
+      "physical_lines": 515
+    },
+    "builder": {
+      "path": "osprey/common/com/dsl_builder.cxx",
+      "ranges": [
+        [
+          49,
+          160
+        ],
+        [
+          3521,
+          3639
+        ]
+      ],
+      "sha256": "121caf36c55bbb2fb406aa107e5ef0e4835ee0fe0515cb6ba3b43662cfef133e",
+      "physical_lines": 4878
+    },
+    "bridge": {
+      "path": "osprey/torch2whirl/python/native/open64_dsc_native_bridge.cxx",
+      "ranges": [
+        [
+          84,
+          103
+        ],
+        [
+          516,
+          528
+        ]
+      ],
+      "sha256": "f6ad187ad2f9f60fedff7c9e2c3df1750cd2233f7ac29a466aa5e28d6e1c24b9",
+      "physical_lines": 1077
+    },
+    "wopt_semantics": {
+      "path": "osprey/be/opt/opt_dsl_semantic.cxx",
+      "ranges": [
+        [
+          1,
+          64
+        ]
+      ],
+      "sha256": "fc46f3f2e29c26f1a50c41eb27d249afc71b14bf819a5cec65697d26dbb69f7e",
+      "physical_lines": 233
+    },
+    "preopt": {
+      "path": "osprey/be/opt/opt_main.cxx",
+      "ranges": [
+        [
+          1456,
+          1480
+        ]
+      ],
+      "sha256": "13b50d8bcdb5862245821e8f3dd9ccc37493f890d4c2c3a5249c84f85d890494",
+      "physical_lines": 3199
+    },
+    "external_sources": {
+      "path": "osprey/be/com/dsl_external_tensor.cxx",
+      "ranges": [
+        [
+          379,
+          396
+        ],
+        [
+          427,
+          460
+        ]
+      ],
+      "sha256": "9c03bc6630cb248c31ff43781a382ba66682c602a3611dc233d9af36083807b0",
+      "physical_lines": 1792
+    },
+    "image_reset": {
+      "path": "osprey/common/ir_image/dsl_ir_image.cxx",
+      "ranges": [
+        [
+          225,
+          248
+        ]
+      ],
+      "sha256": "0ebccb68faa1e80a604c5e4554cd79e2ff75fc5f3d82e6eb461ab81c31d4fe2d",
+      "physical_lines": 5567
+    },
+    "gpu_snapshot": {
+      "path": "osprey/be/com/dsl_gpu_plan.h",
+      "ranges": [
+        [
+          61,
+          101
+        ]
+      ],
+      "sha256": "c20922228261504d8b6c401b2d56be2096b8aa84aebe47f894dc8d355c701136",
+      "physical_lines": 222
+    },
+    "gpu_owner": {
+      "path": "osprey/common/targ_info/access/dsl_device_profile.h",
+      "ranges": [
+        [
+          161,
+          181
+        ]
+      ],
+      "sha256": "91f82dd6c50e5166a7b2c852a82baf241bc5051d9c58d7c09c7feb5eab3a0b66",
+      "physical_lines": 181
+    },
+    "profile": {
+      "path": "osprey/common/com/dsl_telemetry_profile.cxx",
+      "ranges": [
+        [
+          132,
+          164
+        ]
+      ],
+      "sha256": "08c6d043bfc7bfdc0730d65738858a3c5b5a34814a25444248c9236009ca4d18",
+      "physical_lines": 249
+    },
+    "domain": {
+      "path": "osprey/common/com/dsl_domain.cxx",
+      "ranges": [
+        [
+          34,
+          65
+        ]
+      ],
+      "sha256": "edb44f83cf017b99a4d4ec4675e8eaa31aeff34438dda5d4c8644ffd50f0a054",
+      "physical_lines": 192
+    }
+  },
+  "ownership_families": [
+    {
+      "id": "M01",
+      "owner": "normal backend driver",
+      "lifetime": "active PU",
+      "owned": "WN/PU frames and local state",
+      "borrowed": "phase views",
+      "release": "Postprocess_PU/Free_Local_Info",
+      "disposition": "review_remaining_DSL_borrowers"
+    },
+    {
+      "id": "M02",
+      "owner": "shared comparator invocation",
+      "lifetime": "call",
+      "owned": "local standard containers",
+      "borrowed": "readable WNs and native tables",
+      "release": "ordinary C++ local destruction",
+      "disposition": "reviewed_cleanup_not_a_heap_leak"
+    },
+    {
+      "id": "M03",
+      "owner": "graph/facts/control/locality caller",
+      "lifetime": "PU analysis",
+      "owned": "handles and copied vectors",
+      "borrowed": "PU and predecessor analyses",
+      "release": "explicit destroy in dependency order",
+      "disposition": "reviewed_cleanup"
+    },
+    {
+      "id": "M04",
+      "owner": "nine candidate-analysis families",
+      "lifetime": "PU analysis",
+      "owned": "plan contexts and IR",
+      "borrowed": "upstream graph/facts/IR",
+      "release": "family Destroy APIs",
+      "disposition": "destructors_reviewed_all_callers_open"
+    },
+    {
+      "id": "M05",
+      "owner": "context/IR caller",
+      "lifetime": "analysis or current IR materialization",
+      "owned": "copied plan vectors",
+      "borrowed": "PU/graph and Get_IR views",
+      "release": "context/IR destroy",
+      "disposition": "reviewed_cleanup_replacement_invalidates_borrows"
+    },
+    {
+      "id": "M06",
+      "owner": "GEMM orchestration",
+      "lifetime": "selection call within PU",
+      "owned": "analysis DAG",
+      "borrowed": "active PU and detached inputs",
+      "release": "common done label",
+      "disposition": "reviewed_normal_and_refusal_cleanup"
+    },
+    {
+      "id": "M07",
+      "owner": "accumulation caller/verifier",
+      "lifetime": "analysis/call or transferred native output",
+      "owned": "segments and temporary WNs",
+      "borrowed": "actual input and active symbols",
+      "release": "destroy/WN_DELETE_Tree or successful transfer",
+      "disposition": "reviewed_cleanup"
+    },
+    {
+      "id": "M08",
+      "owner": "device publication driver",
+      "lifetime": "program-boundary output",
+      "owned": "device PU/scope/map/WN frame",
+      "borrowed": "selected records and semantic IDs",
+      "release": "driver frames after writing",
+      "disposition": "reviewed_scope_distinct_from_analysis_arena"
+    },
+    {
+      "id": "M09",
+      "owner": "pending-kernel static registry",
+      "lifetime": "intended program",
+      "owned": "record and string copies",
+      "borrowed": "semantic IDs",
+      "release": "no reviewed program reset",
+      "disposition": "OWN-03"
+    },
+    {
+      "id": "M10",
+      "owner": "REGION image service",
+      "lifetime": "PU or resident program",
+      "owned": "runtime stores/wrappers",
+      "borrowed": "PU/WN pointers",
+      "release": "per-PU discard/global reset",
+      "disposition": "OWN-02"
+    },
+    {
+      "id": "M11",
+      "owner": "builder program",
+      "lifetime": "Begin through end/abort",
+      "owned": "native PU/map/local tables/saved scopes and registries",
+      "borrowed": "global ST/TY/string identities",
+      "release": "wrapper reset; native retirement missing",
+      "disposition": "OWN-01"
+    },
+    {
+      "id": "M12",
+      "owner": "resident transaction driver",
+      "lifetime": "all dependent PU output",
+      "owned": "cloned native objects and result vectors",
+      "borrowed": "resident sources/global tables",
+      "release": "result deletion and driver pools do not cover sentinel allocations",
+      "disposition": "OWN-04"
+    },
+    {
+      "id": "M13",
+      "owner": "process/epoch registries",
+      "lifetime": "documented registry epoch",
+      "owned": "rows/copied strings",
+      "borrowed": "semantic identity references",
+      "release": "semantic/image/domain reset",
+      "disposition": "positive_controls_full_cache_audit_open"
+    },
+    {
+      "id": "M14",
+      "owner": "driver device context/profile caller",
+      "lifetime": "driver/profile ownership",
+      "owned": "immutable context or copied profile rows",
+      "borrowed": "phase context/profile views",
+      "release": "clear borrowers then owner Reset/destroy",
+      "disposition": "reviewed_cleanup"
+    }
+  ],
+  "findings": [
+    {
+      "id": "OWN-01",
+      "classification": "ownership_lifecycle_gap",
+      "family": "M11",
+      "sources": [
+        "builder",
+        "bridge",
+        "scope",
+        "saved_scope",
+        "wn_map",
+        "allocator"
+      ],
+      "correction": "C2",
+      "dynamic_reproduction": false
+    },
+    {
+      "id": "OWN-02",
+      "classification": "borrow_retirement_gap",
+      "family": "M10",
+      "sources": [
+        "region_store",
+        "driver",
+        "native_release",
+        "image_reset"
+      ],
+      "correction": "C1",
+      "dynamic_reproduction": false
+    },
+    {
+      "id": "OWN-03",
+      "classification": "repeated_program_lifecycle_risk",
+      "family": "M09",
+      "sources": [
+        "lower",
+        "driver",
+        "gpu_snapshot"
+      ],
+      "correction": "C3",
+      "dynamic_reproduction": false
+    },
+    {
+      "id": "OWN-04",
+      "classification": "allocation_lifetime_contract_gap",
+      "family": "M12",
+      "sources": [
+        "transaction",
+        "transaction_contract",
+        "cloner",
+        "cloner_contract",
+        "driver"
+      ],
+      "correction": "C4",
+      "dynamic_reproduction": false
+    },
+    {
+      "id": "CAL-01",
+      "classification": "conditional_map_pool_precondition_risk",
+      "family": "M11/M12",
+      "sources": [
+        "wn_map",
+        "allocator",
+        "builder",
+        "cloner"
+      ],
+      "correction": "C2/C4",
+      "dynamic_reproduction": false
+    },
+    {
+      "id": "CNF-01",
+      "classification": "conformance_improvement_not_proven_leak",
+      "family": "M03/M04/M05/M06",
+      "sources": [
+        "context",
+        "tile",
+        "fetch",
+        "physical",
+        "lower",
+        "pool_scopes",
+        "pool_allocator",
+        "cxx_delete"
+      ],
+      "correction": "C5",
+      "dynamic_reproduction": false
+    }
+  ],
+  "corrections": [
+    {
+      "id": "C1",
+      "decision": "D1",
+      "status": "proposed_not_approved",
+      "scope": "ordinary-PU REGION retirement; resident-program boundary separate"
+    },
+    {
+      "id": "C2",
+      "decision": "D2",
+      "status": "proposed_not_approved",
+      "scope": "builder program ownership, native object reclamation and map pool loan"
+    },
+    {
+      "id": "C3",
+      "decision": "D3",
+      "status": "proposed_not_approved",
+      "scope": "driver-owned program handoff reset/identity"
+    },
+    {
+      "id": "C4",
+      "decision": "D4",
+      "status": "proposed_not_approved",
+      "scope": "cloner program-lifetime allocation after destructor/escape review; preserve terminal failures"
+    },
+    {
+      "id": "C5",
+      "decision": "D5",
+      "status": "proposed_not_approved",
+      "scope": "narrow analysis owner/pool pilot after lifetime correctness; bounded heap scratch allowed"
+    }
+  ],
+  "open_coverage": [
+    "reduction/Softmax/normalization and request/JIT binding ownership",
+    "all callers of candidate factory families",
+    "global ST/TY/TCON/string and opcode registry retention epochs",
+    "all program/checkpoint callbacks and external-source clients",
+    "fatal/allocation-exception/reentrancy/concurrency policy",
+    "non-LEGO clone consumers and configuration-specific map growth"
+  ],
+  "implementation_changes": false,
+  "runtime_leak_certified": false,
+  "gpu_storage_changed": false
+}

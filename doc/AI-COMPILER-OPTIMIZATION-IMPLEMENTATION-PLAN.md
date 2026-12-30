@@ -38,6 +38,11 @@ WN maps require an initialized real pool, not `Malloc_Mem_Pool`. Correcting it
 does not establish the same bug in production VHO or complete a compiler leak
 audit. Preserve optimization and numerical behavior in this separate effort.
 
+Ownership and lifetime correctness are allocator-independent. A pool is a
+reclamation mechanism, not proof that WN/map/PU borrows remain valid, that
+nontrivial objects were destructed, or that a transaction rolled back. Correct
+bounded heap scratch is not automatically a leak or a required pool migration.
+
 - [ ] MP-MEM1 - Inventory DSL allocation ownership by abstraction and call path:
   VHO analyses/plans/transactions, shared `be/com` services, WN maps, expected
   trees, binding metadata and caches. Record owning/borrowed pools, lifetimes,
@@ -53,6 +58,21 @@ audit. Preserve optimization and numerical behavior in this separate effort.
   repeated-call and PU-turnover tests. Preserve mapped WHIRL, source identities
   and numerical decisions; use available sanitizer/leak or pool diagnostics.
   A fixture-only ASAN run with leak checking disabled is not leak certification.
+
+MP-MEM1 progress: [bounded audit v0.1](AI-COMPILER-DSL-MEMORY-OWNERSHIP-AUDIT-v0.1.md)
+and [source/ownership index](AI-COMPILER-DSL-MEMORY-OWNERSHIP-AUDIT-v0.1.json).
+No allocation implementation is authorized by this status update.
+
+| Slice | Status and review boundary | What reports must summarize |
+| --- | --- | --- |
+| MP-MEM1-A | Bounded source audit complete: 14 ownership families; four source-backed ownership/lifecycle gaps, one conditional map-pool risk and one conformance improvement. Core GEMM normal/refusal cleanup and representative positive controls reviewed | Source baseline/ranges, owners and borrowers, escape/release edges, shared/differing attributes, static versus dynamic evidence and open coverage. |
+| MP-MEM1-B | Open: remaining operator/request/JIT and caller coverage, global identity/cache epochs, program callbacks, fatal/exception/reentrancy policy and non-LEGO clone consumers | Unreviewed families and exact missing boundary evidence, not a repository-wide leak-free assertion. |
+| MP-MEM2 review | Open: C1 REGION teardown first; C2 builder-program ownership; C3 program handoff retirement; C4 program-lifetime cloning; C5 narrowly scoped analysis-owner/pool pilot | Architectural dispositions D1-D5, reused APIs, allowed failure model, focused correction scope, contrasting cases and approval before coding. |
+
+Preserve the distinction between ordinary-PU, resident-program/checkpoint and
+process identity lifetimes. Review allocator conformance after establishing the
+owner; neither moving everything into a pool nor adding deletes at each failure
+return is an acceptable substitute for those boundaries.
 
 Existing receipts and `optimization-summary.log` must summarize ownership and
 protocol changes, tested scope, repeated-run counts, failure/rollback coverage,
