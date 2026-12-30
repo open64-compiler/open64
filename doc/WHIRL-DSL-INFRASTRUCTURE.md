@@ -31,6 +31,22 @@ CNN domain meaning, including the proposed `cnn.bottleneck.v1` contract and
 its relationship to PyTorch source structure, is documented separately in
 `doc/DSL-WHIRL-CNN-REGION-CONTRACTS.md`.
 
+**DSL REGION retirement.** [Design v0.17](AI_compiler_optimization_design_v0.17.md) and the
+[DRR checklist](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#dsl-region-retirement)
+supersede the production requirements below for `cnn.basic_block.v1`,
+`cnn.bottleneck.v1`, `transformer.prefill.v1`, `transformer.decoder_layer.v1`,
+`transformer.decode.v1` and `transformer.decoder_layer.v2`. Until migration,
+the structured-region sections and test counts describe the existing
+implementation and legacy input obligations. They are not new producer targets.
+
+For these computations use native BLOCK statements with descriptive COMMENTs.
+Do not let a temporary block, comment pair or source class establish scope.
+Verify the actual value, interface and state relationships before lowering.
+The gatekeeper must not equate a missing store with verified semantics.
+Preserve existing WN/ST/TY ownership and all non-DSL REGION/RID behavior.
+See the [CNN background](DSL-WHIRL-CNN-REGION-CONTRACTS.md) and
+[FHE transition](FHE-CONSOLIDATED-IMPLEMENTATION-PLAN.md#dsl-region-retirement).
+
 The [MMA3 typed SIMT baseline](AI-COMPILER-MMA3-TYPED-SIMT-BASELINE.md) is a
 native active-PU source/lowering service using existing U2 storage, integer
 operations, F4 TAS and explicit F4 arithmetic. It adds no DSL opcode, type kind,
@@ -1324,6 +1340,10 @@ Compatibility staging is mandatory:
 
 #### Structured regions
 
+The following API describes the existing managed representation. For the
+six migrating contracts follow [DSL REGION retirement](AI_compiler_optimization_design_v0.17.md#dsl-region-retirement)
+instead of creating more managed wrappers.
+
 1. Add opaque `DSL_BUILDER_REGION` and region-classifier handles.
 2. Add `DSL_Builder_Create_Region`, `DSL_Builder_Append_Region_Value`, and
    `DSL_Builder_Append_PU_Region`.  C++ owns the `OPR_REGION`, body, pragma and
@@ -1464,17 +1484,17 @@ compiled CG region while preserving its inspectable VHO evidence.
    The fixture retains `region_substrate.B`, `region_substrate.T`, and
    `region_substrate_lowered.T` for human review.
 
-16. [ ] Ingest and certify ResNet structured regions.
+16. [ ] Migrate ResNet computational groups (DRR2-3).
 
-   Implement M8B BasicBlock, Bottleneck, identity shortcut, and projection
-   shortcut contracts; preserve source positions and outer-owned no-alias
-   results; add mapped-image and malformed-contract tests.
+   Verify BasicBlock, Bottleneck, identity shortcut and projection shortcut
+   using operand dependencies and tensor geometry. Preserve source positions
+   and outer-owned no-alias results; test mapped images with and without
+   descriptive notes and keep malformed legacy-contract tests.
 
    The first vertical slice recognizes FX `BasicBlock` scope, emits
    `cnn.basic_block.v1` regions, declares external values as inputs and the
    final value as `OUTPUT|RESULT`, and certifies the resulting LocalResNet
-   image through `ir_b2a -st -src`.  Bottleneck and explicit shortcut contract
-   classification remain in this item.
+   image through `ir_b2a -st -src`. Retain that image for compatibility.
 
 17. [ ] Define tensor access from the High WHIRL array model.
 

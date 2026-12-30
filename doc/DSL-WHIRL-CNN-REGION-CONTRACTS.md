@@ -1,14 +1,14 @@
 # DSL WHIRL CNN Region Contracts
 
-This document introduces CNN region contracts to Open64 compiler developers
-who may not be familiar with neural-network model structure. It complements
-`WHIRL-DSL-INFRASTRUCTURE.md`, which owns the common REGION, RID, builder,
-mapped-image, verifier, and inspection mechanisms. This document owns the
-domain meaning and compiler opportunities built on those mechanisms.
-
-The first detailed subject is the proposed `cnn.bottleneck.v1` contract. This
-document should later include `cnn.basic_block.v1`, shortcut, ResNet stage, and
-other CNN region contracts so their relationships remain visible.
+**Historical wrapper proposal and CNN background.** For new producers,
+[design v0.17](AI_compiler_optimization_design_v0.17.md) supersedes the
+REGION representation and proposed topology gates below. Under
+[DRR2-3](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#dsl-region-retirement),
+keep BasicBlock and Bottleneck computations as native BLOCK statements.
+Preserve their names in descriptive COMMENTs. Discover shortcuts and
+external uses from the computation, not the class label. Keep old images
+as compatibility fixtures; the proposed checks below are not evidence that
+the current native verifier certifies CNN topology.
 
 ## Three Different Entities
 

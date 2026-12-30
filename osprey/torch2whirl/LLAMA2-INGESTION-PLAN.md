@@ -13,6 +13,18 @@ gatekeeper behavior, logical printing, and VHO DSL lowering remain owned by
 opaque builder handles and must not reproduce their physical representation in
 Python.
 
+## BLOCK and COMMENT migration
+
+Pending [DRR4-5](../../doc/AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#dsl-region-retirement)
+supersedes prefill, decode and both decoder-layer REGION production
+requirements below. Keep embedding, ordered layers and logits in native
+statements; emit descriptive module/layer notes. Preserve external definitions
+before first use, explicit input/result bindings and source provenance.
+Keep cache state and effects independent of comments. Switch cached decode
+only after [ownership verification](../../doc/AI_compiler_optimization_design_v0.17.md#stateful-decode-gate)
+survives mapped reopen and comment removal. Earlier REGION receipts remain
+legacy regression inputs.
+
 ## Architectural References
 
 The initial semantic reference is Meta's Llama 2 implementation:

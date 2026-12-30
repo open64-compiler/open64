@@ -46,6 +46,54 @@ not override the v0.10 privacy boundary, threat model, evidence requirements,
 stable C ABI boundary, or milestone exits. No downstream runtime decision or
 handoff document may redefine those authorities.
 
+## DSL REGION retirement
+
+Planned joint acceptance for [DRR2-3](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#dsl-region-retirement)
+under [design v0.17](AI_compiler_optimization_design_v0.17.md). Replace
+`cnn.basic_block.v1` wrappers with native BLOCK statements and descriptive
+COMMENTs. This changes neither the FHE semantic authority nor the meaning of
+CKKS planning partitions. Section 11.9 of the
+[architecture companion](DSC_FHE_Compiler_Architecture_and_Integration_Plan_v0.10.md#119-sync-6-executable-context-identity)
+still requires atomic preservation of every REGION binding present in an
+input. Old checkpoints retain that obligation. New images must prove the
+same executable bindings without manufacturing a REGION. Earlier SYNC
+counts and REGION transaction requirements remain legacy evidence.
+
+**What must not be removed.** The wrapper's class/context text is not the
+call ABI. Preserve structured PU identity, source positions, exact value
+IDs, semantic argument roles, callsite context and origin links. Current
+conversion and projection consume `cnn.basic_block.*` argument roles; CKKS2C
+also uses context metadata for identity. Neither is a descriptive comment.
+Removing role strings or changing calibration routing is separate work.
+Do not derive encryption policy, approved ranges or ownership from a note.
+
+| Gate | Required evidence without managed DSL REGIONs |
+| --- | --- |
+| Capture and shape | For the pinned SecureResNet20 capture, keep six PUs, nine block calls and 129 actual bindings. Join each caller value through the callsite and callee formal ordinal to the exact PU-owned value, operator operand and result. Verify original and converted shapes. Reject same-shaped wrong operands and foreign local symbols. |
+| Conversion and projection | Preserve 13 physical Conv/BN definitions and 21 contextual folds, their payloads and provenance. Verify live references, addresses, runtime projections and caller/callee bindings before retiring BN-only inputs. Preserve exact handle types, guarded results and canonical tensor types. |
+| Specialization | Preserve all 19 ReLU contexts, distinct approved bounds, schedule, key needs, layout, level, scale and precision. Reuse/split by complete executable signature, not by comment, class name or call ordinal. Preserve the source-to-clone and call-result joins through rollback and reopen. |
+| Expansion and lowering | Validate one-to-many CKKS events, ordered operand and state links, result redirects and single/group standard lowering. Reject escaping private intermediates through WHIRL, logical references, aliases, calls, returns, effects or projections. Inject failures before and during fallible changes. No partial mutation on refusal or partial checkpoint publication. |
+| Public output | Follow each PU-owned final value through its runtime projection to the actual handle definition and result store on applicable success paths. Preserve failure guards, group-to-ABI identities, provider and numerical contracts and the existing client/server key boundary. Retain standard WHIRL and generated-source checks. |
+
+**Pinned comparison, not a global count rule.** In the retained S6-0c
+`secure_resnet20.ckks_ops.T` and S6-0d/D4 `secure_resnet20.public.T`
+the specialized variant has ten PUs and nine calls. Of 129 block arguments,
+80 were retired and 49 live bindings match the former input rows. Nine
+result rows independently match nine projections and public result flows.
+For example, in PU `<1,51>`, value 3263 at `<2,2286>` projects to
+`<2,33>`, read by the store to `<2,34>`. Compare owner-qualified relations,
+not literal symbol numbers or equal shapes. Reproduce the 49 + 9 checks
+without consulting the old rows, then compare with the frozen oracle.
+These are observations of old dumps, not certification of the new path.
+
+Update the ResNet capture, conversion checkpoint, full-model program-interface
+and operation-plan tests, CKKS rewrite/group and codegen-route fixtures.
+Keep legacy-only declaration escape, stale output, duplicate/detached node
+and invalid-symbol negatives. Add equivalent real use/escape failures to
+the new lane. Require independent mapped reopen, comment-removal parity and
+unchanged numerical acceptance; revalidate affected receipts using the
+[impact strategy](IMPACTFUL-TEST-STRATEGY.md) before closing DRR3.
+
 ## Shared Objective
 
 The first end-to-end target is the complete ResNet-20/CIFAR-10 inference model:

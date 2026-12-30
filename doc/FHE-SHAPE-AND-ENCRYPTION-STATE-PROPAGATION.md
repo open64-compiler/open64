@@ -130,8 +130,10 @@ mapping is absent.
 ### Scope
 
 Shape propagation is a generic DSL/common analysis. Its first job is static
-verification and inference of tensor geometry across operators, REGION
-interfaces, and PU calls. It is not an FHE pass and it does not infer CKKS
+verification and inference of tensor geometry across operators, their actual
+value dependencies and PU calls. Under [DSL REGION retirement](FHE-CONSOLIDATED-IMPLEMENTATION-PLAN.md#dsl-region-retirement),
+check legacy REGION declarations when present; new BLOCK/COMMENT groupings
+add no shape constraint. It is not an FHE pass and it does not infer CKKS
 level, scale, ciphertext size, bootstrap placement, or key requirements.
 
 The analysis uses Open64 DSL identity tables for semantic binding. It may use
@@ -183,7 +185,8 @@ The analysis builds constraints from:
 3. Call-ABI plus PU-interface bindings between caller actuals and callee
    formals.
 4. Callee hidden-result formals and caller call-result values.
-5. REGION input/output/result contracts.
+5. Independently derived external uses/results, checked against any legacy
+   REGION input/output/result declarations.
 6. Control-flow joins where admitted by the current WHIRL level.
 
 For each call, actual-to-formal propagation is context-sensitive at the edge.
@@ -198,7 +201,8 @@ metadata.
 
 ```text
 seed facts from canonical tensor descriptors and declared interfaces
-enqueue all logical nodes, REGION boundaries, and call edges in stable ID order
+enqueue logical nodes, value dependencies and call edges in stable ID order
+validate any legacy REGION declarations against their bound values
 
 while the worklist is not empty:
   remove the lowest stable work item
@@ -238,7 +242,7 @@ requirement; unsupported recursive or widening-dependent cases fail closed.
 The `-O0` pipeline runs shape propagation twice where necessary:
 
 1. **Source-shape gate:** after mapped-image and ordinary DSL validation, before
-   FHE semantic conversion. This certifies call, REGION, Conv, BN, residual,
+   FHE semantic conversion. This certifies call, value, Conv, BN, residual,
    pooling, and classifier geometry.
 2. **Converted-shape gate:** after BatchNorm retirement and model adaptation,
    before CKKS-state propagation. This proves rewrites preserved result shape
@@ -480,7 +484,7 @@ afterward because its facts are representation- and value-specific.
 | Area | Required tests |
 | --- | --- |
 | Identity | Local `ST_IDX` collisions, shared callee reuse, hidden result formal, wrong owner, absent interface image, and mismatched formal TY. |
-| Shape | Conv/BN/pool/flatten/linear positives; rank, channel, dimension, attribute, REGION, call-result, and cross-context conflicts. |
+| Shape | Conv/BN/pool/flatten/linear positives; rank, channel, dimension, attribute, live-out, legacy REGION, call-result and cross-context conflicts. Removing descriptive comments must not change facts. |
 | Context sensitivity | Equivalent contexts reuse one clone; incompatible shape signatures split deterministically or reject; value metadata is never last-writer-wins. |
 | BN folding | 13 physical Conv/BN definitions and 21 call contexts; distinct folded payload values per context; source payload remains immutable. |
 | Retirement | No live BN computation or BN-only formal use; retired rows remain traceable and are excluded from executable accounting. |

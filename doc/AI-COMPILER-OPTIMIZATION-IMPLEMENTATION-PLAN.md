@@ -1,5 +1,79 @@
 # AI Compiler Optimization Implementation Plan
 
+## DSL REGION retirement
+
+Implement [design v0.17](AI_compiler_optimization_design_v0.17.md) with the
+[FHE owner](FHE-CONSOLIDATED-IMPLEMENTATION-PLAN.md#dsl-region-retirement).
+These are open gates, not completed changes. Retire the normal DSL REGION
+registry rather than expand it. REGION teardown (MP-MEM C1) remains open
+for live and legacy paths until DRR7. This does not change the H20 queue.
+
+- [ ] **DRR0 - Freeze the comparison.** Pin producers, options, target,
+  payloads, diagnostics and accepted legacy images for all six forms, inline
+  and callable CNNs, nested prefill/decode, mixed native REGIONs and FHE
+  checkpoints. Map each old check to an independent proof, a legacy-only
+  check or an explicit blocker. Review the transformer contract registry and
+  diagnostic IDs, not only the predicates currently dispatched by name.
+- [ ] **DRR1 - Prove interfaces before deleting declarations.** On the same
+  PU compare legacy interfaces with independently derived inputs, results,
+  real escapes and effects; never seed the new analysis with the old rows.
+  Verify detached/invalid symbols, ambiguous definitions, alias and no-alias
+  failures, call/return/hidden-result bindings and rollback. Introduce plain
+  source-positioned comments through the native builder; test statement
+  splicing and comment independence before switching producers.
+- [ ] **DRR2 - CNN production.** Migrate `cnn.basic_block.v1` and
+  `cnn.bottleneck.v1` in the multi-PU and FX paths. Compare identity and
+  projection shortcuts, a second consumer, renamed modules and a nonmatching
+  legal CNN. Preserve callable identity and metadata, not an artificial
+  procedure. Gate the FHE producer switch on DRR3 parity.
+- [ ] **DRR3 - FHE acceptance.** Run the linked FHE checks from capture to
+  terminal output. Prove conversion, formal retirement, specialization,
+  CKKS expansion, single/group lowering and publication with no DSL wrapper.
+  Keep legacy handling for existing inputs. Obtain both owners' review
+  before replacing production REGION-count assertions with semantic checks.
+- [ ] **DRR4 - Prefill.** Migrate `transformer.decoder_layer.v1` and
+  `transformer.prefill.v1` together. Verify the strict source profile and
+  wiring without nested handles, including one/multiple layers, first-use
+  inputs, final result and negative cases in the design table. Exercise
+  optional early PREOPT and reverify stable bindings after re-emission.
+- [ ] **DRR5 - Decode.** Prove typed state ownership and authorized accesses
+  before migrating `transformer.decoder_layer.v2` and `transformer.decode.v1`.
+  Test swapped K/V, cross-layer modification, missing/duplicate effects,
+  bad position, wrong order and legitimate independent caches. A missing
+  ownership proof blocks removal, not verification. Re-run prefill unchanged.
+- [ ] **DRR6 - Remove normal-path dependencies.** After the last producer,
+  retire unused Python/mock/native bridge and builder REGION creation APIs,
+  normal registry allocation, symbol redirection/pruning, cloning callbacks
+  and VHO wrapper splicing for these six forms. Audit build lists, ownership
+  inventories, contract flags, printers, fixtures and report parsers. Keep
+  functionality still needed for other or legacy inputs behind their owner.
+  Report deleted, migrated and retained code separately.
+- [ ] **DRR7 - Legacy and C1 closure.** Exercise old/new mapped input,
+  mixed EH/MP/unmanaged pragma neighbors, legacy declaration-only escapes,
+  malformed rows, failed load, clone refusal, independent PU retirement,
+  repeated builder/reader use and output through `Write_Global_Info`. Cover
+  ordinary and deferred resident lifetimes. Verify no normal DSL registry
+  allocation, no dangling handles and no lost directory entries. Check
+  `ir_a2b`/`ir_b2a` compatibility in applicable modes and previous-reader
+  terminal acceptance; do not require old readers to accept private new IR.
+
+**Evidence for each switch.** Compare ordinary comments, all descriptive
+notes stripped, and renamed/misleading/unpaired notes. Keep semantic markers
+and structured bindings fixed. Require identical admission/refusal, numeric
+results under the same contract, executable order, optimization choices and
+runtime effects. Inspect source notes separately. A zero wrapper count or
+an absent table is not a semantic oracle.
+
+Run focused native and frontend tests, `openpy -O0` and applicable optimized
+paths. For backend changes build/link `be.so`, `lno.so`, `wopt.so`, `ipl.so`
+and affected tools; verify plugin calls and backend symbol isolation. Retain
+source, before/after `.B`, separately reopened `ir_b2a -st -src` dumps, raw
+diffs, payload identities, diagnostics and phase traces per the
+[artifact policy](REVIEW-ARTIFACT-RETENTION-POLICY.md). Reports must summarize
+owner, source location, derived bindings, mismatches, refusal/rollback,
+actual transformations and remaining legacy consumers. Explain expected
+comment, wrapper and offset changes rather than hiding them in a normalized diff.
+
 ## MP01 shared native WHIRL comparison
 
 The user authorized this bounded source-sharing/robustness extraction separately
