@@ -1,5 +1,65 @@
 # AI Compiler Optimization Implementation Plan
 
+## MP01 shared native WHIRL comparison
+
+The user authorized this bounded source-sharing/robustness extraction separately
+from the H20 retargeting queue. See the [MP01 design, source baseline and
+verification report](AI-COMPILER-LNO-VHO-MP01-IMPLEMENTATION-v0.1.md).
+
+- [x] MP01-A - Centralize native structural comparison in
+  `be/com/wn_compare.{h,cxx}`. LNO reduction-address matching, VHO selected
+  accumulation-body verification and KEY guarded lowering use the same core,
+  with explicit expression versus complete BLOCK-tree traversal contracts.
+  Phase-specific admission, numerical authority and mutation stay with callers.
+- [x] MP01-B - Verify real LNO/VHO entries through delegating GNU link wrappers
+  while retaining old bodies as agreement oracles, before retirement. After
+  retirement, 18 direct/native cases pass, the read-only mapped-WHIRL diff is
+  empty, and both producer dumps match the retained pre-retirement outputs.
+- [x] MP01-C - Retire the pinned 10 VHO comparison lines and unused include,
+  10 LNO helper lines/private declaration and 9 KEY helper lines. Added shared
+  guards/tests are counted separately; this is not net code shrinkage.
+- [x] MP01-D - Build/link be.so, wopt.so, ipl.so and lno.so. A backend
+  PREOPT/LNO smoke test loads all four; its mapped output independently reopens.
+  Existing accumulation producer controls and seven report tests pass.
+
+Existing compact traces/reports retain caller/site, shared-service entry counts,
+admission/refusal, source lines, actual transformation versus read-only checks,
+raw mapped differences and artifact identities. Every derived phase log retains
+its first-line `# What it summarizes:` convention. Qualification gaps remain
+explicit: b2w/Darwin/other-target builds, the KEY rewrite runtime lane, compiler
+throughput/peak-memory measurement, full IPA and GPU verification. No new
+production trace schema, numerical permission, native layout or backend library
+is introduced. This does not close any H20 G0-G6 gate or remove its BF16 bypass.
+
+### DSL memory-pool conformance effort
+
+Follow `AGENTS.md` Coding Guidelines 16-17. MP01 exposed a fixture API error:
+WN maps require an initialized real pool, not `Malloc_Mem_Pool`. Correcting it
+does not establish the same bug in production VHO or complete a compiler leak
+audit. Preserve optimization and numerical behavior in this separate effort.
+
+- [ ] MP-MEM1 - Inventory DSL allocation ownership by abstraction and call path:
+  VHO analyses/plans/transactions, shared `be/com` services, WN maps, expected
+  trees, binding metadata and caches. Record owning/borrowed pools, lifetimes,
+  sentinels, escaping references, destructor requirements and every cleanup
+  exit. Distinguish bounded RAII scratch from pool-required APIs and persistent
+  state; review shared and differing attributes before choosing a repair.
+- [ ] MP-MEM2 - Review and approve focused migrations to existing pool-aware
+  APIs or scoped owners. Initialize/push/pop/delete only in the owner; borrowers
+  preserve the caller's protocol. Reject stale cross-PU/transaction references.
+  Do not introduce a new allocation framework or whole-directory rewrite without
+  a reviewed gap in existing Open64 mechanisms.
+- [ ] MP-MEM3 - Implement approved migrations with success/refusal/rollback,
+  repeated-call and PU-turnover tests. Preserve mapped WHIRL, source identities
+  and numerical decisions; use available sanitizer/leak or pool diagnostics.
+  A fixture-only ASAN run with leak checking disabled is not leak certification.
+
+Existing receipts and `optimization-summary.log` must summarize ownership and
+protocol changes, tested scope, repeated-run counts, failure/rollback coverage,
+diagnostic configuration, open lifetime risks and evidence paths. Completion
+requires an audited ownership ledger and verified affected real call paths,
+not merely replacing the spelling of `malloc`.
+
 ## Three-layer retargeting and H20 general-framework correction
 
 Adopt [optimization design v0.16](AI_compiler_optimization_design_v0.16.md)

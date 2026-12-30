@@ -659,6 +659,7 @@ BE_COM_CXX_SRCS = \
   wn_cyg_instrument.cxx \
   wn_instrument.cxx \
   wn_cfg.cxx \
+  wn_compare.cxx \
   tls.cxx \
   be_memop_annot.cxx \
   wssa_update.cxx \

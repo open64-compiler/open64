@@ -258,6 +258,7 @@ set(BE_COM_PCH_CXX_SRCS
   whirl2src.cxx
   wn_fio.cxx
   wn_lower.cxx
+  wn_compare.cxx
   u64_lower_wn.cxx
   wn_mp.cxx
   wn_verifier.cxx

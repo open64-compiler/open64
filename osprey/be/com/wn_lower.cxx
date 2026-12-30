@@ -92,6 +92,7 @@
 #include "util.h"
 #include "wn.h"
 #include "wn_util.h"
+#include "wn_compare.h"
 #include "stblock.h"
 #include "data_layout.h"
 #include "ir_reader.h"
@@ -7788,18 +7789,6 @@ static WN *lower_mistore(WN *block, WN *tree, LOWER_ACTIONS actions)
 }
 
 
-#ifdef KEY
-static BOOL Equiv (WN* wn1, WN* wn2) {
-  if (!WN_Equiv(wn1,wn2)) return(FALSE);
-  for (INT kidno=0; kidno<WN_kid_count(wn1); kidno++) {
-    if (!Equiv(WN_kid(wn1,kidno),WN_kid(wn2,kidno))) {
-      return(FALSE);
-    }
-  }
-  return(TRUE);
-}
-#endif
-
 #ifdef KEY // bug 12787
 /* ====================================================================
  * walk expr looking for an INTRINSIC_OP that will become a function call;
@@ -7839,6 +7828,8 @@ static BOOL Is_small_struct(WN* wn)
  *
  * Perform lowering (see WN_Lower description) on store statement <tree>,
  * returning lowered tree.
+ * Address matching uses MP01's shared expression contract; all rewrite
+ * eligibility, native mutation and target/action gates remain in this routine.
  *
  * ==================================================================== */
 
@@ -8754,7 +8745,7 @@ static WN *lower_store(WN *block, WN *tree, LOWER_ACTIONS actions)
     if ((WN_operator(load) == OPR_ILOAD &&
 	 WN_operator(store) == OPR_ISTORE &&
 	 WN_store_offset(store) == WN_load_offset(load) &&
-	 Equiv(array_l, array_s) &&
+         BE_WN_compare_expressions(array_l, array_s) == BE_WN_COMPARE_EQUAL &&
 	 WN_field_id(load) == WN_field_id(store)) ||
 	(WN_operator(load) == OPR_LDID &&
 	 WN_operator(store) == OPR_STID &&

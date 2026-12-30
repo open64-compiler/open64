@@ -188,6 +188,7 @@ LDIRT += dsl_telemetry_feedback_opt.o
 LDIRT += dsl_physical_plan_opt.o
 LDIRT += dsl_tile_candidate_opt.o dsl_fetch_pipeline_opt.o
 LDIRT += dsl_accumulation_contract_test dsl_accumulation_contract_test.o dsl_accumulation_opt.o
+LDIRT += wn_compare_contract_test wn_compare_driver.o wn_compare_contract_test.o wn_compare_reduc.o wn_compare_graph.o
 LDIRT += dsl_compute_realization_contract_test dsl_compute_realization_contract_test.o dsl_compute_realization.o
 LDIRT += dsl_compute_model.o dsl_compute_shadow_opt.o dsl_compute_shadow_contract_test.o dsl_compute_shadow_contract_test
 LDIRT += dsl_typed_simt.o dsl_typed_simt_opt.o dsl_typed_simt_contract_test.o dsl_typed_simt_contract_test
@@ -325,6 +326,7 @@ COMMON_TARG_INFO_CXX_SRCS = \
         dsl_compute_profile.cxx
 
 BE_COM_SRCS = \
+  wn_compare.cxx \
   dsl_ir_lower.cxx \
   dsl_ir_group_lower.cxx \
   dsl_program_interface.cxx \
@@ -696,6 +698,26 @@ dsl_accumulation_contract_test.o: $(BE_VHO_DIR)/tests/dsl_accumulation_contract_
 
 dsl_accumulation_opt.o: $(BE_VHO_DIR)/dsl_accumulation_opt.cxx
 	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+# MP01 executes real LNO and VHO callers; GNU wrappers count shared API entry.
+ifeq ($(BUILD_OS), LINUX)
+wn_compare_contract_test: $(OBJECTS) controls.o dsl_accumulation_opt.o wn_compare_driver.o wn_compare_contract_test.o wn_compare_reduc.o wn_compare_graph.o
+	$(link.c++f) $(MP01_TEST_FLAGS) -Wl,--gc-sections -Wl,--wrap=BE_WN_compare_expressions -Wl,--wrap=BE_WN_compare_trees -o $@ wn_compare_driver.o wn_compare_contract_test.o wn_compare_reduc.o wn_compare_graph.o controls.o dsl_accumulation_opt.o $(OBJECTS) $(LDFLAGS)
+
+wn_compare_driver.o: $(BE_VHO_DIR)/tests/dsl_accumulation_contract_test.cxx $(BE_COM_DIR)/wn_compare.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) -DBE_WN_COMPARE_INTEGRATION $< -o $@
+
+wn_compare_contract_test.o: $(BE_COM_DIR)/tests/wn_compare_contract_test.cxx $(BE_COM_DIR)/wn_compare.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $(MP01_TEST_FLAGS) -I$(BUILD_TOT)/be/lno -ffunction-sections -fdata-sections $< -o $@
+
+wn_compare_reduc.o: $(BUILD_TOT)/be/lno/reduc.cxx $(BUILD_TOT)/be/lno/reduc.h $(BE_COM_DIR)/wn_compare.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) -UIR_TOOLS -DBACK_END -DMONGOOSE_BE -DLNO -I$(BUILD_TOT)/be/lno -I$(BUILD_TOT)/be/region -I$(BUILD_AREA)/be -ffunction-sections -fdata-sections $< -o $@
+
+wn_compare_graph.o: $(BE_COM_DIR)/cxx_graph.cxx
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) -ffunction-sections -fdata-sections $< -o $@
+endif
+
+wn_compare.o dsl_accumulation_opt.o: $(BE_COM_DIR)/wn_compare.h
 
 dsl_typed_simt_contract_test: $(OBJECTS) controls.o dsl_typed_simt.o dsl_typed_simt_opt.o dsl_typed_simt_contract_test.o
 	$(link.c++f) -o $@ dsl_typed_simt_contract_test.o controls.o dsl_typed_simt.o dsl_typed_simt_opt.o $(OBJECTS) $(LDFLAGS)
