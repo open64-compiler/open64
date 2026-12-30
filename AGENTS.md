@@ -359,6 +359,16 @@ isolated symptom to patch.
    leak into `be.so`. For example, an FHE backend may parse an authenticated
    JSON manifest with the repository's compatible header-only RapidJSON
    facility, but must not add JsonCpp linkage to `be.so` without approval.
+6. For backend/compiler implementation work, build and link `wopt.so` and
+   `ipl.so` as well as the affected `be.so`/`lno.so` components. They are normal
+   development components, not optional substitutes for linked test fixtures.
+   Shared libraries support swapping major compiler components during the
+   development cycle; preserve their existing interfaces and validate the
+   dependency set with compatible target/ABI/generated headers. A missing
+   plugin is a build prerequisite to resolve, not sufficient justification
+   for declaring a milestone complete from object compilation alone. Retain
+   component identities, link/symbol checks and applicable load/call evidence;
+   distinguish these from full-pipeline or hardware qualification.
 
 ## Coding Guidelines
 
@@ -451,6 +461,29 @@ created; passing tests does not excuse a stale comment.
     statement across several lines does not exempt it. Retain the required
     function-contract comment and preserve linkage, ownership boundaries, and
     binary compatibility when relocating an existing method definition.
+16. Follow Open64's memory-pool ownership and lifetime conventions for compiler
+    allocations. Identify the owning scope (invocation, phase, PU, transaction
+    or persistent compiler state) and use an appropriate real `MEM_POOL` and
+    the established pool-aware allocation/container APIs. A scope that owns a
+    pool must initialize it, push before scoped allocation, pop on every exit
+    and delete it after the final pop; a borrower must not pop or delete its
+    caller's pool. Use an existing scoped wrapper where appropriate, and run
+    required object destructors rather than assuming pool reclamation does so.
+    Never pass `Malloc_Mem_Pool` or another sentinel to a service that requires
+    an initialized pool. Do not let WNs, maps, descriptors, cached results or
+    callbacks outlive their owning pool or retain invocation-local storage.
+    Heap-backed scratch must have explicit bounded ownership and cleanup; it
+    is not a substitute for a required pool protocol. Preserve justified legacy
+    exceptions only with documented ownership and the callee's actual contract.
+17. Treat DSL memory-pool conformance as a dedicated engineering effort, tracked
+    in the AI optimization implementation plan, not as incidental leak fixes.
+    Audit the relevant abstraction and callers before replacing allocations;
+    record owning/borrowed pools, escaping values, destructor obligations and
+    success/refusal/rollback cleanup. Validate repeated invocations and PU
+    turnover as well as failure paths, with leak/lifetime diagnostics where
+    available. Do not expand a focused optimization fix into an unreviewed
+    whole-directory allocation rewrite or declare the audit complete from one
+    corrected fixture.
 
 ## Development Assertions
 

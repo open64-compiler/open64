@@ -85,6 +85,7 @@ const static char *rcs_id = "$Source: /home/bos/bk/kpro64-pending/be/lno/SCCS/s.
 #include "lnoutils.h"
 #include "lwn_util.h"
 #include "lnopt_main.h"
+#include "wn_compare.h"
 
 OPERATOR REDUCTION_TYPE_to_OPERATOR(REDUCTION_TYPE red_type)
 {
@@ -228,7 +229,9 @@ WN *REDUCTION_MANAGER::Find_Match(WN *store,OPCODE rhs_opcode, WN *rhs) {
 }
 
 
-// is value a load to the same location we're storing in store
+/* Match the current store's native scalar or indirect address. Shared MP01
+ * expression comparison supplies structure only; this manager still owns
+ * self-dependence checks and recurrence-map admission. No IR is changed. */
 BOOL REDUCTION_MANAGER::Match(WN *store, WN *value) const
 {
   OPERATOR st_oper = WN_operator(store);
@@ -240,24 +243,14 @@ BOOL REDUCTION_MANAGER::Match(WN *store, WN *value) const
 	   (ST_base(WN_st(store)) == ST_base(WN_st(value))) &&
 	   (ST_ofst(WN_st(store)) == ST_ofst(WN_st(value))));
   } else if (st_oper == OPR_ISTORE) {
-    return((value_oper == OPR_ILOAD) && 
-	   (WN_offset(store) == WN_offset(value)) &&
-	   Equiv(WN_kid1(store),WN_kid0(value)));
+    if (value_oper != OPR_ILOAD || WN_offset(store) != WN_offset(value))
+      return FALSE;
+    BOOL equal = BE_WN_compare_expressions(WN_kid1(store), WN_kid0(value)) ==
+        BE_WN_COMPARE_EQUAL;
+    return equal;
   } else {
     return (FALSE); // we don't do the other types of stores for now
   }
-}
-
-// are the two expressions subtrees equivalent
-BOOL REDUCTION_MANAGER::Equiv(WN *wn1, WN *wn2) const
-{
-  if (!WN_Equiv(wn1,wn2)) return(FALSE);
-  for (INT kidno=0; kidno<WN_kid_count(wn1); kidno++) {
-    if (!Equiv(WN_kid(wn1,kidno),WN_kid(wn2,kidno))) {
-      return(FALSE);
-    }
-  }
-  return(TRUE);
 }
 
 // is the store self dependent

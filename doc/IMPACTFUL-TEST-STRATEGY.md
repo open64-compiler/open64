@@ -84,6 +84,16 @@ hundreds of them, including every FHE materializer. Header changes therefore
 select reverse compile consumers even when the implementation path did not
 change directly.
 
+For backend/compiler implementation work, the focused lane still builds and
+links `wopt.so` and `ipl.so`, together with the affected `be.so`/`lno.so`
+components. These shared components enable the established component-swapping
+development cycle; a small linked fixture does not replace them. Resolve
+missing plugins and compatible generated target headers, inspect the actual
+symbol/dependency set, and exercise applicable loading/call paths. This is
+build/link validation, not a requirement to rerun every whole-model producer
+or to rebuild the compiler for a documentation-only edit. Record full-pipeline
+and hardware qualification separately.
+
 ## Content-Addressed Evidence
 
 Expensive evidence is reusable only through explicit receipts:

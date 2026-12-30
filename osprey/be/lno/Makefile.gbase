@@ -189,6 +189,7 @@ HEADER_DIRS = \
 BE_COM_CXX_SRCS = \
   cxx_template.cxx		\
   dep_graph.cxx			\
+  wn_compare.cxx \
 
 BE_LNOPT_SRCS = 
 

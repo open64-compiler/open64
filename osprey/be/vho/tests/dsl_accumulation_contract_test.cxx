@@ -36,6 +36,14 @@
 #include "dsl_accumulation_opt.h"
 #include "dsl_memory_hierarchy.h"
 
+#ifdef BE_WN_COMPARE_INTEGRATION
+/* MP01's linked fixture observes real callers after ordinary PU preparation;
+ * it owns no production hook or optimization option. */
+extern BOOL BE_WN_compare_contract_test(PU_Info *pu,
+    const VHO_DSL_ACCUMULATION *analysis,
+    const VHO_DSL_ACCUMULATION_BINDING &binding, WN *body, FILE *trace);
+#endif
+
 BOOL Run_vsaopt = FALSE;
 INT8 Debug_Level = 0;
 
@@ -45,7 +53,8 @@ void Signal_Cleanup(INT sig) {}
 /* Test diagnostics do not require platform-specific parameter formatting. */
 const char *Host_Format_Parm(INT kind, MEM_PTR parm) { return ""; }
 
-/* Use normal Open64 initialization and mapped-image infrastructure. */
+/* Use normal Open64 initialization and mapped images with the configured
+ * output target's ABI; this fixture does not change production defaults. */
 static void
 Initialize_Context()
 {
@@ -56,7 +65,12 @@ Initialize_Context()
     Set_Error_Line(ERROR_LINE_UNKNOWN);
     Preconfigure();
     Init_Controls_Tbl();
+#ifdef TARG_RISCV64
+    ABI_Name = "lp64d";
+    ISA_Name = "rv64gc";
+#else
     ABI_Name = "n64";
+#endif
     Configure();
     Opt_Level = 3;
     IR_reader_init();
@@ -164,8 +178,8 @@ Malformed_Contracts(const DSL_NUMERICAL_CONTRACT_RECORD &contract,
     return TRUE;
 }
 
-/* Produce one same-PU transformation and negative evidence. Return failure
- * before publishing the after image if any preflight or postcheck fails. */
+/* Produce mapped accumulation and negative evidence; MP01 also checkpoints
+ * read-only verification. Refuse publication after any failed check. */
 int
 main(int argc, char **argv)
 {
@@ -256,6 +270,34 @@ main(int argc, char **argv)
     WN *after = NULL;
     if (!VHO_DSL_accumulation_materialize_f32(analysis, binding, &after, stderr))
         return 8;
+#ifdef BE_WN_COMPARE_INTEGRATION
+    char comparison_path[4096];
+    if (snprintf(comparison_path, sizeof(comparison_path), "%s.mp01.t", argv[3]) >= sizeof(comparison_path))
+        return 27;
+    FILE *comparison_trace = fopen(comparison_path, "w");
+    if (comparison_trace == NULL)
+        return 28;
+    BOOL compared = BE_WN_compare_contract_test(pu, analysis, binding, after, comparison_trace);
+    fclose(comparison_trace);
+    if (!compared)
+        return 29;
+    char comparison_before[4096];
+    char comparison_after[4096];
+    if (snprintf(comparison_before, sizeof(comparison_before), "%s.mp01.before.B", argv[3]) >= sizeof(comparison_before) ||
+        snprintf(comparison_after, sizeof(comparison_after), "%s.mp01.after.B", argv[3]) >= sizeof(comparison_after))
+        return 30;
+    WN *original_body = WN_func_body(entry);
+    WN_func_body(entry) = after;
+    /* Snapshot in isolated children: native writer state is process-owned,
+     * while both images borrow the same live tree and symbol scope. */
+    extern BOOL BE_WN_compare_checkpoint(PU_Info *, const char *);
+    if (!BE_WN_compare_checkpoint(pu, comparison_before) ||
+        !VHO_DSL_accumulation_verify_f32(analysis, binding, after, stderr))
+        return 31;
+    if (!BE_WN_compare_checkpoint(pu, comparison_after))
+        return 31;
+    WN_func_body(entry) = original_body;
+#endif
     WN *reset = WN_next(WN_first(after));
     WN *merge = WN_next(WN_next(reset));
     ST_IDX saved = WN_st_idx(merge);

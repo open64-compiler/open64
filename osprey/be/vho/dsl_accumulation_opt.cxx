@@ -5,7 +5,6 @@
  * Blackwell requires a separate scaled profile. Binary WHIRL is unchanged.
  * Design: doc/AI-COMPILER-NUMERICAL-ACCUMULATION-DESIGN-v0.1.md. */
 #include <limits.h>
-#include <set>
 #include <vector>
 #include "dsl_accumulation_opt.h"
 #include "dsl_memory_hierarchy.h"
@@ -13,6 +12,7 @@
 #include "wn.h"
 #include "wn_util.h"
 #include "wn_tree_util.h"
+#include "wn_compare.h"
 #include "symtab.h"
 #include "symtab_utils.h"
 #include "pu_info.h"
@@ -252,8 +252,9 @@ VHO_DSL_Accumulation_Body(const VHO_DSL_ACCUMULATION *analysis,
     return block;
 }
 
-/* Use the existing WN structural-equivalence traversal to verify the full
- * selected sequence, including types, addresses, loop bounds and ordering. */
+/* Verify the selected reset/compute/merge sequence through shared MP01 native
+ * tree comparison. Binding, expected-body lifetime and mismatch diagnostics
+ * stay in VHO; comparison never grants numerical or lowering permission. */
 BOOL
 VHO_DSL_accumulation_verify_f32(const VHO_DSL_ACCUMULATION *analysis,
     const VHO_DSL_ACCUMULATION_BINDING &binding, WN *block, FILE *diagnostic)
@@ -261,18 +262,9 @@ VHO_DSL_accumulation_verify_f32(const VHO_DSL_ACCUMULATION *analysis,
     if (block == NULL || !VHO_DSL_Accumulation_Binding(analysis, binding, diagnostic))
         return FALSE;
     WN *expected = VHO_DSL_Accumulation_Body(analysis, binding);
-    WN_TREE_CONTAINER<PRE_ORDER> actual_tree(block), expected_tree(expected);
-    WN_TREE_CONTAINER<PRE_ORDER>::iterator a = actual_tree.begin();
-    WN_TREE_CONTAINER<PRE_ORDER>::iterator b = expected_tree.begin();
-    std::set<WN *> seen;
-    while (a != actual_tree.end() && b != expected_tree.end() &&
-           a.Depth() == b.Depth() && seen.insert(a.Wn()).second && WN_Equiv(a.Wn(), b.Wn())) {
-        ++a;
-        ++b;
-    }
-    BOOL valid = a == actual_tree.end() && b == expected_tree.end();
+    BOOL shared_valid = BE_WN_compare_trees(block, expected) == BE_WN_COMPARE_EQUAL;
     WN_DELETE_Tree(expected);
-    return valid || VHO_DSL_Accumulation_Error(diagnostic, "reset/compute/merge sequence mismatch");
+    return shared_valid || VHO_DSL_Accumulation_Error(diagnostic, "reset/compute/merge sequence mismatch");
 }
 
 /* Build and verify detached WHIRL before changing the caller's output slot.

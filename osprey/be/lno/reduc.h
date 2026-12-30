@@ -170,7 +170,6 @@ private:
   void Build(WN *wn);
   void Check_Store(WN *store);
   BOOL Match(WN *store, WN *value) const;
-  BOOL Equiv(WN *wn1, WN *wn2) const;
   BOOL Self_Dependent_Store(WN *store) const;
   BOOL Unmapped_Vertices(WN *wn) const;
   BOOL Is_Descendent_Of_Store_Address(WN *store,WN *wn) const;
