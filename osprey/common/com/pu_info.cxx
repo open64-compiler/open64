@@ -73,8 +73,108 @@
 #include "defs.h"
 #include "symtab.h"
 #include "pu_info.h"
+#include "pu_info_storage.h"
+#include "symtab_utils.h"
+#include "wn.h"
+#include "wn_map.h"
 
 PU_Info *Current_PU_Info = NULL;
+
+/* Runtime-only metadata ownership. Neither these records nor their pointers
+ * participate in native PU_Info layout or writer numbering. */
+struct PU_INFO_STORAGE_RECORD {
+    PU_Info *pu;
+    SCOPE scope;
+    SYMTAB_IDX level;
+    WN_MAP_TAB *map;
+    PU_Info **link;
+    void (*retire)(PU_Info *);
+    PU_INFO_STORAGE_RECORD *next;
+};
+
+/* Static owners must not initialize pools before the compiler runtime. */
+PU_INFO_STORAGE::PU_INFO_STORAGE(const char *name)
+    : _name(name), _records(NULL), _count(0), _active(FALSE)
+{
+}
+
+/* Start only this owner's real frame; never change WN/default pool selection. */
+BOOL
+PU_INFO_STORAGE::Begin()
+{
+    if (_active)
+        return FALSE;
+    _pool.magic_num = 0;
+    MEM_POOL_Initialize(&_pool, _name, TRUE);
+    MEM_POOL_Push(&_pool);
+    _active = TRUE;
+    return TRUE;
+}
+
+/* Capture native cleanup identities before the writer repurposes PU_Info.
+ * Registration owns no semantic decision and does not activate a PU. */
+BOOL
+PU_INFO_STORAGE::Adopt(PU_Info *pu, const SCOPE &scope, PU_Info **link,
+                      void (*retire)(PU_Info *))
+{
+    if (!_active || pu == NULL || scope.pool != &_pool ||
+        PU_Info_state(pu, WT_TREE) != Subsect_InMem ||
+        PU_Info_state(pu, WT_SYMTAB) != Subsect_InMem ||
+        scope.st == NULL || scope.st_tab == NULL || PU_Info_maptab(pu) == NULL ||
+        ST_st_idx(scope.st) != PU_Info_proc_sym(pu) || _count == ~(UINT32)0)
+        return FALSE;
+    if (PU_Info_maptab(pu)->_free_list_pool != &_pool)
+        return FALSE;
+    for (PU_INFO_STORAGE_RECORD *r = _records; r != NULL; r = r->next)
+        if (r->pu == pu || r->scope.st_tab == scope.st_tab ||
+            r->map == PU_Info_maptab(pu))
+            return FALSE;
+    PU_INFO_STORAGE_RECORD *record =
+        TYPE_MEM_POOL_ALLOC(PU_INFO_STORAGE_RECORD, &_pool);
+    record->pu = pu;
+    record->scope = scope;
+    record->level = PU_lexical_level(PU_Info_pu(pu));
+    record->map = PU_Info_maptab(pu);
+    record->link = link;
+    record->retire = retire;
+    record->next = _records;
+    _records = record;
+    ++_count;
+    return TRUE;
+}
+
+/* Callbacks and native destructors run while all owner records are live.
+ * LIFO unlinking preserves normal insert-after-source clone chains. Active
+ * aliases are invalidated, not restored by selecting some other PU. */
+void
+PU_INFO_STORAGE::Release()
+{
+    if (!_active)
+        return;
+    for (PU_INFO_STORAGE_RECORD *r = _records; r != NULL; r = r->next) {
+        if (r->retire != NULL)
+            r->retire(r->pu);
+        if (r->link != NULL && *r->link == r->pu)
+            *r->link = PU_Info_next(r->pu);
+        if (Current_PU_Info == r->pu || Current_Map_Tab == r->map) {
+            Current_PU_Info = NULL;
+            Current_Map_Tab = NULL;
+            Current_pu = NULL;
+        }
+        if (Scope_tab[r->level].st_tab == r->scope.st_tab) {
+            Scope_tab[r->level].Init((ST_TAB *)NULL);
+            if (Current_scope == r->level)
+                Current_scope = GLOBAL_SYMTAB;
+        }
+        WN_MAP_TAB_Delete(r->map);
+        Delete_Scope(r->scope);
+    }
+    _records = NULL;
+    _count = 0;
+    MEM_POOL_Pop(&_pool);
+    MEM_POOL_Delete(&_pool);
+    _active = FALSE;
+}
 
 char *
 Current_PU_Name()

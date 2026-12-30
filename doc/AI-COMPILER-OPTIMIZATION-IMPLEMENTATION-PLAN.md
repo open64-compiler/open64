@@ -61,13 +61,40 @@ bounded heap scratch is not automatically a leak or a required pool migration.
 
 MP-MEM1 progress: [bounded audit v0.1](AI-COMPILER-DSL-MEMORY-OWNERSHIP-AUDIT-v0.1.md)
 and [source/ownership index](AI-COMPILER-DSL-MEMORY-OWNERSHIP-AUDIT-v0.1.json).
-No allocation implementation is authorized by this status update.
+The audit remains a frozen pre-correction baseline. The user subsequently
+authorized C2/C4 implementation specifically: see the [native PU storage
+design and verification](AI-COMPILER-DSL-PU-STORAGE-DESIGN-v0.1.md). This does
+not authorize or close the remaining C1/C3/C5 migrations.
 
 | Slice | Status and review boundary | What reports must summarize |
 | --- | --- | --- |
 | MP-MEM1-A | Bounded source audit complete: 14 ownership families; four source-backed ownership/lifecycle gaps, one conditional map-pool risk and one conformance improvement. Core GEMM normal/refusal cleanup and representative positive controls reviewed | Source baseline/ranges, owners and borrowers, escape/release edges, shared/differing attributes, static versus dynamic evidence and open coverage. |
 | MP-MEM1-B | Open: remaining operator/request/JIT and caller coverage, global identity/cache epochs, program callbacks, fatal/exception/reentrancy policy and non-LEGO clone consumers | Unreviewed families and exact missing boundary evidence, not a repository-wide leak-free assertion. |
-| MP-MEM2 review | Open: C1 REGION teardown first; C2 builder-program ownership; C3 program handoff retirement; C4 program-lifetime cloning; C5 narrowly scoped analysis-owner/pool pilot | Architectural dispositions D1-D5, reused APIs, allowed failure model, focused correction scope, contrasting cases and approval before coding. |
+| MP-MEM2 review | C2/C4 approved and implemented as the bounded slice below. C1 ordinary-backend REGION teardown, C3 program handoff retirement and C5 analysis-owner/pool pilot remain open | Architectural dispositions D1-D5, reused APIs, allowed failure model, focused correction scope, contrasting cases and approval before coding. |
+| MP-MEM3-C2/C4 | Native builder-program and explicit caller-owned clone metadata pools implemented; focused verification complete. This does not close MP-MEM3 globally | Repeated calls, inactive/foreign/duplicate ownership refusal, writer-independent cleanup, mapped before/after parity, scoped allocation/free accounting, component links/load evidence and baseline-red tests. |
+
+Bounded C2/C4 execution checklist:
+
+- [x] Use one shared policy-free `PU_INFO_STORAGE` in common/com, with real
+  initialize/push/pop/delete and native scope/map destruction. Reuse
+  `Delete_Scope` through an explicit-scope overload rather than copying it.
+- [x] `DSL_Builder_Create_Minimal_PU` uses builder-program metadata and WN
+  frames, retired by replacement/abort only after registries and REGION borrows.
+  Global ST/TY/string ownership and public builder/Python interfaces stay intact.
+- [x] `DSL_PU_Transaction_Clone_Active` and `Apply_Resident` require caller-owned
+  clone metadata storage; retain source/WN frames through output. Update all
+  in-tree callers, including the resident driver checkpoint. Do not turn
+  terminal commit failure into retryable rollback.
+- [x] Retain original SCOPE/map identities outside writer-mutated PU_Info
+  bookkeeping. Exercise helper return, actual parent-process output, clone
+  unlink/retirement, owner reuse and repeated builder replacement/abort.
+- [x] Preserve compact `storage.t`, summary logs, independently reopened
+  before/after images and raw diffs; repeat with Open64 pool diagnostics.
+  Preserve primitive/composed/mapped clone and focused builder regressions.
+- [x] Build/link all four components (`be.so`, `wopt.so`, `ipl.so`, `lno.so`),
+  check symbols/dependencies, and retain a real backend PREOPT/LNO load smoke.
+  Unbuilt targets/hosts, full IPA, bridge/service stress, fatal/exception
+  recovery and whole-compiler leak certification remain unqualified.
 
 Preserve the distinction between ordinary-PU, resident-program/checkpoint and
 process identity lifetimes. Review allocator conformance after establishing the

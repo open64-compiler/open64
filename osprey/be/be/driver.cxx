@@ -2965,8 +2965,9 @@ Preorder_Process_PUs (PU_Info *current_pu)
   Postprocess_PU (current_pu);
 } /* Preorder_Process_PUs */
 
-/* A program-scope transaction owns resident PUs until the whole image is
- * validated and written.  Normal backend traversal remains per-PU. */
+/* A program-scope transaction retains source/WN frames and explicit clone
+ * metadata ownership through all output. Retire wrappers and clone metadata
+ * before ending source frames; normal backend traversal remains per-PU. */
 static void
 Process_DSL_PU_Specialization_Checkpoint (PU_Info *program)
 {
@@ -2978,6 +2979,14 @@ Process_DSL_PU_Specialization_Checkpoint (PU_Info *program)
             ("DSL PU specialization has no registered policy"));
   FmtAssert(program != NULL,
             ("DSL PU specialization requires at least one PU"));
+
+  PU_INFO_STORAGE clone_storage("DSL resident clone metadata");
+  const BOOL storage_started = clone_storage.Begin();
+  FmtAssert(storage_started, ("could not begin DSL clone metadata frame"));
+  const SYMTAB_IDX saved_scope = CURRENT_SYMTAB;
+  PU *saved_pu = Current_pu;
+  PU_Info *saved_info = Current_PU_Info;
+  WN_MAP_TAB *saved_map = Current_Map_Tab;
 
   WN_Mem_Push();
   MEM_POOL_Push(MEM_pu_nz_pool_ptr);
@@ -2993,7 +3002,7 @@ Process_DSL_PU_Specialization_Checkpoint (PU_Info *program)
   DSL_PU_TRANSACTION_RESULT *result = NULL;
   if (valid)
     valid = DSL_PU_Transaction_Apply_Resident
-                (program, &plan, &result, stderr);
+                (clone_storage, program, &plan, &result, stderr);
   if (valid && policy.after_apply != NULL)
     valid = policy.after_apply(program, result, policy_state, stderr);
   if (policy.release != NULL)
@@ -3068,6 +3077,15 @@ Process_DSL_PU_Specialization_Checkpoint (PU_Info *program)
   dsl_pu_checkpoint_temp_name = NULL;
   fprintf(stderr, "DSL PU specialization checkpoint: output=%s pu=%u\n",
           output, pu_count);
+  for (PU_Info *pu = program; pu != NULL; pu = PU_Info_next(pu))
+    DSL_Region_Discard_PU_Store(pu);
+  clone_storage.Release();
+  if (CURRENT_SYMTAB != saved_scope)
+    Scope_tab[CURRENT_SYMTAB].Init((ST_TAB *)NULL);
+  Current_scope = saved_scope;
+  Current_pu = saved_pu;
+  Current_PU_Info = saved_info;
+  Current_Map_Tab = saved_map;
   MEM_POOL_Pop(MEM_pu_pool_ptr);
   MEM_POOL_Pop(MEM_pu_nz_pool_ptr);
   WN_Mem_Pop();

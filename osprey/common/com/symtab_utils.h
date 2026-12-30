@@ -368,6 +368,11 @@ New_Scope (SYMTAB_IDX level, MEM_POOL *pool, BOOL reserve_index_zero);
 void
 Delete_Scope (SYMTAB_IDX level);
 
+/* Destroy the explicit local table owner without selecting another PU. The
+ * enclosing allocation frame remains caller-owned and must still be live. */
+void
+Delete_Scope (SCOPE &scope);
+
 void
 Initialize_Symbol_Tables (BOOL reserve_index_zero);
 
