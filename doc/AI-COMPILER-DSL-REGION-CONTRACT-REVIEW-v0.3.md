@@ -1,7 +1,10 @@
 # DRR0 profile, result and cache-authority contract review v0.3
 
-Status: concrete recommendations for review before DRR1; no implementation or
-producer switch. Reviewed at `95b72f7ecbe184fe3f96836300cee7f1015c8407` under
+Status: v0.3 recommendations approved by the owner for DRR1.
+[DRR1-A implementation](AI-COMPILER-DSL-REGION-DRR1-A.md) adds typed declaration
+transport and structural checks; independent proofs, mandatory dispatch and
+state authority remain later gates. No legacy producer switch. Reviewed at
+`95b72f7ecbe184fe3f96836300cee7f1015c8407` under
 PR 329's [v0.17 design](AI_compiler_optimization_design_v0.17.md) and
 [implementation plan](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#dsl-region-retirement).
 The [v0.2 capture](AI-COMPILER-DSL-REGION-DRR0-CAPTURE-v0.2.md) remains evidence
@@ -19,7 +22,8 @@ an in-place implementation needs additional ownership and alias proof.
 The owning mechanism should be existing WHIRL declarations, symbols, operand
 trees and call/result protocols, with transient facts in the active phase.
 Choose declarations rather than duplicating a REGION registry or hiding
-required semantics in optimization hints. No compiler source is changed here.
+required semantics in optimization hints. The original v0.3 review changed no
+compiler source; implementation is tracked separately in DRR1-A.
 
 - [x] Reconfirmed the unchanged, fully read root `AGENTS.md`; no nested guide
   applies to the documentation directory.
@@ -84,9 +88,11 @@ entry profile; layer matches themselves remain transient graph facts. CNN
 BasicBlock/Bottleneck recognition remains optional on ordinary legal tensor
 WHIRL. Removing their wrappers introduces no replacement CNN profile/group ID.
 
-The proposed directive families below are design names, **not allocated pragma
-numbers or existing APIs**. They require a native schema/parser/validator and
-reader tests in DRR1 before use. Each scalar field has a bounded typed domain;
+The directive families below were design names at the original review.
+DRR1-A now allocates six append-only pragma kinds and a version-one construction/
+structural-verification API; see its document for the exact schema and reader
+boundary. Production admission still requires DRR1-B/C/D before migration.
+Each scalar field has a bounded typed domain;
 there is no ad hoc JSON blob or numeric symbol ID hidden in text.
 
 | Carrier alternative | Review conclusion |
@@ -250,16 +256,18 @@ native symbol references and constant fields. No WN layout, opcode, TY kind,
 ELF section, mapped row size, WT_REGIONS number or existing logical operator
 version changes. Existing state/call/value encodings and v1/v2 meanings remain.
 
-New directive names will need append-only `WN_PRAGMA_ID` allocations, plus a
+New directive names require append-only `WN_PRAGMA_ID` allocations and a
 versioned declaration schema. This is a semantic extension using an existing
 carrier, not a zero-change use of already defined pragma IDs. Do not repurpose
 OPAQUE/OPTIONS/access hints, reserved fields or existing directive meanings.
-No pragma number is allocated by this document. Any necessary Attention version
+The original review allocated no pragma numbers; DRR1-A now appends its six
+entry declaration kinds. Any necessary Attention version
 is additive and must preserve every old version's arity and semantics.
 
-Current `ir_reader.cxx` directly indexes `WN_pragmas[WN_pragma(wn)]`; therefore
-an old unmodified reader is **not guaranteed safe on new private pragmas**.
-Matching new readers need validated ID/version bounds and logical printing.
+The original `ir_reader.cxx` directly indexed `WN_pragmas[WN_pragma(wn)]`; an
+old unmodified reader is **not guaranteed safe on new private pragmas**.
+DRR1-A bounds the matching reader name lookups and supplies structural schema
+validation; mandatory production admission remains DRR1-C.
 Keep old `.B` inputs readable and verifiable, and require previous-reader
 acceptance of terminal images after private declarations are consumed.
 Do not advertise new-private-image/old-reader compatibility. If that stronger
@@ -298,7 +306,7 @@ no new COMMENT/ASSERT-based permission scheme is proposed.
 
 | Gate | Required work before advancing |
 | --- | --- |
-| DRR0 review | Review P1/P2 and S1/S2 recommendations, exact pragma schema, result-channel rules, new-private-image compatibility boundary and functional/out-of-place policy with the existing owners. Recommendations are documented; implementation and owner acceptance are not certified by this report. |
+| DRR0 review | Review P1/P2 and S1/S2 recommendations, exact pragma schema, result-channel rules, new-private-image compatibility boundary and functional/out-of-place policy with the existing owners. The owner has approved these recommendations; DRR1-A records the exact entry schema and its implementation evidence. Later graph/result and authority gates remain open. |
 | DRR1-A: declaration substrate | Implement native typed PRAGMA/XPRAGMA construction, schema/version and ownership checking, source positions, mapped/ASCII inspection, malformed/duplicate/unknown cases and clone/remap behavior. Keep legacy producers unchanged. |
 | DRR1-B: independent interfaces | On the same PU derive inputs/results/escapes without old rows or declaration-use seeding; compare against admitted roles and then the frozen legacy oracle. Include real stores/returns/hidden results and runtime projections. |
 | DRR1-C: admission and lifetime | Wire mandatory profile checks before optional PREOPT and revalidate changed bindings afterward. Prove no downgrade on missing declarations, all `-O0`/scope boundaries, rollback and comment independence. Keep legacy handling and C1 teardown obligations. |
@@ -323,7 +331,7 @@ receipts for this documentation-only review; no compiler recertification or
 new generated-code execution is claimed. DRR0, DRR1-7 and MP-MEM C1 remain open
 until their actual acceptance gates pass.
 
-## Documentation validation and file review
+## Original documentation validation and file review
 
 The impact selector classifies all four changed files as documentation and
 selects hygiene only, with no unknown path or missing lane. Relative links,
@@ -333,8 +341,8 @@ numeric test or artifact regeneration is required or claimed for this pass.
 
 | File | Compliance result |
 | --- | --- |
-| This v0.3 review | Checked rationale, alternatives, concrete field/binding contracts, carrier limitations, source evidence, ownership, compatibility and refusal/validation gates. All implementation claims are explicitly future work. |
-| `AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md` | DRR0 remains open for owner acceptance. DRR1-A through DRR1-D and the functional decode qualification gate are explicit; no switch or completion checkbox is advanced. |
+| This v0.3 review | Checked rationale, alternatives, concrete field/binding contracts, carrier limitations, source evidence, ownership, compatibility and refusal/validation gates. At the original review, implementation was future work; the approval and DRR1-A status above supersede that status. |
+| `AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md` | At the original review DRR0 awaited acceptance. DRR1-A through DRR1-D and the functional decode qualification gate are explicit; no switch or completion checkbox is advanced. |
 | `AI_compiler_optimization_design_v0.17.md` | Adds a link to the proposed mechanism review without changing approved wrapper-retirement semantics, persistent layouts or historical version meanings. |
 | `AI-COMPILER-DSL-REGION-DRR0-CAPTURE-v0.2.md` | Links the subsequent review while preserving the frozen corpus, provenance distinctions and original qualification limits. |
 

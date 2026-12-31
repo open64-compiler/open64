@@ -348,6 +348,8 @@ IPO_CLONE::Copy_Node (const WN *src_wn)
 // minimize the work of the caller to Clone_Tree so that the caller
 // does not have to walk the tree and fix up the symtab-related pointers
 // as much.
+// For a new function clone, rebind typed entry owner declarations after
+// ordinary reference cloning. Other globals retain their established rules.
 //======================================================================
 WN *
 IPO_CLONE::Clone_Tree (WN *wn, ST *clone_st)
@@ -450,6 +452,22 @@ IPO_CLONE::Clone_Tree (WN *wn, ST *clone_st)
       }
   }
 
+  // A function's declaration owner is its new entry, not an ordinary global
+  // reference to the original callable. Local declaration/reference STs were
+  // already handled by Fix_ST during the normal recursive clone.
+  if (op == OPC_FUNC_ENTRY && clone_st != NULL && _sym && _sym->Is_new_clone()) {
+    WN *pragmas = WN_func_pragmas(ret_wn);
+    if (pragmas != NULL && WN_operator(pragmas) == OPR_BLOCK) {
+      for (WN *declaration = WN_first(pragmas); declaration != NULL;
+           declaration = WN_next(declaration)) {
+        if (WN_operator(declaration) == OPR_PRAGMA &&
+            (WN_pragma(declaration) == WN_PRAGMA_DSL_ENTRY_PROFILE ||
+             WN_pragma(declaration) == WN_PRAGMA_DSL_ENTRY_LAYERS) &&
+            WN_st_idx(declaration) == WN_st_idx(wn))
+          WN_st_idx(declaration) = ST_st_idx(clone_st);
+      }
+    }
+  }
   return ret_wn;
   
 } // IPO_CLONE::Clone_Tree

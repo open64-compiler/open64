@@ -373,6 +373,14 @@ typedef enum {
   WN_PRAGMA_PWORKSHARE_BEGIN, /* by jhs, 2004/3/10 */
   WN_PRAGMA_PWORKSHARE_END, /* by jhs, 2004/3/10 */
   WN_PRAGMA_THREADPRIVATE, /* by jhs, 02.9.18 */
+  /* Append-only private entry declarations; versioned scalar domains and
+   * direct symbol/value references. See doc/AI-COMPILER-DSL-REGION-DRR1-A.md. */
+  WN_PRAGMA_DSL_ENTRY_PROFILE,
+  WN_PRAGMA_DSL_ENTRY_LAYERS,
+  WN_PRAGMA_DSL_ENTRY_INPUT,
+  WN_PRAGMA_DSL_ENTRY_RESULT,
+  WN_PRAGMA_DSL_ENTRY_INPUT_VALUE,
+  WN_PRAGMA_DSL_ENTRY_RESULT_VALUE,
   MAX_WN_PRAGMA			/* last one in enum			*/
 } WN_PRAGMA_ID;
 

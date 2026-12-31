@@ -420,6 +420,7 @@ COMMON_COM_CXX_SRCS = \
   config.cxx \
   config_cache.cxx \
   dsl_domain.cxx \
+  dsl_entry_declarations.cxx \
   dsl_gatekeeper.cxx \
   dsl_memory_behavior.cxx \
   dsl_opcode.cxx \

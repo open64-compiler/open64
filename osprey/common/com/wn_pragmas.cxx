@@ -267,6 +267,15 @@ WN_PRAGMA_DESC WN_pragmas[] = {
   { PUSER_MP, WN_PRAGMA_SCOPE_OFF,	"PWORKSHARE_END" }, /* by jhs, 04.3.10 */
   { PUSER_MP, WN_PRAGMA_SCOPE_SPECIAL,  "THREADPRIVATE" }, /* by jhs, 02.9.18 */
 
+  /* Native declaration transport only; legacy phases do not interpret these.
+   * Mandatory profile admission is a separate DRR1-C gate. */
+  { PUSER_NONE, WN_PRAGMA_SCOPE_PU, "DSL_ENTRY_PROFILE" },
+  { PUSER_NONE, WN_PRAGMA_SCOPE_PU, "DSL_ENTRY_LAYERS" },
+  { PUSER_NONE, WN_PRAGMA_SCOPE_PU, "DSL_ENTRY_INPUT" },
+  { PUSER_NONE, WN_PRAGMA_SCOPE_PU, "DSL_ENTRY_RESULT" },
+  { PUSER_NONE, WN_PRAGMA_SCOPE_PU, "DSL_ENTRY_INPUT_VALUE" },
+  { PUSER_NONE, WN_PRAGMA_SCOPE_PU, "DSL_ENTRY_RESULT_VALUE" },
+
   { PUSER_NULL,	WN_PRAGMA_SCOPE_UNKNOWN, NULL }	/* MAX_WN_PRAGMA */
 };
 

@@ -976,9 +976,18 @@ static void ir_put_mu_list(WN* wn, INT indent)
 }
 #endif
 
-/*
- *  Write an WN * in ascii form on an individual line.
- */ 
+/* Return a printable pragma name without indexing past the matching reader's
+ * vocabulary. Unknown private IDs are diagnostic, not silently understood. */
+static const char *
+ir_pragma_name(INT32 id)
+{
+    if (id < 0 || id >= MAX_WN_PRAGMA)
+        return "<invalid-pragma>";
+    const char *name = WN_pragmas[id].name;
+    return name != NULL ? name : "<unnamed-pragma>";
+}
+
+/* Write one WN in ASCII form; unknown pragma IDs print a bounded diagnostic. */
 static void ir_put_wn(WN * wn, INT indent)
 {
     OPCODE opcode;
@@ -1220,8 +1229,8 @@ static void ir_put_wn(WN * wn, INT indent)
 	    }
 	}
 
-    if (opcode == OPC_XPRAGMA && WN_pragmas[WN_pragma(wn)].name != NULL) {
-	fprintf(ir_ofile, " # %s", WN_pragmas[WN_pragma(wn)].name);
+    if (opcode == OPC_XPRAGMA) {
+        fprintf(ir_ofile, " # %s", ir_pragma_name(WN_pragma(wn)));
     }
 
     if (OPCODE_operator(opcode) == OPR_ASM_INPUT) {
@@ -1229,7 +1238,7 @@ static void ir_put_wn(WN * wn, INT indent)
     }
 
     if (opcode == OPC_PRAGMA) {
-	fprintf(ir_ofile, " # %s", WN_pragmas[WN_pragma(wn)].name);
+        fprintf(ir_ofile, " # %s", ir_pragma_name(WN_pragma(wn)));
 	switch(WN_pragma(wn)) {
 	case WN_PRAGMA_DISTRIBUTE:
 	case WN_PRAGMA_REDISTRIBUTE:
@@ -2573,9 +2582,8 @@ help_image_expr(stringstream &ss, WN * wn, INT indent)
 }
 
 
-/*
- *  Write an WN * in ascii form on an individual line.
- */ 
+/* Write one WN to the image stream; unknown pragma IDs print a bounded
+ * diagnostic using the same vocabulary check as the FILE writer. */
 void
 help_image_wn(stringstream &ss, WN *wn, INT indent)
 { 
@@ -2868,7 +2876,7 @@ help_image_wn(stringstream &ss, WN *wn, INT indent)
 
     if (opcode == OPC_XPRAGMA) {
       ss << " # ";
-      ss << WN_pragmas[WN_pragma(wn)].name;
+      ss << ir_pragma_name(WN_pragma(wn));
     }
 
     if (OPCODE_operator(opcode) == OPR_ASM_INPUT) {
@@ -2879,7 +2887,7 @@ help_image_wn(stringstream &ss, WN *wn, INT indent)
 
     if (opcode == OPC_PRAGMA) {
         ss << " # ";
-        ss << WN_pragmas[WN_pragma(wn)].name;
+        ss << ir_pragma_name(WN_pragma(wn));
 	switch(WN_pragma(wn)) {
 	case WN_PRAGMA_DISTRIBUTE:
 	case WN_PRAGMA_REDISTRIBUTE:

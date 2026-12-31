@@ -27,9 +27,10 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   call/result plumbing and explicit cache state-to-value/access grants.
   It separates functional append from later in-place optimization and
   identifies missing current-K/V/result bindings in the legacy v2 carrier.
-  Still open: owner acceptance of P1/P2/S1/S2, directive schema and the
-  new-private-image reader boundary. No directive IDs or new operation
-  version is allocated by this documentation review. The
+  The owner approved P1/P2/S1/S2 and authorized DRR1-A. Its
+  [typed declaration substrate](AI-COMPILER-DSL-REGION-DRR1-A.md) fixes the
+  version-one pragma schema and matching-reader boundary without changing
+  mapped layouts or legacy producers. The
   [compatibility cleanup](AI-COMPILER-DSL-REGION-COMPAT-CLEANUP-v0.1.md)
   resolves the fixture LOC/target diagnostics and retains a paired mixed
   native/managed mapped input/output. EH/MP coverage remains in DRR7.
@@ -41,9 +42,11 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   failures, call/return/hidden-result bindings and rollback. Introduce plain
   source-positioned comments through the native builder; test statement
   splicing and comment independence before switching producers.
-  After the v0.3 recommendations are reviewed, implement four gates in order:
+  Following owner approval of v0.3, implement four gates in order:
   **DRR1-A**, typed declarations with version/owner checks, mapped/ASCII
-  inspection and clone/remap tests; **DRR1-B**, independent executable
+  inspection and clone/remap tests (implemented and validated locally; see
+  the linked evidence and inherited test limitations); **DRR1-B**, independent
+  executable
   interface derivation and same-PU legacy comparison; **DRR1-C**, mandatory
   admission before optional PREOPT, post-change revalidation and rollback;
   **DRR1-D**, state-to-tensor/grantee preflight with unsupported legacy v2

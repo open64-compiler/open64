@@ -162,6 +162,7 @@ LDIRT += dsl_builder_contract_test dsl_builder_contract_test.o
 LDIRT += dsl_pu_transaction_contract_test \
 	dsl_pu_transaction_contract_test.o
 LDIRT += dsl_pu_storage_contract_test dsl_pu_storage_contract_test.o
+LDIRT += dsl_entry_declarations_contract_test dsl_entry_declarations_contract_test.o
 LDIRT += dsl_tensor_evolution_contract_test \
 	dsl_tensor_evolution_contract_test.o
 LDIRT += dsl_opt_plan_contract_test dsl_opt_plan_contract_test.o
@@ -257,6 +258,7 @@ COMMON_COM_CXX_SRC = \
   dsl_builder.cxx \
   dsl_gatekeeper.cxx \
   dsl_domain.cxx \
+  dsl_entry_declarations.cxx \
   dsl_memory_behavior.cxx \
   dsl_opcode.cxx \
   dsl_telemetry_profile.cxx \
@@ -543,6 +545,13 @@ dsl_pu_storage_contract_test: dsl_builder.o dsl_contract.o dwarf_DST_producer.o 
 	$(link.c++f) -o $@ dsl_pu_storage_contract_test.o controls.o dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o $(BUILD_AREA)/be/$(BE_SO) $(LDFLAGS)
 
 dsl_pu_storage_contract_test.o: $(BE_COM_DIR)/tests/dsl_pu_storage_contract_test.cxx $(COMMON_COM_DIR)/pu_info_storage.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+# Exercise typed declarations through the real native clone/backend boundary.
+dsl_entry_declarations_contract_test: dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o controls.o dsl_entry_declarations_contract_test.o $(BUILD_AREA)/be/$(BE_SO)
+	$(link.c++f) -o $@ dsl_entry_declarations_contract_test.o controls.o dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o $(BUILD_AREA)/be/$(BE_SO) $(LDFLAGS)
+
+dsl_entry_declarations_contract_test.o: $(BE_COM_DIR)/tests/dsl_entry_declarations_contract_test.cxx $(COMMON_COM_DIR)/dsl_entry_declarations.h
 	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
 endif
 

@@ -109,6 +109,8 @@ extern void DSL_PU_Transaction_Result_Delete
 /*
  * Source local state must already be resident and selected.  The caller
  * retains storage and the source/WN frames until all PUs have been written.
+ * Optional typed entry declarations are checked before allocation and after
+ * native owner/reference remapping; legacy absence remains supported.
  * Release clone storage before its source anchors expire. A failure after the
  * first allocation is terminal for this checkpoint process, not retryable.
  */
