@@ -14,6 +14,12 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   checkpoints. Map each old check to an independent proof, a legacy-only
   check or an explicit blocker. Review the transformer contract registry and
   diagnostic IDs, not only the predicates currently dispatched by name.
+  [DRR0 inventory](AI-COMPILER-DSL-REGION-DRR0-BASELINE-v0.1.md) and
+  [immutable pins](AI-COMPILER-DSL-REGION-DRR0-REFERENCES-v0.1.json):
+  five forms recovered, six proof inventories, 129 FHE argument joins and
+  nine result flows. Still open: Bottleneck capture, producer provenance,
+  LOC and target diagnostics, paired mixed input/output and review of
+  profile selection and layer authority. No producer switch approved.
 - [ ] **DRR1 - Prove interfaces before deleting declarations.** On the same
   PU compare legacy interfaces with independently derived inputs, results,
   real escapes and effects; never seed the new analysis with the old rows.

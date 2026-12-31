@@ -1,0 +1,100 @@
+{
+  "audit_commit": "1670e7db2a7752f1bc769a11166f1bfe42738d94",
+  "scope": "Historical evidence only; missing is not a passing result.",
+  "relative_to": "<primary-open64-root>/artifacts/review",
+  "drr0": {
+    "path": "ai-optimization/drr/drr0/sha256-1328cb5aca835b0020c70a22014f1ff7fad8d8e89d2213e508c367263a28d928",
+    "manifest_sha256": "8defce8061e6def70f144f39632859bd05e8b5a862c93283e80583f37e3d6624",
+    "receipt_sha256": "98334a800e1679afab7fe6f2bbf7fcf1a3d4200cb7d78805e8f206a0b8ec4907",
+    "files": 43,
+    "primary": "inventory.json",
+    "commands": "commands.json",
+    "historical_frontend_producer_commit": null,
+    "historical_frontend_options": null,
+    "contracts": {
+      "cnn.basic_block.v1": "frontend/resnet/resnet.T:321,324",
+      "cnn.bottleneck.v1": null,
+      "transformer.prefill.v1": "frontend/llama2-prefill/llama2.T:274",
+      "transformer.decoder_layer.v1": "frontend/llama2-prefill/llama2.T:303,319",
+      "transformer.decode.v1": "frontend/llama2-decode/llama2_decode.T:312",
+      "transformer.decoder_layer.v2": "frontend/llama2-decode/llama2_decode.T:319,324"
+    },
+    "images_and_payloads_sha256": {
+      "decode/binary/decode_state.B": "8f8827d4b351422dcf9924819405a74d884a2fb9cf48fb5632d7d27c66e18112",
+      "frontend/llama2-decode/llama2_decode.B": "12f7e4212f1f1549c5617daf916c9cb3c869aca74638ee2fcb71f14abfd2e9ee",
+      "frontend/llama2-decode/llama2_decode.safetensors": "97da7c8dcffe7b0ed6d603d893abe95990cfb55db01d58eddb26bf5062b81d19",
+      "frontend/llama2-prefill/llama2.B": "750af05f653577ba06721554dbd0c33f30d5b1b89d7fd9636370b36cbf94bb58",
+      "frontend/llama2-prefill/llama2.safetensors": "6db2f3a7dba145c07c78e062ae85573ea5c37a928e705303f24a5dd9dbbab336",
+      "frontend/resnet/resnet.B": "da1bc7907f44ad2f0de89cd15bfe14e331aa5a9d5221034b3c6dfd04be7e4340",
+      "frontend/resnet/resnet.safetensors": "466f4b80331d51eedc5942b07ecce0da3dae300ca4da3c079b8e7d2f94e618c8",
+      "mixed/region_substrate.B": "38a3d3591135d4111aba61aedadce916d82ffc41a687aacb7ae02554452a6e2d"
+    }
+  },
+  "existing_receipts": [
+    {
+      "path": "fhe/sync-6/s6-0c/sha256-bce7f16f06492933dac9a563f22c2c81e85920f210bf7e576dbfd1d14042132f",
+      "manifest_sha256": "075d5a82ce27a14ea7c7e33f6e76df5227f17246704162e822ada6a3b2d61094",
+      "receipt_sha256": "4a7198f792d95e6f489ef714ffb1412e9434a5fe1acaceacacaf7344a703d5f7",
+      "files": 45,
+      "source_commit": "7f290226aee17641b7f97a3da1cc2823aeb57bf7",
+      "status": "accepted_fresh_regenerated_equivalent"
+    },
+    {
+      "path": "fhe/sync-6/s6-0d/d3/sha256-e12206d6d06121056ec7be308e8fe09f7d1b2af7d0c183b191cfd8b60cd4e77c",
+      "manifest_sha256": "df031a957aace6af13471e038b86582061b6e5f46033d5ba3cecb0c6d2d1307f",
+      "receipt_sha256": "176c0c6c3a888b775eb45b49305018b180e4ac600bc69008585bb0dce189639f",
+      "files": 17,
+      "source_commit": "97a1c7df4350a2a61b971efda781cdfb0554fa0e",
+      "status": "accepted_cached_complete_image_derived"
+    },
+    {
+      "path": "fhe/sync-6/s6-0d/d4/sha256-a29acb7754a8899ea4e35a8b24dc1b40acd0494a6f235fcf6d40372d0080e0d7",
+      "manifest_sha256": "19b6e07d747c0939acbc13430009ed6d3c2eb8726eba5056d3bb13e94e18a0b9",
+      "receipt_sha256": "a3ad9f308cb3b6b1dcfe911737cfa7408394b8d0318e7cf1bb4b58ba35cac13e",
+      "files": 33,
+      "source_commit": "bcb4f6764f06cd5f9ac4ab2bd2606446d60ba5ba",
+      "status": "accepted_public_abi_lowering"
+    },
+    {
+      "path": "fhe/sync-6/s6-0d/d5/sha256-a29acb7754a8899ea4e35a8b24dc1b40acd0494a6f235fcf6d40372d0080e0d7",
+      "manifest_sha256": "4cd3da220c9d317baf2a8a952c315bcc5e94dd2ac2a8a5ba3de54e9792d54f30",
+      "receipt_sha256": "d4e2fcab06e11402adedfec9060c927a4fd796c807bb3d82a08623abc35ba943",
+      "files": 30,
+      "source_commit": "444fbd7a",
+      "status": "accepted_ckks2c_backend_route"
+    },
+    {
+      "path": "fhe/sync-6/s6-0d/d6/sha256-47d04ab6c03f6e4292ae17e303d4b5c7581622224d02cceae944abffa99a0be3",
+      "manifest_sha256": "e2e38f0653764724f0a2d29fe07c6e60a056c25a76424da15495c3a9b739131a",
+      "receipt_sha256": "9ae4f238e76ab3a9397fdc483d826f7cd8b4e2d81014755dd22ee2e2b324f16d",
+      "files": 11,
+      "source_commit": "3747ac42",
+      "status": "provider_independent_compiler_closure_passed"
+    },
+    {
+      "path": "code-quality/dsl-image-ownership/validation-fixes/sha256-0610ecfcbbbcb2831948a07345dae605290dd3d6891f1defff2386d9143d0ba6",
+      "manifest_sha256": "b03fd43aa181b0007d3cd64f4372986e5075ea70e39cae5b5a9c97e1e2558b82",
+      "receipt_sha256": "48384469be3995859d7065ef92b89c940ecedfeccd2f50900647ea7049cff826",
+      "files": 559,
+      "source_commit": "8cea22a992f7f2a790d7db7166c06523fa1ea451",
+      "status": "focused_fixes_validated_broader_suites_non_green"
+    }
+  ],
+  "audit_git_blobs": {
+    "osprey/be/com/dsl_region.cxx": "44871e8191f1b7afe488ff2175c1af8c2fc3abcc",
+    "osprey/be/vho/dsl_lower.cxx": "b2804eb71c405fc35db8b4837509f19118a572a7",
+    "osprey/be/vho/tests/dsl_lower_contract_test.cxx": "fb7bf104dabc10be87cf2e1b956f9b18794b9ae7",
+    "osprey/common/com/dsl_gatekeeper.cxx": "772f8dfe75a8457a28f15481f3f9760519ed6a8d",
+    "osprey/common/com/tests/dsl_builder_contract_test.cxx": "ba9a81183d6e337c3562d35625be1358bd631fc6",
+    "osprey/common/com/tests/dsl_ckks_expand_transaction_test.sh": "a1f72afad989da20b775fe0762aa942b40a051aa",
+    "osprey/common/com/tests/dsl_llama2_decode_state_test.sh": "60cf9afaefd5f43cdb35a51ff9f78f2839425928",
+    "osprey/common/com/tests/dsl_llama2_prefill_process_test.sh": "d0a250cddaf3c25dae35f6c10bd71cbd23981f99",
+    "osprey/common/com/tests/dsl_native_group_lowering_contract_test.sh": "a622dd76034b5abeb3355013ead58cbe9d78d64a",
+    "osprey/common/com/tests/dsl_native_standard_lowering_contract_test.sh": "88b117c4753ff17bbfc8b114542797f37c82796e",
+    "osprey/common/com/tests/dsl_program_interface_contract_test.sh": "5088c22f28b0974c52027c4593532ea7b4f5f6db",
+    "osprey/common/com/tests/dsl_region_substrate_compat_test.sh": "c4578c48ac0c86c237b5cf67856365a24aa34d52",
+    "osprey/common/ir_image/dsl_contract.cxx": "c60ab764dc82789e00423d9fdf04abaa4a914f3d",
+    "osprey/common/ir_image/dsl_region_image.cxx": "42c4ab4fc1c2eef701201588fcd1e7eac7ee0345",
+    "osprey/torch2whirl/python/open64_dsc/interpreter.py": "48b7be15f9fae9337655ed023f37fce9d9c354e1"
+  }
+}
