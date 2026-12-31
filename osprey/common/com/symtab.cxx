@@ -4708,11 +4708,11 @@ New_Scope (SYMTAB_IDX level, MEM_POOL *pool, BOOL reserve_index_zero)
 } // New_Scope
 
 
+/* Destroy the tables in an explicit scope snapshot. This is also used by
+ * runtime PU owners after writer state has replaced saved-scope pointers. */
 void
-Delete_Scope (SYMTAB_IDX level)
+Delete_Scope (SCOPE &scope)
 {
-    SCOPE& scope = Scope_tab[level];
-
     CXX_DELETE (scope.st_tab, scope.pool);
     CXX_DELETE (scope.label_tab, scope.pool);
     CXX_DELETE (scope.preg_tab, scope.pool);
@@ -4720,6 +4720,14 @@ Delete_Scope (SYMTAB_IDX level)
     CXX_DELETE (scope.st_attr_tab, scope.pool);
     
 } // Delete_Scope
+
+/* Preserve the existing active-table entry point and share its destruction
+ * mechanism with explicit, caller-owned scope snapshots. */
+void
+Delete_Scope (SYMTAB_IDX level)
+{
+    Delete_Scope(Scope_tab[level]);
+}
 
 
 static void

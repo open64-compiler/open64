@@ -1,6 +1,9 @@
 /*
  * Copyright (C) 2026 Open64 Project
+ * Native frontend construction owns program metadata and a separate WN frame
+ * until replacement/abort. No backend optimization policy or image layout change.
  * Contracts: doc/WHIRL-DSL-INFRASTRUCTURE.md;
+ * storage: doc/AI-COMPILER-DSL-PU-STORAGE-DESIGN-v0.1.md;
  * row sum: doc/AI-COMPILER-NATIVE-REDUCTION-CONTRACT-v0.1.md.
  */
 
@@ -41,6 +44,7 @@
 #include "errors.h"
 #include "glob.h"
 #include "pu_info.h"
+#include "pu_info_storage.h"
 #include "ir_bwrite.h"
 #include "mempool.h"
 #include "stab.h"
@@ -124,9 +128,26 @@ static std::vector<dsl_builder_pu_source_identity *>
     DSL_builder_pu_source_identities;
 static std::vector<dsl_builder_call_record *> DSL_builder_call_registry;
 
-/* Discard builder-owned program registries and start a fresh DST producer.
- * Begin, abort, and legacy lazy restart share this boundary; no previously
- * returned PU/value or source-file index remains valid after it.
+static PU_INFO_STORAGE DSL_builder_storage("DSL builder program metadata");
+static BOOL DSL_builder_wn_frame_active = FALSE;
+
+/* Lazily begin builder-owned metadata and WN frames before creating a PU.
+ * Their lifetime ends at program replacement/abort, never at helper return. */
+static BOOL
+DSL_Builder_Start_Storage (void)
+{
+    if (DSL_builder_storage.Pool() != NULL)
+        return TRUE;
+    if (!DSL_builder_storage.Begin())
+        return FALSE;
+    WN_Mem_Push();
+    DSL_builder_wn_frame_active = TRUE;
+    return TRUE;
+}
+
+/* Retire builder registries/REGION borrows, destroy native metadata, then
+ * reclaim the builder WN frame and restart DST. Begin, abort and legacy lazy
+ * restart share this boundary; all previous program handles become invalid.
  */
 static void
 DSL_Builder_Reset_Program (void)
@@ -156,6 +177,11 @@ DSL_Builder_Reset_Program (void)
     DSL_FHE_Image_Reset();
     DSL_FHE_Plan_Image_Reset();
     DSL_Region_Reset();
+    DSL_builder_storage.Release();
+    if (DSL_builder_wn_frame_active) {
+        WN_Mem_Pop();
+        DSL_builder_wn_frame_active = FALSE;
+    }
     DST_init_mem();
 }
 
@@ -3533,6 +3559,10 @@ DSL_Builder_Abort_Program (void)
     DSL_Builder_Reset_Program();
 }
 
+/* Create or find a PU in the builder's program. New native metadata belongs
+ * to its real program pool, WNs to its WN frame; globals retain their normal
+ * table ownership. Reject names before allocation; native allocation failure
+ * follows existing Open64 diagnostics rather than partial-program recovery. */
 DSL_BUILDER_PROGRAM_UNIT
 DSL_Builder_Create_Minimal_PU (const char *name)
 {
@@ -3564,6 +3594,9 @@ DSL_Builder_Create_Minimal_PU (const char *name)
         DSL_Builder_Reset_Program();
     }
 
+    if (!DSL_Builder_Start_Storage())
+        return NULL;
+    MEM_POOL *pool = DSL_builder_storage.Pool();
     function_ty = Make_Function_Type(MTYPE_To_TY(MTYPE_V));
     pu = &New_PU(pu_idx);
     PU_Init(*pu, function_ty, GLOBAL_SYMTAB + 1);
@@ -3594,15 +3627,15 @@ DSL_Builder_Create_Minimal_PU (const char *name)
 
     Current_pu = pu;
     Current_scope = pu->lexical_level;
-    New_Scope(Current_scope, Malloc_Mem_Pool, TRUE);
+    New_Scope(Current_scope, pool, TRUE);
     Scope_tab[Current_scope].st = func_st;
 
-    pu_info = TYPE_MEM_POOL_ALLOC(PU_Info, Malloc_Mem_Pool);
+    pu_info = TYPE_MEM_POOL_ALLOC(PU_Info, pool);
     PU_Info_init(pu_info);
 
     Set_PU_Info_symtab_ptr(pu_info, NULL);
     Set_PU_Info_tree_ptr(pu_info, entry_wn);
-    Current_Map_Tab = WN_MAP_TAB_Create(Malloc_Mem_Pool);
+    Current_Map_Tab = WN_MAP_TAB_Create(pool);
     PU_Info_maptab(pu_info) = Current_Map_Tab;
     PU_Info_proc_sym(pu_info) = ST_st_idx(func_st);
     Set_PU_Info_pu_dst(pu_info, func_dst);
@@ -3627,6 +3660,8 @@ DSL_Builder_Create_Minimal_PU (const char *name)
     DSL_Builder_PU_Last = pu_info;
 
     Save_Local_Symtab(Current_scope, pu_info);
+    const BOOL adopted = DSL_builder_storage.Adopt(pu_info, Scope_tab[Current_scope]);
+    FmtAssert(adopted, ("DSL builder native PU ownership registration failed"));
     DSL_Builder_Active_PU = pu_info;
     Current_PU_Info = pu_info;
 

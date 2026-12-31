@@ -173,9 +173,12 @@ DSL_PU_Transaction_Clone_Preflight
     return TRUE;
 }
 
+/* Clone only into the caller's active program metadata frame. Adopt native
+ * scope/map identities before managed validation so cleanup survives failure
+ * and writer bookkeeping. No helper-local frame owns escaping clone state. */
 BOOL
 DSL_PU_Transaction_Clone_Active
-        (PU_Info *source, const char *clone_name,
+        (PU_INFO_STORAGE &storage, PU_Info *source, const char *clone_name,
          DSL_PU_CLONE_VALUE_PAIR *value_map,
          UINT32 value_map_capacity, UINT32 *value_map_count,
          PU_Info **cloned, FILE *diagnostic)
@@ -184,7 +187,7 @@ DSL_PU_Transaction_Clone_Active
         *cloned = NULL;
     if (value_map_count != NULL)
         *value_map_count = 0;
-    if (cloned == NULL || value_map_count == NULL ||
+    if (storage.Pool() == NULL || cloned == NULL || value_map_count == NULL ||
         !DSL_PU_Transaction_Clone_Preflight
             (source, clone_name, value_map, value_map_capacity, diagnostic))
         return FALSE;
@@ -210,11 +213,10 @@ DSL_PU_Transaction_Clone_Active
     if (PU_Info_symtab_ptr(source) == NULL)
         Save_Local_Symtab(CURRENT_SYMTAB, source);
     IPO_CLONE clone(PU_Info_tree_ptr(source), Scope_tab, CURRENT_SYMTAB,
-                    PU_Info_maptab(source), Malloc_Mem_Pool,
-                    Malloc_Mem_Pool);
+                    PU_Info_maptab(source), storage.Pool(), storage.Pool());
     clone.New_Clone(clone_st);
 
-    PU_Info *clone_info = CXX_NEW(PU_Info, Malloc_Mem_Pool);
+    PU_Info *clone_info = CXX_NEW(PU_Info, storage.Pool());
     PU_Info_init(clone_info);
     Set_PU_Info_flags(clone_info, PU_IS_COMPILER_GENERATED);
     Set_PU_Info_tree_ptr(clone_info, clone.Get_Cloned_PU());
@@ -237,6 +239,10 @@ DSL_PU_Transaction_Clone_Active
               Current_DST, clone.Get_sym()));
     Set_PU_Info_symtab_ptr(clone_info, NULL);
     Save_Local_Symtab(CURRENT_SYMTAB, clone_info);
+    if (!storage.Adopt(clone_info, Scope_tab[CURRENT_SYMTAB],
+                       &PU_Info_next(source), DSL_Region_Discard_PU_Store))
+        return DSL_PU_Transaction_Report
+                   (diagnostic, "clone metadata ownership failed; stop process");
 
     DSL_PU_CLONE_IMAGE_SAVEPOINT savepoint;
     BOOL cloned_image = DSL_IR_Image_Clone_PU_Values
@@ -1122,15 +1128,18 @@ struct DSL_PU_TRANSACTION_RESULT {
     std::vector<std::vector<DSL_PU_CLONE_VALUE_PAIR> > clone_values;
 };
 
+/* Apply the preflighted program plan using caller-owned clone metadata.
+ * Result vectors are independent; their deletion cannot end native lifetime. */
 BOOL
 DSL_PU_Transaction_Apply_Resident
-        (PU_Info *program, const DSL_PU_TRANSACTION_PLAN *plan,
+        (PU_INFO_STORAGE &storage, PU_Info *program,
+         const DSL_PU_TRANSACTION_PLAN *plan,
          DSL_PU_TRANSACTION_RESULT **result, FILE *diagnostic)
 {
     if (result == NULL)
         return FALSE;
     *result = NULL;
-    if (!DSL_PU_Transaction_Preflight_Resident
+    if (storage.Pool() == NULL || !DSL_PU_Transaction_Preflight_Resident
             (program, plan, diagnostic))
         return FALSE;
 
@@ -1158,7 +1167,7 @@ DSL_PU_Transaction_Apply_Resident
         UINT32 copied = 0;
         PU_Info *clone = NULL;
         if (!DSL_PU_Transaction_Clone_Active
-                (source, variant.clone_name, &pairs[0], capacity,
+                (storage, source, variant.clone_name, &pairs[0], capacity,
                  &copied, &clone, diagnostic)) {
             delete applied;
             return DSL_PU_Transaction_Report

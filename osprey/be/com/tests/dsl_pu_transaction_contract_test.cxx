@@ -47,6 +47,8 @@ Host_Format_Parm(INT kind, MEM_PTR parm)
     return "";
 }
 
+/* Initialize the configured native target; producer owns new tables/DST,
+ * while mapped modes establish those through the existing reader. */
 static void
 DSL_PU_Transaction_Test_Init (BOOL producer)
 {
@@ -57,7 +59,12 @@ DSL_PU_Transaction_Test_Init (BOOL producer)
     Set_Error_Line(ERROR_LINE_UNKNOWN);
     Preconfigure();
     Init_Controls_Tbl();
+#ifdef TARG_RISCV64
+    ABI_Name = "lp64d";
+    ISA_Name = "rv64gc";
+#else
     ABI_Name = "n64";
+#endif
     Configure();
     IR_reader_init();
     if (producer) {
@@ -186,9 +193,11 @@ DSL_PU_Transaction_Reopen_Artifact (const char *path)
     return 0;
 }
 
+/* Hold mapped source frames and caller-owned clone metadata through output;
+ * release wrappers/metadata before the borrowed source and WN frames end. */
 static int
 DSL_PU_Transaction_Mapped_Checkpoint
-        (const char *input, const char *output, UINT32 expected_pu_count,
+        (PU_INFO_STORAGE &storage, const char *input, const char *output, UINT32 expected_pu_count,
          BOOL clone_source)
 {
     if (Open_Input_Info(const_cast<char *>(input)) == NULL)
@@ -218,7 +227,7 @@ DSL_PU_Transaction_Mapped_Checkpoint
         PU_Info *clone = NULL;
         if (capacity == 0 ||
             !DSL_PU_Transaction_Clone_Active
-                (program, "pu_transaction_mapped_clone",
+                (storage, program, "pu_transaction_mapped_clone",
                  &value_map[0], capacity, &value_count, &clone, stderr) ||
             clone == NULL || value_count == 0)
             return 1;
@@ -247,6 +256,9 @@ DSL_PU_Transaction_Mapped_Checkpoint
     }
     Write_Global_Info(program);
     Close_Output_Info();
+    for (PU_Info *pu = program; pu != NULL; pu = PU_Info_next(pu))
+        DSL_Region_Discard_PU_Store(pu);
+    storage.Release();
     MEM_POOL_Pop(MEM_pu_pool_ptr);
     MEM_POOL_Pop(MEM_pu_nz_pool_ptr);
     WN_Mem_Pop();
@@ -254,6 +266,8 @@ DSL_PU_Transaction_Mapped_Checkpoint
     return 0;
 }
 
+/* Exercise real clone/apply and mapped output with explicit native ownership;
+ * a frame survives helper returns and output writer bookkeeping. */
 int
 main (int argc, char **argv)
 {
@@ -270,6 +284,8 @@ main (int argc, char **argv)
          (strcmp(argv[1], "--mapped-checkpoint") == 0 ||
           strcmp(argv[1], "--mapped-clone-checkpoint") == 0));
     DSL_PU_Transaction_Test_Init(!mapped_input);
+    PU_INFO_STORAGE clone_storage("DSL clone contract metadata");
+    CLONE_CHECK(clone_storage.Begin(), "clone storage initialization");
     if (argc == 3 && strcmp(argv[1], "--reopen") == 0)
         return DSL_PU_Transaction_Reopen_Artifact(argv[2]);
     if ((argc == 4 || argc == 5) &&
@@ -279,7 +295,7 @@ main (int argc, char **argv)
         if (expected_pu_count == 0)
             return 1;
         return DSL_PU_Transaction_Mapped_Checkpoint
-                   (argv[2], argv[3], expected_pu_count,
+                   (clone_storage, argv[2], argv[3], expected_pu_count,
                     strcmp(argv[1], "--mapped-clone-checkpoint") == 0);
     }
     BOOL w2c_view = argc == 2 && strcmp(argv[1], "--w2c-view") == 0;
@@ -468,7 +484,7 @@ main (int argc, char **argv)
     UINT32 rejected_count = 0;
     PU_Info *rejected_clone = NULL;
     CLONE_CHECK(!DSL_PU_Transaction_Clone_Active
-                    (source, "pu_transaction_source", rejected_values, 8,
+                    (clone_storage, source, "pu_transaction_source", rejected_values, 8,
                      &rejected_count, &rejected_clone, NULL) &&
                 global_st_count == ST_Table_Size(GLOBAL_SYMTAB) &&
                 rejected_clone == NULL && rejected_count == 0,
@@ -477,7 +493,7 @@ main (int argc, char **argv)
     if (w2c_view || (argc == 2 && strcmp(argv[1], "--apply") == 0)) {
         DSL_PU_TRANSACTION_RESULT *applied = NULL;
         CLONE_CHECK(DSL_PU_Transaction_Apply_Resident
-                        (source, &plan, &applied, stderr),
+                        (clone_storage, source, &plan, &applied, stderr),
                     "whole-program apply");
         ST_IDX variant_st = DSL_PU_Transaction_Variant_PU_ST(applied, 1);
         PU_Info *variant = PU_Info_next(source);
@@ -574,7 +590,7 @@ main (int argc, char **argv)
     UINT32 value_count = 0;
     PU_Info *clone = NULL;
     CLONE_CHECK(DSL_PU_Transaction_Clone_Active
-                    (source, "pu_transaction_variant", values, 8,
+                    (clone_storage, source, "pu_transaction_variant", values, 8,
                      &value_count, &clone, stderr),
                 "physical and logical clone");
     CLONE_CHECK(clone != NULL && value_count == 3 &&

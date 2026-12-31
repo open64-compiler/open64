@@ -67,6 +67,8 @@ Host_Format_Parm(INT kind, MEM_PTR parm)
     return "";
 }
 
+/* Use native initialization with the configured target ABI. The builder
+ * retains program ownership until explicit replacement or abort. */
 static void
 Initialize_Test_Context(void)
 {
@@ -78,7 +80,12 @@ Initialize_Test_Context(void)
 
     Preconfigure();
     Init_Controls_Tbl();
+#ifdef TARG_RISCV64
+    ABI_Name = "lp64d";
+    ISA_Name = "rv64gc";
+#else
     ABI_Name = "n64";
+#endif
     Configure();
     IR_reader_init();
     Initialize_Symbol_Tables(TRUE);

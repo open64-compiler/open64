@@ -27,6 +27,12 @@ ownership cleanup, not a new binary WHIRL format. The separation is implemented;
 follow-up fixes and current PR validation are recorded in
 [DSL image ownership split and fixes](DSL-IR-OWNERSHIP-SPLIT-VALIDATION.md).
 
+The [DSL PU storage ownership contract](AI-COMPILER-DSL-PU-STORAGE-DESIGN-v0.1.md)
+defines builder-program and caller-owned clone metadata pools, native scope/map
+destruction, output lifetimes and repeated-use verification. Runtime ownership
+records are deliberately separate from writer-mutated PU_Info fields; this
+correction changes neither the native image format nor optimization semantics.
+
 CNN domain meaning, including the proposed `cnn.bottleneck.v1` contract and
 its relationship to PyTorch source structure, is documented separately in
 `doc/DSL-WHIRL-CNN-REGION-CONTRACTS.md`.

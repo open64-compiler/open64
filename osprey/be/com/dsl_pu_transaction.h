@@ -13,6 +13,7 @@
 
 #include "../../common/ir_image/dsl_pu_specialize_internal.h"
 #include "mempool.h"
+#include "pu_info_storage.h"
 #include "pu_info.h"
 #include "srcpos.h"
 
@@ -88,10 +89,12 @@ extern BOOL DSL_PU_Transaction_Preflight_Resident
                 (PU_Info *program, const DSL_PU_TRANSACTION_PLAN *plan,
                  FILE *diagnostic);
 
-/* The plan is preflighted before the first mapped-image allocation.  Once
- * applying starts, any failure is terminal for the checkpoint process. */
+/* The caller supplies an active program metadata owner through all output.
+ * The plan is preflighted before allocation. Once applying starts, failure
+ * remains terminal; releasing storage does not provide semantic rollback. */
 extern BOOL DSL_PU_Transaction_Apply_Resident
-                (PU_Info *program, const DSL_PU_TRANSACTION_PLAN *plan,
+                (PU_INFO_STORAGE &storage, PU_Info *program,
+                 const DSL_PU_TRANSACTION_PLAN *plan,
                  DSL_PU_TRANSACTION_RESULT **result, FILE *diagnostic);
 extern ST_IDX DSL_PU_Transaction_Variant_PU_ST
                 (const DSL_PU_TRANSACTION_RESULT *result,
@@ -105,11 +108,12 @@ extern void DSL_PU_Transaction_Result_Delete
 
 /*
  * Source local state must already be resident and selected.  The caller
- * retains its pool until all PUs have been written.  A failure after the
+ * retains storage and the source/WN frames until all PUs have been written.
+ * Release clone storage before its source anchors expire. A failure after the
  * first allocation is terminal for this checkpoint process, not retryable.
  */
 extern BOOL DSL_PU_Transaction_Clone_Active
-                (PU_Info *source, const char *clone_name,
+                (PU_INFO_STORAGE &storage, PU_Info *source, const char *clone_name,
                  DSL_PU_CLONE_VALUE_PAIR *value_map,
                  UINT32 value_map_capacity, UINT32 *value_map_count,
                  PU_Info **cloned, FILE *diagnostic);
