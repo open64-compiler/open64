@@ -2,9 +2,10 @@
  * VHO lowering fixtures use explicit compiler program lifetime boundaries.
  * Reset managed image state before constructing a standalone fixture; retain
  * program-wide gatekeeper counts and all deliberate negative checks. Production
- * lowering and .B contracts are unchanged.
+ * lowering and .B contracts are unchanged. The mixed REGION fixture publishes
+ * child-isolated mapped checkpoints around the existing VHO transformation.
  * Design: doc/VHO-DSL-OPTIMIZATION-PLAN.md and
- * doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
+ * doc/AI-COMPILER-DSL-REGION-COMPAT-CLEANUP-v0.1.md.
  */
 
 #include <stdio.h>
@@ -13,6 +14,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <errno.h>
+#include <sys/wait.h>
+#if !defined(BUILD_OS_DARWIN)
+#include <elf.h>
+#endif
 
 #include "defs.h"
 #include "mempool.h"
@@ -20,6 +26,8 @@
 #include "stab.h"
 #include "pu_info.h"
 #include "ir_reader.h"
+#include "ir_bwrite.h"
+#include "glob.h"
 #include "erglob.h"
 #include "errors.h"
 #include "err_host.tab"
@@ -38,15 +46,19 @@
 BOOL Run_vsaopt = FALSE;
 INT8 Debug_Level = 0;
 
+/* The standalone fixture has no interrupted driver output to recover. */
 void
 Signal_Cleanup(INT sig) {}
 
+/* Fixture diagnostics do not require host-specific parameter formatting. */
 const char *
 Host_Format_Parm(INT kind, MEM_PTR parm)
 {
     return "";
 }
 
+/* Initialize native compiler tables with the configured target ABI, matching
+ * the builder fixture; a RISC-V run must not emit an invalid n64 diagnostic. */
 static void
 Initialize_Test_Context(void)
 {
@@ -57,13 +69,20 @@ Initialize_Test_Context(void)
     Set_Error_Line(ERROR_LINE_UNKNOWN);
     Preconfigure();
     Init_Controls_Tbl();
+#ifdef TARG_RISCV64
+    ABI_Name = "lp64d";
+    ISA_Name = "rv64gc";
+#else
     ABI_Name = "n64";
+#endif
     Configure();
     IR_reader_init();
     Initialize_Symbol_Tables(TRUE);
     DST_Init(NULL, 0);
 }
 
+/* Construct a test-owned tensor type and attach its requested representation;
+ * return zero if the shared builder rejects the descriptor. */
 static TY_IDX
 Create_Shaped_Tensor_Type
         (const char *name,
@@ -97,6 +116,7 @@ Create_Shaped_Tensor_Type
     return tensor_ty;
 }
 
+/* Specialize the shared fixture constructor for a 2x2 int32 tensor. */
 static TY_IDX
 Create_Tensor_Type_With_Representation
         (const char *name,
@@ -108,6 +128,7 @@ Create_Tensor_Type_With_Representation
                 placement, memory);
 }
 
+/* Leave representation unspecified for legacy compatibility comparisons. */
 static TY_IDX
 Create_Tensor_Type(void)
 {
@@ -115,6 +136,8 @@ Create_Tensor_Type(void)
                ("dsl_lower_i32_2x2", NULL, NULL);
 }
 
+/* Inspect the complete owned tree, including BLOCK statement lists, without
+ * mutation; lowered fixtures must contain no native DSL carrier. */
 static BOOL
 Tree_Has_Native_DSL (WN *wn)
 {
@@ -137,6 +160,8 @@ Tree_Has_Native_DSL (WN *wn)
     return FALSE;
 }
 
+/* Append a bounded comparison fragment; on truncation leave the offset
+ * unchanged and report failure so no partial signature can pass. */
 static BOOL
 Append_Signature
         (char *signature,
@@ -158,6 +183,9 @@ Append_Signature
     return TRUE;
 }
 
+/* Verify the fixture's runtime call order, arguments and distinct result
+ * captures, then describe them without pointer identities for native/legacy
+ * parity. Inspect only the supplied body; reject unexpected statements. */
 static BOOL
 Verify_Lowered_Body
         (WN *body,
@@ -277,6 +305,8 @@ Verify_Lowered_Body
                             "comments=%u", comment_count);
 }
 
+/* Build the same four-operation program with supported legacy carriers;
+ * the shared lowerer must produce the native fixture's runtime signature. */
 static DSL_BUILDER_PROGRAM_UNIT
 Create_Compatibility_PU(void)
 {
@@ -319,6 +349,8 @@ Create_Compatibility_PU(void)
     return pu;
 }
 
+/* Confirm canonical-boundary verification rejects executable native and
+ * legacy carriers while excluding descriptive markers from that census. */
 static BOOL
 Check_Canonical_Boundary_Rejection(void)
 {
@@ -743,6 +775,8 @@ Check_Simple_ResNet_Vertical_Slice (BOOL artifact_only)
     return call_count == 5 && capture_count == 5 && comment_count == 5;
 }
 
+/* Attach a test side-file slice through the public builder; the builder owns
+ * copied reference data, and a rejected range returns no value. */
 static DSL_BUILDER_VALUE
 Create_ResNet_External_Tensor
         (const char *name,
@@ -1397,8 +1431,50 @@ Check_Llama2_Prefill_Expression_Lowering(void)
     return TRUE;
 }
 
-/* Validate a fresh program's nested REGION before PU-local lowering, keeping
- * its native census independent of earlier CNN and prefill fixtures. */
+/* Write a closed same-PU checkpoint in a child because mapped finalization
+ * mutates tables. The parent retains its live WNs, maps and subsection state.
+ * Refuse existing output or temporary paths; publish by no-replace link and
+ * remove a failed child's temporary output, never an existing valid image. */
+static BOOL
+DSL_region_test_checkpoint(PU_Info *pu, const char *path)
+{
+    char temporary[4096];
+    int length = snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+    if (length < 0 || (size_t)length >= sizeof(temporary) ||
+        access(path, F_OK) == 0 || access(temporary, F_OK) == 0)
+        return FALSE;
+
+    fflush(NULL);
+    pid_t child = fork();
+    if (child < 0)
+        return FALSE;
+    if (child == 0) {
+        Irb_File_Name = temporary;
+        if (Open_Output_Info(Irb_File_Name) == NULL)
+            _exit(1);
+        Write_PU_Info(pu);
+        Write_Global_Info(pu);
+        Close_Output_Info();
+        if (link(temporary, path) != 0)
+            _exit(1);
+        _exit(unlink(temporary) == 0 ? 0 : 1);
+    }
+
+    int status = 0;
+    pid_t waited;
+    do {
+        waited = waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0)
+        return TRUE;
+    (void)unlink(temporary);
+    return FALSE;
+}
+
+/* Verify and lower a fresh mixed managed/native REGION program in one PU.
+ * Optional checkpoints bracket that same invocation without consuming parent
+ * state. Ordinary REGION identity, relative order and body must survive; this
+ * fixture neither switches producers nor proves EH/MP or DRR1 graph semantics. */
 static BOOL
 Check_Managed_Region_Lowering(void)
 {
@@ -1408,6 +1484,13 @@ Check_Managed_Region_Lowering(void)
         return FALSE;
     DSL_BUILDER_PROGRAM_UNIT pu =
         DSL_Builder_Create_Minimal_PU("dsl_managed_region_lowering");
+    if (pu == NULL)
+        return FALSE;
+    DSL_BUILDER_SOURCE_POSITION position = {};
+    position.file_id = DSL_Builder_Register_Source_File(pu, __FILE__);
+    position.line = __LINE__ + 1;
+    position.column = 1;
+    position.statement_begin = 1;
     TY_IDX tensor_ty = Create_Tensor_Type_With_Representation
                            ("dsl_region_lowering_type", "host", "host");
     DSL_BUILDER_VALUE input = DSL_Builder_Create_Model_Input
@@ -1427,11 +1510,30 @@ Check_Managed_Region_Lowering(void)
     WN *canonical_region = WN_CreateRegion
         (REGION_KIND_PRAGMA, WN_CreateBlock(), canonical_pragmas,
          WN_CreateBlock(), -1, INITO_IDX_ZERO);
-    if (pu == NULL || tensor_ty == TY_IDX_ZERO || input == NULL ||
+    WN *canonical_note = WN_CreateComment("ordinary REGION body retained");
+    TY_IDX scalar_ty = MTYPE_To_TY(MTYPE_I4);
+    ST *canonical_symbol = New_ST(CURRENT_SYMTAB);
+    ST_Init(canonical_symbol, Save_Str("ordinary_region_scalar"), CLASS_VAR,
+            SCLASS_AUTO, EXPORT_LOCAL, scalar_ty);
+    WN *canonical_store = WN_Stid
+        (MTYPE_I4, 0, canonical_symbol, scalar_ty, WN_Intconst(MTYPE_I4, 7));
+    if (tensor_ty == TY_IDX_ZERO || input == NULL ||
         relu_id == DSL_OPCODE_INVALID_ID || relu == NULL || region == NULL ||
-        canonical_region == NULL || !DSL_Builder_Append_PU_Value(pu, input))
+        canonical_region == NULL || canonical_note == NULL ||
+        position.file_id == 0 ||
+        !DSL_Builder_Set_Value_Source_Position(input, &position) ||
+        !DSL_Builder_Set_Value_Source_Position(relu, &position) ||
+        !DSL_Builder_Set_Region_Source_Position(region, &position) ||
+        !DSL_Builder_Append_PU_Value(pu, input))
         return FALSE;
 
+    WN_Set_Linenum(canonical_region, WN_Get_Linenum(input));
+    WN_Set_Linenum(canonical_note, WN_Get_Linenum(input));
+    Set_ST_Srcpos(*WN_st(canonical_note), WN_Get_Linenum(input));
+    WN_Set_Linenum(canonical_store, WN_Get_Linenum(input));
+    Set_ST_Srcpos(*canonical_symbol, WN_Get_Linenum(input));
+    WN_INSERT_BlockLast(WN_region_body(canonical_region), canonical_note);
+    WN_INSERT_BlockLast(WN_region_body(canonical_region), canonical_store);
     WN_INSERT_BlockLast
         (WN_func_body(PU_Info_tree_ptr(pu)), canonical_region);
     if (!DSL_Builder_Append_Region_Value(region, relu) ||
@@ -1442,6 +1544,14 @@ Check_Managed_Region_Lowering(void)
     DSL_GATEKEEPER_RESULT gatekeeper_result;
     if (!DSL_Gatekeeper_Verify_Program(pu, stderr, &gatekeeper_result) ||
         gatekeeper_result.native_node_count != 2)
+        return FALSE;
+
+    const char *before_image = getenv("OPEN64_DSL_REGION_BEFORE_ARTIFACT");
+    const char *after_image = getenv("OPEN64_DSL_REGION_AFTER_ARTIFACT");
+    if ((before_image == NULL) != (after_image == NULL) ||
+        (before_image != NULL &&
+         (before_image[0] == '\0' || after_image[0] == '\0' ||
+          !DSL_region_test_checkpoint(pu, before_image))))
         return FALSE;
 
     VHO_DSL_LOWER_RESULT lower_result;
@@ -1461,13 +1571,34 @@ Check_Managed_Region_Lowering(void)
          statement = WN_next(statement)) {
         if (WN_operator(statement) == OPR_REGION) {
             if (statement != canonical_region ||
-                DSL_Region_Is_Managed_WN(pu, statement))
+                DSL_Region_Is_Managed_WN(pu, statement) || call_count != 1 ||
+                WN_first(WN_region_body(statement)) != canonical_note ||
+                WN_next(canonical_note) != canonical_store ||
+                WN_next(canonical_store) != NULL ||
+                WN_st(canonical_store) != canonical_symbol ||
+                WN_ty(canonical_store) != scalar_ty ||
+                WN_operator(WN_kid0(canonical_store)) != OPR_INTCONST ||
+                WN_const_val(WN_kid0(canonical_store)) != 7 ||
+                WN_Get_Linenum(canonical_store) != WN_Get_Linenum(canonical_note) ||
+                WN_Get_Linenum(statement) != WN_Get_Linenum(canonical_note))
                 return FALSE;
             ++canonical_region_count;
         }
-        if (WN_operator(statement) == OPR_CALL)
+        if (WN_operator(statement) == OPR_CALL) {
+            const char *expected = call_count == 0 ?
+                "__open64_dsl_model_input_v1" : "__open64_dsl_relu_v1";
+            if (call_count >= 2 || strcmp(ST_name(WN_st(statement)), expected) != 0 ||
+                WN_Get_Linenum(statement) != WN_Get_Linenum(canonical_note))
+                return FALSE;
             ++call_count;
+        }
     }
+
+    if (call_count != 2 || canonical_region_count != 1 ||
+        Tree_Has_Native_DSL(body))
+        return FALSE;
+    if (after_image != NULL && !DSL_region_test_checkpoint(pu, after_image))
+        return FALSE;
 
     const char *trace_path = getenv("OPEN64_DSL_REGION_LOWER_TRACE");
     if (trace_path != NULL && trace_path[0] != '\0') {
@@ -1481,10 +1612,11 @@ Check_Managed_Region_Lowering(void)
         fclose(trace);
     }
 
-    return call_count == 2 && canonical_region_count == 1 &&
-           !Tree_Has_Native_DSL(body);
+    return TRUE;
 }
 
+/* Verify explicit read/modify effects become the ordered by-reference runtime
+ * arguments with the proper read-only/output flags in this fresh PU. */
 static BOOL
 Check_Abstract_State_Lowering(void)
 {
@@ -1613,6 +1745,9 @@ Check_Abstract_State_Lowering(void)
     return TRUE;
 }
 
+/* Lower a legacy cached decoder with distinct declared K/V states; inspect
+ * runtime operand roles and effect counts after its managed wrapper is spliced.
+ * This is a lowering contract, not independent state-authority derivation. */
 static BOOL
 Check_Llama2_Decode_Lowering(void)
 {
@@ -1826,6 +1961,9 @@ Check_Llama2_Decode_Lowering(void)
     return TRUE;
 }
 
+/* Exercise disabled/enabled VHO canonicalization and folding independently,
+ * preserve result bindings/source positions, and restore saved pass controls
+ * after optional terminal publication on the successful path. */
 static BOOL
 Check_VHO_DSL_M4_Canonicalization(void)
 {
@@ -2025,6 +2163,9 @@ Check_VHO_DSL_M4_Canonicalization(void)
     return valid;
 }
 
+/* Dispatch isolated lanes or run native/legacy parity and malformed-input
+ * regressions. Each standalone program owns its fixture state; mapped output
+ * at the end is terminal and any failed check returns nonzero. */
 int
 main(void)
 {
