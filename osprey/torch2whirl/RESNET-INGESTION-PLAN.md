@@ -4,6 +4,17 @@ This plan tracks the torch2whirl-owned work needed to ingest ResNet-style
 PyTorch models while the main common/com thread finishes native DSL WHIRL node
 formalization. Keep this file updated as each batch lands.
 
+## BLOCK and COMMENT migration
+
+Pending [DRR2-3](../../doc/AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#dsl-region-retirement)
+supersedes managed BasicBlock/Bottleneck emission below, not the historical
+receipts. Emit source-positioned notes for humans, ordinary values for FX,
+and real PU formals, returns and calls for callable blocks. Retain structured
+class/context provenance, tensor attributes, operand order and FHE role
+bindings. Compare identity/projection cases with and without notes and meet
+the [FHE gates](../../doc/FHE-CONSOLIDATED-IMPLEMENTATION-PLAN.md#dsl-region-retirement)
+before switching the SecureResNet producer.
+
 ## Current Status
 
 - Branch: `codex/torch2whirl-python-fe`

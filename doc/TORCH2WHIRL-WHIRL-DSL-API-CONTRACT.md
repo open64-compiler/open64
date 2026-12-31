@@ -305,6 +305,14 @@ values, and create standard WHIRL `CALL` edges with callsite metadata.
 
 ### Regions
 
+**Migration boundary.** The APIs below describe existing production and
+compatibility paths. For the [six contracts being retired](AI_compiler_optimization_design_v0.17.md),
+move new emission to ordinary PU/value construction and descriptive
+source-positioned comments after the corresponding verification gates.
+Keep native statements and block splicing in C++; do not expose WN pointers,
+introduce BLOCK handles or encode machine-readable contracts in notes.
+Retain opaque state/effect, provenance, call ABI and result APIs independently.
+
 Python-facing:
 
 ```text
