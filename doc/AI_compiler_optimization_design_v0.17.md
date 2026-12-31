@@ -9,6 +9,14 @@ produce those wrappers, not their semantic checks. See the
 [DRR execution checklist](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#dsl-region-retirement)
 and [FHE acceptance gates](FHE-CONSOLIDATED-IMPLEMENTATION-PLAN.md#dsl-region-retirement).
 
+The [DRR0 v0.3 contract review](AI-COMPILER-DSL-REGION-CONTRACT-REVIEW-v0.3.md)
+proposes concrete native entry directives, result bindings and K/V authority
+contracts for review before DRR1. It reuses PRAGMA/XPRAGMA, existing symbols,
+call/result and state/effect mechanisms. These are recommendations, not an
+implemented attachment service or approval to switch producers. The review
+also identifies incomplete legacy decode operand/result joins and distinguishes
+functional append from an optional, separately proved in-place realization.
+
 Use native `OPR_BLOCK` for statement order and ordinary `OPR_COMMENT` for
 readability. A model's BasicBlock is neither a CFG basic block nor evidence
 of a semantic barrier. Keep an existing callable's `OPR_FUNC_ENTRY`, formals

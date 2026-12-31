@@ -22,8 +22,14 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   adds the missing Bottleneck, fresh authenticated producers for all six
   forms and a callable CNN, and ABI-bounded repeatability checks. Historical
   invocations remain unknown; those images remain input-only references.
-  Still open: owner review of profile/result selection and independent
-  layer-state authority (P1/P2/S1/S2 in the report). The
+  The [v0.3 contract review](AI-COMPILER-DSL-REGION-CONTRACT-REVIEW-v0.3.md)
+  recommends versioned native entry PRAGMA/XPRAGMA declarations, existing
+  call/result plumbing and explicit cache state-to-value/access grants.
+  It separates functional append from later in-place optimization and
+  identifies missing current-K/V/result bindings in the legacy v2 carrier.
+  Still open: owner acceptance of P1/P2/S1/S2, directive schema and the
+  new-private-image reader boundary. No directive IDs or new operation
+  version is allocated by this documentation review. The
   [compatibility cleanup](AI-COMPILER-DSL-REGION-COMPAT-CLEANUP-v0.1.md)
   resolves the fixture LOC/target diagnostics and retains a paired mixed
   native/managed mapped input/output. EH/MP coverage remains in DRR7.
@@ -35,6 +41,13 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   failures, call/return/hidden-result bindings and rollback. Introduce plain
   source-positioned comments through the native builder; test statement
   splicing and comment independence before switching producers.
+  After the v0.3 recommendations are reviewed, implement four gates in order:
+  **DRR1-A**, typed declarations with version/owner checks, mapped/ASCII
+  inspection and clone/remap tests; **DRR1-B**, independent executable
+  interface derivation and same-PU legacy comparison; **DRR1-C**, mandatory
+  admission before optional PREOPT, post-change revalidation and rollback;
+  **DRR1-D**, state-to-tensor/grantee preflight with unsupported legacy v2
+  gaps explicit. No producer switch follows from these substrate checks.
 - [ ] **DRR2 - CNN production.** Migrate `cnn.basic_block.v1` and
   `cnn.bottleneck.v1` in the multi-PU and FX paths. Compare identity and
   projection shortcuts, a second consumer, renamed modules and a nonmatching
@@ -55,6 +68,11 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   Test swapped K/V, cross-layer modification, missing/duplicate effects,
   bad position, wrong order and legitimate independent caches. A missing
   ownership proof blocks removal, not verification. Re-run prefill unchanged.
+  Require complete current-K/V, old-cache and position operands, explicit
+  updated-cache result/publication bindings, and the source's functional
+  append contract. Old inputs remain unchanged; in-place realization needs
+  separate ownership/alias/liveness proof. Preserve v2 interpretation and
+  qualify any additive operation version before decode migration.
 - [ ] **DRR6 - Remove normal-path dependencies.** After the last producer,
   retire unused Python/mock/native bridge and builder REGION creation APIs,
   normal registry allocation, symbol redirection/pruning, cloning callbacks

@@ -117,6 +117,13 @@ no invalid-target diagnostic was emitted by the capture lanes.
 
 ## Decisions required before DRR1
 
+The subsequent [v0.3 contract review](AI-COMPILER-DSL-REGION-CONTRACT-REVIEW-v0.3.md)
+provides concrete recommendations for these decisions and the DRR1-A through
+DRR1-D gates. It proposes native entry declarations and explicit state/value
+joins, and records the functional-append operand/result gaps that the existing
+capture does not prove away. Owner acceptance and implementation remain open;
+this link changes neither the frozen corpus nor its qualification claims.
+
 These are recommendations and review questions, not approved new encodings.
 The [v0.17 design](AI_compiler_optimization_design_v0.17.md) forbids replacing
 REGIONs with another permanent source-group registry. Retain the old producer
