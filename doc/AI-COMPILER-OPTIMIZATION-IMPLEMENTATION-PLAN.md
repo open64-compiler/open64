@@ -17,8 +17,13 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   [DRR0 inventory](AI-COMPILER-DSL-REGION-DRR0-BASELINE-v0.1.md) and
   [immutable pins](AI-COMPILER-DSL-REGION-DRR0-REFERENCES-v0.1.json):
   five forms recovered, six proof inventories, 129 FHE argument joins and
-  nine result flows. Still open: Bottleneck capture, producer provenance,
-  and review of profile selection and layer authority. The
+  nine result flows. The
+  [v0.2 capture and decision review](AI-COMPILER-DSL-REGION-DRR0-CAPTURE-v0.2.md)
+  adds the missing Bottleneck, fresh authenticated producers for all six
+  forms and a callable CNN, and ABI-bounded repeatability checks. Historical
+  invocations remain unknown; those images remain input-only references.
+  Still open: owner review of profile/result selection and independent
+  layer-state authority (P1/P2/S1/S2 in the report). The
   [compatibility cleanup](AI-COMPILER-DSL-REGION-COMPAT-CLEANUP-v0.1.md)
   resolves the fixture LOC/target diagnostics and retains a paired mixed
   native/managed mapped input/output. EH/MP coverage remains in DRR7.

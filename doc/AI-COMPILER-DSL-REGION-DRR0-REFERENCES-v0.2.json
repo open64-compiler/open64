@@ -1,0 +1,177 @@
+{
+  "cases": {
+    "bottleneck": {
+      "contracts": {
+        "cnn.bottleneck.v1": 2
+      },
+      "difference_census": {
+        "PU_alignment_padding": 2,
+        "TY_tail_padding": 269,
+        "reserved_index_zero": 30
+      },
+      "elf_machine": 10,
+      "image_sha256": "d031d7317761a1bc067c2f5177825508e5c3938afa4ac3415b15f72e85a1a9c1",
+      "live_bytes_identical": true,
+      "payload_sha256": "293a1a558ab8505d333451d4194672f2196423c6806ec4da2e2c2d468b7bcd57",
+      "raw_byte_identical": false,
+      "repeat_image_sha256": "4ccf0a3dcdbfaf6d7a420dff2f1c69bd6674e66d08c1dca194712911aa72127f",
+      "trace_sha256": "3e7a009b5f319f8fadc97b51b9f25861eeaa31c2b3b6caf753ebd23fbbfc744b"
+    },
+    "decode": {
+      "contracts": {
+        "transformer.decode.v1": 1,
+        "transformer.decoder_layer.v2": 2
+      },
+      "difference_census": {
+        "PU_alignment_padding": 4,
+        "TY_tail_padding": 284,
+        "reserved_index_zero": 47
+      },
+      "elf_machine": 10,
+      "image_sha256": "8d8980493667877c267db92dd2aa566fa4c5e214ded29b252f57abf04ef3afae",
+      "live_bytes_identical": true,
+      "payload_sha256": "97da7c8dcffe7b0ed6d603d893abe95990cfb55db01d58eddb26bf5062b81d19",
+      "raw_byte_identical": false,
+      "repeat_image_sha256": "bdfbabbc28496bd0f77ddd04fd93e743e947733904bc11bb9c8c301ac26e47d1",
+      "trace_sha256": "600f9b61fcb00950ba754ddb7275955041f841834a9e15c6be19ded0c9a97e55"
+    },
+    "prefill": {
+      "contracts": {
+        "transformer.decoder_layer.v1": 2,
+        "transformer.prefill.v1": 1
+      },
+      "difference_census": {
+        "PU_alignment_padding": 4,
+        "TY_tail_padding": 259,
+        "reserved_index_zero": 37
+      },
+      "elf_machine": 10,
+      "image_sha256": "01d4dfdbf7ad59be35e1009fad6af236a169d65b7cae99e92ef96992732656bc",
+      "live_bytes_identical": true,
+      "payload_sha256": "6db2f3a7dba145c07c78e062ae85573ea5c37a928e705303f24a5dd9dbbab336",
+      "raw_byte_identical": false,
+      "repeat_image_sha256": "87e982537324df9ef2081209c2c22fab023dba9f1dbfb2d4bc52bc232bfbdb45",
+      "trace_sha256": "18381b15520d73e707dbb5e354b46df413c7826161921b51e5930014b57efbf3"
+    },
+    "resnet": {
+      "contracts": {
+        "cnn.basic_block.v1": 2
+      },
+      "difference_census": {
+        "TY_tail_padding": 131,
+        "reserved_index_zero": 24
+      },
+      "elf_machine": 10,
+      "image_sha256": "beb50ccef1a8b5c955b41f323fef0c7dca49222e00c8bacfdb20de5d58bea0da",
+      "live_bytes_identical": true,
+      "payload_sha256": "a6e04d18ccb00c06a92c943a4c13c20085036695a363928ba74043a249f24e9d",
+      "raw_byte_identical": false,
+      "repeat_image_sha256": "01d4d17bfedc22b968f05a12411bc4a90fe4f0dc68260b6100594bb4c7ed5029",
+      "trace_sha256": "a4ba59ec22a5a21fcf5dc75eb86811364ed46a2b320b8d462feb23c089d9d2b8"
+    },
+    "resnet20-callable": {
+      "contracts": {
+        "cnn.basic_block.v1": 5
+      },
+      "difference_census": {},
+      "elf_machine": 10,
+      "image_sha256": "82cb9b700c79c723678247fdb62a946d575783b633c63615d7d1455113872b9e",
+      "live_bytes_identical": true,
+      "payload_sha256": "6fe23373fd5f7f49c84b4fe8c4903aaf4bebeecebf132d15bdf318d587b937fc",
+      "raw_byte_identical": true,
+      "repeat_image_sha256": "82cb9b700c79c723678247fdb62a946d575783b633c63615d7d1455113872b9e",
+      "trace_sha256": "d6b64aa700f181775dc7e1ddf5c01da0dec253b1d77355b14956e3ee943b8046"
+    }
+  },
+  "comparison": "exact live image bytes, full reopened text, side payloads and input/weight/eager-output tensors; retain every raw byte difference; only measured ABI padding and reserved index-zero rows exempt",
+  "historical_provenance": {
+    "decode": {
+      "classification": "fresh authoritative producer baseline; old image retained as historical-input-only",
+      "current_image_sha256": "8d8980493667877c267db92dd2aa566fa4c5e214ded29b252f57abf04ef3afae",
+      "current_payload_sha256": "97da7c8dcffe7b0ed6d603d893abe95990cfb55db01d58eddb26bf5062b81d19",
+      "current_producer_commit": "7c47bb00deb356f56b7848f2bc284a53169a600a",
+      "historical_image_sha256": "12f7e4212f1f1549c5617daf916c9cb3c869aca74638ee2fcb71f14abfd2e9ee",
+      "historical_payload_sha256": "97da7c8dcffe7b0ed6d603d893abe95990cfb55db01d58eddb26bf5062b81d19",
+      "new_command_record": "logs/qualified-decode.json",
+      "new_options": {
+        "backend": "native",
+        "entry": "forward",
+        "external_data_file": "decode.safetensors",
+        "model_name": null,
+        "pu_mode": "single",
+        "verify": true
+      },
+      "original_invocation": null,
+      "original_producer_commit": null,
+      "payload_identical": true,
+      "source_identical": true,
+      "source_sha256": "50e98ce574617ef42dc016dec24824ba5afadb1b464fbbafa71f36741bf5a19b"
+    },
+    "prefill": {
+      "classification": "fresh authoritative producer baseline; old image retained as historical-input-only",
+      "current_image_sha256": "01d4dfdbf7ad59be35e1009fad6af236a169d65b7cae99e92ef96992732656bc",
+      "current_payload_sha256": "6db2f3a7dba145c07c78e062ae85573ea5c37a928e705303f24a5dd9dbbab336",
+      "current_producer_commit": "7c47bb00deb356f56b7848f2bc284a53169a600a",
+      "historical_image_sha256": "750af05f653577ba06721554dbd0c33f30d5b1b89d7fd9636370b36cbf94bb58",
+      "historical_payload_sha256": "6db2f3a7dba145c07c78e062ae85573ea5c37a928e705303f24a5dd9dbbab336",
+      "new_command_record": "logs/qualified-prefill.json",
+      "new_options": {
+        "backend": "native",
+        "entry": "forward",
+        "external_data_file": "prefill.safetensors",
+        "model_name": null,
+        "pu_mode": "single",
+        "verify": true
+      },
+      "original_invocation": null,
+      "original_producer_commit": null,
+      "payload_identical": true,
+      "source_identical": true,
+      "source_sha256": "e02b614c4b123927b518aace5f287ab2d755f2d2c6784075a171249760adf1ff"
+    },
+    "resnet": {
+      "classification": "fresh authoritative producer baseline; old image retained as historical-input-only",
+      "current_image_sha256": "beb50ccef1a8b5c955b41f323fef0c7dca49222e00c8bacfdb20de5d58bea0da",
+      "current_payload_sha256": "a6e04d18ccb00c06a92c943a4c13c20085036695a363928ba74043a249f24e9d",
+      "current_producer_commit": "7c47bb00deb356f56b7848f2bc284a53169a600a",
+      "historical_image_sha256": "da1bc7907f44ad2f0de89cd15bfe14e331aa5a9d5221034b3c6dfd04be7e4340",
+      "historical_payload_sha256": "466f4b80331d51eedc5942b07ecce0da3dae300ca4da3c079b8e7d2f94e618c8",
+      "new_command_record": "logs/qualified-resnet.json",
+      "new_options": {
+        "backend": "native",
+        "entry": "forward",
+        "external_data_file": "resnet.safetensors",
+        "model_name": null,
+        "pu_mode": "single",
+        "verify": true
+      },
+      "original_invocation": null,
+      "original_producer_commit": null,
+      "payload_identical": false,
+      "source_identical": true,
+      "source_sha256": "661c34a9deb35ed5f628abc5b229ad3ae5043e7a27e1c902f8d28d74293b2e77"
+    }
+  },
+  "producer_commit": "7c47bb00deb356f56b7848f2bc284a53169a600a",
+  "producer_inputs_report_sha256": "8ca38dace396f019efa6794e7b803cd97dd02914575c25431c422556e6d7fc29",
+  "proofs_not_completed": [
+    "independent profile/result selection",
+    "independent layer-state authority",
+    "DRR1-7/C1"
+  ],
+  "receipt": {
+    "manifest_sha256": "6a7617fd352eecf6b16a0436e9ca7c1ca739617e74a68ec788b949e428725ff3",
+    "path": "ai-optimization/drr/drr0-capture-v0.2/sha256-d031d7317761a1bc067c2f5177825508e5c3938afa4ac3415b15f72e85a1a9c1",
+    "primary": "qualified/bottleneck/bottleneck.B",
+    "primary_sha256": "d031d7317761a1bc067c2f5177825508e5c3938afa4ac3415b15f72e85a1a9c1",
+    "receipt_sha256": "1513444e74ccf23e893b29bb4935288d703e7d85c88b43f8fa4143906fed89b5"
+  },
+  "relative_to": "<primary-open64-root>/artifacts/review",
+  "schema": "open64.drr0.references.v0.2",
+  "scope": "Fresh native reference corpus; historical invocations remain unknown; owner decisions gate DRR1.",
+  "tools": {
+    "_whirl.cpython-38-x86_64-linux-gnu.so": "6f80d24f33d20fb8218dc0aa41573ea7ca82b6cc7cd90bff63b749224ffa015a",
+    "ir_b2a": "32e67dfdf250fc31e4e99a06f043cad5051b30cde3207f1f1e2db3bf61c99275",
+    "torch2whirl": "3b4ff70122bddb3149dcb9ef68b30f9ed6c9a07ece7ddc792bcc5c420271c4aa"
+  }
+}
