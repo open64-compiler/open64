@@ -743,6 +743,8 @@ BE_COM_CXX_SRCS +=	\
   clone.cxx		\
   clone_DST_utils.cxx	\
   dsl_pu_transaction.cxx \
+  dsl_executable_interface.cxx \
+  dsl_legacy_interface_compare.cxx \
 
 BE_LNO_CXX_SRCS = \
   soe.cxx \

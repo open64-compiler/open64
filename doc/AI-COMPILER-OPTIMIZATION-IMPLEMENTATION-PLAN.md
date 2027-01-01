@@ -46,8 +46,10 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   **DRR1-A**, typed declarations with version/owner checks, mapped/ASCII
   inspection and clone/remap tests (implemented and validated locally; see
   the linked evidence and inherited test limitations); **DRR1-B**, independent
-  executable
-  interface derivation and same-PU legacy comparison; **DRR1-C**, mandatory
+  executable interface derivation and same-PU legacy comparison
+  ([implemented locally](AI-COMPILER-DSL-REGION-DRR1-B.md): 11 frozen boundary
+  matches, one prefill publication mismatch, three unsupported decode state
+  proofs; callable caller remains unsupported); **DRR1-C**, mandatory
   admission before optional PREOPT, post-change revalidation and rollback;
   **DRR1-D**, state-to-tensor/grantee preflight with unsupported legacy v2
   gaps explicit. No producer switch follows from these substrate checks.
