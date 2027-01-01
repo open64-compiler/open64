@@ -6,6 +6,8 @@
 
 extern char *ABI_Name;
 extern char *ISA_Name;
+// The assembler may use the named hint only for an enabled extension.
+extern BOOL RISCV_Zihintpause;
 extern char *Processor_Name;
 // The parser writes INT32. Profile selection publishes the effective INT16 count.
 extern INT32 Requested_FPRs;

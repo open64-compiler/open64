@@ -488,6 +488,14 @@ static const RISCV_FEATURE_GROUP riscv_gc_groups[] = {
   {"zbb_zbc_zbkb_zbkc_zbkx", {"+zbb", "+zbc", "+zbkb", "+zbkc", "+zbkx"}},
   {"zknd_zkne_zknh_zksed_zksh", {"+zknd", "+zkne", "+zknh", "+zksed", "+zksh"}}
 };
+/* The hint is legal on both integer widths. Forward the canonical
+ * feature for either the unversioned or versioned driver spelling.
+ */
+static const RISCV_FEATURE_GROUP riscv_hint_groups[] = {
+  {"zihintpause", {"+zihintpause"}},
+  {"zihintpause2p0", {"+zihintpause"}}
+};
+
 /* Profiles without M inherit only RV64I. Instruction selection can use
  * the integer subset even when an optional extension is present.
  */
@@ -775,7 +783,7 @@ Select_RISCV_Group(const char *value, size_t base_length,
 }
 
 /* Match complete scalar extension groups against their legal base ISA.
- * These extensions permit ordinary GC instructions for scalar expansion.
+ * Each group permits scalar expansion using the selected base ISA.
  * Preserve the base phase tuple and let Clang own feature predefines.
  */
 static boolean
@@ -787,6 +795,10 @@ Select_RISCV_Feature_Group(const char *value)
     "+xtheadsync", "+zawrs"
   };
   unsigned index;
+  // Both widths inherit base I. Keep other integer profiles RV64-only.
+  if ((strncmp(value, "rv32i_", 6) == 0 || strncmp(value, "rv64i_", 6) == 0) &&
+      Select_RISCV_Group(value, 5, riscv_hint_groups,
+          sizeof(riscv_hint_groups) / sizeof(riscv_hint_groups[0]))) return TRUE;
   if (strncmp(value, "rv64i_", 6) == 0)
     return Select_RISCV_Group(value, 5, riscv_integer_groups,
         sizeof(riscv_integer_groups) / sizeof(riscv_integer_groups[0]));
@@ -1152,8 +1164,8 @@ Process_Targ_Group ( char *targ_args )
  * Check_Target
  *
  * Verify the target selection and set defaults. The RISC-V path installs its
- * validated ISA and ABI tuple and passes the effective scalar alignment
- * policy to CG after parsing.
+ * validated ISA and ABI tuple and forwards both the PAUSE spelling and
+ * effective scalar alignment policy to the owning phases.
  *
  * ====================================================================
  */
@@ -1213,6 +1225,11 @@ Check_Target ( void )
   add_option_seen(add_string_option(O_TARG_, concat_strings(
       concat_strings(concat_strings("isa=", (char *)profile), ":abi="),
       concat_strings(RISCV_ABI_Option(), ":processor=generic"))));
+  // Clang receives the feature via the usual profile loop. CG only needs
+  // to know whether the assembler accepts the symbolic spelling.
+  const char *feature = RISCV_Profile_Feature(0);
+  if (feature && strcmp(feature, "+zihintpause") == 0)
+    add_option_seen(add_string_option(O_TARG_, "zihintpause=on"));
   const char *alignment = RISCV_Scalar_Alignment_Flag();
   if (alignment != NULL) {
     add_option_seen(add_string_option(O_CG_, strcmp(alignment, "-mno-strict-align") == 0

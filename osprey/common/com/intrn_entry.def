@@ -8653,6 +8653,12 @@ DEF_INTRN_ENTRY(INTRN_RISCV_PACKW, "RISCV_PACKW", BYVAL, PURE, NO_SIDEEFFECTS,
                 DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE,
                 IRETURN_U8, NULL, NULL, NULL)
 
+// Append a side-effecting hint so existing WHIRL intrinsic numbers stay
+// stable. Fortran PAUSE is a runtime operation with different semantics.
+DEF_INTRN_ENTRY(INTRN_RISCV_PAUSE, "RISCV_PAUSE", BYVAL, NOT_PURE, SIDEEFFECTS,
+                DOES_RETURN, NOT_ACTUAL, CGINTRINSIC, NOT_SLAVE,
+                IRETURN_V, NULL, NULL, NULL)
+
 /* END of DEF_INTRN_ENTRY */
 
 #if defined (DEF_INTRN_ENTRY)

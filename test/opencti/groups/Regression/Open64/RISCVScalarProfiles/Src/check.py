@@ -35,7 +35,10 @@ def check_diagnostics(source, stderr, expectations, compiler):
     diagnostics = re.findall(rf"(?m)^.*{re.escape(source)}:(\d+):(?:\d+:)?\s*error:\s*(.*)$", stderr)
     assert len(diagnostics) == len(expectations), (compiler, diagnostics, expectations)
     for expected in expectations:
-        assert any(int(line) == expected["line"] and re.search(expected[compiler], text)
+        # GCC points to the opening brace, Clang to the declarator on
+        # the preceding line. Require an exact location for each producer.
+        location = expected.get(compiler + "_line", expected["line"])
+        assert any(int(line) == location and re.search(expected[compiler], text)
                    for line, text in diagnostics), (compiler, expected, diagnostics)
 
 
@@ -46,7 +49,10 @@ def assemble(folder, label, target, abi, legacy_isa=False):
     # accepts this spelling even when LLVM requires I 2.1.
     # Use the reference assembler for vendor attributes LLVM cannot parse.
     vendor = target.partition("_")[2]
-    if vendor in ("xtheadint", "xtheadfmv"):
+    if label == "gcc" and (folder / "interrupt-umode.c").exists():
+        # LLVM removed legacy URET. GNU as still accepts GCC's mnemonic.
+        assembler = [os.environ["OPEN64_RV32_GCC"]]
+    elif vendor in ("xtheadint", "xtheadfmv"):
         assembler = [os.environ["OPEN64_RV32_GCC"]]
         if label == "open64":
             # Also prove the emitted instructions require only the GC base.
@@ -121,6 +127,48 @@ def run_scalar_abi(folder, cc, gcc, flags, target, abi):
         execute(caller + "-to-" + callee, [caller + "-checker.o", callee + "-peer.o"])
 
 
+def check_handler_return(folder, label, expected):
+    """Check the privilege-specific encoding, including legacy URET on LLVM."""
+    codes = {"mret": "30200073", "sret": "10200073", "uret": "00200073"}
+    text = (folder / (label + "-disassembly.stdout")).read_text()
+    words = re.findall(r"(?m)^\s*[0-9a-f]+:\s+([0-9a-f]{8})\b", text)
+    assert [word for word in words if word in codes.values()] == [codes[expected]], text
+    assert not re.search(r"\b(?:ret|jr\s+ra|jalr\s+zero,\s*0\(ra\))\b", text), text
+    if label == "open64":
+        # The O0 frame uses t0 for the old frame pointer. Its value and
+        # the link register belong to the interrupted code, even at a leaf.
+        asm = (folder / "open64.s").read_text()
+        for reg in ("x1", "x5", "x31"):
+            saves = re.findall(rf"(?m)^\s*sd\s+{reg},(\d+)\(x2\)", asm)
+            loads = re.findall(rf"(?m)^\s*ld\s+{reg},(\d+)\(x2\)", asm)
+            assert loads and saves[0] == loads[-1], (reg, saves, loads)
+
+
+def check_pause(folder, label, mnemonic):
+    """Check the actual base-I instruction stream, including unresolved calls."""
+    assembly = (folder / (label + ".s")).read_text()
+    # Open64 interleaves the source, including the builtin and dg scans.
+    assembly = "\n".join(line.partition("#")[0] for line in assembly.splitlines())
+    assert assembly.count("0x0100000f") == int(not mnemonic), (label, assembly)
+    assert "riscv_pause" not in assembly, (label, assembly)
+    # Base I has four-byte instructions. Scan little-endian .text directly:
+    # the decoder may call this HINT either PAUSE or FENCE W,0.
+    text = label + ".text"
+    run(folder, label + "-text", [tool("llvm-objcopy"), "-O", "binary",
+        "--only-section=.text", label + ".o", text])
+    raw = (folder / text).read_bytes()
+    assert raw and len(raw) % 4 == 0, (label, raw.hex())
+    words = [int.from_bytes(raw[n:n + 4], "little") for n in range(0, len(raw), 4)]
+    assert words.count(0x0100000f) == 1, (label, words)
+    # A leaf may return via JALR x0,0(ra), but must never write a link.
+    assert all(word & 0x7f not in (0x6f, 0x67) or word == 0x00008067
+               for word in words), (label, words)
+    undefined, _ = run(folder, label + "-undefined", [tool("llvm-nm"), "-u", label + ".o"])
+    assert not undefined.strip(), (label, undefined)
+    elf = (folder / (label + "-elf.stdout")).read_text()
+    assert "R_RISCV_CALL" not in elf and "R_RISCV_JAL" not in elf, elf
+
+
 def main():
     case = Path(sys.argv[1])
     spec = json.loads(Path("inputs.json").read_text())[case.stem]
@@ -157,6 +205,10 @@ def main():
     if expected:
         check_diagnostics(source.name, gcc_diag, expected, "gcc")
         check_diagnostics(source.name, cc_diag, expected, "open64")
+        if case.stem == "interrupt-5":
+            # The unknown mode remains a warning alongside the three errors.
+            assert re.search(r":20:1: warning: argument to .*interrupt.*machine", gcc_diag), gcc_diag
+            assert re.search(r":18:\d+: warning: .*interrupt.*hypervisor", cc_diag), cc_diag
         assert not list(folder.glob("*.B")) and not (folder/"open64.s").exists()
     else:
         stem = source.stem
@@ -171,8 +223,14 @@ def main():
         whirl = (folder/(stem+".T")).read_text()
         if stem.startswith("pr114639") or spec.get("run_apply"):
             assert all(op in whirl for op in ("ALLOCA", "DEALLOCA", "ICALL"))
+        if spec.get("pause_hint"):
+            assert len(re.findall(r"(?m)^\s*VINTRINSIC_CALL .*\bRISCV_PAUSE\b", whirl)) == 1, whirl
         for label in ("gcc", "open64"):
             assemble(folder, label, target, abi, "-misa-spec=2.2" in flags)
+            if spec.get("pause_hint"):
+                check_pause(folder, label, "zihintpause" in target)
+            if "trap_return" in spec:
+                check_handler_return(folder, label, spec["trap_return"])
             lines = (folder/(label+".s")).read_text().splitlines()
             opcodes = collections.Counter(line.split()[0] for line in lines if line.split())
             for opcode, count in spec["scans"].items():

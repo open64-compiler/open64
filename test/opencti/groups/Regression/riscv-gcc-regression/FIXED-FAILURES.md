@@ -22,6 +22,51 @@ from acceptance of the original program.
 
 ## Verified fixes
 
+### Scalar Zihintpause at `-O0`
+
+The three original GCC sources cover four compile profiles. OpenCTI passed
+98/98 including 94 scalar controls. GCC 14.3.0 supplied the reference assembly
+and objects. These are separate, source-qualified checks. Frozen campaign
+verdicts retain their original options.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `zihintpause-1.c` and `zihintpause-2.c` stopped at `-march`. | The scalar driver did not admit Zihintpause on RV64I/LP64 or RV32I/ILP32. | Use the existing feature-group parser and Clang feature forwarding. Tell CG when it can print `pause`. Both profiles match GCC's single mnemonic and encoding. Both versioned 2p0 spellings pass and both misspelled suffix controls are rejected. |
+| `zihintpause-noarch.c` compiled with an external call to `riscv_pause` on both widths. | The mapper treated the discarded void builtin as a normal function. Object creation allowed an unresolved reference. | Use the shared side-effecting WHIRL intrinsic call path. RISC-V selects a fixed hint, using `.insn 4, 0x0100000f` on base I. Both widths assemble with the base ISA. All four cases have one hint, no external calls, no call relocations and no undefined symbols. |
+
+Shared CG dispatches the same zero-operand `RISCV_PAUSE` on every profile
+through `Exp_Intrinsic_Call`, the hook also used by SimpLight and MIPS.
+Target instruction properties preserve the hint without adding memory ordering.
+The Fortran runtime PAUSE operation keeps its existing meaning. GCC and
+Open64 each emitted the word `0x0100000f` (bytes `0f 00 00 01`) once at
+offset `0x10` in all four objects. Separate double-hint probes retained two
+instructions in each profile. All eight GCC and Open64 QEMU runs returned
+zero. These runs test execution and return. Hardware spin-loop timing is
+outside the check. Vector work remains deferred.
+
+The per-case summary, before/after WHIRL, CG traces, objects, command logs and
+checksums are retained under `artifacts/review/riscv/shared-cg/pause-o0/sha256-69a8d0f0baafe5fd46cb0970edd314f13ed37eacc7da4416a04ac59b8d868c13/summary.csv`.
+
+### RISC-V scalar interrupt diagnostics and returns at `-O0`
+
+OpenCTI passed 94/94 on RV64GC/LP64D and the existing scalar control profiles.
+The six interrupt cases use GCC 14.3.0 as reference. A raw compile-only pass
+on either invalid fixture previously hid a missed diagnostic. Both are now
+expected rejections. The frozen baseline and the previous campaign remain historical.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `interrupt-5.c` compiled functions with a result, parameters, or both `interrupt` and `naked`. | Clang dropped invalid attributes after issuing warnings. WHIRL admission missed the invalid signatures and incompatible combination. | Check Clang's typed diagnostics and function attributes before lowering. Both compilers emit three errors and one warning for the unsupported mode. Open64 publishes neither WHIRL nor assembly. |
+| `interrupt-conflict-mode.c` accepted a machine definition after a user prototype. | Clang 23 discarded the user attribute, losing the previous mode. | Recover GCC user mode and compare modes along the function's redeclaration chain. Both compilers emit the required error. Both negative cases also reject with warnings disabled. |
+| Valid handlers returned through the normal link register. The frame setup uses a scratch register that can be live at interruption. | Handler privilege did not reach shared CG. Ordinary calls permit the caller to lose temporary registers. | Carry the mode in two existing PU flag bits. Reuse shared frame handling and the target entry and exit hooks to preserve integer caller state. Compare assembled words with GCC for `interrupt-1.c` and `interrupt-{m,s,u}mode.c`. Default and machine use `30200073`, supervisor uses `10200073`, and legacy user uses `00200073`. |
+
+LLVM no longer accepts the legacy URET mnemonic. Open64 emits its instruction
+encoding through `.insn` and the reference uses GNU as. Object inspection
+qualifies code generation for these handlers. Privileged execution, nested
+interrupts and floating-point context preservation need separate validation.
+The 88 existing controls passed. The fixtures use the shared exit path and the
+RISC-V target tables. Vector coverage stays deferred.
+
 ### Scalar T-Head profiles at `-O0`
 
 All 27 original driver fixtures now compile and assemble with their requested profiles. The two RV64 cases below also have RV32 controls. The earlier tables record the original results.

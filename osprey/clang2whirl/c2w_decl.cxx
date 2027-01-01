@@ -1123,6 +1123,20 @@ WhirlDeclBuilder::HandleAttrs(const NamedDecl *decl, ST_IDX st_idx) {
     for (AttrVec::const_iterator it = attrs.begin();
          it != attrs.end(); ++it) {
       switch ((*it)->getKind()) {
+#if defined(TARG_RISCV64) && LLVM_VERSION_MAJOR >= 23
+      case attr::RISCVInterrupt:
+        // Admission checked the signature and all prior modes. Attach the
+        // calling convention only to a mapped function with a valid symbol.
+        if (st_idx != ST_IDX_ZERO && ST_sym_class(ST_ptr(st_idx)) == CLASS_FUNC) {
+          const auto *handler = cast<RISCVInterruptAttr>(*it);
+          PU &pu = Pu_Table[ST_pu(ST_ptr(st_idx))];
+          pu.flags |= handler->interrupt_size() == 0 ? RISCV_INTERRUPT_USER :
+              *handler->interrupt_begin() == RISCVInterruptAttr::machine
+                  ? RISCV_INTERRUPT_MACHINE : RISCV_INTERRUPT_SUPERVISOR;
+          Set_PU_no_inline(pu);
+        }
+        break;
+#endif
       case attr::Alias: {
           const AliasAttr* attr = cast<AliasAttr>(*it);
           _alias_list.push_back(std::make_pair(decl, attr));

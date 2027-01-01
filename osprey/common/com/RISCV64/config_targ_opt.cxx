@@ -5,6 +5,7 @@
 
 char *ABI_Name = NULL;
 char *ISA_Name = NULL;
+BOOL RISCV_Zihintpause = FALSE;
 char *Processor_Name = NULL;
 static char *Platform_Name = NULL;
 INT32 Requested_FPRs = 0;  // Unspecified until an explicit -TARG:fp_regs.
@@ -28,5 +29,7 @@ static OPTION_DESC Options_TARG[] = {
     0, 0, 0, &Processor_Name, NULL, "Select the generic processor" },
   { OVK_INT32, OV_INTERNAL, FALSE, "fp_regs", "fp_r",
     32, 16, 32, &Requested_FPRs, NULL, "Limit the FP register budget to 16 or 32" },
+  { OVK_BOOL, OV_INTERNAL, FALSE, "zihintpause", "",
+    0, 0, 0, &RISCV_Zihintpause, NULL, "Allow the PAUSE mnemonic for Zihintpause" },
   { OVK_COUNT }
 };

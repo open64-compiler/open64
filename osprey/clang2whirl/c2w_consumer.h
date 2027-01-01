@@ -49,7 +49,13 @@ namespace wgen {
 using namespace clang;
 using namespace llvm;
 
+class RISCV_INTERRUPT_DIAGNOSTICS;
+
 class WhirlGenConsumer : public ASTConsumer {
+#if defined(TARG_RISCV64) && LLVM_VERSION_MAJOR >= 23
+  // Retain information discarded by Sema only for this source file.
+  std::unique_ptr<RISCV_INTERRUPT_DIAGNOSTICS> _interrupt_diags;
+#endif
   const CodeGenOptions &CodeGenOpts;
   const clang::TargetOptions &TargetOpts;
   const LangOptions &LangOpts;

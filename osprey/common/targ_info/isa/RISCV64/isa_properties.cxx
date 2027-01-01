@@ -23,7 +23,8 @@ int main()
                     RV64_LINK_TRANSFERS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("cond"), RV64_BRANCH(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("jump"), TOP_jal, TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("ijump"), TOP_jalr, TOP_ret, TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("ijump"), TOP_jalr, TOP_ret,
+                    RV64_TRAP_RETURNS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("iadd"), TOP_add, TOP_addw, TOP_addi, TOP_addiw, TOP_addi_pcrel, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("same_res"), XCVALU_NORMALIZE_REGISTER(CORE_V_TOP)
                     XCVMAC_REGISTER(CORE_V_TOP) XCVMAC_ACCUMULATE_IMMEDIATE(CORE_V_TOP)
@@ -78,7 +79,8 @@ int main()
   Instruction_Group(ISA_Property_Create("atomic_reservation"),
                     RV64_ATOMIC_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("atomic_word"), RV64_ATOMIC_WORD(RV64_TOP) TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("side_effects"), XCVELW_OPS(CORE_V_TOP) RV64_ATOMIC(RV64_TOP) RV64_ATOMIC_PSEUDOS(RV64_TOP)
+  Instruction_Group(ISA_Property_Create("side_effects"), RV64_PAUSE(RV64_TOP)
+                    XCVELW_OPS(CORE_V_TOP) RV64_ATOMIC(RV64_TOP) RV64_ATOMIC_PSEUDOS(RV64_TOP)
                     RV64_LR(RV64_TOP)
                     RV64_SC(RV64_TOP) RV64_FENCE(RV64_TOP) RV64_CACHE_BLOCK(RV64_TOP)
                     RV64_VSET(RV64_TOP) RV64_VSET64(RV64_TOP) TOP_ecall, TOP_ebreak, TOP_UNDEFINED);

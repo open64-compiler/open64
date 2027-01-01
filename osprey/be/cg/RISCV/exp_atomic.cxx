@@ -7,6 +7,7 @@
 #include "erglob.h"
 #include "cgir.h"
 #include "cgexp.h"
+#include "config_targ_opt.h"
 #include "cgexp_internals.h"
 #include "expand_riscv.h"
 #include "tag.h"
@@ -349,6 +350,13 @@ void Exp_Intrinsic_Op(INTRINSIC id, TN *result, TN *base, TN *second, TYPE_ID ty
 TN *Exp_Intrinsic_Call(INTRINSIC id, TN *base, TN *value, TN *, OPS *ops,
                       LABEL_IDX *, OPS *, const WN *call, TN *const *operands)
 {
+  // The shared call expander already dispatched the void intrinsic. A
+  // pause hint has no operands, return TN, fence ordering or A requirement.
+  if (id == INTRN_RISCV_PAUSE) {
+    FmtAssert(WN_kid_count(call) == 0, ("RISC-V PAUSE requires no operands"));
+    Build_OP(RISCV_Zihintpause ? TOP_pause : TOP_pause_raw, ops);
+    return NULL;
+  }
   if (id == INTRN_RISCV_CV_ELW) {
     if (WN_kid_count(call) != 1 || base == NULL) {
       ErrMsg(EC_Misc_User_Abort, "event load requires one address operand");

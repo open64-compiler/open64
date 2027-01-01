@@ -958,5 +958,147 @@
     ],
     "errors": [],
     "scans": {}
+  },
+  "interrupt-1": {
+    "source": "interrupt-1.c",
+    "sha256": "dc556e22262c5ed8d5e0fc3bfc4f7f17830506e1a3b68bb44138166282f8866d",
+    "options": [
+      "-march=rv64gc",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {},
+    "trap_return": "mret"
+  },
+  "interrupt-5": {
+    "source": "interrupt-5.c",
+    "sha256": "0ab892bd54e743d54295ce229539ffb958c602e9598959439196134959a70cbb",
+    "options": [
+      "-march=rv64gc",
+      "-mabi=lp64d"
+    ],
+    "errors": [
+      {
+        "line": 4,
+        "gcc": "cannot return a value",
+        "open64": "cannot return a value",
+        "open64_line": 3
+      },
+      {
+        "line": 10,
+        "gcc": "cannot have arguments",
+        "open64": "cannot have arguments",
+        "open64_line": 9
+      },
+      {
+        "line": 15,
+        "gcc": "mutually exclusive",
+        "open64": "mutually exclusive",
+        "open64_line": 14
+      }
+    ],
+    "scans": {}
+  },
+  "interrupt-conflict-mode": {
+    "source": "interrupt-conflict-mode.c",
+    "sha256": "3882b208a94e8f833b8e22d40e9e56868c27740cc831282160bdb3a1247dfee3",
+    "options": [
+      "-march=rv64gc",
+      "-mabi=lp64d"
+    ],
+    "errors": [
+      {
+        "line": 9,
+        "gcc": "cannot have different interrupt type",
+        "open64": "cannot have different interrupt type",
+        "open64_line": 8
+      }
+    ],
+    "scans": {}
+  },
+  "interrupt-mmode": {
+    "source": "interrupt-mmode.c",
+    "sha256": "3e5e164b202f86a802db35d4f151a739c19dbbfa37fde8ccee96d1d084b8f56e",
+    "options": [
+      "-march=rv64gc",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {},
+    "trap_return": "mret"
+  },
+  "interrupt-smode": {
+    "source": "interrupt-smode.c",
+    "sha256": "2cad0497851ec33b22d3827e007c10cd7f6c1be29110ba96561374bc007e9991",
+    "options": [
+      "-march=rv64gc",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {},
+    "trap_return": "sret"
+  },
+  "interrupt-umode": {
+    "source": "interrupt-umode.c",
+    "sha256": "f41479d814721797e909072ff14a2bef3b4b8db91eb63d106bc3a82d37ca7f22",
+    "options": [
+      "-march=rv64gc",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {},
+    "trap_return": "uret"
+  },
+  "zihintpause-1": {
+    "source": "zihintpause-1.c",
+    "sha256": "c0b11a79fe3fb7a592d3da07f58c6409af6f336cd6b4736fa53faeb4977415b0",
+    "options": [
+      "-march=rv64i_zihintpause",
+      "-mabi=lp64"
+    ],
+    "errors": [],
+    "scans": {
+      "pause": 1
+    },
+    "pause_hint": true
+  },
+  "zihintpause-2": {
+    "source": "zihintpause-2.c",
+    "sha256": "0504d5c63c37accb46ad4ff5efba1a5f9ca5c3609739d3db4e1f93331438e7b0",
+    "options": [
+      "-march=rv32i_zihintpause",
+      "-mabi=ilp32"
+    ],
+    "errors": [],
+    "scans": {
+      "pause": 1
+    },
+    "pause_hint": true
+  },
+  "zihintpause-noarch": {
+    "source": "zihintpause-noarch.c",
+    "sha256": "5c0dcecedcff6977593d3fe5327008313f6d363bcd627285a269d857a8ccdf82",
+    "options": [
+      "-march=rv64i",
+      "-mabi=lp64"
+    ],
+    "errors": [],
+    "scans": {
+      "pause": 0
+    },
+    "pause_hint": true
+  },
+  "zihintpause-noarch-rv32": {
+    "source": "zihintpause-noarch.c",
+    "sha256": "5c0dcecedcff6977593d3fe5327008313f6d363bcd627285a269d857a8ccdf82",
+    "options": [
+      "-march=rv32i",
+      "-mabi=ilp32"
+    ],
+    "errors": [],
+    "scans": {
+      "pause": 0
+    },
+    "pause_hint": true
   }
 }

@@ -6,6 +6,9 @@
 
 #include "config_targ.h"
 
+// Interrupts restore physical registers after the shared frame is removed.
+#define EETARG_HAS_EXIT_FIXUP 1
+
 #define INST_BYTES 4
 #define DEFAULT_LONG_BRANCH_LIMIT 4092
 #define DEFAULT_BRP_BRANCH_LIMIT DEFAULT_LONG_BRANCH_LIMIT

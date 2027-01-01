@@ -2791,7 +2791,7 @@ Adjust_Exit(ST *pu_st, BB *bb)
   /* Point to the [possibly] new SP adjust OP
    */
   EXITINFO_sp_adj(exit_info) = sp_adj;
-#if defined(TARG_PPC32)
+#if defined(TARG_PPC32) || defined(EETARG_HAS_EXIT_FIXUP)
   EETARG_Fixup_Exit_Code(bb);
 #endif
 }
