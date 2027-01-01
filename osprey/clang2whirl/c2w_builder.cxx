@@ -331,7 +331,13 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
 #ifdef TARG_RISCV64
   if (!TARGET_64BIT) {
     const auto &target = Context()->getTargetInfo();
-    if (target.hasFeature("xcvalu")) {
+    if (target.hasFeature("e")) {
+      if (target.hasFeature("m")) ISA_Name = "rv32em";
+      else ISA_Name = "rv32e";
+    } else if (target.getABI() == "ilp32f") {
+      if (target.hasFeature("m")) ISA_Name = "rv32imaf";
+      else ISA_Name = "rv32if";
+    } else if (target.hasFeature("xcvalu")) {
       ISA_Name = "rv32i_xcvalu";
     } else if (target.hasFeature("xcvmac")) {
       ISA_Name = "rv32i_xcvmac";
@@ -358,7 +364,11 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
     } else {
       ISA_Name = "rv32i";
     }
-    if (target.getABI() == "ilp32d")
+    if (target.getABI() == "ilp32e")
+      ABI_Name = "ilp32e";
+    else if (target.getABI() == "ilp32f")
+      ABI_Name = "ilp32f";
+    else if (target.getABI() == "ilp32d")
       ABI_Name = "ilp32d";
     else
       ABI_Name = "ilp32";
@@ -366,7 +376,11 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
     const auto &target = Context()->getTargetInfo();
     // Match the admitted frontend features; the ABI tag in mapped
     // WHIRL stays independent of the instruction set.
-    if (target.hasFeature("zbkb"))
+    if (target.hasFeature("e"))
+      ISA_Name = "rv64em";
+    else if (target.getABI() == "lp64f")
+      ISA_Name = "rv64imf";
+    else if (target.hasFeature("zbkb"))
       ISA_Name = "rv64gc_zbkb";
     else if (target.hasFeature("zknd"))
       ISA_Name = "rv64gc_zknd";
@@ -380,7 +394,11 @@ WhirlBuilder::Initialize(const char *infile, const char *outfile) {
       ISA_Name = "rv64imac";
     else
       ISA_Name = "rv64gc";
-    if (target.getABI() == "lp64") {
+    if (target.getABI() == "lp64e") {
+      ABI_Name = "lp64e";
+    } else if (target.getABI() == "lp64f") {
+      ABI_Name = "lp64f";
+    } else if (target.getABI() == "lp64") {
       ABI_Name = "lp64";
     } else {
       ABI_Name = "lp64d";

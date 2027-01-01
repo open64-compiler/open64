@@ -21,19 +21,30 @@ int main()
 
   // Share GPR roles across the scalar ABIs. The selected ISA supplies XLEN.
   // The D ABIs also use independent floating arguments and preserves fs0-fs11.
-  const char *abis[] = {"lp64", "lp64d", "ilp32", "ilp32d"};
+  const char *abis[] = {"lp64", "lp64d", "ilp32", "ilp32d",
+                        "ilp32e", "lp64e", "ilp32f", "lp64f"};
   for (unsigned abi = 0; abi < sizeof(abis) / sizeof(abis[0]); ++abi) {
-    const bool hard_float = abi == 1 || abi == 3;
+    // Select by calling convention. E has six argument registers, no a6/a7
+    // and no s2-s11. F uses the ordinary register bank with ABI_FLEN 32.
+    const bool embedded = abi == 4 || abi == 5;
+    const bool hard_float = abi == 1 || abi == 3 || abi == 6 || abi == 7;
     const bool vector_abi = abi == 1;
     Begin_ABI(abis[abi]);
     const ISA_REGISTER_CLASS gpr = ISA_REGISTER_CLASS_integer;
     // x0 through x4 have dedicated roles. Late assembly branch expansion
     // uses x31 (t6) across a taken edge. x8 is available without a frame pointer.
-    Reg_Property_Range(allocatable, gpr, 5, 30);
-    Reg_Property(callee, gpr, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, -1);
-    Reg_Property(caller, gpr, 1, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17,
-                 28, 29, 30, 31, -1);
-    Reg_Property_Range(func_arg, gpr, 10, 17);
+    if (embedded) {
+      Reg_Property_Range(allocatable, gpr, 5, 15);
+      Reg_Property(callee, gpr, 8, 9, -1);
+      Reg_Property(caller, gpr, 1, 5, 6, 7, 10, 11, 12, 13, 14, 15, -1);
+      Reg_Property_Range(func_arg, gpr, 10, 15);
+    } else {
+      Reg_Property_Range(allocatable, gpr, 5, 30);
+      Reg_Property(callee, gpr, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, -1);
+      Reg_Property(caller, gpr, 1, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17,
+                   28, 29, 30, 31, -1);
+      Reg_Property_Range(func_arg, gpr, 10, 17);
+    }
     Reg_Property_Range(func_val, gpr, 10, 11);
     Reg_Property(zero, gpr, 0, -1);
     Reg_Property(ret_addr, gpr, 1, -1);

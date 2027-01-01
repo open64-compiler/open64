@@ -1342,10 +1342,16 @@ I-u%s		;		Cc	ld	"-u %s"
         "Select RISC-V ISA version predefines for the frontend"
 -mcpu=%s   Validate_RISCV_Option("-mcpu",optargs,"generic"); ALL NONE ""
         "Use the generic RISC-V processor"
--mtune=%s  Validate_RISCV_Option("-mtune",optargs,"generic"); ALL NONE ""
-        "Tune for the generic RISC-V processor"
--mcmodel=medlow set_memory_model("small"); ALL NONE self
-        "Use the default RV64 code model"
+-mtune=%s  Set_RISCV_Tune(optargs); ALL NONE ""
+        "Select generic, rocket, or thead-c906 scalar alignment defaults"
+-mno-div Set_RISCV_Division_Restriction(FALSE); ALL anyfe self
+        "Disable integer division for the selected ISA"
+-mno-fdiv Set_RISCV_Division_Restriction(TRUE); ALL anyfe self
+        "Disable floating-point division for the selected ISA"
+-mcmodel=medany ; ALL anyfe self
+        "Use the PC-relative RISC-V code model"
+-mcmodel=medlow set_memory_model("small"); ALL anyfe self
+        "Use the default RISC-V code model"
 -mstrict-align Set_RISCV_Scalar_Alignment(TRUE); ALL NONE ""
         "Avoid unaligned scalar accesses on RV64"
 -mno-strict-align Set_RISCV_Scalar_Alignment(FALSE); ALL NONE ""

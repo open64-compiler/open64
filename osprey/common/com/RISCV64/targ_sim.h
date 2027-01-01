@@ -31,7 +31,7 @@
 #define EH_Exception_Preg First_Int_Preg_Param_Offset
 #define EH_Selector_Preg (First_Int_Preg_Param_Offset + 1)
 #define First_Int_Preg_Param_Offset 11
-#define Last_Int_Preg_Param_Offset 18
+#define Last_Int_Preg_Param_Offset (RISCV_Embedded_ABI() ? 16 : 18)
 #define First_Float_Preg_Return_Offset (RISCV_Hard_Float_ABI() ? RV64_FIRST_FP_PARAM_PREG : 1)
 #define Last_Float_Preg_Return_Offset (RISCV_Hard_Float_ABI() ? RV64_FIRST_FP_PARAM_PREG + 1 : 0)
 #define First_Float_Preg_Param_Offset (RISCV_Hard_Float_ABI() ? RV64_FIRST_FP_PARAM_PREG : 1)
@@ -54,13 +54,15 @@
 // F/D arithmetic depends on the ISA, independently of the calling convention.
 static inline BOOL RV64_Real_Registers_Enabled(TYPE_ID mtype)
 {
-    return RV64_Has_FD(Target_ISA) && (mtype == MTYPE_F4 || mtype == MTYPE_F8);
+    return (RISCV_Has_Single(Target_ISA) && mtype == MTYPE_F4) ||
+           (RV64_Has_FD(Target_ISA) && (mtype == MTYPE_F4 || mtype == MTYPE_F8));
 }
 
-// Both double-float ABIs provide 64-bit ABI_FLEN for named reals.
+// Use the floating register bank only for named reals no wider than ABI_FLEN.
 static inline BOOL RV64_LP64D_Real(TYPE_ID mtype)
 {
-    return RISCV_Hard_Float_ABI() && (mtype == MTYPE_F4 || mtype == MTYPE_F8);
+    return RISCV_Hard_Float_ABI() && (mtype == MTYPE_F4 ||
+           (!RISCV_Single_ABI() && mtype == MTYPE_F8));
 }
 
 // A named single-precision complex formal uses two consecutive FP argument

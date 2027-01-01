@@ -296,6 +296,27 @@ void Exp_Intrinsic_Op(INTRINSIC id, TN *result, TN *base, TN *second, TYPE_ID ty
       ErrMsg(EC_Misc_User_Abort, "RV64 count-trailing-zeros requires Zbb");
     return;
   }
+  // RV32 has no doubleword runtime carrier. Accumulate bytes from a
+  // stable input using the same integer expansion as the halfword swap.
+  if (id == INTRN_BSWAP32 && Is_Target_32bit()) {
+    TN *value = base;
+    TN *accumulator = Build_TN_Of_Mtype(MTYPE_U4);
+    TN *mask = Gen_Literal_TN(255, 4);
+    TN *eight = Gen_Literal_TN(8, 4);
+    Expand_Binary_And(accumulator, value, mask, MTYPE_U4, ops);
+    for (unsigned byte = 1; byte < 4; ++byte) {
+      TN *next = Build_TN_Of_Mtype(MTYPE_U4);
+      TN *low = Build_TN_Of_Mtype(MTYPE_U4);
+      TN *upper = Build_TN_Of_Mtype(MTYPE_U4);
+      Expand_Shift(next, value, eight, MTYPE_U4, shift_lright, ops);
+      Expand_Binary_And(low, next, mask, MTYPE_U4, ops);
+      Expand_Shift(upper, accumulator, eight, MTYPE_U4, shift_left, ops);
+      accumulator = byte == 3 ? result : Build_TN_Of_Mtype(MTYPE_U4);
+      Expand_Binary_Or(accumulator, upper, low, MTYPE_U4, ops);
+      value = next;
+    }
+    return;
+  }
   if (id == INTRN_BSWAP16) {
     TN *low = Build_TN_Of_Mtype(MTYPE_U4);
     TN *high = Build_TN_Of_Mtype(MTYPE_U4);

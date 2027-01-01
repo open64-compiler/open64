@@ -46,6 +46,10 @@ BOOL WHIRL_Return_Info_On = TRUE;
 const char *Abi_Name(TARGET_ABI abi)
 {
   switch (abi) {
+    case ABI_ilp32e: return "ilp32e";
+    case ABI_lp64e: return "lp64e";
+    case ABI_ilp32f: return "ilp32f";
+    case ABI_lp64f: return "lp64f";
     case ABI_ilp32: return "ilp32";
     case ABI_ilp32d: return "ilp32d";
     case ABI_lp64: return "lp64";
@@ -58,10 +62,18 @@ const char *Abi_Name(TARGET_ABI abi)
 const char *Isa_Name(TARGET_ISA isa)
 {
   switch (isa) {
+    case TARGET_ISA_rv32e: return "rv32e";
+    case TARGET_ISA_rv32em: return "rv32em";
+    case TARGET_ISA_rv64em: return "rv64em";
+    case TARGET_ISA_rv32if: return "rv32if";
+    case TARGET_ISA_rv32imaf: return "rv32imaf";
+    case TARGET_ISA_rv64imf: return "rv64imf";
     case TARGET_ISA_rv32i: return "rv32i";
     case TARGET_ISA_rv32i_xcvalu: return "rv32i_xcvalu";
     case TARGET_ISA_rv32i_xcvmac: return "rv32i_xcvmac";
     case TARGET_ISA_rv32i_xcvelw: return "rv32i_xcvelw";
+    case TARGET_ISA_rv64i: return "rv64i";
+    case TARGET_ISA_rv64ia: return "rv64ia";
     case TARGET_ISA_rv64im: return "rv64im";
     case TARGET_ISA_rv64ima: return "rv64ima";
     case TARGET_ISA_rv64imac: return "rv64imac";
@@ -106,6 +118,9 @@ void Preconfigure_Target(void)
 // Determine the default ABI for callers that select only an ISA.
 static TARGET_ABI Default_ABI(INT isa)
 {
+  if (isa == TARGET_ISA_rv32e || isa == TARGET_ISA_rv32em) return ABI_ilp32e;
+  if (isa == TARGET_ISA_rv64em) return ABI_lp64e;
+  if (RISCV_Has_Single(isa)) return RISCV_Is_RV32_ISA(isa) ? ABI_ilp32f : ABI_lp64f;
   if (RISCV_Is_RV32_ISA(isa)) return RV64_Has_FD(isa) ? ABI_ilp32d : ABI_ilp32;
   return RV64_Has_FD(isa) ? ABI_lp64d : ABI_lp64;
 }
@@ -126,15 +141,18 @@ static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
   const bool supported = abi == Default_ABI(isa) ||
       (has_fd && isa != TARGET_ISA_rv64gcv && abi == (rv32 ? ABI_ilp32 : ABI_lp64));
   if (is_64bit == rv32 || !supported ||
-      (!rv32 && isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima &&
-       isa != TARGET_ISA_rv64imac && !has_fd) ||
+      (!rv32 && isa != TARGET_ISA_rv64i && isa != TARGET_ISA_rv64ia &&
+       isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima &&
+       isa != TARGET_ISA_rv64imac && isa != TARGET_ISA_rv64em &&
+       !RISCV_Has_Single(isa) && !has_fd) ||
       (Target_ABI != ABI_UNDEF && Target_ABI != abi) ||
       (Target_ISA != TARGET_ISA_UNDEF && Target_ISA != isa)) {
     return FALSE;
   }
   // A zero request means automatic. Zero effective FPRs is valid without F/D.
-  if (!Valid_FPR_Budget(has_fd)) return FALSE;
-  Target_FPRs = Requested_FPRs != 0 ? Requested_FPRs : (has_fd ? 32 : 0);
+  const bool has_f = has_fd || RISCV_Has_Single(isa);
+  if (!Valid_FPR_Budget(has_f)) return FALSE;
+  Target_FPRs = Requested_FPRs != 0 ? Requested_FPRs : (has_f ? 32 : 0);
   Target_ABI = abi;
   Target_ISA = static_cast<TARGET_ISA>(isa);
   Target = TARGET_generic;
@@ -146,8 +164,8 @@ static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
       : (WHIRL_Mtype_A_On ? MTYPE_A8 : MTYPE_U8);
   Pointer_Mtype2 = Pointer_type2 = Pointer_Mtype;
   Spill_Int_Mtype = rv32 ? MTYPE_I4 : MTYPE_I8;
-  Spill_Float_Mtype = has_fd ? MTYPE_F8 : MTYPE_UNKNOWN;
-  Spill_Float32_Mtype = has_fd ? MTYPE_F4 : MTYPE_UNKNOWN;
+  Spill_Float_Mtype = has_fd ? MTYPE_F8 : (has_f ? MTYPE_F4 : MTYPE_UNKNOWN);
+  Spill_Float32_Mtype = has_f ? MTYPE_F4 : MTYPE_UNKNOWN;
   return TRUE;
 }
 
@@ -162,7 +180,19 @@ BOOL Set_Target_ABI(BOOL is_64bit, INT isa)
 void Configure_Target(void)
 {
   TARGET_ISA isa = TARGET_ISA_rv64im;
-  if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i") == 0) {
+  if (ISA_Name != NULL && strcmp(ISA_Name, "rv32e") == 0) {
+    isa = TARGET_ISA_rv32e;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32em") == 0) {
+    isa = TARGET_ISA_rv32em;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64em") == 0) {
+    isa = TARGET_ISA_rv64em;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32if") == 0) {
+    isa = TARGET_ISA_rv32if;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32imaf") == 0) {
+    isa = TARGET_ISA_rv32imaf;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64imf") == 0) {
+    isa = TARGET_ISA_rv64imf;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i") == 0) {
     isa = TARGET_ISA_rv32i;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv32i_xcvalu") == 0) {
     isa = TARGET_ISA_rv32i_xcvalu;
@@ -194,6 +224,10 @@ void Configure_Target(void)
     isa = TARGET_ISA_rv64gc_zkne;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zksed") == 0) {
     isa = TARGET_ISA_rv64gc_zksed;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64i") == 0) {
+    isa = TARGET_ISA_rv64i;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64ia") == 0) {
+    isa = TARGET_ISA_rv64ia;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64ima") == 0) {
     isa = TARGET_ISA_rv64ima;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64imac") == 0) {
@@ -223,7 +257,15 @@ void Configure_Target(void)
   }
   TARGET_ABI abi = Default_ABI(isa);
   if (ABI_Name != NULL) {
-    if (strcmp(ABI_Name, "ilp32") == 0) {
+    if (strcmp(ABI_Name, "ilp32e") == 0) {
+      abi = ABI_ilp32e;
+    } else if (strcmp(ABI_Name, "lp64e") == 0) {
+      abi = ABI_lp64e;
+    } else if (strcmp(ABI_Name, "ilp32f") == 0) {
+      abi = ABI_ilp32f;
+    } else if (strcmp(ABI_Name, "lp64f") == 0) {
+      abi = ABI_lp64f;
+    } else if (strcmp(ABI_Name, "ilp32") == 0) {
       abi = ABI_ilp32;
     } else if (strcmp(ABI_Name, "ilp32d") == 0) {
       abi = ABI_ilp32d;
@@ -240,7 +282,7 @@ void Configure_Target(void)
     ErrMsg(EC_Inv_TARG, "processor", Processor_Name);
   if (!Select_Target_Profile(!RISCV_Is_RV32_ISA(isa), isa, abi)) {
     // A phase error alone would let the driver run without a selected target.
-    if (!Valid_FPR_Budget(RV64_Has_FD(isa))) {
+    if (!Valid_FPR_Budget(RV64_Has_FD(isa) || RISCV_Has_Single(isa))) {
       ErrMsg(EC_Misc_User_Abort,
              "Invalid -TARG:fp_regs: expected 16 or 32 on an F/D target");
       return;

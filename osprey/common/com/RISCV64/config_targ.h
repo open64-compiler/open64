@@ -10,7 +10,8 @@
 extern "C" {
 #endif
 
-typedef enum { ABI_UNDEF, ABI_lp64, ABI_lp64d, ABI_ilp32, ABI_ilp32d } TARGET_ABI;
+typedef enum { ABI_UNDEF, ABI_lp64, ABI_lp64d, ABI_ilp32, ABI_ilp32d,
+               ABI_ilp32e, ABI_lp64e, ABI_ilp32f, ABI_lp64f } TARGET_ABI;
 typedef enum {
   TARGET_ISA_UNDEF, TARGET_ISA_rv64im, TARGET_ISA_rv64ima, TARGET_ISA_rv64gc, TARGET_ISA_rv64gcv,
   TARGET_ISA_rv64imafdc, TARGET_ISA_rv64gzk,
@@ -21,7 +22,9 @@ typedef enum {
   TARGET_ISA_rv32imac, TARGET_ISA_rv32gc, TARGET_ISA_rv32gc_zicbom,
   TARGET_ISA_rv32gc_zicbop, TARGET_ISA_rv32gc_zicboz, TARGET_ISA_rv32gc_zbkb,
   TARGET_ISA_rv32gc_zknd, TARGET_ISA_rv32gc_zkne, TARGET_ISA_rv32gc_zksed,
-  TARGET_ISA_rv64gc_zknd, TARGET_ISA_rv64gc_zkne, TARGET_ISA_rv64gc_zksed
+  TARGET_ISA_rv64gc_zknd, TARGET_ISA_rv64gc_zkne, TARGET_ISA_rv64gc_zksed,
+  TARGET_ISA_rv64i, TARGET_ISA_rv64ia,
+  TARGET_ISA_rv32e, TARGET_ISA_rv32em, TARGET_ISA_rv64em, TARGET_ISA_rv32if, TARGET_ISA_rv32imaf, TARGET_ISA_rv64imf
 } TARGET_ISA;
 typedef enum { TARGET_UNDEF, TARGET_generic } TARGET_PROCESSOR;
 
@@ -33,7 +36,9 @@ extern TARGET_PROCESSOR Target;
 #ifdef __cplusplus
 static inline BOOL RISCV_Is_RV32_ISA(INT isa)
 {
-  return isa == TARGET_ISA_rv32i || isa == TARGET_ISA_rv32i_xcvalu ||
+  return isa == TARGET_ISA_rv32e || isa == TARGET_ISA_rv32em ||
+         isa == TARGET_ISA_rv32if || isa == TARGET_ISA_rv32imaf ||
+         isa == TARGET_ISA_rv32i || isa == TARGET_ISA_rv32i_xcvalu ||
          isa == TARGET_ISA_rv32i_xcvmac || isa == TARGET_ISA_rv32i_xcvelw ||
          (isa >= TARGET_ISA_rv32imac && isa <= TARGET_ISA_rv32gc_zksed);
 }
@@ -49,12 +54,23 @@ static inline BOOL RV64_Has_FD(INT isa)
          (isa >= TARGET_ISA_rv32gc && isa <= TARGET_ISA_rv32gc_zksed) ||
          (isa >= TARGET_ISA_rv64gc_zknd && isa <= TARGET_ISA_rv64gc_zksed);
 }
+
+// Single precision is independent of D. Keep the legacy F/D predicate
+// strict for users that require double-width spill or argument carriers.
+static inline BOOL RISCV_Has_Single(INT isa)
+{
+  return isa == TARGET_ISA_rv32if || isa == TARGET_ISA_rv32imaf ||
+         isa == TARGET_ISA_rv64imf;
+}
+
 #endif
 
 // Floating argument registers are selected by the ABI on either XLEN.
-#define RISCV_Hard_Float_ABI() (Target_ABI == ABI_lp64d || Target_ABI == ABI_ilp32d)
-#define Is_Target_32bit() (Target_ABI == ABI_ilp32 || Target_ABI == ABI_ilp32d)
-#define Is_Target_64bit() (Target_ABI == ABI_lp64 || Target_ABI == ABI_lp64d)
+#define RISCV_Single_ABI() (Target_ABI == ABI_lp64f || Target_ABI == ABI_ilp32f)
+#define RISCV_Embedded_ABI() (Target_ABI == ABI_lp64e || Target_ABI == ABI_ilp32e)
+#define RISCV_Hard_Float_ABI() (RISCV_Single_ABI() || Target_ABI == ABI_lp64d || Target_ABI == ABI_ilp32d)
+#define Is_Target_32bit() (Target_ABI == ABI_ilp32 || Target_ABI == ABI_ilp32d || Target_ABI == ABI_ilp32e || Target_ABI == ABI_ilp32f)
+#define Is_Target_64bit() (Target_ABI == ABI_lp64 || Target_ABI == ABI_lp64d || Target_ABI == ABI_lp64e || Target_ABI == ABI_lp64f)
 #define Is_Target_Anyx86() (FALSE)
 
 // Shared emulation can use the full-width integer intermediate.

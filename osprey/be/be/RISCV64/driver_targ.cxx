@@ -15,14 +15,23 @@ void Initialize_Targ_Info(void)
 {
   FmtAssert(Target == TARGET_generic &&
             ((Is_Target_32bit() && RISCV_Is_RV32_ISA(Target_ISA)) ||
+             (Target_ABI == ABI_lp64e && Target_ISA == TARGET_ISA_rv64em) ||
+             (Target_ABI == ABI_lp64f && Target_ISA == TARGET_ISA_rv64imf) ||
              (Target_ABI == ABI_lp64d && RV64_Has_FD(Target_ISA)) ||
              (Target_ABI == ABI_lp64 &&
-              (Target_ISA == TARGET_ISA_rv64im || Target_ISA == TARGET_ISA_rv64ima ||
+              (Target_ISA == TARGET_ISA_rv64i || Target_ISA == TARGET_ISA_rv64ia ||
+               Target_ISA == TARGET_ISA_rv64im || Target_ISA == TARGET_ISA_rv64ima ||
                Target_ISA == TARGET_ISA_rv64imac ||
                (RV64_Has_FD(Target_ISA) && Target_ISA != TARGET_ISA_rv64gcv)))),
             ("invalid RISC-V target configuration"));
   ISA_SUBSET subset = ISA_SUBSET_rv64im;
   switch (Target_ISA) {
+    case TARGET_ISA_rv32e: subset = ISA_SUBSET_rv32e; break;
+    case TARGET_ISA_rv32em: subset = ISA_SUBSET_rv32em; break;
+    case TARGET_ISA_rv64em: subset = ISA_SUBSET_rv64em; break;
+    case TARGET_ISA_rv32if: subset = ISA_SUBSET_rv32if; break;
+    case TARGET_ISA_rv32imaf: subset = ISA_SUBSET_rv32imaf; break;
+    case TARGET_ISA_rv64imf: subset = ISA_SUBSET_rv64imf; break;
     case TARGET_ISA_rv32i: subset = ISA_SUBSET_rv32i; break;
     case TARGET_ISA_rv32i_xcvalu: subset = ISA_SUBSET_rv32i_xcvalu; break;
     case TARGET_ISA_rv32i_xcvmac: subset = ISA_SUBSET_rv32i_xcvmac; break;
@@ -39,6 +48,8 @@ void Initialize_Targ_Info(void)
     case TARGET_ISA_rv64gc_zknd:
     case TARGET_ISA_rv64gc_zkne:
     case TARGET_ISA_rv64gc_zksed: subset = ISA_SUBSET_rv64gc; break;
+    case TARGET_ISA_rv64i: subset = ISA_SUBSET_rv64i; break;
+    case TARGET_ISA_rv64ia: subset = ISA_SUBSET_rv64ia; break;
     case TARGET_ISA_rv64ima: subset = ISA_SUBSET_rv64ima; break;
     // C has no separate TOPs. The assembler may compress base instructions.
     case TARGET_ISA_rv64imac: subset = ISA_SUBSET_rv64ima; break;
@@ -56,6 +67,10 @@ void Initialize_Targ_Info(void)
     default: break;
   }
   ABI_PROPERTIES_ABI abi = ABI_PROPERTIES_ABI_lp64;
+  if (Target_ABI == ABI_ilp32e) abi = ABI_PROPERTIES_ABI_ilp32e;
+  if (Target_ABI == ABI_lp64e) abi = ABI_PROPERTIES_ABI_lp64e;
+  if (Target_ABI == ABI_ilp32f) abi = ABI_PROPERTIES_ABI_ilp32f;
+  if (Target_ABI == ABI_lp64f) abi = ABI_PROPERTIES_ABI_lp64f;
   if (Target_ABI == ABI_ilp32) abi = ABI_PROPERTIES_ABI_ilp32;
   if (Target_ABI == ABI_ilp32d) abi = ABI_PROPERTIES_ABI_ilp32d;
   if (Target_ABI == ABI_lp64d) abi = ABI_PROPERTIES_ABI_lp64d;

@@ -924,6 +924,14 @@ add_file_args_first (string_list_t *args, phases_t index)
                                         : "riscv64-unknown-linux-gnu");
       add_string(args, "-target-abi");
       add_string(args, RISCV_ABI_Option());
+      if (isa == ISA_RV32E || isa == ISA_RV32EM || isa == ISA_RV64EM) {
+        add_string(args, "-target-feature");
+        add_string(args, "+e");
+      }
+      if (RISCV_Has_Single()) {
+        add_string(args, "-target-feature");
+        add_string(args, "+f");
+      }
       if (RISCV_Has_M()) {
         add_string(args, "-target-feature");
         add_string(args, "+m");
@@ -955,6 +963,16 @@ add_file_args_first (string_list_t *args, phases_t index)
       if (extension_feature != NULL) {
         add_string(args, "-target-feature");
         add_string(args, (char *)extension_feature);
+      }
+      // Versioned predefines must precede explicit user -D and -U options.
+      unsigned feature_index;
+      for (feature_index = 0; RISCV_Profile_Feature(feature_index); ++feature_index) {
+        const char *feature = RISCV_Profile_Feature(feature_index);
+        if (feature[0] == '+') add_string(args, "-target-feature");
+        add_string(args, (char *)feature);
+      }
+      if (RISCV_Fast_Alignment()) {
+        add_string(args, "-riscv-fast-unaligned");
       }
       if (isa == ISA_RV64IMAFDC) {
         // Match the exact extension set before forwarding user macro options.

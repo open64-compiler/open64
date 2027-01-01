@@ -98,29 +98,32 @@ CodeGenAction::CreateASTConsumer(CompilerInstance &CI,
   TRACE_FUNC();
 #ifdef TARG_RISCV64
   const TargetInfo &target = CI.getTarget();
-  // Admit LP64 with the existing hardware-real profiles or the integer
-  // IMAC profile. Native floating operations still require F/D in CG.
-  const bool lp64 = target.getABI() == "lp64" &&
-      ((target.hasFeature("f") && target.hasFeature("d")) ||
-       (target.hasFeature("m") && target.hasFeature("a") && target.hasFeature("c") &&
-        !target.hasFeature("f") && !target.hasFeature("d")));
+  // ABI_FLEN controls the scalar calling convention. E limits the GPR
+  // bank and is incompatible with the full integer calling convention.
+  const bool embedded = target.hasFeature("e");
+  const bool single = target.hasFeature("f") && !target.hasFeature("d");
+  const bool lp64 = target.getABI() == "lp64" && !embedded && !single;
 #if LLVM_VERSION_MAJOR >= 19
   const auto pointer_width = target.getPointerWidth(LangAS::Default);
 #else
   const auto pointer_width = target.getPointerWidth(0);
 #endif
   const bool rv32 = target.getTriple().getArch() == llvm::Triple::riscv32 &&
-                    pointer_width == 32 && (target.getABI() == "ilp32" ||
+                    pointer_width == 32 && ((target.getABI() == "ilp32" && !embedded) ||
+                    (target.getABI() == "ilp32e" && embedded) ||
+                    (target.getABI() == "ilp32f" && single && !embedded) ||
                     (target.getABI() == "ilp32d" && target.hasFeature("f") && target.hasFeature("d")));
   const bool rv64 = target.getTriple().getArch() == llvm::Triple::riscv64 &&
-                    pointer_width == 64 && (target.getABI() == "lp64d" || lp64);
+                    pointer_width == 64 && (target.getABI() == "lp64d" || lp64 ||
+                    (target.getABI() == "lp64e" && embedded) ||
+                    (target.getABI() == "lp64f" && single && !embedded));
   if (!rv32 && !rv64) {
     DiagnosticsEngine &diags = CI.getDiagnostics();
     const unsigned diag_id = target.getTriple().getArch() == llvm::Triple::riscv32
         ? diags.getCustomDiagID(DiagnosticsEngine::Error,
                                "RISC-V clang2whirl requires riscv32 ILP32 or ILP32D with F/D (got '%0', ABI '%1')")
         : diags.getCustomDiagID(DiagnosticsEngine::Error,
-                               "RISC-V clang2whirl requires a riscv64 LP64D target or LP64 with F and D or IMAC (got '%0', ABI '%1')");
+                               "RISC-V clang2whirl requires a riscv64 LP64D target or LP64 with integer registers or F and D (got '%0', ABI '%1')");
     diags.Report(diag_id) << target.getTriple().str() << target.getABI();
     return nullptr;
   }
