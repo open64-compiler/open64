@@ -666,6 +666,20 @@ class WhirlBuilder:
         ):
             raise RuntimeError("failed to set value source position")
 
+    def append_program_unit_comment(
+        self, program_unit: ProgramUnitHandle, text: str, file_id: int, line: int,
+        column: int = 0, statement_begin: bool = True, basic_block_begin: bool = False,
+    ) -> None:
+        """Borrow note/source scalars for the selected PU; create no Python handle.
+
+        The caller selects its owner and appends required semantic definitions.
+        Native refusal raises before publication; notes grant no group contract.
+        """
+        if not self._backend.append_program_unit_comment(
+            program_unit.value, text, file_id, line, column, statement_begin, basic_block_begin,
+        ):
+            raise RuntimeError("failed to append ordinary program unit comment")
+
     def region(
         self,
         program_unit: ProgramUnitHandle,

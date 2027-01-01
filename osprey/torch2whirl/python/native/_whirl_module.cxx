@@ -5,6 +5,9 @@
  * Source matchers remain responsible for choosing an explicit semantic version.
  */
 
+/* Python passes opaque owners and source scalars to native constructors;
+ * note text cannot establish semantic group identity or access permissions.
+ * Retirement binding: doc/AI-COMPILER-DSL-REGION-DRR2.md. */
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 
@@ -1241,6 +1244,31 @@ Open64_DSC_Verify(PyObject *self, PyObject *args)
     return record;
 }
 
+/* Parse only opaque handles and source scalars for an ordinary native note.
+ * Reject a narrowing column before forwarding; the native owner validates all
+ * remaining fields before mutation. Design: doc/AI-COMPILER-DSL-REGION-DRR2.md. */
+static PyObject *
+Open64_DSC_append_program_unit_comment(PyObject *self, PyObject *args)
+{
+    Open64_DSC_Handle program_unit;
+    const char *text;
+    unsigned int file_id, column;
+    int line, statement_begin, basic_block_begin;
+    Open64_DSC_Source_Position position;
+    (void)self;
+    if (!PyArg_ParseTuple(args, "KsIiIpp:append_program_unit_comment", &program_unit,
+                          &text, &file_id, &line, &column, &statement_begin, &basic_block_begin))
+        return NULL;
+    if (column > 4095) {
+        PyErr_SetString(PyExc_ValueError, "source column is out of range");
+        return NULL;
+    }
+    position.file_id = file_id; position.line = line; position.column = (unsigned short)column;
+    position.statement_begin = statement_begin != 0; position.basic_block_begin = basic_block_begin != 0;
+    return Open64_DSC_Bool_Result(Open64_DSC_append_program_unit_comment(program_unit, text, &position),
+                                  "append ordinary program unit comment");
+}
+
 static PyObject *
 Open64_DSC_Append_Program_Unit_Value(PyObject *self, PyObject *args)
 {
@@ -1790,6 +1818,12 @@ static PyMethodDef Open64_DSC_Methods[] = {
         Open64_DSC_Verify,
         METH_NOARGS,
         "Run structured native DSL gatekeeper verification."
+    },
+    {
+        "append_program_unit_comment",
+        Open64_DSC_append_program_unit_comment,
+        METH_VARARGS,
+        "Append a source-positioned descriptive note in the selected native PU."
     },
     {
         "append_program_unit_value",

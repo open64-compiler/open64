@@ -2,6 +2,9 @@
  * Copyright (C) 2026 Open64 Project
  */
 
+/* Opaque frontend bridge exposes native construction without WN layout or
+ * backend optimization dependencies. Descriptive-note forwarding preserves
+ * selected-PU ownership: doc/AI-COMPILER-DSL-REGION-DRR2.md. */
 #ifndef open64_dsc_native_bridge_INCLUDED
 #define open64_dsc_native_bridge_INCLUDED
 
@@ -287,6 +290,13 @@ extern int Open64_DSC_Set_Region_Metadata
                                  const char *key,
                                  const char *value);
 extern int Open64_DSC_Verify_Program(Open64_DSC_Verify_Result *result);
+/* Borrow source text/position and append a nonsemantic note in the selected
+ * builder PU. No activation, grouping handle or value is created; invalid
+ * input returns zero before allocation. Native contract: DRR2. */
+extern int Open64_DSC_append_program_unit_comment
+    (Open64_DSC_Handle program_unit, const char *text,
+     const Open64_DSC_Source_Position *position);
+
 extern int Open64_DSC_Append_Program_Unit_Value
                                 (Open64_DSC_Handle program_unit,
                                  Open64_DSC_Handle value);

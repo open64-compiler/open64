@@ -229,6 +229,13 @@ class WhirlBackend(Protocol):
     ) -> bool:
         ...
 
+    def append_program_unit_comment(
+        self, program_unit: int, text: str, file_id: int, line: int,
+        column: int, statement_begin: bool, basic_block_begin: bool,
+    ) -> bool:
+        """Append a descriptive note in the selected owner; never a value/group."""
+        ...
+
     def create_region(
         self,
         program_unit: int,

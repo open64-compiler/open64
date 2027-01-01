@@ -3010,6 +3010,19 @@ class WhirlExportInterpreter:
         model: Any,
         inputs: Sequence[Any],
     ) -> WhirlModule:
+        """Preserve the legacy callable producer until local metadata has PU owners.
+
+        The global ST metadata table currently aliases equal local ST indices
+        across PUs. Native note insertion/removal changes those collisions;
+        refuse this opt-in path before construction rather than publish changed
+        callable metadata. Existing legacy identities, roles and returns remain
+        unchanged. See the DRR2 callable-metadata blocker in the staged plan.
+        """
+        if self._options.cnn_region_mode == "native":
+            raise NotImplementedError(
+                "native callable CNN construction requires owner-scoped ST metadata; "
+                "use cnn_region_mode='legacy' until the DRR2 callable gate passes"
+            )
         if len(inputs) != 1:
             raise NotImplementedError("ResNet-20 export expects one image tensor")
         if bool(getattr(model, "training", False)):
@@ -5547,6 +5560,21 @@ class WhirlExportInterpreter:
                 ValueHandle(handle), file_id, line
             )
 
+    def _append_source_note(
+        self, program_unit: ProgramUnitHandle, text: str, path: Any, line: Any,
+    ) -> None:
+        """Append a descriptive note using the emission driver's explicit PU.
+
+        Missing source locations omit the optional note. No name/position or
+        note pairing selects semantic admission, matching, uses or ownership.
+        """
+        if not isinstance(path, str) or not path or not isinstance(line, int) or line <= 0:
+            return
+        builder = self.builder()
+        builder.select_program_unit(program_unit)
+        file_id = builder.register_source_file(program_unit, path)
+        builder.append_program_unit_comment(program_unit, text, file_id, line)
+
     def _bind_fx_source_position(
         self,
         program_unit: ProgramUnitHandle,
@@ -5574,11 +5602,18 @@ class WhirlExportInterpreter:
         body_markers: List[str],
         graph_operators: List[WhirlOperatorRecord],
     ) -> None:
+        """Emit actual FX operations in order with optional native CNN notes.
+
+        Legacy wrappers remain the staged default. Native notes create no
+        group handles and never constrain real uses, results or operator checks.
+        """
         graph, traced_module = captured_graph
         env: Dict[int, _GraphValue] = {}
         attr_env: Dict[str, _GraphValue] = {}
         input_index = 0
         output_source_node = None
+        native_cnn = self._options.cnn_region_mode == "native"
+        active_note: Optional[Tuple[str, str, int]] = None
         active_region_path: Optional[str] = None
         active_region: Optional[RegionHandle] = None
         active_region_values: Set[int] = set()
@@ -5586,6 +5621,8 @@ class WhirlExportInterpreter:
         active_region_last_value: Optional[ValueHandle] = None
 
         def finish_region() -> None:
+            """Close inspection notes or the existing legacy output declaration."""
+            nonlocal active_note
             nonlocal active_region
             nonlocal active_region_last_value
             if active_region is not None and active_region_last_value is not None:
@@ -5595,6 +5632,10 @@ class WhirlExportInterpreter:
                     REGION_OUTPUT | REGION_RESULT,
                     len(active_region_inputs),
                 )
+            if active_note is not None:
+                label, path, line = active_note
+                self._append_source_note(entry_pu, f"END {label}", path, line)
+            active_note = None
             active_region = None
             active_region_last_value = None
 
@@ -5651,17 +5692,19 @@ class WhirlExportInterpreter:
                         if region_kind == "Bottleneck"
                         else "cnn.basic_block"
                     )
-                    active_region = self.builder().region(entry_pu, contract, 1)
-                    self.builder().append_program_unit_region(
-                        entry_pu, active_region
-                    )
                     path = metadata.get("open64_source_path")
                     line = metadata.get("open64_source_line")
-                    if isinstance(path, str) and isinstance(line, int):
-                        file_id = self.builder().register_source_file(entry_pu, path)
-                        self.builder().set_region_source_position(
-                            active_region, file_id, line
-                        )
+                    if native_cnn:
+                        label = f"{contract}: {region_path}"
+                        self._append_source_note(entry_pu, f"BEGIN {label}", path, line)
+                        if isinstance(path, str) and isinstance(line, int) and line > 0:
+                            active_note = (label, path, line)
+                    else:
+                        active_region = self.builder().region(entry_pu, contract, 1)
+                        self.builder().append_program_unit_region(entry_pu, active_region)
+                        if isinstance(path, str) and isinstance(line, int):
+                            file_id = self.builder().register_source_file(entry_pu, path)
+                            self.builder().set_region_source_position(active_region, file_id, line)
 
             operands = self._fx_operator_operands(
                 operator_plan.name,
@@ -5715,6 +5758,11 @@ class WhirlExportInterpreter:
                 active_region_values.add(handle.value)
                 active_region_last_value = handle
             self._bind_fx_source_position(entry_pu, node, handle)
+            if active_note is not None:
+                path = metadata.get("open64_source_path")
+                line = metadata.get("open64_source_line")
+                if isinstance(path, str) and isinstance(line, int) and line > 0:
+                    active_note = (active_note[0], path, line)
             operators.append(operator_plan.name)
             body_markers.append(operator_plan.name)
             graph_operators.append(

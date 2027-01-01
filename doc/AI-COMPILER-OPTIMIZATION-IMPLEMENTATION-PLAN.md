@@ -65,6 +65,12 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   projection shortcuts, a second consumer, renamed modules and a nonmatching
   legal CNN. Preserve callable identity and metadata, not an artificial
   procedure. Gate the FHE producer switch on DRR3 parity.
+  [Staged DRR2 progress](AI-COMPILER-DSL-REGION-DRR2.md): native descriptive-note
+  API and opt-in FX migration implemented; legacy remains default. Full symbol
+  metadata auditing found program-global ST metadata collisions across local
+  PUs, so native callable CNN requests explicitly refuse before publication.
+  Owner-scoped metadata and complete callable parity are prerequisites for the
+  next batch; this retirement gate remains open.
 - [ ] **DRR3 - FHE acceptance.** Run the linked FHE checks from capture to
   terminal output. Prove conversion, formal retirement, specialization,
   CKKS expansion, single/group lowering and publication with no DSL wrapper.

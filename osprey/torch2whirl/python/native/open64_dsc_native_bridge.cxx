@@ -4,7 +4,8 @@
 
 /* Frontend-only opaque builder bridge. Exact-version LN-REF-1 admission:
  * doc/AI-COMPILER-LAYERNORM-NATIVE-REFERENCE-CONTRACT-v0.1.md. This bridge
- * neither infers numerical source permission nor links backend optimizers. */
+ * neither infers numerical source permission nor links backend optimizers.
+ * Ordinary source-note binding: doc/AI-COMPILER-DSL-REGION-DRR2.md. */
 
 #ifdef USE_PCH
 #include "common_com_pch.h"
@@ -845,6 +846,21 @@ Open64_DSC_Verify_Program(Open64_DSC_Verify_Result *result)
     result->result_symbol_count = builder_result.result_symbol_count;
     result->error_count = builder_result.error_count;
     return valid ? 1 : 0;
+}
+
+/* Forward opaque owner/text/source scalars to the published native ordinary-
+ * comment API. The frontend driver must select its PU first; no WN exposure,
+ * semantic permission, registry allocation or scope activation occurs here. */
+int
+Open64_DSC_append_program_unit_comment(Open64_DSC_Handle program_unit,
+                                     const char *text,
+                                     const Open64_DSC_Source_Position *position)
+{
+    if (program_unit == 0 || position == NULL) return 0;
+    DSL_BUILDER_SOURCE_POSITION native_position;
+    Open64_DSC_Copy_Source_Position(&native_position, position);
+    return DSL_builder_append_PU_comment((DSL_BUILDER_PROGRAM_UNIT)program_unit,
+                                         text, &native_position) ? 1 : 0;
 }
 
 int

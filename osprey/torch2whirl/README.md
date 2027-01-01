@@ -20,6 +20,40 @@ The staged boundary is:
 3. write a binary WHIRL artifact,
 4. hand the artifact to `opencc -x whirl`.
 
+## Staged CNN REGION retirement
+
+The default `--cnn-region-mode legacy` preserves existing producers. For the
+validated inline FX CNN slice, explicitly select native statements and optional
+source notes:
+
+```sh
+torch2whirl --backend native --cnn-region-mode native --single-pu \
+  -o cnn.B /path/to/open64/osprey/torch2whirl/python/tests/models/drr2_cnn.py
+python3 -m open64_dsc.cli --backend native --cnn-region-mode native \
+  -o cnn.B /path/to/open64/osprey/torch2whirl/python/tests/models/drr2_cnn.py
+```
+
+The matching built compiler forwards frontend controls through `-Wf`:
+
+```sh
+/path/to/build/osprey/targdir/driver/openpy -run-build=/path/to/build \
+  -keep -O0 -c -PHASE:l=on:w=off:c=off \
+  -Wf,--backend,native,--cnn-region-mode,native \
+  /path/to/open64/osprey/torch2whirl/python/tests/models/drr2_cnn.py
+```
+
+This validated phase vector ends at post-LNO mapped WHIRL; it does not generate
+or execute target code. Selection is independent of optimization level.
+Python callers use `WhirlExportOptions(cnn_region_mode="native")` with a native
+backend. Notes carry no grouping, numerical or ownership authority. Required
+operators, operands, tensor types and metadata remain authoritative.
+
+Native multi-PU callable CNN construction currently refuses before publishing
+an image: existing program-global symbol metadata aliases equal local indices
+across PUs. Use `legacy` for callable CNNs until that ownership prerequisite is
+resolved. The legacy default changes only after joint DRR3 FHE qualification.
+See the [staged plan and validation](../../doc/AI-COMPILER-DSL-REGION-DRR2.md).
+
 Combined driver mode is intentionally deferred:
 
 ```text
