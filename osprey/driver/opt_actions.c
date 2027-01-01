@@ -462,6 +462,7 @@ enum { RISCV_ABI_LP64, RISCV_ABI_LP64D, RISCV_ABI_ILP32, RISCV_ABI_ILP32D };
 static int riscv_abi = UNDEFINED;
 static RV64_SCALAR_ALIGNMENT riscv_scalar_alignment = RV64_SCALAR_ALIGN_DEFAULT;
 static boolean riscv_zihintntl;
+static const char *riscv_gc_feature;
 
 /* Return the ABI that Check_Target has resolved for the frontend. */
 char *
@@ -532,6 +533,7 @@ RISCV_CoreV_Feature(void)
 const char *
 RISCV_GC_Extension_Feature(void)
 {
+  if (isa == ISA_RV32GC || isa == ISA_RV64GC) return riscv_gc_feature;
   switch (isa) {
     case ISA_RV32GC_ZICBOM:
     case ISA_RV64GC_ZICBOM: return "+zicbom";
@@ -623,6 +625,8 @@ Select_RISCV_ISA(const char *value, size_t length)
     const char *name = riscv_profiles[index].name;
     if (strlen(name) == length && strncmp(value, name, length) == 0) {
       toggle(&isa, riscv_profiles[index].value);
+      riscv_gc_feature = NULL;
+      riscv_zihintntl = FALSE;
       return TRUE;
     }
   }
@@ -640,21 +644,45 @@ RISCV_Selected_ISA(void)
   return NULL;
 }
 
-/* Select the ISA independently of the ABI and retain its explicit hint subset. */
+/* Accept one complete GC suffix supported by Clang on both widths.
+ * These extensions permit ordinary GC instructions for scalar expansion.
+ * Preserve the base phase tuple and let Clang own feature predefines.
+ */
+static boolean
+Select_RISCV_GC_Feature(const char *value)
+{
+  static const char *const features[] = {
+    "+xtheadba", "+xtheadbb", "+xtheadbs", "+xtheadcmo", "+xtheadcondmov",
+    "+xtheadfmemidx", "+xtheadmac", "+xtheadmemidx", "+xtheadmempair",
+    "+xtheadsync", "+zawrs"
+  };
+  unsigned index;
+  if (strncmp(value, "rv32gc_", 7) != 0 && strncmp(value, "rv64gc_", 7) != 0)
+    return FALSE;
+  for (index = 0; index < sizeof(features) / sizeof(features[0]); ++index) {
+    if (strcmp(value + 7, features[index] + 1) == 0) {
+      if (!Select_RISCV_ISA(value, 6)) return FALSE;
+      riscv_gc_feature = features[index];
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+/* Select the base phase ISA and forward any explicit frontend feature. */
 static void
 Parse_RISCV_March(const char *value)
 {
+  if (value != NULL && Select_RISCV_GC_Feature(value)) return;
   if (value != NULL &&
       (strcmp(value, "rv64gc_zihintntl") == 0 || strcmp(value, "rv64gc_zihintntl1p0") == 0)) {
-    toggle(&isa, ISA_RV64GC);
+    Select_RISCV_ISA("rv64gc", 6);
     riscv_zihintntl = TRUE;
     return;
   }
   if (value == NULL || !Select_RISCV_ISA(value, strlen(value))) {
-    error("unsupported RISC-V option -march=%s (supported: rv32i, rv32i_xcvalu, rv32i_xcvmac, rv32i_xcvelw, rv64im, rv64ima, rv64imac, rv64imafdc, rv64gc, rv64gc_zicbom, rv64gc_zicbop, rv64gc_zicboz, rv64gc_zbb, rv64gc_zbkb, rv64gc_ztso, rv64gzk, rv64gcv, rv32imac, rv32gc, rv32gc_zicbom, rv32gc_zicbop, rv32gc_zicboz, rv32gc_zbkb, rv32gc_zknd, rv32gc_zkne, rv32gc_zksed, rv64gc_zknd, rv64gc_zkne, rv64gc_zksed, rv64gc_zihintntl)",
+    error("unsupported RISC-V option -march=%s (supported: rv32i, rv32i_xcvalu, rv32i_xcvmac, rv32i_xcvelw, rv64im, rv64ima, rv64imac, rv64imafdc, rv64gc, rv64gc_zicbom, rv64gc_zicbop, rv64gc_zicboz, rv64gc_zbb, rv64gc_zbkb, rv64gc_ztso, rv64gzk, rv64gcv, rv32imac, rv32gc, rv32gc_zicbom, rv32gc_zicbop, rv32gc_zicboz, rv32gc_zbkb, rv32gc_zknd, rv32gc_zkne, rv32gc_zksed, rv64gc_zknd, rv64gc_zkne, rv64gc_zksed, rv64gc_zihintntl, rv32gc/rv64gc with a supported scalar T-Head or Zawrs extension)",
           value ? value : "");
-  } else {
-    riscv_zihintntl = FALSE;
   }
 }
 

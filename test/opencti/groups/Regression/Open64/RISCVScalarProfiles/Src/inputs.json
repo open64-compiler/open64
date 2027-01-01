@@ -391,5 +391,225 @@
     "errors": [],
     "scans": {},
     "run_apply": true
+  },
+  "xtheadba-rv64": {
+    "source": "xtheadba.c",
+    "sha256": "6fe930b9e07922918f318c4ef3d8664bef9ac8f494b90c9d297d79878ee9eb15",
+    "options": [
+      "-march=rv64gc_xtheadba",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadba-rv32": {
+    "source": "xtheadba.c",
+    "sha256": "6fe930b9e07922918f318c4ef3d8664bef9ac8f494b90c9d297d79878ee9eb15",
+    "options": [
+      "-march=rv32gc_xtheadba",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadbb-rv64": {
+    "source": "xtheadbb.c",
+    "sha256": "758e800c6158a75ad7bfa1d8a9aa435f8bfca7d03cf4332a2ac70fda94f96fb3",
+    "options": [
+      "-march=rv64gc_xtheadbb",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadbb-rv32": {
+    "source": "xtheadbb.c",
+    "sha256": "758e800c6158a75ad7bfa1d8a9aa435f8bfca7d03cf4332a2ac70fda94f96fb3",
+    "options": [
+      "-march=rv32gc_xtheadbb",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadbs-rv64": {
+    "source": "xtheadbs.c",
+    "sha256": "1869506892b2870e7c37063bf19aa0e4c0650daa7be324b02dd13f034d0c77f6",
+    "options": [
+      "-march=rv64gc_xtheadbs",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadbs-rv32": {
+    "source": "xtheadbs.c",
+    "sha256": "1869506892b2870e7c37063bf19aa0e4c0650daa7be324b02dd13f034d0c77f6",
+    "options": [
+      "-march=rv32gc_xtheadbs",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadcmo-rv64": {
+    "source": "xtheadcmo.c",
+    "sha256": "2fbf38b67e822c7a195f73a91d1f8e795f6f1db5077a32234bfb1fea61758570",
+    "options": [
+      "-march=rv64gc_xtheadcmo",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadcmo-rv32": {
+    "source": "xtheadcmo.c",
+    "sha256": "2fbf38b67e822c7a195f73a91d1f8e795f6f1db5077a32234bfb1fea61758570",
+    "options": [
+      "-march=rv32gc_xtheadcmo",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadcondmov-rv64": {
+    "source": "xtheadcondmov.c",
+    "sha256": "31dae419cc9462e7402a65d1aaf463c6835decbc73551526f1e655cce2a4424e",
+    "options": [
+      "-march=rv64gc_xtheadcondmov",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadcondmov-rv32": {
+    "source": "xtheadcondmov.c",
+    "sha256": "31dae419cc9462e7402a65d1aaf463c6835decbc73551526f1e655cce2a4424e",
+    "options": [
+      "-march=rv32gc_xtheadcondmov",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadfmemidx-rv64": {
+    "source": "xtheadfmemidx.c",
+    "sha256": "e72405a009c351d74d698c3497d8d40ea17be4f3ca850df0c17a6d45d2d1f721",
+    "options": [
+      "-march=rv64gc_xtheadfmemidx",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadfmemidx-rv32": {
+    "source": "xtheadfmemidx.c",
+    "sha256": "e72405a009c351d74d698c3497d8d40ea17be4f3ca850df0c17a6d45d2d1f721",
+    "options": [
+      "-march=rv32gc_xtheadfmemidx",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadmac-rv64": {
+    "source": "xtheadmac.c",
+    "sha256": "a8909c8bb49a8f9e9a56978d31102254f61191ab492df94e7922f6e7316ae8dd",
+    "options": [
+      "-march=rv64gc_xtheadmac",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadmac-rv32": {
+    "source": "xtheadmac.c",
+    "sha256": "a8909c8bb49a8f9e9a56978d31102254f61191ab492df94e7922f6e7316ae8dd",
+    "options": [
+      "-march=rv32gc_xtheadmac",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadmemidx-rv64": {
+    "source": "xtheadmemidx.c",
+    "sha256": "1ae8a97171c7a45ae63c849f02b947e7bfbad93f1f13b40c4c8b50720a25efee",
+    "options": [
+      "-march=rv64gc_xtheadmemidx",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadmemidx-rv32": {
+    "source": "xtheadmemidx.c",
+    "sha256": "1ae8a97171c7a45ae63c849f02b947e7bfbad93f1f13b40c4c8b50720a25efee",
+    "options": [
+      "-march=rv32gc_xtheadmemidx",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadmempair-rv64": {
+    "source": "xtheadmempair.c",
+    "sha256": "ef208eccb49769817eed5aa9b76f8a4d0bc7de261389525b261022b4a7086807",
+    "options": [
+      "-march=rv64gc_xtheadmempair",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadmempair-rv32": {
+    "source": "xtheadmempair.c",
+    "sha256": "ef208eccb49769817eed5aa9b76f8a4d0bc7de261389525b261022b4a7086807",
+    "options": [
+      "-march=rv32gc_xtheadmempair",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadsync-rv64": {
+    "source": "xtheadsync.c",
+    "sha256": "fd8ea56f930f13695e18582a48e373e99d8b5dd4f4ed9979831043e392c3dbdb",
+    "options": [
+      "-march=rv64gc_xtheadsync",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadsync-rv32": {
+    "source": "xtheadsync.c",
+    "sha256": "fd8ea56f930f13695e18582a48e373e99d8b5dd4f4ed9979831043e392c3dbdb",
+    "options": [
+      "-march=rv32gc_xtheadsync",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "zawrs-rv64": {
+    "source": "zawrs.c",
+    "sha256": "640571c3510ec856b4261ea6026b318e75117c13fec042350ed46e68dade2412",
+    "options": [
+      "-march=rv64gc_zawrs",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "zawrs-rv32": {
+    "source": "zawrs.c",
+    "sha256": "640571c3510ec856b4261ea6026b318e75117c13fec042350ed46e68dade2412",
+    "options": [
+      "-march=rv32gc_zawrs",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
   }
 }
