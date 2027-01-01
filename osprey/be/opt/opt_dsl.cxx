@@ -9,10 +9,12 @@
  * doc/AI-COMPILER-NATIVE-NORMALIZATION-CONTRACT-v0.1.md; numerical binding:
  * doc/AI-COMPILER-REDUCTION-NUMERICAL-BINDING-v0.1.md. No builder or
  * target-selection policy is linked into this backend component. LN-REF-1:
- * doc/AI-COMPILER-LAYERNORM-NATIVE-REFERENCE-CONTRACT-v0.1.md. */
+ * doc/AI-COMPILER-LAYERNORM-NATIVE-REFERENCE-CONTRACT-v0.1.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md. */
 
 #include <string.h>
 #include "../../common/ir_image/dsl_image_service.h"
+#include "../../common/ir_image/dsl_pu_specialize_internal.h"
 #include <stdlib.h>
 #include <errno.h>
 #include <stdio.h>
@@ -29,6 +31,51 @@
 #include "wn.h"
 #include "dsl_gatekeeper.h"
 #include "dsl_shape.h"
+
+WOPT_DSL_CALLSITE_SCOPE *WOPT_DSL_CALLSITE_SCOPE::_current = NULL;
+
+/* Capture only the driver's current owner, retaining an existing physical
+ * association until exactly one emission. No source WN is copied or mutated;
+ * bounded scratch belongs to the invocation's stack-owned journal. */
+UINT32
+WOPT_DSL_CALLSITE_SCOPE::Import(const WN *source)
+{
+  DSL_CALLSITE_METADATA_RECORD record;
+  if (!DSL_Call_Image_Find_Callsite(source, &record))
+    return 0;
+  const BOOL owner_current = Current_PU_Info != NULL &&
+      PU_Info_proc_sym(Current_PU_Info) == record.owner_pu_st;
+  Is_True(owner_current, ("WOPT: callsite import owner %u is not active", record.owner_pu_st));
+  if (!owner_current)
+    FmtAssert(FALSE, ("WOPT: callsite import belongs to another PU"));
+  WOPT_DSL_CALLSITE_BINDING binding = { record.id, source, FALSE };
+  _bindings.push_back(binding);
+  return _bindings.size();
+}
+
+/* Rebind through the existing compare/replace service. A clone sharing this
+ * token must obtain its own logical callsite instead of stealing the row;
+ * repeated/stale/foreign emission refuses without mutation. Drop source borrows
+ * immediately on success; the journal itself ends with the optimizer scope. */
+BOOL
+WOPT_DSL_CALLSITE_SCOPE::Emit(UINT32 token, WN *target)
+{
+  if (token == 0 || token > _bindings.size() || target == NULL ||
+      WN_operator(target) != OPR_CALL)
+    return FALSE;
+  WOPT_DSL_CALLSITE_BINDING &binding = _bindings[token - 1];
+  DSL_CALLSITE_METADATA_RECORD record;
+  if (binding.emitted ||
+      !DSL_Call_Image_Get_Callsite(binding.callsite_id, &record) ||
+      !(Current_PU_Info != NULL &&
+               PU_Info_proc_sym(Current_PU_Info) == record.owner_pu_st) ||
+      record.callee_pu_st != WN_st_idx(target) ||
+      !DSL_Call_Image_Replace_Call_WN(binding.callsite_id, binding.source, target))
+    return FALSE;
+  binding.source = NULL;
+  binding.emitted = TRUE;
+  return TRUE;
+}
 
 static UINT64
 WOPT_DSL_Hash_Combine(UINT64 hash, UINT64 value)

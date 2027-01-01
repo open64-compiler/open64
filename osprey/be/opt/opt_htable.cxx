@@ -3202,6 +3202,9 @@ CODEMAP::Update_pref(CODEREP *ivar) const
 // the parent would call the simplifier for the entire tree.
 // 
 // For no_complex_preg, see opt_prop.cxx's bug 10577 fixes.
+// Represented by-value call boundaries retain direct operand identity through
+// the existing copy-propagation controls; all CR/SSA/DU construction stays here.
+// See doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md.
 // ====================================================================
 BOOL
 CODEMAP::Add_expr(WN *wn, OPT_STAB *opt_stab, STMTREP *stmt, CANON_CR *ccr,
@@ -3711,11 +3714,26 @@ CODEMAP::Add_expr(WN *wn, OPT_STAB *opt_stab, STMTREP *stmt, CANON_CR *ccr,
     return FALSE;
   }
   else if ( oper == OPR_PARM ) {
+    /* A represented call boundary retains its declared direct source/handle
+     * load for mapped ABI validation. Reuse input-propagation controls and the
+     * existing CR flag; do not rewrite the emitted tree behind SSA/DU's back. */
+    const BOOL boundary_load = stmt != NULL && stmt->DSL_callsite_token() != 0 &&
+        WN_Parm_By_Value(wn) && WN_operator(WN_kid0(wn)) == OPR_LDID;
+    const BOOL propagation_disabled = copyprop->Disabled();
+    if (boundary_load)
+      copyprop->Set_disabled();
     CODEREP *kid = Add_expr(WN_kid0(wn), opt_stab, stmt, &propagated, copyprop
 #ifdef KEY // bug 10577
     			    , TRUE
 #endif
                            );
+
+    if (boundary_load) {
+      if (!propagation_disabled)
+        copyprop->Reset_disabled();
+      if (kid->Kind() == CK_VAR)
+        kid->Set_flag(CF_DONT_PROP);
+    }
 
     /* CVTL-RELATED start (correctness) */
     // Attempt of fix 370390.  However, this breaks testn32/test_overall/longs.c

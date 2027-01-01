@@ -1216,8 +1216,11 @@ SSA::Du2cr( CODEMAP *htable, OPT_STAB *opt_stab, VER_ID du,
   return cr;
 }
 
-// Enter into the Hash table
-// After this process, all nodes in phi-list are replaced with CODEREP*.
+/* Enter statements/phis into the existing value-numbering engine. Preserve
+ * annotated callsite identity before dropping source WN bindings, so PREOPT
+ * and full WOPT re-emission can maintain the selected-PU mapped-image join.
+ * All scratch remains optimizer-owned; no foreign PU or mapped layout changes.
+ * Contract: doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md. */
 void SSA::Value_number(CODEMAP *htable, OPT_STAB *opt_stab, BB_NODE *bb,
 		       COPYPROP *copyprop, EXC *exc)
 {
@@ -1324,6 +1327,12 @@ void SSA::Value_number(CODEMAP *htable, OPT_STAB *opt_stab, BB_NODE *bb,
       stmt->Set_SL2_internal_mem_ofst(FALSE); 
 #endif 
 
+    // Capture boundary identity before input copy propagation sees its PARMs.
+    if (WN_operator(wn) == OPR_CALL) {
+      WOPT_DSL_CALLSITE_SCOPE *scope = WOPT_DSL_CALLSITE_SCOPE::Current();
+      if (scope != NULL)
+        stmt->Set_DSL_callsite_token(scope->Import(wn));
+    }
     stmt->Set_stmtrep_id(htable->Next_stmtrep_id());
     stmt->Enter_rhs(htable, opt_stab, copyprop, exc);
     stmt->Enter_lhs(htable, opt_stab, copyprop);
@@ -1359,7 +1368,7 @@ void SSA::Value_number(CODEMAP *htable, OPT_STAB *opt_stab, BB_NODE *bb,
         succ->Set_linenum(stmt->Linenum());
     }
  
-    // should no longer need the Wn
+    // The source WN can be dropped once its callsite identity is retained.
     stmt->Set_wn(NULL);
 
     BOOL set_dont_prop = TRUE;	// control whether to set any dont_prop flag

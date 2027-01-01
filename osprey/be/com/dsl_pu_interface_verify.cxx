@@ -419,7 +419,7 @@ DSL_Call_ABI_Image_Validate_PU (PU_Info *pu, FILE *diagnostic)
             DSL_RUNTIME_CALL_PROJECTION_RECORD runtime_call;
             if (DSL_Runtime_Interface_Image_Find_Call
                     (callsite.id, argument.actual_ordinal, &runtime_call)) {
-                DSL_RUNTIME_VALUE_PROJECTION_RECORD runtime_value;
+                DSL_RUNTIME_VALUE_PROJECTION_RECORD runtime_value = {};
                 const WN *parm = WN_kid(call, effective_ordinal);
                 const WN *actual = parm == NULL ||
                                    WN_operator(parm) != OPR_PARM ?
@@ -430,10 +430,20 @@ DSL_Call_ABI_Image_Validate_PU (PU_Info *pu, FILE *diagnostic)
                     actual == NULL || WN_operator(actual) != OPR_LDID ||
                     WN_st_idx(actual) != runtime_value.handle_st ||
                     WN_ty(parm) != runtime_value.handle_ty ||
-                    !WN_Parm_By_Value(parm))
+                    !WN_Parm_By_Value(parm)) {
+                    if (diagnostic != NULL && actual != NULL) {
+                        fprintf(diagnostic,
+                            "DSL call ABI: callsite=%u actual=%u expected_handle=%u "
+                            "expected_ty=%u actual_op=%u actual_st=%u parm_ty=%u\n",
+                            callsite.id, argument.actual_ordinal, runtime_value.handle_st,
+                            runtime_value.handle_ty, (UINT32)WN_operator(actual),
+                            OPERATOR_has_sym(WN_operator(actual)) ? WN_st_idx(actual) : 0,
+                            WN_ty(parm));
+                    }
                     return DSL_Call_ABI_PU_Report
                                (diagnostic, "runtime argument mismatch",
                                 argument.id);
+                }
                 continue;
             }
             const WN *parm = WN_kid(call, effective_ordinal);

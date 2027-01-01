@@ -6,7 +6,8 @@
  * PUs. Commit is not a general rollback transaction and changes no mapped format.
  * See doc/FHE-SYNC5-RUNTIME-ENTRY-BINDING-GAP.md,
  * doc/FHE-RUNTIME-C-ABI-V1-CONTRACT.md, and
- * doc/FHE-SYNC5-NATIVE-OWNERSHIP-AUDIT.md.
+ * doc/FHE-SYNC5-NATIVE-OWNERSHIP-AUDIT.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md.
  */
 
 #include <string.h>
@@ -87,13 +88,14 @@ DSL_Runtime_Interface_Find_Value_Request
 }
 
 /*
- * Validate the complete cross-PU projection plan before any PU is rewritten.
- * It checks value/formal/call coverage, ownership, tensor/handle types, and
- * direction contracts; failure leaves WHIRL, symbols, and images unchanged.
+ * Validate either a complete plan (owner zero) or one active owner's complete
+ * fixed-ABI boundary plan. Local mode checks foreign formal rows as declared
+ * type/ordinal evidence only; it neither requests nor activates a foreign PU.
+ * All local requests must use one handle type. Failure performs no mutation.
  */
-BOOL
-DSL_Runtime_Interface_Plan_Validate
-        (const DSL_RUNTIME_INTERFACE_PLAN *plan, FILE *diagnostic)
+static BOOL
+DSL_runtime_interface_validate_scope
+        (const DSL_RUNTIME_INTERFACE_PLAN *plan, ST_IDX owner, FILE *diagnostic)
 {
     if (plan == NULL ||
         (plan->value_count != 0 && plan->values == NULL) ||
@@ -109,7 +111,10 @@ DSL_Runtime_Interface_Plan_Validate
                              DSL_RUNTIME_BINDING_INPUT_FORMAL ||
                          request.binding_kind ==
                              DSL_RUNTIME_BINDING_RESULT_FORMAL;
-        if (!DSL_IR_Image_PU_ST_Valid(request.owner_pu_st) ||
+        if ((owner != ST_IDX_ZERO &&
+             (request.owner_pu_st != owner ||
+              request.handle_ty != plan->values[0].handle_ty)) ||
+            !DSL_IR_Image_PU_ST_Valid(request.owner_pu_st) ||
             request.source_value_id == DSL_IR_VALUE_INVALID_ID ||
             !DSL_IR_Image_Get_Value(request.source_value_id, &source) ||
             source.st != request.expected_source_st ||
@@ -148,8 +153,12 @@ DSL_Runtime_Interface_Plan_Validate
 
     for (UINT32 i = 1; i <= DSL_PU_Interface_Image_Formal_Count(); ++i) {
         DSL_PU_FORMAL_RECORD formal;
-        if (!DSL_PU_Interface_Image_Get_Formal(i, &formal) ||
-            DSL_Runtime_Interface_Find_Value_Request
+        if (!DSL_PU_Interface_Image_Get_Formal(i, &formal))
+            return DSL_Runtime_Interface_Report
+                       (diagnostic, "missing formal projection", i);
+        if (owner != ST_IDX_ZERO && formal.owner_pu_st != owner)
+            continue;
+        if (DSL_Runtime_Interface_Find_Value_Request
                 (plan, formal.owner_pu_st, formal.formal_value_id) == NULL)
             return DSL_Runtime_Interface_Report
                        (diagnostic, "incomplete formal projection", i);
@@ -162,7 +171,8 @@ DSL_Runtime_Interface_Plan_Validate
         const DSL_RUNTIME_VALUE_PROJECTION_REQUEST *value =
             DSL_Runtime_Interface_Find_Value_Request
                 (plan, request.owner_pu_st, request.source_value_id);
-        if (request.callsite_id == DSL_CALLSITE_METADATA_INVALID_ID ||
+        if ((owner != ST_IDX_ZERO && request.owner_pu_st != owner) ||
+            request.callsite_id == DSL_CALLSITE_METADATA_INVALID_ID ||
             !DSL_Call_Image_Get_Callsite(request.callsite_id, &callsite) ||
             callsite.owner_pu_st != request.owner_pu_st || value == NULL ||
             request.actual_ordinal == DSL_RUNTIME_INTERFACE_INVALID_ORDINAL ||
@@ -179,18 +189,28 @@ DSL_Runtime_Interface_Plan_Validate
         const DSL_RUNTIME_VALUE_PROJECTION_REQUEST *formal_projection =
             DSL_Runtime_Interface_Find_Value_Request
                 (plan, callsite.callee_pu_st, formal.formal_value_id);
-        if (formal_projection == NULL ||
-            formal_projection->handle_ty != value->handle_ty ||
-            formal_projection->formal_ordinal !=
-                request.callee_formal_ordinal ||
-            (request.direction == DSL_RUNTIME_CALL_INPUT &&
-             formal_projection->binding_kind !=
-                 DSL_RUNTIME_BINDING_INPUT_FORMAL) ||
-            (request.direction == DSL_RUNTIME_CALL_RESULT &&
-             formal_projection->binding_kind !=
-                 DSL_RUNTIME_BINDING_RESULT_FORMAL))
+        if ((owner != ST_IDX_ZERO &&
+             value->expected_source_ty != formal.formal_ty) ||
+            (owner == ST_IDX_ZERO &&
+             (formal_projection == NULL ||
+              formal_projection->handle_ty != value->handle_ty ||
+              formal_projection->formal_ordinal != request.callee_formal_ordinal ||
+              (request.direction == DSL_RUNTIME_CALL_INPUT &&
+               formal_projection->binding_kind != DSL_RUNTIME_BINDING_INPUT_FORMAL) ||
+              (request.direction == DSL_RUNTIME_CALL_RESULT &&
+               formal_projection->binding_kind != DSL_RUNTIME_BINDING_RESULT_FORMAL))))
             return DSL_Runtime_Interface_Report
                        (diagnostic, "call type mismatch", i + 1);
+        /* A peer already projected by its driver must agree with the fixed
+         * local ABI; an absent peer projection grants no scope activation. */
+        DSL_RUNTIME_VALUE_PROJECTION_RECORD peer;
+        if (owner != ST_IDX_ZERO &&
+            DSL_Runtime_Interface_Image_Find_Value
+                (callsite.callee_pu_st, formal.formal_value_id, &peer) &&
+            (peer.handle_ty != value->handle_ty ||
+             peer.binding_kind != (request.direction == DSL_RUNTIME_CALL_INPUT ?
+                 DSL_RUNTIME_BINDING_INPUT_FORMAL : DSL_RUNTIME_BINDING_RESULT_FORMAL)))
+            return DSL_Runtime_Interface_Report(diagnostic, "projected peer ABI mismatch", i + 1);
         if (request.direction == DSL_RUNTIME_CALL_INPUT) {
             DSL_CALL_ARGUMENT_RECORD argument;
             if (!DSL_Call_ABI_Image_Find_Argument_By_Id
@@ -215,6 +235,11 @@ DSL_Runtime_Interface_Plan_Validate
         if (!DSL_Call_ABI_Image_Get_Argument(i, &argument))
             return DSL_Runtime_Interface_Report
                        (diagnostic, "missing call argument", i);
+        DSL_CALLSITE_METADATA_RECORD callsite;
+        if (!DSL_Call_Image_Get_Callsite(argument.callsite_id, &callsite))
+            return DSL_Runtime_Interface_Report(diagnostic, "missing callsite", i);
+        if (owner != ST_IDX_ZERO && callsite.owner_pu_st != owner)
+            continue;
         for (UINT32 j = 0; j < plan->call_count; ++j) {
             const DSL_RUNTIME_CALL_PROJECTION_REQUEST &request =
                 plan->calls[j];
@@ -236,6 +261,8 @@ DSL_Runtime_Interface_Plan_Validate
         if (!DSL_Call_Image_Get_Callsite(call_id, &callsite))
             return DSL_Runtime_Interface_Report
                        (diagnostic, "missing callsite", call_id);
+        if (owner != ST_IDX_ZERO && callsite.owner_pu_st != owner)
+            continue;
         for (UINT32 formal_id = 1;
              formal_id <= DSL_PU_Interface_Image_Formal_Count();
              ++formal_id) {
@@ -268,8 +295,10 @@ DSL_Runtime_Interface_Plan_Validate
             UINT32 expected_binding = input_relation_count == 1 ?
                 DSL_RUNTIME_BINDING_INPUT_FORMAL :
                 DSL_RUNTIME_BINDING_RESULT_FORMAL;
-            if (input_relation_count > 1 || formal_request == NULL ||
-                formal_request->binding_kind != expected_binding)
+            if (input_relation_count > 1 ||
+                (owner == ST_IDX_ZERO &&
+                 (formal_request == NULL ||
+                  formal_request->binding_kind != expected_binding)))
                 return DSL_Runtime_Interface_Report
                            (diagnostic, "formal call role mismatch",
                             formal_id);
@@ -290,6 +319,15 @@ DSL_Runtime_Interface_Plan_Validate
         }
     }
     return TRUE;
+}
+
+/* Preserve the existing complete-plan coverage/type checks before any PU
+ * commit; this entry does not accept a partial local projection plan. */
+BOOL
+DSL_Runtime_Interface_Plan_Validate
+        (const DSL_RUNTIME_INTERFACE_PLAN *plan, FILE *diagnostic)
+{
+    return DSL_runtime_interface_validate_scope(plan, ST_IDX_ZERO, diagnostic);
 }
 
 /* Initialize caller-owned result counters to the empty transaction state. */
@@ -544,6 +582,13 @@ DSL_Runtime_Interface_Preflight_PU
                        (diagnostic, "active value request mismatch", i + 1);
         if (request.binding_kind == DSL_RUNTIME_BINDING_INPUT_FORMAL ||
             request.binding_kind == DSL_RUNTIME_BINDING_RESULT_FORMAL) {
+            ST_SCLASS sclass = ST_sclass(St_Table[request.expected_source_st]);
+            if ((request.binding_kind == DSL_RUNTIME_BINDING_INPUT_FORMAL &&
+                 sclass != SCLASS_FORMAL) ||
+                (request.binding_kind == DSL_RUNTIME_BINDING_RESULT_FORMAL &&
+                 sclass != SCLASS_FORMAL_REF))
+                return DSL_Runtime_Interface_Report
+                           (diagnostic, "physical formal direction mismatch", i + 1);
             if (request.formal_ordinal >= WN_num_formals(entry) ||
                 WN_st_idx(WN_formal(entry, request.formal_ordinal)) !=
                     request.expected_source_st)
@@ -613,15 +658,17 @@ DSL_Runtime_Interface_Preflight_PU
 /*
  * Commit runtime handle projection for one active PU after global and local
  * preflight. It rebuilds the FUNC_ENTRY prototype, rewrites call/return ABI,
- * then appends projection rows/counters. Clear required result on entry; late
+ * then appends projection rows/counters. The local form validates only the
+ * selected owner's complete fixed-ABI request; the original form validates
+ * complete global plan coverage. Clear required result on entry; late
  * FALSE may leave allocated handles/trees, and commit has no rollback journal,
  * projection-ID success checks or final verifier. Owning phase must establish
  * postconditions; allocation failures/assertions are not Boolean rollback.
  */
-BOOL
-DSL_Runtime_Interface_Apply_PU
+static BOOL
+DSL_runtime_interface_apply_scope
         (PU_Info *pu, const DSL_RUNTIME_INTERFACE_PLAN *plan,
-         FILE *diagnostic, DSL_RUNTIME_INTERFACE_RESULT *result)
+         FILE *diagnostic, DSL_RUNTIME_INTERFACE_RESULT *result, BOOL local)
 {
     DSL_Runtime_Interface_Result_Init(result);
     std::vector<DSL_RUNTIME_RETURN_SITE> returns;
@@ -633,7 +680,10 @@ DSL_Runtime_Interface_Apply_PU
         TY_kind(void_ty) != KIND_VOID)
         return DSL_Runtime_Interface_Report
                    (diagnostic, "predefined void type is not initialized", 0);
-    if (!DSL_Runtime_Interface_Plan_Validate(plan, diagnostic) ||
+    if ((local && (pu == NULL ||
+                   !DSL_IR_Image_Current_PU_Is(PU_Info_proc_sym(pu)))) ||
+        !DSL_runtime_interface_validate_scope
+             (plan, local ? PU_Info_proc_sym(pu) : ST_IDX_ZERO, diagnostic) ||
         !DSL_Runtime_Interface_Preflight_PU
              (pu, plan, &returns, diagnostic))
         return FALSE;
@@ -704,6 +754,11 @@ DSL_Runtime_Interface_Apply_PU
                  WN_PARM_BY_VALUE | WN_PARM_READ_ONLY |
                  WN_PARM_PASSED_NOT_SAVED);
         } else {
+            /* The callee writes this slot during the call. Preserve Open64's
+             * address-passed fact so alias/chi analysis cannot propagate its
+             * initial null value across the defining call. Not saved is still
+             * an exact lifetime promise, not permission to ignore the write. */
+            Set_ST_addr_passed(St_Table[value->handle_st]);
             TY_IDX pointer_ty = Make_Pointer_Type(value->request->handle_ty);
             WN *address = WN_CreateLda
                               (OPR_LDA, Pointer_Mtype, MTYPE_V, 0,
@@ -783,6 +838,28 @@ DSL_Runtime_Interface_Apply_PU
         ++result->call_projection_count;
     }
     return TRUE;
+}
+
+/* Keep complete-program projection validation for existing callers. The
+ * shared engine owns preflight/commit and the established late-failure contract. */
+BOOL
+DSL_Runtime_Interface_Apply_PU
+        (PU_Info *pu, const DSL_RUNTIME_INTERFACE_PLAN *plan,
+         FILE *diagnostic, DSL_RUNTIME_INTERFACE_RESULT *result)
+{
+    return DSL_runtime_interface_apply_scope(pu, plan, diagnostic, result, FALSE);
+}
+
+/* Project only the driver-selected PU under one caller-specified fixed handle
+ * ABI. Peer source formal rows are boundary evidence, never foreign scope or
+ * transformation authority. Shared engine retains existing allocation/commit
+ * responsibilities and no general late-failure rollback. */
+BOOL
+DSL_runtime_interface_apply_local_pu
+        (PU_Info *pu, const DSL_RUNTIME_INTERFACE_PLAN *plan,
+         FILE *diagnostic, DSL_RUNTIME_INTERFACE_RESULT *result)
+{
+    return DSL_runtime_interface_apply_scope(pu, plan, diagnostic, result, TRUE);
 }
 
 /*

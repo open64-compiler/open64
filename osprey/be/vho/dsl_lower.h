@@ -94,7 +94,11 @@ extern BOOL VHO_DSL_Lower_Verified_Program_Unit_With_Generated_Tile_Bound
 
 /* Lower a gatekeeper-verified tree only after mandatory entry admission.
  * Refuse unsupported private obligations before mutation; direct lowering
- * otherwise retains its existing caller-owned failure/rollback contract. */
+ * otherwise retains its existing caller-owned failure/rollback contract.
+ * Straight-line callable source flow uses the shared runtime-handle ABI and may
+ * replace the entry: reload PU_Info_tree_ptr on success. Original tensor types
+ * and logical image rows remain inspection evidence; no foreign PU is activated.
+ * See doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md. */
 extern BOOL VHO_DSL_Lower_Verified_Program_Unit
                                 (struct pu_info *pu_info,
                                  WN *tree,

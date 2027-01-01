@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Verify actual DRR2 driver forwarding and emitted native/legacy boundaries.
 
-FX images traverse post-LNO; existing callable producers stop at the frontend
-with -fe. Generic lowering of their unconverted formal/result handles remains a
-separate DRR3 gate. Design: doc/AI-COMPILER-DSL-METADATA-PU-OWNERSHIP.md.
+FX images traverse post-LNO. Callable producers retain frontend-stop coverage
+by default; --callable-lowering additionally qualifies the DRR3 source-to-post-LNO
+handoff at every optimization level. Designs:
+doc/AI-COMPILER-DSL-METADATA-PU-OWNERSHIP.md and
+doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md.
 """
 import argparse
 from pathlib import Path
@@ -11,10 +13,16 @@ import datetime,hashlib,json,os,re,shutil,subprocess,time
 
 
 def main():
-    """Require fresh outputs and prove the requested mode in actual WHIRL."""
+    """Require fresh output, prove actual mode/ABI and requested phase handoff.
+
+    Retain source-independent frontend parity across levels; the optional DRR3
+    lane requires every callable terminal image instead of accepting -fe output.
+    """
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output',type=Path)
     parser.add_argument('--build-root',type=Path,required=True)
+    parser.add_argument('--callable-lowering',action='store_true',
+        help='run callable selections through post-LNO as well as FX')
     args=parser.parse_args()
     out=args.output.resolve();out.mkdir()
     build=args.build_root.resolve()/'osprey/targdir';commands=[];results={}
@@ -35,20 +43,21 @@ def main():
     env['PYTHONPATH']=str(build/'torch2whirl/python')
     for family,filename in [('FX','drr2_cnn.py'),('callable','secure_resnet20.py')]:
         source=Path(__file__).with_name('models')/filename
+        through_lowering = family == 'FX' or args.callable_lowering
         for level in range(4):
             for mode in ('legacy','native'):
                 key=f'{family}-O{level}-{mode}';directory=out/key;directory.mkdir()
                 text=run(key,[build/'driver/openpy','-run-build='+str(args.build_root.resolve()),'-show','-keep',f'-O{level}','-c',
-                    *(['-fe'] if family=='callable' else ['-PHASE:l=on:w=off:c=off']),f'-Wf,--backend,native,--cnn-region-mode,{mode}'+(',--multiple-pu' if family=='callable' else ''),source],directory,env)
+                    *(['-PHASE:l=on:w=off:c=off'] if through_lowering else ['-fe']),f'-Wf,--backend,native,--cnn-region-mode,{mode}'+(',--multiple-pu' if family=='callable' else ''),source],directory,env)
                 assert '--cnn-region-mode '+mode in text, (key,'construction mode was not forwarded')
                 if family=='callable':
                     assert '--multiple-pu' in text, (key,'PU mode was not forwarded')
-                # FX reaches post-LNO; callable capture stops at the supported
-                # frontend boundary pending the separate handle-lowering gate.
+                # Qualify only the requested actual process boundary. The
+                # optional callable lane must also reopen its post-LNO image.
                 loaded=[name for name in ('be.so','wopt.so','ipl.so','lno.so')
                     if any('calling init:' in line and '/'+name in line for line in text.splitlines())]
-                assert set(loaded)==({'be.so','wopt.so','ipl.so','lno.so'} if family=='FX' else set()),(key,loaded)
-                for stem,suffix in ([('frontend','.B'),('terminal','.N')] if family=='FX' else [('frontend','.B')]):
+                assert set(loaded)==({'be.so','wopt.so','ipl.so','lno.so'} if through_lowering else set()),(key,loaded)
+                for stem,suffix in ([('frontend','.B'),('terminal','.N')] if through_lowering else [('frontend','.B')]):
                     original=directory/(source.stem+suffix);assert original.is_file()
                     image=directory/(stem+'.B');shutil.copy2(original,image)
                     run(key+'-'+stem+'-dump',[build/'ir_tools/ir_b2a','-st','-src',image,image.with_suffix('.T')])
@@ -62,7 +71,7 @@ def main():
                 regions=len(re.findall(r'^\s*REGION \d+',trace,re.M))
                 assert regions==((5 if family=='callable' else 1) if mode=='legacy' else 0),(key,regions)
                 results[key]=dict(loaded=loaded,PU_count=owners,calls=calls,argument_bindings=bindings,regions=regions,frontend_sha256=hashlib.sha256((directory/'frontend.B').read_bytes()).hexdigest(),
-                    terminal_sha256=hashlib.sha256((directory/'terminal.B').read_bytes()).hexdigest() if family=='FX' else None)
+                    terminal_sha256=hashlib.sha256((directory/'terminal.B').read_bytes()).hexdigest() if through_lowering else None)
     for family in ('FX','callable'):
         for mode in ('legacy','native'):
             baseline=(out/(family+'-O0-'+mode)/'frontend.T').read_bytes()
@@ -82,7 +91,7 @@ def main():
     assert '--cnn-region-mode requires legacy or native' in text and not rejected.exists()
     (out/'validation.json').write_text(json.dumps(dict(status='passed',vectors=results,
         source_construction_independent_of_optimization_level=True,foreign_controls='ignored including separate operand',invalid_owned_control='refused before publication',
-        qualification='eight FX source-to-post-LNO vectors and eight callable frontend-stop vectors; unconverted callable lowering is a separately retained pre-existing DRR3 limitation'),indent=2)+'\n')
+        qualification=('sixteen source-to-post-LNO vectors; generic runtime callable handle lowering, not FHE or target execution' if args.callable_lowering else 'eight FX source-to-post-LNO vectors and eight callable frontend-stop vectors')),indent=2)+'\n')
     print('DRR2 driver forwarding passed:',len(results),'vectors')
 
 

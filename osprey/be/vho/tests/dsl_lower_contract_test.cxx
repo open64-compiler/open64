@@ -5,7 +5,8 @@
  * lowering and .B contracts are unchanged. The mixed REGION fixture publishes
  * child-isolated mapped checkpoints around the existing VHO transformation.
  * Design: doc/VHO-DSL-OPTIMIZATION-PLAN.md and
- * doc/AI-COMPILER-DSL-REGION-COMPAT-CLEANUP-v0.1.md.
+ * doc/AI-COMPILER-DSL-REGION-COMPAT-CLEANUP-v0.1.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md.
  */
 
 #include <stdio.h>
@@ -41,6 +42,8 @@
 #include "dsl_lower.h"
 #include "dsl_opt.h"
 #include "dsl_region.h"
+#include "dsl_runtime_interface.h"
+#include "dsl_pu_interface_verify.h"
 #include "open64_dsl_runtime_abi.h"
 
 BOOL Run_vsaopt = FALSE;
@@ -2163,9 +2166,405 @@ Check_VHO_DSL_M4_Canonicalization(void)
     return valid;
 }
 
+/* Restore a fixture-owned PU selected by this test driver. Production lowering
+ * never performs this traversal or borrows another PU's resident symbol table. */
+static void
+DSL_callable_test_select(PU_Info *pu)
+{
+    Current_scope = PU_lexical_level(PU_Info_pu(pu));
+    Restore_Local_Symtab(pu);
+    Current_pu = &PU_Info_pu(pu);
+    Current_PU_Info = pu;
+    Current_Map_Tab = PU_Info_maptab(pu);
+}
+
+/* Publish a same-invocation mapped program boundary in a child. Writer table
+ * finalization cannot mutate the parent; existing paths refuse, and a failed
+ * child leaves diagnostics but no apparently valid image. */
+static BOOL
+DSL_callable_test_checkpoint(PU_Info *program, const char *path)
+{
+    char temporary[4096];
+    if (snprintf(temporary, sizeof(temporary), "%s.tmp", path) >= sizeof(temporary) ||
+        access(path, F_OK) == 0 || access(temporary, F_OK) == 0)
+        return FALSE;
+    fflush(NULL);
+    pid_t child = fork();
+    if (child < 0)
+        return FALSE;
+    if (child == 0) {
+        Irb_File_Name = temporary;
+        if (Open_Output_Info(Irb_File_Name) == NULL)
+            _exit(1);
+        for (PU_Info *pu = program; pu != NULL; pu = PU_Info_next(pu)) {
+            DSL_callable_test_select(pu);
+            Write_PU_Info(pu);
+        }
+        Write_Global_Info(program);
+        Close_Output_Info();
+        _exit(link(temporary, path) == 0 && unlink(temporary) == 0 ? 0 : 1);
+    }
+    int status = 0;
+    pid_t waited;
+    do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+    if (waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0)
+        return TRUE;
+    (void)unlink(temporary);
+    return FALSE;
+}
+
+/* Resolve one retained source identity in the currently selected fixture PU;
+ * keep original tensor ST/TY evidence distinct from the physical handle slot. */
+static BOOL
+DSL_callable_test_projection(PU_Info *pu, ST_IDX source_st,
+                             DSL_RUNTIME_VALUE_PROJECTION_RECORD *projection)
+{
+    DSL_IR_VALUE_RECORD source;
+    return DSL_IR_Image_Find_PU_Value(source_st, ST_name(St_Table[source_st]),
+               ST_name(St_Table[PU_Info_proc_sym(pu)]), &source) &&
+        ST_type(St_Table[source_st]) == source.ty &&
+        DSL_Runtime_Interface_Image_Find_Value(PU_Info_proc_sym(pu), source.id, projection) &&
+        projection->source_st == source_st && projection->source_ty == source.ty;
+}
+
+/* Check actual handle definitions/uses, not just absence of DSL carriers. The
+ * ReLU must read the intended formal/call result; its captured return must feed
+ * its local slot and hidden output. Pass-through keeps its distinct source.
+ * Read-only oracle over the active PU; any mismatch refuses certification. */
+static BOOL
+DSL_callable_test_flow(PU_Info *pu, ST_IDX operand_st, ST_IDX computation_st,
+                       ST_IDX *results, ST_IDX passthrough_st)
+{
+    DSL_RUNTIME_VALUE_PROJECTION_RECORD operand, computation, output0, output1, passthrough;
+    if (!DSL_callable_test_projection(pu, operand_st, &operand) ||
+        !DSL_callable_test_projection(pu, computation_st, &computation) ||
+        (results != NULL &&
+         (!DSL_callable_test_projection(pu, results[0], &output0) ||
+          !DSL_callable_test_projection(pu, results[1], &output1) ||
+          !DSL_callable_test_projection(pu, passthrough_st, &passthrough))))
+        return FALSE;
+    UINT32 reads = 0, mirrors = 0, returns = 0;
+    WN *body = WN_func_body(PU_Info_tree_ptr(pu));
+    for (WN *stmt = WN_first(body); stmt != NULL; stmt = WN_next(stmt)) {
+        if (WN_operator(stmt) == OPR_CALL &&
+            strcmp(ST_name(WN_st(stmt)), "__open64_dsl_relu_v1") == 0) {
+            WN *load = WN_kid0(WN_kid0(stmt));
+            WN *capture = WN_next(stmt);
+            WN *mirror = capture == NULL ? NULL : WN_next(capture);
+            if (WN_operator(load) != OPR_LDID || WN_st_idx(load) != operand.handle_st ||
+                capture == NULL || WN_operator(capture) != OPR_STID ||
+                ST_class(WN_st(capture)) != CLASS_PREG ||
+                mirror == NULL || WN_operator(mirror) != OPR_STID ||
+                WN_st_idx(mirror) != computation.handle_st ||
+                WN_operator(WN_kid0(mirror)) != OPR_LDID ||
+                WN_st_idx(WN_kid0(mirror)) != WN_st_idx(capture) ||
+                WN_offset(WN_kid0(mirror)) != WN_offset(capture) ||
+                WN_Get_Linenum(mirror) != WN_Get_Linenum(stmt))
+                return FALSE;
+            ++reads;
+            ++mirrors;
+        }
+        if (results != NULL && WN_operator(stmt) == OPR_STID &&
+            (WN_st_idx(stmt) == output0.handle_st || WN_st_idx(stmt) == output1.handle_st)) {
+            WN *load = WN_kid0(stmt);
+            ST_IDX expected = WN_st_idx(stmt) == output0.handle_st ?
+                computation.handle_st : passthrough.handle_st;
+            if (WN_operator(load) != OPR_LDID || WN_st_idx(load) != expected)
+                return FALSE;
+            ++returns;
+        }
+    }
+    return reads == 1 && mirrors == 1 && returns == (results == NULL ? 0 : 2);
+}
+
+/* Build a real leaf, forwarding callee and entry using the existing two-result
+ * ABI. Exercise formal ingress, direct pass-through, call-result reuse and
+ * hidden output stores without an artificial grouping identity. Negative
+ * rewiring/order/control cases must refuse before any projection/tree mutation;
+ * positive lowering publishes before/after images and independently validates
+ * each active PU, never by opening a peer scope inside the service. */
+static BOOL
+DSL_callable_test_lowering(const char *directory)
+{
+    if (!DSL_Builder_Begin_Program())
+        return FALSE;
+    DSL_Opcode_Register_Common_Substrate();
+    TY_IDX ty = Create_Tensor_Type_With_Representation
+                    ("callable_i32", "host", "dense");
+    if (ty == TY_IDX_ZERO || !TY_tensor_seal(ty))
+        return FALSE;
+    DSL_OPCODE_ID relu_id = DSL_Opcode_Find(DSL_Domain_Find("common"), "common.relu", 2);
+    PU_Info *pus[3];
+    DSL_BUILDER_VALUE inputs[3], result_formals[2][2], computations[3];
+    DSL_BUILDER_CALL calls[2];
+    for (UINT32 i = 0; i < 3; ++i) {
+        const char *names[] = { "callable_leaf", "callable_forward", "callable_entry" };
+        pus[i] = DSL_Builder_Create_Minimal_PU(names[i]);
+        DSL_BUILDER_PU_SOURCE_IDENTITY identity = {};
+        identity.canonical_definition_name = names[i];
+        identity.defining_module = "dsl_lower_contract_test";
+        identity.defining_file = __FILE__;
+        identity.defining_line = __LINE__;
+        DSL_BUILDER_SOURCE_POSITION position = {};
+        position.file_id = DSL_Builder_Register_Source_File(pus[i], __FILE__);
+        position.line = __LINE__;
+        position.column = 1;
+        position.statement_begin = 1;
+        if (pus[i] == NULL || !DSL_Builder_Set_PU_Source_Identity(pus[i], &identity))
+            return FALSE;
+        inputs[i] = i < 2 ? DSL_Builder_Declare_PU_Formal(pus[i], "input", 0, ty, &position) :
+                            DSL_Builder_Create_Model_Input("input", ty, 0);
+        if (inputs[i] == NULL)
+            return FALSE;
+        if (i < 2) {
+            for (UINT32 ordinal = 0; ordinal < 2; ++ordinal) {
+                result_formals[i][ordinal] = DSL_Builder_Declare_PU_Result
+                    (pus[i], ordinal == 0 ? "computed" : "passthrough", ordinal,
+                     ty, DSL_PU_RESULT_TENSOR, &position);
+                if (result_formals[i][ordinal] == NULL)
+                    return FALSE;
+            }
+        } else if (!DSL_Builder_Set_Value_Source_Position(inputs[i], &position) ||
+                   !DSL_Builder_Append_PU_Value(pus[i], inputs[i])) {
+            return FALSE;
+        }
+        DSL_BUILDER_VALUE operand = inputs[i];
+        if (i != 0) {
+            DSL_BUILDER_CALLSITE_INFO callsite = {};
+            callsite.canonical_class_name = "Callable";
+            callsite.instance_path = "source.call";
+            callsite.context_identity = "two-result-boundary";
+            callsite.source_position = position;
+            const char *names[] = { "call_result0", "call_result1" };
+            calls[i - 1] = DSL_Builder_Create_PU_Call(pus[i], pus[i - 1],
+                &inputs[i], 1, names, 2, &callsite);
+            if (calls[i - 1] == NULL ||
+                !DSL_Builder_Set_PU_Call_Argument_Role(calls[i - 1], 0, 0, "activation") ||
+                !DSL_Builder_Get_PU_Call_Result(calls[i - 1], 0, &operand))
+                return FALSE;
+        }
+        computations[i] = DSL_Builder_Create_Operator(relu_id, 2, &operand, 1, NULL, 0);
+        if (computations[i] == NULL ||
+            !DSL_Builder_Set_Value_Source_Position(computations[i], &position) ||
+            !DSL_Builder_Append_PU_Value(pus[i], computations[i]))
+            return FALSE;
+        if (i < 2) {
+            DSL_BUILDER_VALUE passthrough = inputs[i];
+            if (i != 0 && !DSL_Builder_Get_PU_Call_Result(calls[0], 1, &passthrough))
+                return FALSE;
+            DSL_BUILDER_VALUE outputs[2] = { computations[i], passthrough };
+            if (!DSL_Builder_Return_PU_Values(pus[i], outputs, 2))
+                return FALSE;
+        }
+    }
+    DSL_GATEKEEPER_RESULT verified;
+    for (UINT32 i = 0; i < 3; ++i) {
+        DSL_callable_test_select(pus[i]);
+        if (!DSL_Gatekeeper_Verify_PU(pus[i], stderr, &verified))
+            return FALSE;
+    }
+    DSL_callable_test_select(pus[1]);
+    WN *entry = PU_Info_tree_ptr(pus[1]);
+    WN *definition = computations[1];
+    WN *native = WN_kid0(definition);
+    WN *original = WN_kid0(native);
+    VHO_DSL_LOWER_RESULT result;
+    UINT32 projections = DSL_Runtime_Interface_Image_Value_Count();
+
+    /* A hidden output is not an entry input even when its tensor type matches. */
+    WN_kid0(native) = WN_CopyNode(result_formals[1][0]);
+    if (VHO_DSL_Lower_Verified_Program_Unit(pus[1], entry, NULL, &result) ||
+        PU_Info_tree_ptr(pus[1]) != entry ||
+        DSL_Runtime_Interface_Image_Value_Count() != projections)
+        return FALSE;
+    WN_DELETE_Tree(WN_kid0(native));
+    WN_kid0(native) = original;
+
+    /* An actual call result cannot be consumed before its call executes. */
+    WN *body = WN_func_body(entry);
+    WN_EXTRACT_FromBlock(body, definition);
+    WN_INSERT_BlockBefore(body, calls[0], definition);
+    if (VHO_DSL_Lower_Verified_Program_Unit(pus[1], entry, NULL, &result) ||
+        PU_Info_tree_ptr(pus[1]) != entry ||
+        DSL_Runtime_Interface_Image_Value_Count() != projections)
+        return FALSE;
+    WN_EXTRACT_FromBlock(body, definition);
+    WN_INSERT_BlockAfter(body, calls[0], definition);
+
+    /* A scalar IF demands a CFG proof, regardless of its constant condition. */
+    WN *branch = WN_CreateIf(WN_Intconst(MTYPE_I4, 1), WN_CreateBlock(), WN_CreateBlock());
+    WN_INSERT_BlockBefore(body, definition, branch);
+    if (VHO_DSL_Lower_Verified_Program_Unit(pus[1], entry, NULL, &result) ||
+        PU_Info_tree_ptr(pus[1]) != entry ||
+        DSL_Runtime_Interface_Image_Value_Count() != projections)
+        return FALSE;
+    WN_DELETE_FromBlock(body, branch);
+
+    /* Same-shaped output aliasing is not a distinct pair of result channels. */
+    WN *output_address = WN_kid0(WN_kid(calls[0], 2));
+    ST_IDX output_st = WN_st_idx(output_address);
+    WN_st_idx(output_address) = WN_st_idx(WN_kid0(WN_kid(calls[0], 1)));
+    if (VHO_DSL_Lower_Verified_Program_Unit(pus[1], entry, NULL, &result) ||
+        PU_Info_tree_ptr(pus[1]) != entry ||
+        DSL_Runtime_Interface_Image_Value_Count() != projections)
+        return FALSE;
+    WN_st_idx(output_address) = output_st;
+
+    /* Shared physical preflight checks the PARM/address pointer contract. */
+    WN *parm = WN_kid(calls[0], 0);
+    TY_IDX original_ty = WN_ty(parm);
+    WN_set_ty(parm, Make_Pointer_Type(MTYPE_To_TY(MTYPE_I4)));
+    if (VHO_DSL_Lower_Verified_Program_Unit(pus[1], entry, NULL, &result) ||
+        PU_Info_tree_ptr(pus[1]) != entry ||
+        DSL_Runtime_Interface_Image_Value_Count() != projections)
+        return FALSE;
+    WN_set_ty(parm, original_ty);
+
+    /* A service caller cannot provide another PU's local request. */
+    DSL_RUNTIME_VALUE_PROJECTION_REQUEST foreign = {};
+    foreign.owner_pu_st = PU_Info_proc_sym(pus[0]);
+    DSL_RUNTIME_INTERFACE_PLAN foreign_plan = { &foreign, 1, NULL, 0 };
+    DSL_RUNTIME_INTERFACE_RESULT foreign_result;
+    if (DSL_runtime_interface_apply_local_pu(pus[1], &foreign_plan, NULL, &foreign_result) ||
+        PU_Info_tree_ptr(pus[1]) != entry ||
+        DSL_Runtime_Interface_Image_Value_Count() != projections)
+        return FALSE;
+
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/callable.before.B", directory);
+    if (!DSL_callable_test_checkpoint(pus[0], path))
+        return FALSE;
+    ST_IDX operand_sts[3], passthrough_sts[3], computation_sts[3], result_sts[2][2];
+    for (UINT32 i = 0; i < 3; ++i) {
+        DSL_BUILDER_VALUE operand = inputs[i], passthrough = inputs[i];
+        if (i != 0 &&
+            (!DSL_Builder_Get_PU_Call_Result(calls[i - 1], 0, &operand) ||
+             !DSL_Builder_Get_PU_Call_Result(calls[i - 1], 1, &passthrough)))
+            return FALSE;
+        operand_sts[i] = WN_st_idx(operand);
+        passthrough_sts[i] = WN_st_idx(passthrough);
+        computation_sts[i] = WN_st_idx(computations[i]);
+        if (i < 2) {
+            result_sts[i][0] = WN_st_idx(result_formals[i][0]);
+            result_sts[i][1] = WN_st_idx(result_formals[i][1]);
+        }
+    }
+    const UINT32 order[] = {2, 0, 1};
+    WN *entries[3] = { PU_Info_tree_ptr(pus[0]), PU_Info_tree_ptr(pus[1]), PU_Info_tree_ptr(pus[2]) };
+    for (UINT32 i = 0; i < 3; ++i) {
+        UINT32 index = order[i];
+        PU_Info *pu = pus[index];
+        DSL_callable_test_select(pu);
+        if (!VHO_DSL_Lower_Verified_Program_Unit(pu, PU_Info_tree_ptr(pu), stderr, &result) ||
+            !DSL_Runtime_Interface_Validate_PU(pu, stderr) ||
+            !DSL_Call_ABI_Image_Validate_PU(pu, stderr) ||
+            !DSL_PU_Interface_Image_Validate_PU(pu, stderr) ||
+            Tree_Has_Native_DSL(PU_Info_tree_ptr(pu)))
+            return FALSE;
+        if (!DSL_callable_test_flow(pu, operand_sts[index], computation_sts[index],
+                                    index < 2 ? result_sts[index] : NULL, passthrough_sts[index]))
+            return FALSE;
+        entries[index] = PU_Info_tree_ptr(pu);
+        for (UINT32 other = 0; other < 3; ++other) {
+            if (PU_Info_tree_ptr(pus[other]) != entries[other])
+                return FALSE;
+        }
+    }
+    if (DSL_Runtime_Interface_Image_Value_Count() != 14 ||
+        DSL_Runtime_Interface_Image_Call_Count() != 6)
+        return FALSE;
+    snprintf(path, sizeof(path), "%s/callable.after.B", directory);
+    if (!DSL_callable_test_checkpoint(pus[0], path))
+        return FALSE;
+    puts("CALLABLE PASS: three PUs, two results per call, pass-through, owner turnover, six preflight refusals");
+    return TRUE;
+}
+
+/* Publish ordinary scalar WHIRL for the same reference-write invariant. One PU
+ * passes a direct local LDA, another a pointer loaded from local storage. The
+ * external call may change the first value; an unrelated by-value local stays
+ * nine. This is native C-like WHIRL, with no tensor/callsite/REGION metadata. */
+static BOOL
+DSL_callable_test_alias(const char *directory)
+{
+    if (!DSL_Builder_Begin_Program())
+        return FALSE;
+    TY_IDX scalar_ty = MTYPE_To_TY(MTYPE_U8);
+    TY_IDX pointer_ty = Make_Pointer_Type(scalar_ty);
+    ST *callee = New_ST(GLOBAL_SYMTAB);
+    TY_IDX function_ty = Make_Function_Type(MTYPE_To_TY(MTYPE_V));
+    PU_IDX callee_pu_idx;
+    PU &callee_pu = New_PU(callee_pu_idx);
+    PU_Init(callee_pu, function_ty, GLOBAL_SYMTAB + 1);
+    Set_PU_c_lang(callee_pu);
+    ST_Init(callee, Save_Str("ordinary_reference_writer"), CLASS_FUNC,
+            SCLASS_EXTERN, EXPORT_PREEMPTIBLE, function_ty);
+    Set_ST_pu(callee, callee_pu_idx);
+    PU_Info *program = NULL;
+    for (UINT32 indirect = 0; indirect < 2; ++indirect) {
+        PU_Info *pu = DSL_Builder_Create_Minimal_PU
+            (indirect ? "ordinary_indirect_reference" : "ordinary_direct_reference");
+        if (pu == NULL)
+            return FALSE;
+        if (program == NULL)
+            program = pu;
+        DSL_BUILDER_SOURCE_POSITION position = {};
+        position.file_id = DSL_Builder_Register_Source_File(pu, __FILE__);
+        position.line = __LINE__;
+        position.column = 1;
+        SRCPOS source_position = 0;
+        SRCPOS_filenum(source_position) = position.file_id;
+        SRCPOS_linenum(source_position) = position.line;
+        SRCPOS_column(source_position) = position.column;
+        ST *changed = New_ST(), *unchanged = New_ST(), *pointer = New_ST();
+        ST_Init(changed, Save_Str("changed_slot"), CLASS_VAR, SCLASS_AUTO, EXPORT_LOCAL, scalar_ty);
+        ST_Init(unchanged, Save_Str("unrelated_slot"), CLASS_VAR, SCLASS_AUTO, EXPORT_LOCAL, scalar_ty);
+        ST_Init(pointer, Save_Str("reference_pointer"), CLASS_VAR, SCLASS_AUTO, EXPORT_LOCAL, pointer_ty);
+        Set_ST_Srcpos(*changed, source_position);
+        Set_ST_Srcpos(*unchanged, source_position);
+        Set_ST_Srcpos(*pointer, source_position);
+        Set_ST_addr_passed(changed);
+        WN *body = WN_func_body(PU_Info_tree_ptr(pu));
+        WN_INSERT_BlockLast(body, WN_Stid(MTYPE_U8, 0, changed, scalar_ty, WN_Intconst(MTYPE_U8, 7)));
+        WN_INSERT_BlockLast(body, WN_Stid(MTYPE_U8, 0, unchanged, scalar_ty, WN_Intconst(MTYPE_U8, 9)));
+        WN *address = WN_Lda(Pointer_Mtype, 0, changed);
+        if (indirect) {
+            Set_ST_addr_saved(changed);
+            WN_INSERT_BlockLast(body, WN_Stid(Pointer_Mtype, 0, pointer, pointer_ty, address));
+            address = WN_Ldid(Pointer_Mtype, 0, pointer, pointer_ty);
+        }
+        WN *call = WN_Call(MTYPE_V, MTYPE_V, 2, callee);
+        WN_Set_Call_Default_Flags(call);
+        WN_kid(call, 0) = WN_CreateParm(Pointer_Mtype, address, pointer_ty,
+            WN_PARM_BY_REFERENCE | WN_PARM_PASSED_NOT_SAVED);
+        WN_kid(call, 1) = WN_CreateParm(MTYPE_U8, WN_Ldid(MTYPE_U8, 0, unchanged, scalar_ty),
+            scalar_ty, WN_PARM_BY_VALUE | WN_PARM_READ_ONLY | WN_PARM_PASSED_NOT_SAVED);
+        WN_INSERT_BlockLast(body, call);
+        const char *names[2][2] = {
+            { "direct_observed_change", "direct_observed_constant" },
+            { "indirect_observed_change", "indirect_observed_constant" }
+        };
+        for (UINT32 output = 0; output < 2; ++output) {
+            ST *result = New_ST(GLOBAL_SYMTAB);
+            ST_Init(result, Save_Str(names[indirect][output]), CLASS_VAR,
+                    SCLASS_UGLOBAL, EXPORT_PREEMPTIBLE, scalar_ty);
+            Set_ST_Srcpos(*result, source_position);
+            WN_INSERT_BlockLast(body, WN_Stid(MTYPE_U8, 0, result, scalar_ty,
+                WN_Ldid(MTYPE_U8, 0, output ? unchanged : changed, scalar_ty)));
+        }
+        WN_INSERT_BlockLast(body, WN_CreateReturn());
+        for (WN *stmt = WN_first(body); stmt != NULL; stmt = WN_next(stmt))
+            WN_Set_Linenum(stmt, source_position);
+    }
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/ordinary.before.B", directory);
+    return DSL_callable_test_checkpoint(program, path);
+}
+
 /* Dispatch isolated lanes or run native/legacy parity and malformed-input
  * regressions. Each standalone program owns its fixture state; mapped output
- * at the end is terminal and any failed check returns nonzero. */
+ * at the end is terminal and any failed check returns nonzero. The callable
+ * and scalar isolated lanes retire builder-owned pool state on every exit. */
 int
 main(void)
 {
@@ -2174,6 +2573,16 @@ main(void)
     memset(&empty_pu, 0, sizeof(empty_pu));
 
     Initialize_Test_Context();
+    if (getenv("OPEN64_DSL_ALIAS_TEST_DIR") != NULL) {
+        BOOL valid = DSL_callable_test_alias(getenv("OPEN64_DSL_ALIAS_TEST_DIR"));
+        DSL_Builder_Abort_Program();
+        return valid ? 0 : 1;
+    }
+    if (getenv("OPEN64_DSL_CALLABLE_TEST_DIR") != NULL) {
+        BOOL valid = DSL_callable_test_lowering(getenv("OPEN64_DSL_CALLABLE_TEST_DIR"));
+        DSL_Builder_Abort_Program();
+        return valid ? 0 : 1;
+    }
     if (getenv("OPEN64_DSL_VHO_M4_ONLY") != NULL)
         return Check_VHO_DSL_M4_Canonicalization() ? 0 : 1;
     if (getenv("OPEN64_DSL_LLAMA2_DECODE_LOWER_ONLY") != NULL)

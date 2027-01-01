@@ -71,8 +71,10 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   fixes equal-index collisions without changing mapped layouts. Complete
   metadata/ABI parity covers 30 captures and normal/absent/misleading notes.
   Actual driver forwarding is checked through emitted PU/REGION/call facts.
-  Callable capture uses the existing frontend-stop boundary; unconverted
-  callable handle lowering remains an independently reproduced DRR3 gate.
+  [DRR3 callable lowering](AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md) implements
+  PU-local formal/call-result/hidden-output handle flow through the existing
+  runtime projection service. Shared PREOPT callsite transport and reference
+  alias fixes preserve mapped boundaries through post-LNO at O0–O3.
   Joint FHE qualification and producer-default switching remain open.
 - [ ] **DRR3 - FHE acceptance.** Run the linked FHE checks from capture to
   terminal output. Prove conversion, formal retirement, specialization,

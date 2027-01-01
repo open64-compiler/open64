@@ -63,9 +63,13 @@ openpy -keep -O0 -c -fe \
   /path/to/open64/osprey/torch2whirl/python/tests/models/secure_resnet20.py
 ```
 
-Generic lowering of these unconverted callable formal/result handles remains a
-pre-existing DRR3 gate. This command certifies capture and mapped inspection;
-the inline FX example above also traverses post-LNO.
+This frontend-stop command certifies capture and mapped inspection. DRR3 now
+also lowers callable tensor formals, call results and hidden output stores
+through the shared generic runtime handle ABI. For the validated post-LNO
+boundary, replace `-fe` with `-PHASE:l=on:w=off:c=off`; native and legacy
+construction are exercised at O0–O3. Full WOPT handle-projection identity remains
+an open follow-up. Compiler evidence does not certify runtime or FHE execution.
+See [callable lowering](../../doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md).
 See the [staged plan and validation](../../doc/AI-COMPILER-DSL-REGION-DRR2.md).
 
 Combined driver mode is intentionally deferred:

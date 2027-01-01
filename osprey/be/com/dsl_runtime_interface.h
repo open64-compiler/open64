@@ -2,7 +2,8 @@
  * Backend-free, active-PU runtime ABI projection transactions. Callers
  * supply reviewed plans and active locals; this service never chooses policy.
  * Design: doc/WHIRL-DSL-INFRASTRUCTURE.md, persistent IR /
- * nonpersistent service separation. No mapped format change.
+ * nonpersistent service separation, and
+ * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md. No mapped format change.
  */
 
 #ifndef DSL_RUNTIME_INTERFACE_INCLUDED
@@ -80,6 +81,20 @@ extern BOOL DSL_Runtime_Interface_Apply_PU
                                  const DSL_RUNTIME_INTERFACE_PLAN *plan,
                                  FILE *diagnostic,
                                  DSL_RUNTIME_INTERFACE_RESULT *result);
+
+/* Apply a complete active-PU-only projection plan under one fixed pointer
+ * handle ABI selected by the owning phase. Every request must belong to this
+ * already resident PU. Validate local value/formal/call coverage and declared
+ * peer source type/ordinal/direction; never require peer local symbols or infer
+ * a peer realization. Caller must independently enforce the same documented ABI
+ * on every compiled endpoint and prove initialization/order before commit.
+ * Uses the existing projection engine: preflight failure preserves trees/rows;
+ * late failure may leave allocations/changes, with no general rollback. Rebuilds
+ * PU_Info_tree_ptr; caller must reload the entry after success. Existing complete
+ * program Apply_PU and Plan_Validate retain their stronger cross-plan checks. */
+extern BOOL DSL_runtime_interface_apply_local_pu
+    (PU_Info *pu, const DSL_RUNTIME_INTERFACE_PLAN *plan,
+     FILE *diagnostic, DSL_RUNTIME_INTERFACE_RESULT *result);
 
 /* Read-only post-lowering check of this active PU's entry/prototype, projected
  * handle symbols/source positions, formals and associated call PARM ABI, plus

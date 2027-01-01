@@ -4331,6 +4331,11 @@ Collect_lda_in_wn(OPT_STAB *stab, WN *wn, hash_set<AUX_ID> &lda_set,
   return FALSE;
 }
 
+/* Refine this active call's existing mu/chi lists only with parameter-owned
+ * storage evidence. Direct reference LDAs include their entire ST alias group;
+ * an unresolved reference retains the conservative lists. A CALL occurrence is
+ * not the identity of any referenced argument. No foreign scope or IR mutation.
+ * Regression: doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md. */
 void
 OPT_STAB::Compute_FSA_call(WN *wn)
 {
@@ -4351,9 +4356,12 @@ OPT_STAB::Compute_FSA_call(WN *wn)
       continue;
 
     if (WN_Parm_By_Reference(parm_wn)) {
-      // pass by reference
-      AUX_ID aux = Get_occ(wn)->Aux_id();
-      lda_set.insert(aux);
+      // The operand denotes referenced storage; the CALL occurrence does not.
+      WN *actual = WN_kid0(parm_wn);
+      hash_set<IDTYPE> visited;
+      if (WN_operator(actual) != OPR_LDA ||
+          !Collect_lda_in_wn(this, actual, lda_set, visited))
+        return; // no complete reference proof: keep the existing mu/chi lists
     }
     else if (TY_kind(WN_ty(parm_wn)) == KIND_POINTER) {
       // pass by value
