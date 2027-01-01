@@ -964,11 +964,12 @@ add_file_args_first (string_list_t *args, phases_t index)
         add_string(args, "-target-feature");
         add_string(args, (char *)extension_feature);
       }
-      // Keep multi-extension profiles on the same Clang feature path.
+      // Versioned predefines must precede explicit user -D and -U options.
       unsigned feature_index;
       for (feature_index = 0; RISCV_Profile_Feature(feature_index); ++feature_index) {
-        add_string(args, "-target-feature");
-        add_string(args, (char *)RISCV_Profile_Feature(feature_index));
+        const char *feature = RISCV_Profile_Feature(feature_index);
+        if (feature[0] == '+') add_string(args, "-target-feature");
+        add_string(args, (char *)feature);
       }
       if (RISCV_Fast_Alignment()) {
         add_string(args, "-riscv-fast-unaligned");

@@ -22,9 +22,20 @@ from acceptance of the original program.
 
 ## Verified fixes
 
+### Scalar T-Head profiles at `-O0`
+
+All 27 original driver fixtures now compile and assemble with their requested profiles. The two RV64 cases below also have RV32 controls. The earlier tables record the original results.
+
+| Symptom | Root cause | Fix and verification |
+| --- | --- | --- |
+| `xtheadint.c` and `xtheadfmv.c` stopped at `-march` before the frontend. | The driver only forwarded LLVM feature names for these optional GC extensions. The bundled LLVM lacks both names. GCC 14.3.0 defines each selected extension at version 1.0. | Add exact extension groups and pass the selected predefine with value 1000000. Both widths use existing GC WHIRL lowering, shared CG and the standard integer ABI. All four fixtures pass. Twelve checks cover selection, reset to GC and unknown suffixes. |
+| LLVM rejected both full ISA spellings at assembly. | Its ISA parser cannot express these two vendor attributes. The fixtures use only ordinary scalar instructions. | Verify both assembly files with the GCC reference assembler under the original profile and inspect the versioned ELF attributes. Independently assemble Open64 output with LLVM under plain GC for QEMU. All 16 runs pass, including eight mixed-compiler calls. |
+
+OpenCTI passed 88/88 including 84 controls. QEMU exercised the integer identity function with negative, zero and maximum signed inputs. Vendor instructions and interrupt entry sequences require separate qualification. Commands, object files, WHIRL, CG traces and run logs are indexed in `artifacts/review/riscv/shared-cg/scalar-thead-gc-o0/sha256-308eec2682b8e6b1dec29be632dcdee2b5cd3e6ee05c64c1ad195a9dc463a2b5/summary.csv`.
+
 ### Scalar E and F calling conventions at `-O0`
 
-GCC 14.3.0 and Open64 compiled and assembled all six original sources under their requested options. The scalar driver batch now produces 25 of 27 objects. XTheadInt and XTheadFmv remain open. The earlier batch below records the original failures.
+GCC 14.3.0 and Open64 compiled and assembled all six original sources under their requested options. The scalar driver batch now produces 25 of 27 objects. The subsequent T-Head batch above closes the last two gaps. The earlier batch below records the original failures.
 
 | Symptom | Root cause | Fix and verification |
 | --- | --- | --- |

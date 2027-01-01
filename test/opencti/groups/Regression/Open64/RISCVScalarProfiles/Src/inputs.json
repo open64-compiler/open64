@@ -918,5 +918,45 @@
     ],
     "errors": [],
     "scans": {}
+  },
+  "xtheadfmv-rv32": {
+    "source": "xtheadfmv.c",
+    "sha256": "274bc8f5cc9fb571d7a502a39074617c9877bb3c518e8d3cd6521d9b7a071b9a",
+    "options": [
+      "-march=rv32gc_xtheadfmv",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadfmv-rv64": {
+    "source": "xtheadfmv.c",
+    "sha256": "274bc8f5cc9fb571d7a502a39074617c9877bb3c518e8d3cd6521d9b7a071b9a",
+    "options": [
+      "-march=rv64gc_xtheadfmv",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadint-rv32": {
+    "source": "xtheadint.c",
+    "sha256": "e11717e03703c5d955276dd110ca8a4b2f04c73344529f2935a27aedb7b727fc",
+    "options": [
+      "-march=rv32gc_xtheadint",
+      "-mabi=ilp32d"
+    ],
+    "errors": [],
+    "scans": {}
+  },
+  "xtheadint-rv64": {
+    "source": "xtheadint.c",
+    "sha256": "e11717e03703c5d955276dd110ca8a4b2f04c73344529f2935a27aedb7b727fc",
+    "options": [
+      "-march=rv64gc_xtheadint",
+      "-mabi=lp64d"
+    ],
+    "errors": [],
+    "scans": {}
   }
 }

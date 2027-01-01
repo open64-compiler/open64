@@ -467,8 +467,9 @@ static const char *riscv_gc_feature;
 static boolean riscv_fast_align;
 
 /* Additional positive ISA features are orthogonal to the phase ISA.
- * The null terminator bounds forwarding. Only admit complete extension
- * groups whose base can execute the ordinary scalar expansion.
+ * Entries carry Clang target features or versioned predefines for scalar
+ * extensions without LLVM feature names. NULL ends forwarding. Only admit
+ * complete extension groups whose base can execute the ordinary scalar expansion.
  */
 typedef struct {
   const char *suffix;
@@ -476,6 +477,9 @@ typedef struct {
 } RISCV_FEATURE_GROUP;
 
 static const RISCV_FEATURE_GROUP riscv_gc_groups[] = {
+  // Both profiles permit GC scalar expansion. No vendor builtins are enabled.
+  {"xtheadint", {"-D__riscv_xtheadint=1000000"}},
+  {"xtheadfmv", {"-D__riscv_xtheadfmv=1000000"}},
   {"svnapot", {"+svnapot"}},
   {"svinval", {"+svinval"}},
   {"za64rs_za128rs", {"+za64rs", "+za128rs"}},
@@ -523,7 +527,7 @@ RISCV_Embedded(void)
   return isa == ISA_RV32E || isa == ISA_RV32EM || isa == ISA_RV64EM;
 }
 
-/* Return a feature of the selected group, or NULL after the last one. */
+/* Return a feature or predefine of the selected group, or NULL after the last one. */
 const char *
 RISCV_Profile_Feature(unsigned index)
 {

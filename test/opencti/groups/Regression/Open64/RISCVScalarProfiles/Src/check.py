@@ -44,7 +44,16 @@ def assemble(folder, label, target, abi, legacy_isa=False):
     width = target[:4]
     # GCC emits an explicit I 2.0 attribute for ISA 2.2. Its own assembler
     # accepts this spelling even when LLVM requires I 2.1.
-    if legacy_isa and label == "gcc":
+    # Use the reference assembler for vendor attributes LLVM cannot parse.
+    vendor = target.partition("_")[2]
+    if vendor in ("xtheadint", "xtheadfmv"):
+        assembler = [os.environ["OPEN64_RV32_GCC"]]
+        if label == "open64":
+            # Also prove the emitted instructions require only the GC base.
+            run(folder, label + "-base", [tool("clang"), "--target=riscv" + width[2:],
+                "-march=" + width + "gc", "-mabi=" + abi, "-c", label + ".s",
+                "-o", label + "-base.o"])
+    elif legacy_isa and label == "gcc":
         assembler = [os.environ["OPEN64_RV32_GCC"], "-misa-spec=2.2"]
     else:
         assembler = [tool("clang"), f"--target=riscv{width[2:]}-unknown-linux-gnu"]
@@ -58,6 +67,8 @@ def assemble(folder, label, target, abi, legacy_isa=False):
         "-mno-relax", "-c", label + ".s", "-o", label + ".o"])
     elf, _ = run(folder, label + "-elf", [tool("llvm-readelf"), "-h", "-A", "-r", label + ".o"])
     assert ("ELF32" if width == "rv32" else "ELF64") in elf and "RISC-V" in elf
+    if vendor in ("xtheadint", "xtheadfmv"):
+        assert vendor + "1p0" in elf, elf
     # RVE and ABI_FLEN are orthogonal to XLEN and the compressed flag.
     flags = int(re.search(r"Flags:\s*(0x[0-9a-fA-F]+)", elf).group(1), 16)
     expected_flags = {"d": 4, "e": 8, "f": 2}.get(abi[-1], 0)
