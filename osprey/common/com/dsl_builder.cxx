@@ -7,6 +7,9 @@
  * row sum: doc/AI-COMPILER-NATIVE-REDUCTION-CONTRACT-v0.1.md.
  */
 
+/* Ordinary source notes use the selected native body, not semantic value or
+ * REGION registries. Comment text never supplies contracts or optimization
+ * authority. Retirement construction: doc/AI-COMPILER-DSL-REGION-DRR2.md. */
 #ifdef USE_PCH
 #include "common_com_pch.h"
 #endif /* USE_PCH */
@@ -4700,6 +4703,33 @@ DSL_Builder_Set_Region_Source_Position
     USRCPOS_bb_begin(position) = source_position->basic_block_begin != 0;
     return DSL_Region_Set_Source_Position
                (region, USRCPOS_srcpos(position));
+}
+
+/* Preflight borrowed source text/position and exact active builder ownership
+ * before WN_CreateComment allocates a WN/name ST. Append in source order only;
+ * no activation, semantic value materialization, grouping or table rewrite. */
+BOOL
+DSL_builder_append_PU_comment(DSL_BUILDER_PROGRAM_UNIT pu, const char *text,
+                             const DSL_BUILDER_SOURCE_POSITION *source_position)
+{
+    if (pu == NULL || pu != DSL_Builder_Active_PU || Current_PU_Info != pu ||
+        DSL_builder_storage.Pool() == NULL || text == NULL || text[0] == '\0' ||
+        strncmp(text, "__WHIRL_DSL", 11) == 0 ||
+        !DSL_Builder_Source_Position_Valid(source_position) || source_position->line == 0 ||
+        PU_Info_state(pu, WT_SYMTAB) != Subsect_InMem ||
+        Current_pu != &PU_Info_pu(pu) || PU_Info_maptab(pu) == NULL ||
+        Current_Map_Tab != PU_Info_maptab(pu) || CURRENT_SYMTAB != PU_lexical_level(PU_Info_pu(pu)) ||
+        Scope_tab[CURRENT_SYMTAB].st == NULL ||
+        ST_st_idx(Scope_tab[CURRENT_SYMTAB].st) != PU_Info_proc_sym(pu))
+        return FALSE;
+    WN *body = DSL_Builder_PU_Body(pu);
+    if (body == NULL) return FALSE;
+    SRCPOS position = DSL_Builder_Source_Position(source_position);
+    WN *comment = WN_CreateComment(text);
+    WN_Set_Linenum(comment, position);
+    Set_ST_Srcpos(St_Table[WN_st_idx(comment)], position);
+    WN_INSERT_BlockLast(body, comment);
+    return TRUE;
 }
 
 BOOL
