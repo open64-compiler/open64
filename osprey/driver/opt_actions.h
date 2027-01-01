@@ -128,6 +128,8 @@ typedef enum {
   ISA_RV64GC_ZKND = 47,
   ISA_RV64GC_ZKNE = 48,
   ISA_RV64GC_ZKSED = 49,
+  ISA_RV64I       = 50,
+  ISA_RV64IA      = 51,
 #ifdef TARG_LOONGSON /* add support for 2e,2f and 3 decoding*/
   ISA_LOONGSON2e =14,
   ISA_LOONGSON2f =15,
@@ -189,6 +191,13 @@ extern boolean RISCV_Has_FD(void);
 extern boolean RISCV_Has_C(void);
 extern const char *RISCV_CoreV_Feature(void);
 extern const char *RISCV_GC_Extension_Feature(void);
+/* Query-only profiles have no valid CG ABI. Feature strings are borrowed
+ * from static tables and are valid through construction of the phase args. */
+extern const char *RISCV_Frontend_ABI(void);
+extern const char *RISCV_Profile_Feature(unsigned index);
+extern void Set_RISCV_Division_Restriction(void);
+extern void Set_RISCV_Tune(const char *value);
+extern boolean RISCV_Fast_Alignment(void);
 #endif
 
 /* process -F option (different for Fortran and C++) */

@@ -21,7 +21,8 @@ typedef enum {
   TARGET_ISA_rv32imac, TARGET_ISA_rv32gc, TARGET_ISA_rv32gc_zicbom,
   TARGET_ISA_rv32gc_zicbop, TARGET_ISA_rv32gc_zicboz, TARGET_ISA_rv32gc_zbkb,
   TARGET_ISA_rv32gc_zknd, TARGET_ISA_rv32gc_zkne, TARGET_ISA_rv32gc_zksed,
-  TARGET_ISA_rv64gc_zknd, TARGET_ISA_rv64gc_zkne, TARGET_ISA_rv64gc_zksed
+  TARGET_ISA_rv64gc_zknd, TARGET_ISA_rv64gc_zkne, TARGET_ISA_rv64gc_zksed,
+  TARGET_ISA_rv64i, TARGET_ISA_rv64ia
 } TARGET_ISA;
 typedef enum { TARGET_UNDEF, TARGET_generic } TARGET_PROCESSOR;
 

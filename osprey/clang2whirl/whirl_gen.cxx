@@ -98,12 +98,10 @@ CodeGenAction::CreateASTConsumer(CompilerInstance &CI,
   TRACE_FUNC();
 #ifdef TARG_RISCV64
   const TargetInfo &target = CI.getTarget();
-  // Admit LP64 with the existing hardware-real profiles or the integer
-  // IMAC profile. Native floating operations still require F/D in CG.
-  const bool lp64 = target.getABI() == "lp64" &&
-      ((target.hasFeature("f") && target.hasFeature("d")) ||
-       (target.hasFeature("m") && target.hasFeature("a") && target.hasFeature("c") &&
-        !target.hasFeature("f") && !target.hasFeature("d")));
+  // LP64 integer profiles share the same register convention from I
+  // through IMAC. Reject the reduced register file and F-only profiles.
+  const bool lp64 = target.getABI() == "lp64" && !target.hasFeature("e") &&
+      (target.hasFeature("f") == target.hasFeature("d"));
 #if LLVM_VERSION_MAJOR >= 19
   const auto pointer_width = target.getPointerWidth(LangAS::Default);
 #else
@@ -120,7 +118,7 @@ CodeGenAction::CreateASTConsumer(CompilerInstance &CI,
         ? diags.getCustomDiagID(DiagnosticsEngine::Error,
                                "RISC-V clang2whirl requires riscv32 ILP32 or ILP32D with F/D (got '%0', ABI '%1')")
         : diags.getCustomDiagID(DiagnosticsEngine::Error,
-                               "RISC-V clang2whirl requires a riscv64 LP64D target or LP64 with F and D or IMAC (got '%0', ABI '%1')");
+                               "RISC-V clang2whirl requires a riscv64 LP64D target or LP64 with integer registers or F and D (got '%0', ABI '%1')");
     diags.Report(diag_id) << target.getTriple().str() << target.getABI();
     return nullptr;
   }

@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 
-def run(folder, label, argv, expect_error=False):
+def run(folder, label, argv, expect_error=False, driver_error=False):
     """Retain exact commands and outputs, and reject crashes or wrong exit status."""
     command = [str(arg) for arg in argv]
     result = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=75)
@@ -18,7 +18,8 @@ def run(folder, label, argv, expect_error=False):
     (folder / (label + ".stderr")).write_text(result.stderr)
     (folder / (label + ".command.json")).write_text(
         json.dumps({"argv": command, "exit": result.returncode}, indent=2) + "\n")
-    assert (result.returncode == 1 if expect_error else result.returncode == 0), (
+    expected_status = 2 if driver_error else (1 if expect_error else 0)
+    assert result.returncode == expected_status, (
         label, result.returncode, result.stderr)
     assert not re.search(r"internal compiler error|assertion failure|segmentation fault",
                          result.stderr, re.I), result.stderr
@@ -38,11 +39,23 @@ def check_diagnostics(source, stderr, expectations, compiler):
                    for line, text in diagnostics), (compiler, expected, diagnostics)
 
 
-def assemble(folder, label, target, abi):
+def assemble(folder, label, target, abi, legacy_isa=False):
     """Verify actual machine, XLEN and float ABI in the independently assembled object."""
     width = target[:4]
-    run(folder, label + "-as", [tool("clang"), f"--target=riscv{width[2:]}-unknown-linux-gnu",
-        "-march=" + target, "-mabi=" + abi, "-mno-relax", "-c", label + ".s", "-o", label + ".o"])
+    # GCC emits an explicit I 2.0 attribute for ISA 2.2. Its own assembler
+    # accepts this spelling even when LLVM requires I 2.1.
+    if legacy_isa and label == "gcc":
+        assembler = [os.environ["OPEN64_RV32_GCC"], "-misa-spec=2.2"]
+    else:
+        assembler = [tool("clang"), f"--target=riscv{width[2:]}-unknown-linux-gnu"]
+    # The ISA spec selects the source predefines. For I 2.0, LLVM can
+    # assemble only the unversioned integer base. Keep the original flags
+    # on both compiles and record the assembler profile independently.
+    encoding = target
+    if label == "open64" and legacy_isa and target.endswith("i2p0"):
+        encoding = target[:-3]
+    run(folder, label + "-as", [*assembler, "-march=" + encoding, "-mabi=" + abi,
+        "-mno-relax", "-c", label + ".s", "-o", label + ".o"])
     elf, _ = run(folder, label + "-elf", [tool("llvm-readelf"), "-h", "-A", "-r", label + ".o"])
     assert ("ELF32" if width == "rv32" else "ELF64") in elf and "RISC-V" in elf
     assert ("double-float ABI" in elf) == abi.endswith("d"), elf
@@ -75,6 +88,21 @@ def main():
     if spec.get("optimization") == "-O2":
         cc.append("-Wb,-tt52:1")
     expected = spec["errors"]
+    if spec.get("preprocess_only"):
+        # A target query must satisfy every original #error assertion. Keep
+        # code generation fail-closed until this ABI has a register model.
+        run(folder, "gcc-cpp", [gcc, *flags, "-E", source.name, "-o", "gcc.i"])
+        run(folder, "open64-cpp", [*cc, "-E", source, "-o", "open64.i"])
+        for label in ("gcc", "open64"):
+            assert re.search(r"\bmain\s*\(", (folder / (label + ".i")).read_text())
+        _, diagnostic = run(folder, "abi-guard", [*cc, source, "-o", "open64.s"], driver_error=True)
+        assert "unsupported RISC-V code generation or ABI" in diagnostic
+        assert not list(folder.glob("*.B")) and not (folder / "open64.s").exists()
+        (folder / "coverage.json").write_text(json.dumps({
+            "profile": target + "/" + abi, "stage": "preprocess", "codegen": "rejected"
+        }, indent=2) + "\n")
+        print("PASS", case.name)
+        return
     _, gcc_diag = run(folder, "gcc", [gcc, *flags, "-S", source.name, "-o", "gcc.s"], bool(expected))
     _, cc_diag = run(folder, "open64", [*cc, source, "-o", "open64.s"], bool(expected))
     if expected:
@@ -95,7 +123,7 @@ def main():
         if stem.startswith("pr114639") or spec.get("run_apply"):
             assert all(op in whirl for op in ("ALLOCA", "DEALLOCA", "ICALL"))
         for label in ("gcc", "open64"):
-            assemble(folder, label, target, abi)
+            assemble(folder, label, target, abi, "-misa-spec=2.2" in flags)
             lines = (folder/(label+".s")).read_text().splitlines()
             opcodes = collections.Counter(line.split()[0] for line in lines if line.split())
             for opcode, count in spec["scans"].items():

@@ -62,6 +62,8 @@ const char *Isa_Name(TARGET_ISA isa)
     case TARGET_ISA_rv32i_xcvalu: return "rv32i_xcvalu";
     case TARGET_ISA_rv32i_xcvmac: return "rv32i_xcvmac";
     case TARGET_ISA_rv32i_xcvelw: return "rv32i_xcvelw";
+    case TARGET_ISA_rv64i: return "rv64i";
+    case TARGET_ISA_rv64ia: return "rv64ia";
     case TARGET_ISA_rv64im: return "rv64im";
     case TARGET_ISA_rv64ima: return "rv64ima";
     case TARGET_ISA_rv64imac: return "rv64imac";
@@ -126,7 +128,8 @@ static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
   const bool supported = abi == Default_ABI(isa) ||
       (has_fd && isa != TARGET_ISA_rv64gcv && abi == (rv32 ? ABI_ilp32 : ABI_lp64));
   if (is_64bit == rv32 || !supported ||
-      (!rv32 && isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima &&
+      (!rv32 && isa != TARGET_ISA_rv64i && isa != TARGET_ISA_rv64ia &&
+       isa != TARGET_ISA_rv64im && isa != TARGET_ISA_rv64ima &&
        isa != TARGET_ISA_rv64imac && !has_fd) ||
       (Target_ABI != ABI_UNDEF && Target_ABI != abi) ||
       (Target_ISA != TARGET_ISA_UNDEF && Target_ISA != isa)) {
@@ -194,6 +197,10 @@ void Configure_Target(void)
     isa = TARGET_ISA_rv64gc_zkne;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64gc_zksed") == 0) {
     isa = TARGET_ISA_rv64gc_zksed;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64i") == 0) {
+    isa = TARGET_ISA_rv64i;
+  } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64ia") == 0) {
+    isa = TARGET_ISA_rv64ia;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64ima") == 0) {
     isa = TARGET_ISA_rv64ima;
   } else if (ISA_Name != NULL && strcmp(ISA_Name, "rv64imac") == 0) {

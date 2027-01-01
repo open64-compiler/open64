@@ -318,7 +318,9 @@ void Expand_Multiply(TN *result, TN *lhs, TN *rhs, TYPE_ID type, OPS *ops)
               static_cast<UINT32>(TN_value(coefficient)), type, ops))
         return;
     }
-    ErrMsg(EC_Misc_User_Abort, "RV32I CG does not yet lower multiply, divide or remainder to runtime calls");
+    ErrMsg(EC_Misc_User_Abort, Is_Target_32bit()
+        ? "RV32I CG does not yet lower multiply, divide or remainder to runtime calls"
+        : "RV64I CG requires M or a runtime call for this multiply");
     return;
   }
   Build_OP(multiply, result,

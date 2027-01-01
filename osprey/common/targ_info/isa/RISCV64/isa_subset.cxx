@@ -11,7 +11,11 @@ int main()
   ISA_Subset_Begin("RISCV64");
   // The generated membership table walks from an extension to its base ISA.
   ISA_SUBSET rv32i = ISA_Subset_Create(0, "rv32i");
-  ISA_SUBSET rv64im = ISA_Subset_Create(rv32i, "rv64im");
+  // XLEN, M and A are independent. Keep the multiply-free A branch a
+  // sibling of IM and share its atomic instructions with IMA.
+  ISA_SUBSET rv64i = ISA_Subset_Create(rv32i, "rv64i");
+  ISA_SUBSET rv64ia = ISA_Subset_Create(rv64i, "rv64ia");
+  ISA_SUBSET rv64im = ISA_Subset_Create(rv64i, "rv64im");
   ISA_SUBSET rv64ima = ISA_Subset_Create(rv64im, "rv64ima");
   ISA_SUBSET rv64gc = ISA_Subset_Create(rv64ima, "rv64gc");
   ISA_SUBSET rv64gcv = ISA_Subset_Create(rv64gc, "rv64gcv");
@@ -32,9 +36,12 @@ int main()
   Instruction_Group(zicbop, RV64_ZICBOP(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(zicboz, RV64_ZICBOZ(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(rv32i, RISCV_BASE_OPS(RV64_TOP) TOP_UNDEFINED);
-  Instruction_Group(rv64im, RV64_IM_EXTRA_OPS(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(rv64i, RV64_I_EXTRA_OPS(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group(rv64im, RV64_M_R(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(rv64ima, RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_SC(RV64_TOP)
                     RV64_FENCE(RV64_TOP) RV64_ATOMIC_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
+  Instruction_Group_Additional(rv64ia, RV64_ATOMIC(RV64_TOP) RV64_LR(RV64_TOP) RV64_SC(RV64_TOP)
+      RV64_FENCE(RV64_TOP) RV64_ATOMIC_PSEUDOS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(rv64gc, RV64_FP(RV64_TOP) RV64_FP_COMPARE(RV64_TOP)
                     RV64_FP_MEMORY(RV64_TOP) RV64_FP_CONVERSIONS(RV64_TOP)
                     RV64_FP_MOVES(RV64_TOP) RV64_FP_NEGATE(RV64_TOP) TOP_UNDEFINED);

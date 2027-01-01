@@ -17,7 +17,8 @@ void Initialize_Targ_Info(void)
             ((Is_Target_32bit() && RISCV_Is_RV32_ISA(Target_ISA)) ||
              (Target_ABI == ABI_lp64d && RV64_Has_FD(Target_ISA)) ||
              (Target_ABI == ABI_lp64 &&
-              (Target_ISA == TARGET_ISA_rv64im || Target_ISA == TARGET_ISA_rv64ima ||
+              (Target_ISA == TARGET_ISA_rv64i || Target_ISA == TARGET_ISA_rv64ia ||
+               Target_ISA == TARGET_ISA_rv64im || Target_ISA == TARGET_ISA_rv64ima ||
                Target_ISA == TARGET_ISA_rv64imac ||
                (RV64_Has_FD(Target_ISA) && Target_ISA != TARGET_ISA_rv64gcv)))),
             ("invalid RISC-V target configuration"));
@@ -39,6 +40,8 @@ void Initialize_Targ_Info(void)
     case TARGET_ISA_rv64gc_zknd:
     case TARGET_ISA_rv64gc_zkne:
     case TARGET_ISA_rv64gc_zksed: subset = ISA_SUBSET_rv64gc; break;
+    case TARGET_ISA_rv64i: subset = ISA_SUBSET_rv64i; break;
+    case TARGET_ISA_rv64ia: subset = ISA_SUBSET_rv64ia; break;
     case TARGET_ISA_rv64ima: subset = ISA_SUBSET_rv64ima; break;
     // C has no separate TOPs. The assembler may compress base instructions.
     case TARGET_ISA_rv64imac: subset = ISA_SUBSET_rv64ima; break;

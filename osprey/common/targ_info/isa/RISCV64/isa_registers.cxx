@@ -19,7 +19,8 @@ int main()
       (1 << ISA_SUBSET_rv32gc_zicbom) | (1 << ISA_SUBSET_rv32gc_zicbop) |
       (1 << ISA_SUBSET_rv32gc_zicboz) | (1 << ISA_SUBSET_rv32gc_zbkb);
   const int rv32_integer_profiles = ilp32_profile | (1 << ISA_SUBSET_rv32imac);
-  const int integer_profiles = (1 << ISA_SUBSET_rv64im) | (1 << ISA_SUBSET_rv64ima);
+  const int integer_profiles = (1 << ISA_SUBSET_rv64i) | (1 << ISA_SUBSET_rv64ia) |
+      (1 << ISA_SUBSET_rv64im) | (1 << ISA_SUBSET_rv64ima);
   const int fd_profiles = (1 << ISA_SUBSET_rv64gc) | (1 << ISA_SUBSET_rv64gc_zicbom) |
                           (1 << ISA_SUBSET_rv64gc_zicbop) | (1 << ISA_SUBSET_rv64gc_zicboz) |
                           (1 << ISA_SUBSET_rv64gc_zbb) | (1 << ISA_SUBSET_rv64gc_zbkb);

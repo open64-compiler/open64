@@ -219,13 +219,16 @@ static void ensureSufficientStack() {}
 // Publish GCC-compatible extension versions before user macro overrides.
 // The driver supplies the base hardware features separately from the ISA spec.
 static void
-Add_RV64_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihintntl)
+Add_RISCV_Version_Macros(CompilerInstance &clang, llvm::StringRef spec, bool zihintntl)
 {
   auto &macros = clang.getPreprocessorOpts().Macros;
   macros.insert(macros.begin(), std::make_pair("__riscv_arch_test=1", false));
   const bool old_spec = spec == "2.2";
-  macros.insert(macros.begin(), std::make_pair(old_spec ? "__riscv_i=2000000" :
-                                               "__riscv_i=2001000", false));
+  const auto &options = clang.getTargetOpts();
+  if (old_spec && options.ABI != "ilp32e" && options.ABI != "lp64e") {
+    // Clang already defines I 2.1. Replace it before command-line -D/-U.
+    macros.insert(macros.begin(), {{"__riscv_i", true}, {"__riscv_i=2000000", false}});
+  }
   const char *const names[] = {"m", "a", "f", "d", "c"};
   const char *const versions[] = {"2000000", "2001000", "2002000", "2002000", "2000000"};
   const auto &features = clang.getTargetOpts().FeaturesAsWritten;
@@ -467,12 +470,24 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
   bool allow_common = false;
   RV64_SCALAR_ALIGNMENT alignment = RV64_SCALAR_ALIGN_DEFAULT;
   llvm::StringRef isa_spec;
+  bool no_div = false;
+  bool no_fdiv = false;
+  bool fast_unaligned = false;
+  bool medany = false;
   bool zihintntl = false;
   bool options = true;
   for (const char *arg : Argv) {
     llvm::StringRef option(arg);
     if (options && (option == "-fcommon" || option == "-fno-common")) {
       allow_common = option == "-fcommon";
+    } else if (options && option == "-mno-div") {
+      no_div = true;
+    } else if (options && option == "-mno-fdiv") {
+      no_fdiv = true;
+    } else if (options && option == "-riscv-fast-unaligned") {
+      fast_unaligned = true;
+    } else if (options && (option == "-mcmodel=medany" || option == "-mcmodel=medlow")) {
+      medany = option == "-mcmodel=medany";
     } else if (options && option == "-mstrict-align") {
       alignment = RV64_SCALAR_ALIGN_STRICT;
     } else if (options && option == "-mno-strict-align") {
@@ -516,6 +531,25 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
 #ifdef TARG_RISCV64
   Success = Success && !Diags.hasErrorOccurred();
   const llvm::Triple triple(Clang->getTargetOpts().Triple);
+  // Both XLENs share ISA versions and the position-independent code model.
+  if (Success && triple.isRISCV()) {
+    auto &macros = Clang->getPreprocessorOpts().Macros;
+    // These options restrict operations without removing M or F registers.
+    if (no_div) {
+      macros.insert(macros.begin(), {{"__riscv_div", true}, {"__riscv_muldiv", true}});
+    }
+    if (no_fdiv) {
+      macros.insert(macros.begin(), {{"__riscv_fdiv", true}, {"__riscv_fsqrt", true}});
+    }
+    if (zihintntl || !isa_spec.empty()) {
+      Add_RISCV_Version_Macros(*Clang, isa_spec, zihintntl);
+    }
+    auto &model = Clang->getTargetOpts().CodeModel;
+    if (medany || (Clang->getLangOpts().PICLevel != 0 &&
+                   (model == "default" || model == "small"))) {
+      model = "medium";
+    }
+  }
   if (Success && triple.getArch() == llvm::Triple::riscv64) {
     // Replace Clang's alignment predefines before applying user -D and -U.
     auto &macros = Clang->getPreprocessorOpts().Macros;
@@ -524,7 +558,8 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
       {"__riscv_misaligned_avoid", true},
       {"__riscv_misaligned_fast", true},
       {"__riscv_misaligned_slow", true},
-      {RV64_Scalar_Alignment_Macro(alignment), false}
+      {fast_unaligned && alignment != RV64_SCALAR_ALIGN_STRICT
+        ? "__riscv_misaligned_fast=1" : RV64_Scalar_Alignment_Macro(alignment), false}
     });
 #else
     macros.insert(macros.begin(), std::make_pair(RV64_Scalar_Alignment_Macro(alignment), false));
@@ -538,15 +573,7 @@ int cc1_main(ArrayRef<const char *> Argv, const char *Argv0, void *MainAddr) {
     for (const char *alias : aliases) {
       macros.insert(macros.begin(), std::make_pair(alias, false));
     }
-    if (zihintntl || !isa_spec.empty()) {
-      Add_RV64_Version_Macros(*Clang, isa_spec, zihintntl);
-    }
     Add_RISCV_Compatibility_Builtins(*Clang, false);
-    auto &model = Clang->getTargetOpts().CodeModel;
-    if (Clang->getLangOpts().PICLevel != 0 && (model == "default" || model == "small")) {
-      // GCC reports its position-independent code model as medany.
-      model = "medium";
-    }
   } else if (Success && triple.getArch() == llvm::Triple::riscv32) {
     Add_RISCV_Compatibility_Builtins(*Clang, true);
   }

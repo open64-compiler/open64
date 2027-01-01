@@ -47,7 +47,8 @@ Elf32_Word Config_ELF_From_Target(BOOL is_64bit, BOOL old_abi, INT isa)
               ("ELF32 RISC-V WHIRL requires an RV32 ILP32/ILP32D profile"));
     return Target_ABI == ABI_ilp32d ? RV64_WHIRL_LP64D_FLAGS : RV64_WHIRL_FLAGS;
   }
-  FmtAssert(!old_abi && (isa == TARGET_ISA_rv64im || isa == TARGET_ISA_rv64ima ||
+  FmtAssert(!old_abi && (isa == TARGET_ISA_rv64i || isa == TARGET_ISA_rv64ia ||
+                                   isa == TARGET_ISA_rv64im || isa == TARGET_ISA_rv64ima ||
                                    isa == TARGET_ISA_rv64imac ||
                                    RV64_Has_FD(isa)) &&
             (Target_ABI == ABI_lp64 || Target_ABI == ABI_lp64d),
