@@ -265,6 +265,10 @@ int main()
   Operand(1, simm12, offset);
   Relocatable(1);
 
+  // The operand is the ABI helper suffix, not a general call argument.
+  Instruction_Group("integer frame helpers", RV64_FRAME_HELPERS(RV64_TOP) TOP_UNDEFINED);
+  Operand(0, simm12, opnd1);
+
   Instruction_Group("return", TOP_ret, TOP_UNDEFINED);
   Operand(0, gpr, target);
 

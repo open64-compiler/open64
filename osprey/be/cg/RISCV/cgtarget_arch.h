@@ -6,8 +6,32 @@
 
 #include "config_targ.h"
 
+// Extend the shared CG table with the scalar alignment and frame policies.
+// Normal frames use inline saves and naturally aligned scalar accesses.
+extern BOOL RISCV_Strict_Align;
+extern BOOL RISCV_Save_Restore;
+#define CGTARG_OPTIONS \
+  { OVK_BOOL, OV_INTERNAL, TRUE, "save_restore", "", \
+    0, 0, 0, &RISCV_Save_Restore, NULL }, \
+  { OVK_BOOL, OV_INTERNAL, TRUE, "strict_align", "", \
+    0, 0, 0, &RISCV_Strict_Align, NULL },
+
+// Shared EMT_Begin_File owns the single assembly file preamble.
+extern void CGEMIT_File_Attributes(FILE *file);
+#define ASM_DIR_FILE_ATTRIBUTES() CGEMIT_File_Attributes(Asm_File)
+
 // Interrupts restore physical registers after the shared frame is removed.
 #define EETARG_HAS_EXIT_FIXUP 1
+
+// Select the frame strategy once after shared CG discovers asm clobbers.
+// An accepted helper owns the return address and the complete integer prefix.
+#define EETARG_HAS_FRAME_HELPERS 1
+extern BOOL EETARG_Select_Frame_Helpers(BOOL gra_run, BOOL is_region);
+extern BOOL EETARG_Helper_Saves(TN *reg);
+
+// Report the helper-owned stack prefix to shared assembly unwind emission.
+#define CGEMIT_HAS_FRAME_HELPER_CFI 1
+extern INT CGEMIT_Frame_Helper_CFI(FILE *file, OP *op);
 
 #define INST_BYTES 4
 #define DEFAULT_LONG_BRANCH_LIMIT 4092

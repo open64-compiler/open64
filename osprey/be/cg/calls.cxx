@@ -191,6 +191,25 @@ static TN *Neg_Frame_Len_TN;
 
 BOOL Gen_Frame_Pointer;
 
+// Select save ownership once per PU. The ordinary spill path still owns
+// registers outside the target helper's ABI set and all unsupported frames.
+#ifdef EETARG_HAS_FRAME_HELPERS
+static BOOL use_frame_helpers;
+#else
+static const BOOL use_frame_helpers = FALSE;
+#endif
+
+// Query only the save strategy chosen for this PU. Inline targets and
+// uncovered registers continue using the existing paired spill slots.
+BOOL Frame_Helper_Saves(TN *reg)
+{
+#ifdef EETARG_HAS_FRAME_HELPERS
+  return use_frame_helpers && EETARG_Helper_Saves(reg);
+#else
+  return FALSE;
+#endif
+}
+
 void Split_BB_For_br(BB *bb);
 
 /* Trace flags: */
@@ -672,6 +691,7 @@ Generate_Entry (BB *bb, BOOL gra_run )
       if (sr.temp == NULL)
 	continue; // handled by push/pop under CG_push_pop_int_saved_regs
 #endif
+      if (Frame_Helper_Saves(sr.ded_tn)) continue;
       CGSPILL_Store_To_Memory (sr.ded_tn, sr.temp, &ops, CGSPILL_LCL, bb);
       Set_OP_no_move_before_gra(OPS_last(&ops));
     }
@@ -717,7 +737,7 @@ Generate_Entry (BB *bb, BOOL gra_run )
   // A landing pad resumes the existing frame. The incoming RA belongs
   // to the unwinder. Preserve the original entry save through cleanup.
   // A normal entry still saves the builtin's slot or the allocator save TN.
-  if (RA_TN != NULL && !BB_handler(bb)) {
+  if (RA_TN != NULL && !BB_handler(bb) && !use_frame_helpers) {
     if ( PU_has_return_address(Get_Current_PU()) ) {
 #ifndef TARG_NVISA
       // This is broken for IA-32.  On IA-32, the return address is always
@@ -1821,7 +1841,7 @@ Generate_Exit (
   }
 #endif
 
-  if (NULL != RA_TN) {
+  if (NULL != RA_TN && !use_frame_helpers) {
     if ( PU_has_return_address(Get_Current_PU()) ) {
 #ifndef TARG_NVISA
       /* If the return address builtin is required, restore RA_TN from the 
@@ -1909,6 +1929,7 @@ Generate_Exit (
     if (! sr.user_allocated)
       continue;
     /* generate the reload ops */
+    if (Frame_Helper_Saves(sr.ded_tn)) continue;
     CGSPILL_Load_From_Memory (sr.ded_tn, sr.temp, &ops, CGSPILL_LCL, bb_epi);
     Set_OP_no_move_before_gra(OPS_last(&ops));
   }
@@ -2143,6 +2164,9 @@ Generate_Entry_Exit_Code ( ST *pu, BOOL is_region )
   BOOL gra_run = ! CG_localize_tns;
 
   Is_True(pu != NULL,("Generate_Entry_Exit_Code, null PU ST"));
+#ifdef EETARG_HAS_FRAME_HELPERS
+  use_frame_helpers = EETARG_Select_Frame_Helpers(gra_run, is_region);
+#endif
   /* assume GP_Setup_Code already set */
 
   for ( elist = Entry_BB_Head; elist; elist = BB_LIST_rest(elist) ) {

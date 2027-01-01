@@ -436,6 +436,9 @@ static OPTION_DESC Options_GRA[] = {
 #endif // ! TARG_NVISA
 
 static OPTION_DESC Options_CG[] = {
+#ifdef CGTARG_OPTIONS
+  CGTARG_OPTIONS
+#endif
 
   // Generic CG options.
 

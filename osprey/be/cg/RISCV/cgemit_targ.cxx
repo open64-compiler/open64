@@ -17,6 +17,32 @@
 #include "cgemit_targ.h"
 #include "expand_riscv.h"
 
+// The helper places ra at CFA-8 followed by the callee-save prefix.
+// Return the additional CFA displacement for the shared frame tracker.
+// The restore tail has no fallthrough PC inside the caller.
+INT CGEMIT_Frame_Helper_CFI(FILE *file, OP *op)
+{
+  if (OP_code(op) != TOP_save_gprs) return 0;
+  const INT count = TN_value(OP_opnd(op, 0));
+  const INT bytes = ((count + 2) / 2) * 16;
+  fprintf(file, "\t.cfi_def_cfa_offset %d\n\t.cfi_offset 1, -8\n", bytes);
+  for (INT i = 0; i < count; ++i) {
+    const INT column = i < 2 ? 8 + i : 18 + i - 2;
+    fprintf(file, "\t.cfi_offset %d, -%d\n", column, 8 * (i + 2));
+  }
+  return bytes;
+}
+
+BOOL RISCV_Strict_Align = TRUE;
+
+// Describe the selected ISA and scalar access policy once per assembly file.
+// The frontend slow-misalignment macro covers both default and relaxed modes.
+void CGEMIT_File_Attributes(FILE *file)
+{
+  fprintf(file, "\t.attribute arch, \"%s\"\n", Isa_Name(Target_ISA));
+  fprintf(file, "\t.attribute unaligned_access, %d\n", RISCV_Strict_Align ? 0 : 1);
+}
+
 // Section attributes were obtained from the shared section descriptor.
 void CGEMIT_Prn_Scn_In_Asm(FILE *file, const char *name, Elf64_Word type,
                          Elf64_Word flags, Elf64_Xword entry_size,
@@ -115,6 +141,8 @@ static TN *Local_Branch_Target(OP *op)
 // transfers. Inline assembly can emit arbitrary bytes and has no size here.
 static INT Maximum_Asm_Words(const OP *op, const TN *target)
 {
+  // call and tail can each occupy an unrelaxed AUIPC/JALR pair.
+  if (OP_code(op) == TOP_save_gprs || OP_code(op) == TOP_restore_gprs) return 2;
   return target ? (OP_cond(op) ? 3 : 2) : OP_Real_Inst_Words(op);
 }
 
