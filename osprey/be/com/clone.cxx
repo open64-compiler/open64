@@ -482,6 +482,10 @@ IPO_CLONE::Clone_Tree (WN *wn, ST *clone_st)
 // 4) copy the symbol table flags from the orig. PU to the cloned PU 
 // ======================================================================
 
+/* Clone in the caller-established scope and preserve the existing symbol map.
+ * Qualified tensor metadata follows exact source/clone owner and local indices;
+ * shared legacy rows stay unqualified. No additional PU activation is performed.
+ * Contract: doc/AI-COMPILER-DSL-METADATA-PU-OWNERSHIP.md. */
 void
 IPO_CLONE::New_Clone (ST *clone_st)
 {
@@ -495,6 +499,14 @@ IPO_CLONE::New_Clone (ST *clone_st)
   _cloned_map_tab = WN_MAP_TAB_Create (_mem);
 
   _cloned_pu = Clone_Tree (_orig_pu, clone_st);
+
+  for (UINT32 i = 1; i < _sym->Get_orig_scope_tab()[_sym->Get_orig_level()].st_tab->Size(); ++i) {
+    BOOL copied = ST_tensor_copy_metadata(make_ST_IDX(i, _sym->Get_orig_level()), ST_pu(s),
+        make_ST_IDX(i, _sym->Get_cloned_level()), ST_pu(clone_st));
+    FmtAssert(copied, ("clone tensor metadata has invalid owner map"));
+  }
+  BOOL copied = ST_tensor_copy_metadata(ST_st_idx(s), ST_IDX_ZERO, ST_st_idx(clone_st), ST_IDX_ZERO);
+  FmtAssert(copied, ("clone function metadata has invalid global map"));
 
   Copy_PU_Flags(ST_pu(s), ST_pu(WN_st(_cloned_pu)));
 
@@ -583,7 +595,9 @@ IPO_SYMTAB::fix_table_entry<ST_ATTR>::operator () (UINT idx, ST_ATTR* st_attr) c
 // This is to take advantage of the NEW SYMTAB organizaion and minimize
 // individual symbol table entry insertion.  Should be better for
 // performance.
-// If label_only is TRUE, only the LABEL table will be copied
+// If label_only is TRUE, only the LABEL table will be copied.
+// The inliner maps qualified tensor metadata with the same owner/index map;
+// a newly cloned PU defers that copy until its function symbol is established.
 // ======================================================================
 
 void
@@ -654,6 +668,15 @@ IPO_SYMTAB::Copy_Local_Tables(BOOL label_only)
 
       For_all_entries(*_cloned_scope_tab[_cloned_level].st_attr_tab, 
 	fix_table_entry<ST_ATTR> (this), _cloned_st_attr_last_idx+1);
+
+      /* The inliner already owns both explicit symbol tables. Copy qualified
+       * metadata with the same index offset; do not activate a callee scope. */
+      for (UINT32 i = 1; i < _orig_scope_tab[_orig_level].st_tab->Size(); ++i) {
+          BOOL copied = ST_tensor_copy_metadata(make_ST_IDX(i, _orig_level), ST_pu(Get_orig_st()),
+              make_ST_IDX(i + _cloned_st_last_idx, _cloned_level),
+              ST_pu(_cloned_scope_tab[_cloned_level].st));
+          FmtAssert(copied, ("inline tensor metadata has invalid owner map"));
+      }
   }
 
   For_all_entries(*_cloned_scope_tab[_cloned_level].inito_tab, 
@@ -893,7 +916,8 @@ IPO_SYMTAB::Promote_Statics (void)
 } // IPO_SYMTAB::Promote_Statics
 
 // ======================================================================
-// Copy the ST, INITO (from orig_scope_tab, to cloned_scope_tab)
+// Copy the ST, INITO (from orig_scope_tab, to cloned_scope_tab), including
+// qualified compiler metadata using the explicit source/destination owners.
 // ======================================================================
 ST*
 IPO_SYMTAB::IPO_Copy_ST (ST* st, SYMTAB_IDX scope)
@@ -913,6 +937,12 @@ IPO_SYMTAB::IPO_Copy_ST (ST* st, SYMTAB_IDX scope)
   SCOPE_CONTEXT switch_scope(_cloned_scope_tab);
 
   new_st = Copy_ST_No_Base(st, scope);
+
+  BOOL copied = ST_tensor_copy_metadata(ST_st_idx(st),
+      ST_level(st) == GLOBAL_SYMTAB ? 0 : ST_pu(Get_orig_st()),
+      ST_st_idx(new_st), scope == GLOBAL_SYMTAB ? ST_IDX_ZERO :
+      ST_pu(_cloned_scope_tab[scope].st));
+  FmtAssert(copied, ("promoted tensor metadata has invalid owner map"));
 
   Set_Cloned_ST(st, new_st);
 

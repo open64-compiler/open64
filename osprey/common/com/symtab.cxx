@@ -158,31 +158,6 @@ Ensure_Tensor_Extension (TY_IDX ty, TY_IDX element_ty, INT32 rank)
     return ext;
 }
 
-static ST_TENSOR_METADATA_STORE *
-Find_Tensor_Metadata (ST_IDX st)
-{
-    for (UINT32 i = 0; i < St_tensor_metadata.Size(); ++i) {
-        ST_TENSOR_METADATA_STORE &metadata = St_tensor_metadata[i];
-        if (metadata.st == st)
-            return &metadata;
-    }
-    return NULL;
-}
-
-static ST_TENSOR_METADATA_STORE &
-Ensure_Tensor_Metadata (ST_IDX st)
-{
-    ST_TENSOR_METADATA_STORE *existing = Find_Tensor_Metadata (st);
-    if (existing != NULL)
-        return *existing;
-
-    ST_TENSOR_METADATA_STORE metadata_record;
-    UINT32 metadata_index = St_tensor_metadata.Insert(metadata_record);
-    ST_TENSOR_METADATA_STORE &metadata = St_tensor_metadata[metadata_index];
-    metadata.st = st;
-    return metadata;
-}
-
 const char *
 TY_tensor_schema_key_name (TY_TENSOR_SCHEMA_KEY key)
 {
@@ -355,6 +330,110 @@ Tensor_KV_At (UINT32 head, UINT32 ordinal, const char **key,
         return TRUE;
     }
 
+    return FALSE;
+}
+
+/* Metadata ownership uses existing mapped KV rows, never a pointer registry.
+ * This reserved binding is transport, not compiler metadata exposed to clients.
+ * Contract: doc/AI-COMPILER-DSL-METADATA-PU-OWNERSHIP.md. */
+static const char ST_tensor_owner_key[] = "__open64.tensor_metadata.owner";
+
+/* Borrow only the driver's resident lexical scope. Global symbols need no PU;
+ * unavailable/foreign local scopes return zero without activating any scope. */
+static PU_IDX
+ST_tensor_scope_owner(ST_IDX st)
+{
+    SYMTAB_IDX level = ST_IDX_level(st);
+    if (level == GLOBAL_SYMTAB || level > CURRENT_SYMTAB || Scope_tab == NULL ||
+        Scope_tab[level].st == NULL || Scope_tab[level].st_tab == NULL ||
+        ST_IDX_index(st) >= Scope_tab[level].st_tab->Size())
+        return ST_IDX_ZERO;
+    ST *owner = Scope_tab[level].st;
+    return ST_class(owner) == CLASS_FUNC && ST_pu(owner) != 0 &&
+        ST_pu(owner) < PU_Table_Size() ? ST_pu(owner) : 0;
+}
+
+/* Find one exact persisted (PU-table owner, local ST) row. Zero denotes the old
+ * shared representation or a global ST; never infer a local owner from names. */
+static ST_TENSOR_METADATA_STORE *
+ST_tensor_metadata_row(ST_IDX st, PU_IDX owner)
+{
+    char owner_text[32];
+    snprintf(owner_text, sizeof(owner_text), "%u", (UINT32)owner);
+    for (UINT32 i = 0; i < St_tensor_metadata.Size(); ++i) {
+        ST_TENSOR_METADATA_STORE &row = St_tensor_metadata[i];
+        if (row.st != st) continue;
+        const TY_DSL_KV *binding = Find_Tensor_KV_Const(row.metadata_head, ST_tensor_owner_key);
+        if (owner == ST_IDX_ZERO ? binding == NULL :
+            binding != NULL && binding->state == TY_DSL_BIND_BOUND &&
+            strcmp(&Str_Table[binding->value], owner_text) == 0)
+            return &row;
+    }
+    return NULL;
+}
+
+/* Create only the requested owner row. Historical shared rows are neither
+ * claimed nor changed. Strings/rows retain ordinary compiler-table lifetime. */
+static ST_TENSOR_METADATA_STORE &
+ST_tensor_ensure_metadata(ST_IDX st, PU_IDX owner)
+{
+    ST_TENSOR_METADATA_STORE *existing = ST_tensor_metadata_row(st, owner);
+    if (existing != NULL) return *existing;
+    ST_TENSOR_METADATA_STORE initial;
+    initial.st = st;
+    UINT32 index = St_tensor_metadata.Insert(initial);
+    ST_TENSOR_METADATA_STORE &row = St_tensor_metadata[index];
+    if (owner != ST_IDX_ZERO) {
+        char owner_text[32];
+        snprintf(owner_text, sizeof(owner_text), "%u", (UINT32)owner);
+        Bind_Tensor_KV(row.metadata_head, row.metadata_count, ST_tensor_owner_key, owner_text);
+    }
+    return row;
+}
+
+/* Resolve a public binding in the selected owner, preserving an untouched
+ * shared legacy fallback. A pending owned declaration also overrides legacy. */
+static const TY_DSL_KV *
+ST_tensor_metadata_binding(ST_IDX st, const char *key)
+{
+    if (key == NULL || strcmp(key, ST_tensor_owner_key) == 0) return NULL;
+    PU_IDX owner = ST_tensor_scope_owner(st);
+    ST_TENSOR_METADATA_STORE *row = owner == ST_IDX_ZERO ? NULL : ST_tensor_metadata_row(st, owner);
+    const TY_DSL_KV *binding = row == NULL ? NULL : Find_Tensor_KV_Const(row->metadata_head, key);
+    if (binding != NULL) return binding;
+    row = ST_tensor_metadata_row(st, ST_IDX_ZERO);
+    return row == NULL ? NULL : Find_Tensor_KV_Const(row->metadata_head, key);
+}
+
+/* Enumerate qualified keys then untouched legacy keys, suppressing transport
+ * and duplicate keys. A null output set performs the same walk for counting. */
+static BOOL
+ST_tensor_metadata_item(ST_IDX st, UINT32 ordinal, const char **key,
+                        const char **value, TY_DSL_BIND_STATE *state, UINT32 *count)
+{
+    PU_IDX owner = ST_tensor_scope_owner(st);
+    ST_TENSOR_METADATA_STORE *rows[2] = {
+        owner == ST_IDX_ZERO ? NULL : ST_tensor_metadata_row(st, owner),
+        ST_tensor_metadata_row(st, ST_IDX_ZERO)
+    };
+    UINT32 current = 0;
+    for (UINT32 i = 0; i < 2; ++i) {
+        if (rows[i] == NULL) continue;
+        for (UINT32 handle = rows[i]->metadata_head; handle != 0;
+             handle = Tensor_dsl_kv_table[handle - 1].next) {
+            const TY_DSL_KV &binding = Tensor_dsl_kv_table[handle - 1];
+            const char *name = &Str_Table[binding.key];
+            if (strcmp(name, ST_tensor_owner_key) == 0 ||
+                (i == 1 && rows[0] != NULL && Find_Tensor_KV_Const(rows[0]->metadata_head, name) != NULL))
+                continue;
+            if (current++ != ordinal || count != NULL) continue;
+            if (key != NULL) *key = name;
+            if (value != NULL) *value = binding.value == 0 ? NULL : &Str_Table[binding.value];
+            if (state != NULL) *state = (TY_DSL_BIND_STATE)binding.state;
+            return TRUE;
+        }
+    }
+    if (count != NULL) *count = current;
     return FALSE;
 }
 
@@ -1335,35 +1414,52 @@ TY_tensor_fprint_unbound_required_attributes
     }
 }
 
+/* Declare in the selected PU without claiming historical shared bindings. */
 void
 ST_tensor_declare_metadata (ST_IDX st, const char *key)
 {
     Check_Tensor_Metadata_Symbol (st);
-    ST_TENSOR_METADATA_STORE &metadata = Ensure_Tensor_Metadata (st);
-    Declare_Tensor_KV (metadata.metadata_head, metadata.metadata_count, key);
+    PU_IDX owner = ST_tensor_scope_owner(st);
+    if (key == NULL || strcmp(key, ST_tensor_owner_key) == 0) return;
+    if (ST_IDX_level(st) != GLOBAL_SYMTAB && owner == ST_IDX_ZERO) {
+        Is_True(FALSE, ("ST tensor metadata requires the driver-selected owning PU"));
+        return;
+    }
+    std::string copied_key(key);
+    ST_TENSOR_METADATA_STORE &metadata = ST_tensor_ensure_metadata(st, owner);
+    Declare_Tensor_KV (metadata.metadata_head, metadata.metadata_count, copied_key.c_str());
 }
 
+/* Bind in the selected PU; reserved transport and missing owners cannot mutate. */
 void
 ST_tensor_bind_metadata (ST_IDX st, const char *key, const char *value)
 {
     Check_Tensor_Metadata_Symbol (st);
-    ST_TENSOR_METADATA_STORE &metadata = Ensure_Tensor_Metadata (st);
-    Bind_Tensor_KV (metadata.metadata_head, metadata.metadata_count, key, value);
+    PU_IDX owner = ST_tensor_scope_owner(st);
+    if (key == NULL || strcmp(key, ST_tensor_owner_key) == 0) return;
+    if (ST_IDX_level(st) != GLOBAL_SYMTAB && owner == ST_IDX_ZERO) {
+        Is_True(FALSE, ("ST tensor metadata requires the driver-selected owning PU"));
+        return;
+    }
+    std::string copied_key(key), copied_value(value == NULL ? "" : value);
+    ST_TENSOR_METADATA_STORE &metadata = ST_tensor_ensure_metadata(st, owner);
+    Bind_Tensor_KV (metadata.metadata_head, metadata.metadata_count, copied_key.c_str(), copied_value.c_str());
 }
 
+/* Query the exact owned declaration first; a pending declaration hides legacy. */
 BOOL
 ST_tensor_metadata_is_bound (ST_IDX st, const char *key)
 {
-    ST_TENSOR_METADATA_STORE *metadata = Find_Tensor_Metadata (st);
-    return metadata != NULL && Tensor_KV_Is_Bound (metadata->metadata_head, key);
+    const TY_DSL_KV *binding = ST_tensor_metadata_binding(st, key);
+    return binding != NULL && binding->state == TY_DSL_BIND_BOUND;
 }
 
+/* Borrow selected-owner text or untouched historical fallback; never a foreign row. */
 const char *
 ST_tensor_metadata (ST_IDX st, const char *key)
 {
-    ST_TENSOR_METADATA_STORE *metadata = Find_Tensor_Metadata (st);
-    return metadata == NULL ? NULL : Tensor_KV_Value (metadata->metadata_head,
-                                                      key);
+    const TY_DSL_KV *binding = ST_tensor_metadata_binding(st, key);
+    return binding == NULL || binding->state != TY_DSL_BIND_BOUND ? NULL : &Str_Table[binding->value];
 }
 
 void
@@ -1391,20 +1487,21 @@ ST_tensor_metadata (ST_IDX st, TY_TENSOR_SCHEMA_KEY key)
     return ST_tensor_metadata (st, TY_tensor_schema_key_name (key));
 }
 
+/* Count the public owner/legacy view without counting transport or shadowed keys. */
 UINT32
 ST_tensor_metadata_count (ST_IDX st)
 {
-    ST_TENSOR_METADATA_STORE *metadata = Find_Tensor_Metadata (st);
-    return metadata == NULL ? 0 : metadata->metadata_count;
+    UINT32 count = 0;
+    ST_tensor_metadata_item(st, 0, NULL, NULL, NULL, &count);
+    return count;
 }
 
+/* Borrow one public binding in deterministic owned-then-legacy order. */
 BOOL
 ST_tensor_metadata_at (ST_IDX st, UINT32 ordinal, const char **key,
                        const char **value, TY_DSL_BIND_STATE *state)
 {
-    ST_TENSOR_METADATA_STORE *metadata = Find_Tensor_Metadata (st);
-    return metadata == NULL ? FALSE :
-        Tensor_KV_At (metadata->metadata_head, ordinal, key, value, state);
+    return ST_tensor_metadata_item(st, ordinal, key, value, state, NULL);
 }
 
 void
@@ -1482,7 +1579,65 @@ ST_size (const ST *st)
   return 0;
 }
 
-// make a copy of a ST in the SAME ST table
+/* Own a bounded copy snapshot so table/string allocation cannot invalidate
+ * borrowed source bindings while structural remapping appends destination rows. */
+struct ST_TENSOR_METADATA_COPY {
+    std::string key;
+    std::string value;
+    TY_DSL_BIND_STATE state;
+};
+
+/* Check the existing global PU-table identity without opening a foreign scope. */
+static BOOL
+ST_tensor_valid_owner(ST_IDX st, PU_IDX owner)
+{
+    if (ST_IDX_index(st) == 0) return FALSE;
+    if (ST_IDX_level(st) == GLOBAL_SYMTAB) return owner == ST_IDX_ZERO;
+    return owner != 0 && owner < PU_Table_Size();
+}
+
+/* Copy only explicit owner-qualified local facts, or authoritative global
+ * metadata. The clone/inliner supplies its exact ST map. Legacy unqualified
+ * local rows remain shared historical facts and are never assigned an owner.
+ * Snapshot before allocation; no scope switch, WN mutation or escaping scratch. */
+BOOL
+ST_tensor_copy_metadata(ST_IDX source, PU_IDX source_owner,
+                        ST_IDX destination, PU_IDX destination_owner)
+{
+    if (!ST_tensor_valid_owner(source, source_owner) ||
+        !ST_tensor_valid_owner(destination, destination_owner)) return FALSE;
+    if (source == destination && source_owner == destination_owner) return TRUE;
+    ST_TENSOR_METADATA_STORE *row = ST_tensor_metadata_row(source, source_owner);
+    if (row == NULL) return TRUE;
+    std::vector<ST_TENSOR_METADATA_COPY> copied;
+    for (UINT32 handle = row->metadata_head; handle != 0;
+         handle = Tensor_dsl_kv_table[handle - 1].next) {
+        const TY_DSL_KV &binding = Tensor_dsl_kv_table[handle - 1];
+        if (strcmp(&Str_Table[binding.key], ST_tensor_owner_key) == 0) continue;
+        ST_TENSOR_METADATA_COPY item;
+        item.key = &Str_Table[binding.key];
+        item.value = binding.value == 0 ? "" : &Str_Table[binding.value];
+        item.state = (TY_DSL_BIND_STATE)binding.state;
+        copied.push_back(item);
+    }
+    if (copied.empty()) return TRUE;
+    ST_TENSOR_METADATA_STORE &target = ST_tensor_ensure_metadata(destination, destination_owner);
+    for (UINT32 i = copied.size(); i != 0; --i) {
+        const ST_TENSOR_METADATA_COPY &item = copied[i - 1];
+        if (item.state == TY_DSL_BIND_BOUND)
+            Bind_Tensor_KV(target.metadata_head, target.metadata_count, item.key.c_str(), item.value.c_str());
+        else {
+            Declare_Tensor_KV(target.metadata_head, target.metadata_count, item.key.c_str());
+            TY_DSL_KV *binding = Find_Tensor_KV(target.metadata_head, item.key.c_str());
+            binding->state = TY_DSL_BIND_PENDING;
+            binding->value = 0;
+        }
+    }
+    return TRUE;
+}
+
+/* Copy a symbol in the SAME resident table and its qualified metadata. A
+ * foreign borrowed ST is left to the caller's explicit owner/map copy service. */
 ST *
 Copy_ST (ST *st)
 {
@@ -1497,10 +1652,19 @@ Copy_ST (ST *st)
     Set_ST_st_idx (copy, st_idx);
     if (ST_base_idx (st) == ST_st_idx (st))
 	Set_ST_base_idx (copy, st_idx);
+    if (level <= CURRENT_SYMTAB && ST_IDX_index(ST_st_idx(st)) < ST_Table_Size(level) &&
+        &St_Table[ST_st_idx(st)] == st) {
+        PU_IDX owner = ST_tensor_scope_owner(ST_st_idx(st));
+        BOOL copied = level != GLOBAL_SYMTAB && owner == ST_IDX_ZERO ? TRUE :
+            ST_tensor_copy_metadata(ST_st_idx(st), owner, st_idx, owner);
+        Is_True(copied, ("ST metadata same-scope copy has invalid owner"));
+    }
     return &copy;
 } // Copy_ST
 
 
+/* Copy into a resident lexical table, remapping qualified metadata with the
+ * driver's existing scope identities; recursive base copies use this service. */
 ST *
 Copy_ST (ST *st, SYMTAB_IDX scope)
 {
@@ -1516,6 +1680,15 @@ Copy_ST (ST *st, SYMTAB_IDX scope)
     else if (scope != ST_IDX_level (ST_base_idx (st))) {
 	ST *base_st = Copy_ST (&St_Table[ST_base_idx (st)], scope);
 	Set_ST_base_idx (copy, ST_st_idx (base_st));
+    }
+    if (ST_level(st) <= CURRENT_SYMTAB && ST_IDX_index(ST_st_idx(st)) < ST_Table_Size(ST_level(st)) &&
+        &St_Table[ST_st_idx(st)] == st) {
+        PU_IDX source_owner = ST_tensor_scope_owner(ST_st_idx(st));
+        PU_IDX destination_owner = ST_tensor_scope_owner(st_idx);
+        BOOL copied = (ST_level(st) != GLOBAL_SYMTAB && source_owner == ST_IDX_ZERO) ||
+            (scope != GLOBAL_SYMTAB && destination_owner == ST_IDX_ZERO) ? TRUE :
+            ST_tensor_copy_metadata(ST_st_idx(st), source_owner, st_idx, destination_owner);
+        Is_True(copied, ("ST metadata cross-scope copy has invalid owner"));
     }
     return &copy;
 } // Copy_ST

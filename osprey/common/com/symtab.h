@@ -661,12 +661,22 @@ extern void TY_tensor_fprint_unbound_required_attributes
 /*
  * Tensor metadata carries compiler context: source locations, diagnostics,
  * pass ownership, lowering hints, and profiling.  It must not be required to
- * complete TensorDescriptorIR semantics.
+ * complete TensorDescriptorIR semantics. Local queries/writes use the driver's
+ * resident lexical PU owner. Existing unqualified rows remain a shared legacy
+ * fallback, not owned evidence. New rows qualify ownership through an internal
+ * KV binding without changing any mapped record size or section/version.
+ * Public enumeration omits that binding; callers cannot write its reserved key
+ * __open64.tensor_metadata.owner. Missing local owners refuse new writes.
+ * Contract: doc/AI-COMPILER-DSL-METADATA-PU-OWNERSHIP.md.
  */
+/* Declare a pending selected-owner key; do not replace an existing binding. */
 extern void ST_tensor_declare_metadata (ST_IDX st, const char *key);
+/* Bind borrowed text in the selected owner; copied strings use table lifetime. */
 extern void ST_tensor_bind_metadata (ST_IDX st, const char *key,
 				    const char *value);
+/* An owned pending declaration hides a same-key bound legacy declaration. */
 extern BOOL ST_tensor_metadata_is_bound (ST_IDX st, const char *key);
+/* Borrow an owned value or untouched legacy fallback, never a foreign row. */
 extern const char *ST_tensor_metadata (ST_IDX st, const char *key);
 extern void ST_tensor_declare_metadata (ST_IDX st,
 				       TY_TENSOR_SCHEMA_KEY key);
@@ -677,11 +687,24 @@ extern BOOL ST_tensor_metadata_is_bound (ST_IDX st,
 					TY_TENSOR_SCHEMA_KEY key);
 extern const char *ST_tensor_metadata (ST_IDX st,
 				      TY_TENSOR_SCHEMA_KEY key);
+/* Count public owned/legacy keys once, omitting internal owner transport. */
 extern UINT32 ST_tensor_metadata_count (ST_IDX st);
+/* Borrow an ordinal from that view; FALSE leaves caller outputs unchanged. */
 extern BOOL ST_tensor_metadata_at (ST_IDX st, UINT32 ordinal,
 				  const char **key,
 				  const char **value,
 				  TY_DSL_BIND_STATE *state);
+
+/* Copy compiler metadata using explicit structural symbol/owner mappings.
+ * Owner zero is required for global symbols; local owners must be live global
+ * PU-table indices (including owners of nested lexical scopes). No scope activation or traversal occurs. Local copies include
+ * only qualified bindings, never claim ambiguous historical shared rows, and
+ * preserve pending declarations and public order. Invalid owner/null identities return
+ * FALSE before mutation. Callers validate their physical source/destination ST
+ * maps; compiler tables own copied strings/rows, and bounded scratch is local.
+ */
+extern BOOL ST_tensor_copy_metadata(ST_IDX source, PU_IDX source_owner,
+                                   ST_IDX destination, PU_IDX destination_owner);
 
 /* Compatibility wrappers for the pre-TensorDescriptorIR naming. */
 extern void TY_tensor_declare_metadata (TY_IDX ty, const char *key);
