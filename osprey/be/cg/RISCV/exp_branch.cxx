@@ -6,6 +6,7 @@
 #include "config.h"
 #include "errors.h"
 #include "cgexp.h"
+#include "symtab.h"
 #include "cgexp_internals.h"
 #include "expand_riscv.h"
 #include "op.h"
@@ -151,9 +152,16 @@ void Expand_Branch(TN *target, TN *first, TN *second, VARIANT variant, OPS *ops)
   Build_OP(branch_on_zero ? TOP_beq : TOP_bne, predicate, Zero_TN, target, ops);
 }
 
-// Preserve the return-address dependency until common CG emits the block.
+// Shared CG owns all exits and frame teardown. Only ordinary returns consume
+// the link TN. A handler resumes from the EPC for its declared privilege.
 void Exp_Return(TN *return_address, OPS *ops)
 {
+  const UINT64 mode = Get_Current_PU().flags & RISCV_INTERRUPT_MASK;
+  switch (mode) {
+  case RISCV_INTERRUPT_MACHINE:    Build_OP(TOP_mret, ops); return;
+  case RISCV_INTERRUPT_SUPERVISOR: Build_OP(TOP_sret, ops); return;
+  case RISCV_INTERRUPT_USER:       Build_OP(TOP_uret, ops); return;
+  }
   FmtAssert(return_address != NULL, ("RV64 return requires the return address TN"));
   Build_OP(TOP_ret, return_address, ops);
 }

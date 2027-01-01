@@ -23,7 +23,8 @@ int main()
                     RV64_LINK_TRANSFERS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("cond"), RV64_BRANCH(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("jump"), TOP_jal, TOP_UNDEFINED);
-  Instruction_Group(ISA_Property_Create("ijump"), TOP_jalr, TOP_ret, TOP_UNDEFINED);
+  Instruction_Group(ISA_Property_Create("ijump"), TOP_jalr, TOP_ret,
+                    RV64_TRAP_RETURNS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("iadd"), TOP_add, TOP_addw, TOP_addi, TOP_addiw, TOP_addi_pcrel, TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("same_res"), XCVALU_NORMALIZE_REGISTER(CORE_V_TOP)
                     XCVMAC_REGISTER(CORE_V_TOP) XCVMAC_ACCUMULATE_IMMEDIATE(CORE_V_TOP)

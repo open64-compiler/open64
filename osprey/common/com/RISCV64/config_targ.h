@@ -6,6 +6,13 @@
 
 #include "mtypes.h"
 
+// Two unused PU flag bits carry the interrupt calling convention across
+// the existing mapped PU table. Zero preserves the ordinary return ABI.
+#define RISCV_INTERRUPT_MACHINE     0x0040000000000000ULL
+#define RISCV_INTERRUPT_SUPERVISOR  0x0080000000000000ULL
+#define RISCV_INTERRUPT_USER        (RISCV_INTERRUPT_MACHINE | RISCV_INTERRUPT_SUPERVISOR)
+#define RISCV_INTERRUPT_MASK        RISCV_INTERRUPT_USER
+
 #ifdef __cplusplus
 extern "C" {
 #endif

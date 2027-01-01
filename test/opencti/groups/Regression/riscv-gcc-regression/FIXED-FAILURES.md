@@ -22,6 +22,26 @@ from acceptance of the original program.
 
 ## Verified fixes
 
+### RISC-V scalar interrupt diagnostics and returns at `-O0`
+
+OpenCTI passed 94/94 on RV64GC/LP64D and the existing scalar control profiles.
+The six interrupt cases use GCC 14.3.0 as reference. A raw compile-only pass
+on either invalid fixture previously hid a missed diagnostic. Both are now
+expected rejections. The frozen baseline and the previous campaign remain historical.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `interrupt-5.c` compiled functions with a result, parameters, or both `interrupt` and `naked`. | Clang dropped invalid attributes after issuing warnings. WHIRL admission missed the invalid signatures and incompatible combination. | Check Clang's typed diagnostics and function attributes before lowering. Both compilers emit three errors and one warning for the unsupported mode. Open64 publishes neither WHIRL nor assembly. |
+| `interrupt-conflict-mode.c` accepted a machine definition after a user prototype. | Clang 23 discarded the user attribute, losing the previous mode. | Recover GCC user mode and compare modes along the function's redeclaration chain. Both compilers emit the required error. Both negative cases also reject with warnings disabled. |
+| Valid handlers returned through the normal link register. The frame setup uses a scratch register that can be live at interruption. | Handler privilege did not reach shared CG. Ordinary calls permit the caller to lose temporary registers. | Carry the mode in two existing PU flag bits. Reuse shared frame handling and the target entry and exit hooks to preserve integer caller state. Compare assembled words with GCC for `interrupt-1.c` and `interrupt-{m,s,u}mode.c`. Default and machine use `30200073`, supervisor uses `10200073`, and legacy user uses `00200073`. |
+
+LLVM no longer accepts the legacy URET mnemonic. Open64 emits its instruction
+encoding through `.insn` and the reference uses GNU as. Object inspection
+qualifies code generation for these handlers. Privileged execution, nested
+interrupts and floating-point context preservation need separate validation.
+The 88 existing controls passed. The fixtures use the shared exit path and the
+RISC-V target tables. Vector coverage stays deferred.
+
 ### Scalar T-Head profiles at `-O0`
 
 All 27 original driver fixtures now compile and assemble with their requested profiles. The two RV64 cases below also have RV32 controls. The earlier tables record the original results.

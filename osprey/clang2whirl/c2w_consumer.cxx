@@ -40,6 +40,7 @@
 #include "clang/Basic/TargetInfo.h"
 #if LLVM_VERSION_MAJOR >= 19
 #include "clang/Basic/TargetBuiltins.h"
+#include "clang/Basic/DiagnosticSema.h"
 #include "c2w_rvv_check.h"
 #endif
 #endif
@@ -47,6 +48,110 @@
 namespace wgen {
 
 #ifdef TARG_RISCV64
+#if LLVM_VERSION_MAJOR >= 23
+// Clang discards invalid interrupt signatures and the GCC user mode before
+// AST consumers run. Observe its typed diagnostics while parsing this TU.
+// Other targets and unrelated warnings retain the original diagnostic client.
+class RISCV_INTERRUPT_DIAGNOSTICS : public clang::ForwardingDiagnosticConsumer {
+  DiagnosticsEngine &_diags;
+  std::unique_ptr<DiagnosticConsumer> _owner;
+  DiagnosticConsumer *_client;
+  SmallVector<SourceLocation, 4> _users;
+  bool _quiet_attribute;
+  SmallVector<std::pair<SourceLocation, bool>, 4> _invalid;
+
+public:
+  // Borrow the engine for this consumer's lifetime, retaining client ownership.
+  explicit RISCV_INTERRUPT_DIAGNOSTICS(DiagnosticsEngine &diags)
+    : ForwardingDiagnosticConsumer(*diags.getClient()), _diags(diags),
+      _owner(diags.takeClient()), _client(diags.getClient()) {
+    // These are ABI facts even under -w. Keep Clang's typed events visible
+    // to this adapter when it would otherwise discard the diagnostic.
+    _quiet_attribute = diags.isIgnored(diag::warn_attribute_type_not_supported, SourceLocation());
+    for (unsigned id : {diag::warn_attribute_type_not_supported,
+                        diag::warn_interrupt_signal_attribute_invalid}) {
+      if (diags.isIgnored(id, SourceLocation()))
+        diags.setSeverity(id, diag::Severity::Remark, SourceLocation());
+    }
+    _diags.setClient(this, false);
+  }
+
+  // Return the original client before Clang ends source processing.
+  ~RISCV_INTERRUPT_DIAGNOSTICS() override {
+    _diags.setClient(_client, _owner.release() != nullptr);
+  }
+
+  // Capture only RISC-V interrupt facts that have no corresponding AST node.
+  void HandleDiagnostic(DiagnosticsEngine::Level level, const Diagnostic &info) override {
+    if (info.getID() == diag::warn_interrupt_signal_attribute_invalid &&
+        info.getRawArg(0) == 2 && info.getRawArg(1) == 0) {
+      _invalid.emplace_back(info.getLocation(), info.getRawArg(2) != 0);
+      return;
+    }
+    if (info.getID() == diag::warn_attribute_type_not_supported &&
+        info.getArgKind(0) == DiagnosticsEngine::ak_attr_info &&
+        info.getArgKind(1) == DiagnosticsEngine::ak_std_string) {
+      const auto *attr = reinterpret_cast<const AttributeCommonInfo *>(info.getRawArg(0));
+      if (attr->getAttrName()->getName() == "interrupt" &&
+          info.getArgStdStr(1) == "\"user\"") {
+        _users.push_back(info.getLocation());
+        return;
+      }
+    }
+    if (_quiet_attribute && info.getID() == diag::warn_attribute_type_not_supported &&
+        level == DiagnosticsEngine::Remark)
+      return;
+    ForwardingDiagnosticConsumer::HandleDiagnostic(level, info);
+  }
+
+  // Validate redeclarations before lowering. An empty implicit mode list is
+  // reserved for GCC user mode. Clang supplies machine for a bare interrupt.
+  void Check(FunctionDecl *fn) {
+    for (auto invalid : _invalid) {
+      unsigned id = _diags.getCustomDiagID(DiagnosticsEngine::Error,
+          "'interrupt' function %select{cannot have arguments|cannot return a value}0");
+      _diags.Report(invalid.first, id) << unsigned(invalid.second);
+    }
+    _invalid.clear();
+    SourceManager &sm = _diags.getSourceManager();
+    for (auto loc : _users) {
+      if (sm.isPointWithin(loc, fn->getBeginLoc(), fn->getEndLoc())) {
+        fn->addAttr(RISCVInterruptAttr::CreateImplicit(fn->getASTContext(), nullptr, 0,
+                                                       SourceRange(loc)));
+      }
+    }
+    _users.clear();
+    const RISCVInterruptAttr *mode = nullptr;
+    for (const FunctionDecl *decl : fn->redecls()) {
+      for (const auto *attr : decl->specific_attrs<RISCVInterruptAttr>()) {
+        if (mode && !std::equal(attr->interrupt_begin(), attr->interrupt_end(),
+                                mode->interrupt_begin(), mode->interrupt_end())) {
+          _diags.Report(fn->getLocation(), _diags.getCustomDiagID(DiagnosticsEngine::Error,
+              "'interrupt' function cannot have different interrupt type"));
+          return;
+        }
+        mode = attr;
+      }
+    }
+    if (!mode) return;
+    if (!fn->getReturnType()->isVoidType() || fn->getNumParams() || fn->isVariadic()) {
+      _diags.Report(fn->getLocation(), _diags.getCustomDiagID(DiagnosticsEngine::Error,
+          "interrupt handler requires a void result and no arguments"));
+    }
+    if (fn->hasAttr<NakedAttr>()) {
+      _diags.Report(fn->getLocation(), _diags.getCustomDiagID(DiagnosticsEngine::Error,
+          "function attributes 'interrupt' and 'naked' are mutually exclusive"));
+    }
+    if (mode->interrupt_size() > 1 ||
+        (mode->interrupt_size() && *mode->interrupt_begin() != RISCVInterruptAttr::machine &&
+         *mode->interrupt_begin() != RISCVInterruptAttr::supervisor)) {
+      _diags.Report(fn->getLocation(), _diags.getCustomDiagID(DiagnosticsEngine::Error,
+          "unsupported RISC-V interrupt mode"));
+    }
+  }
+};
+#endif
+
 // The frontend alias has a prototype for Sema but no linkable function.
 // Diagnose function-value uses while keeping direct builtin calls legal.
 class RV32_EVENT_LOAD_CHECKER : public RecursiveASTVisitor<RV32_EVENT_LOAD_CHECKER> {
@@ -1111,6 +1216,10 @@ void
 WhirlGenConsumer::Initialize(ASTContext &Context) {
   TRACE_FUNC();
   Builder.SetContext(&Context);
+#if defined(TARG_RISCV64) && LLVM_VERSION_MAJOR >= 23
+  if (Context.getTargetInfo().getTriple().isRISCV())
+    _interrupt_diags.reset(new RISCV_INTERRUPT_DIAGNOSTICS(Builder.DiagEngine()));
+#endif
   auto pending = llvm::sys::fs::TempFile::create(OutFile + ".%%%%%%");
   if (!pending) {
     DiagnosticsEngine &diags = Builder.DiagEngine();
@@ -1129,6 +1238,14 @@ WhirlGenConsumer::Initialize(ASTContext &Context) {
 bool
 WhirlGenConsumer::HandleTopLevelDecl(DeclGroupRef D) {
   TRACE_FUNC();
+#if defined(TARG_RISCV64) && LLVM_VERSION_MAJOR >= 23
+  // Continue checking later declarations after a diagnostic, but never
+  // translate a rejected declaration into the staged WHIRL image.
+  if (_interrupt_diags) {
+    for (Decl *decl : D)
+      if (auto *fn = dyn_cast<FunctionDecl>(decl)) _interrupt_diags->Check(fn);
+  }
+#endif
   if (!_pending_output || Builder.DiagEngine().hasErrorOccurred())
     return true;
 #ifdef TARG_RISCV64
