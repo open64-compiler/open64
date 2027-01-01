@@ -1832,6 +1832,7 @@ static struct {
   BB *block;
   BOOL remembered;
   BOOL established;
+  INT64 outer_bytes;  // Target saves outside the shared local allocation.
 } frame;
 
 // Translate an allocated TN using the same target ABI as the save rule.
@@ -1881,6 +1882,7 @@ static void Begin_Asm_Frame(INT64 length)
   }
   frame.file = Asm_File;
   frame.length = length;
+  frame.outer_bytes = 0;
   frame.block = NULL;
   frame.established = FALSE;
   frame.remembered = FALSE;
@@ -1934,10 +1936,20 @@ static void Asm_Cfi_After_Op(OP *op)
   if (!frame.file || !OP_bb(op)) return;
   FILE *file = frame.file;
   BB *bb = OP_bb(op);
+#ifdef CGEMIT_HAS_FRAME_HELPER_CFI
+  // Keep the outer save area in the CFA through local frame teardown.
+  const INT extra = CGEMIT_Frame_Helper_CFI(file, op);
+  if (extra) {
+    frame.outer_bytes = extra;
+    frame.length += extra;
+    return;
+  }
+#endif
   // A single-block PU owns both annotations. The epilogue restores
   // the incoming SP and must never be counted as another allocation.
   if (BB_exit(bb) && op == BB_exit_sp_adj_op(bb)) {
-    fprintf(file, "\t.cfi_def_cfa %d, 0\n", Column(SP_TN));
+    fprintf(file, "\t.cfi_def_cfa %d, %lld\n", Column(SP_TN),
+            (long long)frame.outer_bytes);
   } else if (BB_entry(bb) && !frame.established) {
     if (OP_Defs_TN(op, SP_TN))
       fprintf(file, "\t.cfi_def_cfa %d, %lld\n", Column(SP_TN), (long long)frame.length);

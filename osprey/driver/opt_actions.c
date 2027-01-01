@@ -465,6 +465,14 @@ static RV64_SCALAR_ALIGNMENT riscv_scalar_alignment = RV64_SCALAR_ALIGN_DEFAULT;
 static boolean riscv_zihintntl;
 static const char *riscv_gc_feature;
 static boolean riscv_fast_align;
+static boolean riscv_save_restore;
+
+/* Keep the final spelling until ISA, ABI and frame options are known. */
+void
+Set_RISCV_Save_Restore(boolean enable)
+{
+  riscv_save_restore = enable;
+}
 
 /* Additional positive ISA features are orthogonal to the phase ISA.
  * Entries carry Clang target features or versioned predefines for scalar
@@ -1230,6 +1238,9 @@ Check_Target ( void )
   const char *feature = RISCV_Profile_Feature(0);
   if (feature && strcmp(feature, "+zihintpause") == 0)
     add_option_seen(add_string_option(O_TARG_, "zihintpause=on"));
+  /* A mandatory frame pointer needs the normal inline prologue. */
+  if (riscv_save_restore && fomit_fp == 1)
+    add_option_seen(add_string_option(O_CG_, "save_restore=on"));
   const char *alignment = RISCV_Scalar_Alignment_Flag();
   if (alignment != NULL) {
     add_option_seen(add_string_option(O_CG_, strcmp(alignment, "-mno-strict-align") == 0

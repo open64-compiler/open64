@@ -53,6 +53,11 @@ int main()
                          RV64_CALL_INDIRECT(RV64_PACK) RV64_PCREL_LO(RV64_PACK)
                          RV32_PCREL_LOAD(RV64_PACK) XCVELW_OPS(CORE_V_PACK) TOP_UNDEFINED);
 
+  // Assembly-only helper references have no standalone object encoding.
+  format = ISA_Pack_Type_Create("frame helper");
+  Operand(0, 0, 20, 4);
+  Instruction_Pack_Group(format, RV64_FRAME_HELPERS(RV64_PACK) TOP_UNDEFINED);
+
   format = ISA_Pack_Type_Create("return");
   Operand(0, 0, 15, 5);
   Instruction_Pack_Group(format, RV64_RETURN(RV64_PACK) TOP_UNDEFINED);

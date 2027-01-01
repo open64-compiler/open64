@@ -186,6 +186,7 @@ extern void toggle (int *obj, int value);
 /* Verify that the target selection is consistent and set defaults: */
 extern void Check_Target ( void );
 #ifdef TARG_RISCV64
+extern void Set_RISCV_Save_Restore(boolean enable);
 extern void Set_RISCV_Scalar_Alignment(boolean strict);
 extern const char *RISCV_Scalar_Alignment_Flag(void);
 extern char *RISCV_ABI_Option(void);

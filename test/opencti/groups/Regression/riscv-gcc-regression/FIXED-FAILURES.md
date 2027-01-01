@@ -22,12 +22,45 @@ from acceptance of the original program.
 
 ## Verified fixes
 
+### RV64 integer save/restore helpers at `-O0`
+
+The upstream `save-restore-1.c` run fixture is enrolled in
+`Regression/Open64/RISCVScalarProfiles` with its original source hash and
+`-msave-restore -fomit-frame-pointer` on RV64GC/LP64D. GCC 14.3.0 is the
+reference. These focused results supplement the frozen compile-only campaign.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| The driver warned about `-msave-restore`. The original runtime pass used an inline frame. | The driver lacked both option spellings. The generic temporary estimate selected a frame pointer in `s0` even for a fixed SP-relative frame. | The driver honors the final enable/disable choice and explicit frame-pointer omission. Shared CG delegates eligible saves through the target entry/exit hooks. Like GCC, `f` links through `t0` to `__riscv_save_1` and tails to `__riscv_restore_1`. The helper relocations are present. QEMU verified that the caller recovered its original `s0` across the nested call. |
+| Larger clobber sets initially saved registers twice. | Shared entry/exit expansion recognized helper ownership, but the local allocator also generated inline spills. | Both paths now query the same ownership decision. Prefixes 0, 1, 2 and 12 matched GCC. The two-register and full-prefix controls verified that helper-owned saves and reloads disappeared from `f`. Sparse saves and the ninth stack argument retained inline protection in the affected caller. GCC chose a helper for the stack-argument caller. Both preserved the result. |
+| Initial unwind rows lost the outer save area when the local frame was released. | Shared CG counted only its own SP adjustment. | Keep the helper area in the shared CFA until the restore tail. In `f` the CFA offset goes from 16 to 32 and back to 16, with `ra` at CFA−8 and `s0` at CFA−16. The tests checked assembly, relocations and execution. Throwing across a helper was outside this run. |
+
+Shared `calls.cxx` owns the save list, local allocation and all ordinary spills.
+The SimpLight and MIPS counterparts are `EETARG_Fixup_Entry_Code`,
+`EETARG_Save_Extra_Callee_Tns` and `EETARG_Restore_Extra_Callee_Tns` in
+their respective `entry_exit_targ.cxx` files. Both retain the default inline
+strategy. RISC-V supplies the ABI register order, helper count, link through
+`t0`, restore tail and unwind offsets. Frames with incoming FP-relative slots,
+dynamic allocation, exception scopes, interrupts, or global register allocation
+retain inline saves. The two helper symbols are provided by the target runtime.
+
+OpenCTI passed **21/21** on the final build. One checked-in fixture enrollment,
+a 16-case matrix including the fixture again and 15 controls, and four alignment
+regressions ran through the script driver. QEMU exited zero on **21/21 Open64**
+and **21/21 GCC** programs using the same static reference runtime. Four of the
+runs per compiler were supplemental alignment probes. Vectors stayed deferred.
+
+Evidence includes `summary.csv`, `enrolled/results.txt`, `implementation.diff`,
+`enrolled/save-restore-1/save-restore-1.T`, the matching CG trace, GCC and
+Open64 objects, disassembly and individual QEMU command receipts at
+`artifacts/review/riscv/shared-cg/save-restore-o0/sha256-c23659443e7bacda186766ca4bae993add7c5414e3ffbaf4f0d90122c5faf215/`.
+
 ### RISC-V scalar assembly attributes at `-O0`
 
 On RV64GC/LP64D, all five original profiles and three strict-alignment
 controls passed OpenCTI. QEMU exited zero for 8/8 Open64 and 8/8 GCC 14.3.0
-executables. Only `save-restore-1.c` requires execution. Its separate
-`-msave-restore` warning persists. The original frozen comparison is unchanged.
+executables. Only `save-restore-1.c` requires execution. Its original
+`-msave-restore` warning was resolved in the helper replay above. The original frozen comparison is unchanged.
 
 | Symptom | Root cause | Resolution and verification |
 | --- | --- | --- |
@@ -58,7 +91,7 @@ compiled with the requested options.
 | `predef-align-4.c` and `predef-align-6.c` pass | Both check the slow misalignment macro and exclude fast and avoid. | Both compilers passed with `-mtune=rocket`, including the second case with `-mno-strict-align`. Open64 CG warned that it did not recognize `strict_align=off` on the second case. The macro check covers the frontend. |
 | `attribute-1.c` fails its assembly scan | With `-mriscv-attribute`, the shared CG assembly output omits `.attribute arch`. | GCC emits the directive. Open64 passes the macro checks but failed the scan before the fix above. Inspect the compiler assembly before the assembler can infer an ISA from `-march`. |
 | `attribute-5.c` fails its assembly scan | With `-mriscv-attribute -mno-strict-align`, CG warns about `strict_align=off` and emits no `.attribute unaligned_access, 1`. | GCC emits the directive and the object carries the tag. Open64 lacks both. The subsequent file attribute fix above closes this gap. |
-| `save-restore-1.c` preserves `s0` under QEMU | With `-msave-restore -fomit-frame-pointer`, GCC calls save/restore helpers. Open64 warns that `-msave-restore` is unknown and uses an inline frame with `x8` as frame pointer. | Both executables exited zero after the callee clobbered `s0` and the caller checked `0x12345678`. The run verifies register preservation. Helper selection remains unsupported. |
+| `save-restore-1.c` preserves `s0` under QEMU | With `-msave-restore -fomit-frame-pointer`, GCC calls save/restore helpers. Open64 warns that `-msave-restore` is unknown and uses an inline frame with `x8` as frame pointer. | Both executables exited zero after the callee clobbered `s0` and the caller checked `0x12345678`. The run verifies register preservation. See the later helper qualification above. |
 
 QEMU 7.2.22 exited zero for all five Open64 and five GCC executables.
 Only `save-restore-1.c` requests execution. The four supplemental runs include
