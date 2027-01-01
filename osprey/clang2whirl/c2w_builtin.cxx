@@ -1446,6 +1446,10 @@ WhirlExprBuilder::Convert_RV64_Compatibility_Builtin(const CallExpr *expr,
                                            const FunctionDecl *decl, BOOL retv)
 {
   const llvm::StringRef name = decl->getName();
+  // Like a cache operation, the spin hint must reach shared intrinsic
+  // expansion even for a discarded void expression on the base ISA.
+  if (name == "__builtin_riscv_pause" && expr->getNumArgs() == 0)
+    return GenerateIntrinsic(expr, MTYPE_To_TY(MTYPE_V), INTRN_RISCV_PAUSE, FALSE, FALSE);
   if (name == "__builtin_apply")
     return Convert_RV64_Apply(expr, retv);
   Result corev = Convert_CORE_V_Builtin(expr, decl, retv);

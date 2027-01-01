@@ -22,6 +22,31 @@ from acceptance of the original program.
 
 ## Verified fixes
 
+### Scalar Zihintpause at `-O0`
+
+The three original GCC sources cover four compile profiles. OpenCTI passed
+98/98 including 94 scalar controls. GCC 14.3.0 supplied the reference assembly
+and objects. These are separate, source-qualified checks. Frozen campaign
+verdicts retain their original options.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `zihintpause-1.c` and `zihintpause-2.c` stopped at `-march`. | The scalar driver did not admit Zihintpause on RV64I/LP64 or RV32I/ILP32. | Use the existing feature-group parser and Clang feature forwarding. Tell CG when it can print `pause`. Both profiles match GCC's single mnemonic and encoding. Both versioned 2p0 spellings pass and both misspelled suffix controls are rejected. |
+| `zihintpause-noarch.c` compiled with an external call to `riscv_pause` on both widths. | The mapper treated the discarded void builtin as a normal function. Object creation allowed an unresolved reference. | Use the shared side-effecting WHIRL intrinsic call path. RISC-V selects a fixed hint, using `.insn 4, 0x0100000f` on base I. Both widths assemble with the base ISA. All four cases have one hint, no external calls, no call relocations and no undefined symbols. |
+
+Shared CG dispatches the same zero-operand `RISCV_PAUSE` on every profile
+through `Exp_Intrinsic_Call`, the hook also used by SimpLight and MIPS.
+Target instruction properties preserve the hint without adding memory ordering.
+The Fortran runtime PAUSE operation keeps its existing meaning. GCC and
+Open64 each emitted the word `0x0100000f` (bytes `0f 00 00 01`) once at
+offset `0x10` in all four objects. Separate double-hint probes retained two
+instructions in each profile. All eight GCC and Open64 QEMU runs returned
+zero. These runs test execution and return. Hardware spin-loop timing is
+outside the check. Vector work remains deferred.
+
+The per-case summary, before/after WHIRL, CG traces, objects, command logs and
+checksums are retained under `artifacts/review/riscv/shared-cg/pause-o0/sha256-69a8d0f0baafe5fd46cb0970edd314f13ed37eacc7da4416a04ac59b8d868c13/summary.csv`.
+
 ### RISC-V scalar interrupt diagnostics and returns at `-O0`
 
 OpenCTI passed 94/94 on RV64GC/LP64D and the existing scalar control profiles.

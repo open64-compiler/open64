@@ -59,7 +59,10 @@
 #define RV64_JR(X) X(jalr, 0x00000067)
 // Trap returns read the privileged EPC, not the integer link register.
 #define RV64_TRAP_RETURNS(X) X(mret, 0x30200073) X(sret, 0x10200073) X(uret, 0x00200073)
-#define RV64_FIXED(X) X(nop, 0x00000013) X(ecall, 0x00000073) X(ebreak, 0x00100073) \
+// PAUSE remains a legal HINT on base I. Both assembler forms encode
+// FENCE W,0 with zero source and destination registers.
+#define RV64_PAUSE(X) X(pause, 0x0100000f) X(pause_raw, 0x0100000f)
+#define RV64_FIXED(X) RV64_PAUSE(X) X(nop, 0x00000013) X(ecall, 0x00000073) X(ebreak, 0x00100073) \
   RV64_TRAP_RETURNS(X)
 
 #define RV64_REAL_OPS(X) \

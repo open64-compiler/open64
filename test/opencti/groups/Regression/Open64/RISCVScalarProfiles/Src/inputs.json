@@ -1048,5 +1048,57 @@
     "errors": [],
     "scans": {},
     "trap_return": "uret"
+  },
+  "zihintpause-1": {
+    "source": "zihintpause-1.c",
+    "sha256": "c0b11a79fe3fb7a592d3da07f58c6409af6f336cd6b4736fa53faeb4977415b0",
+    "options": [
+      "-march=rv64i_zihintpause",
+      "-mabi=lp64"
+    ],
+    "errors": [],
+    "scans": {
+      "pause": 1
+    },
+    "pause_hint": true
+  },
+  "zihintpause-2": {
+    "source": "zihintpause-2.c",
+    "sha256": "0504d5c63c37accb46ad4ff5efba1a5f9ca5c3609739d3db4e1f93331438e7b0",
+    "options": [
+      "-march=rv32i_zihintpause",
+      "-mabi=ilp32"
+    ],
+    "errors": [],
+    "scans": {
+      "pause": 1
+    },
+    "pause_hint": true
+  },
+  "zihintpause-noarch": {
+    "source": "zihintpause-noarch.c",
+    "sha256": "5c0dcecedcff6977593d3fe5327008313f6d363bcd627285a269d857a8ccdf82",
+    "options": [
+      "-march=rv64i",
+      "-mabi=lp64"
+    ],
+    "errors": [],
+    "scans": {
+      "pause": 0
+    },
+    "pause_hint": true
+  },
+  "zihintpause-noarch-rv32": {
+    "source": "zihintpause-noarch.c",
+    "sha256": "5c0dcecedcff6977593d3fe5327008313f6d363bcd627285a269d857a8ccdf82",
+    "options": [
+      "-march=rv32i",
+      "-mabi=ilp32"
+    ],
+    "errors": [],
+    "scans": {
+      "pause": 0
+    },
+    "pause_hint": true
   }
 }

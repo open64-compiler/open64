@@ -22,6 +22,7 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_lw_pcrel: return "lw";
     case TOP_jalr_call:
     case TOP_ret: return "jalr";
+    case TOP_pause_raw: return ".insn 4, 0x0100000f";
     // LLVM dropped the legacy URET mnemonic. Keep the instruction in .text.
     case TOP_uret: return ".insn 4, 0x00200073 # uret";
 #define RV64_AMO_ASM(op, width) \

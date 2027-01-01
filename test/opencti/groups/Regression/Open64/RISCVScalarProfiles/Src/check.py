@@ -144,6 +144,31 @@ def check_handler_return(folder, label, expected):
             assert loads and saves[0] == loads[-1], (reg, saves, loads)
 
 
+def check_pause(folder, label, mnemonic):
+    """Check the actual base-I instruction stream, including unresolved calls."""
+    assembly = (folder / (label + ".s")).read_text()
+    # Open64 interleaves the source, including the builtin and dg scans.
+    assembly = "\n".join(line.partition("#")[0] for line in assembly.splitlines())
+    assert assembly.count("0x0100000f") == int(not mnemonic), (label, assembly)
+    assert "riscv_pause" not in assembly, (label, assembly)
+    # Base I has four-byte instructions. Scan little-endian .text directly:
+    # the decoder may call this HINT either PAUSE or FENCE W,0.
+    text = label + ".text"
+    run(folder, label + "-text", [tool("llvm-objcopy"), "-O", "binary",
+        "--only-section=.text", label + ".o", text])
+    raw = (folder / text).read_bytes()
+    assert raw and len(raw) % 4 == 0, (label, raw.hex())
+    words = [int.from_bytes(raw[n:n + 4], "little") for n in range(0, len(raw), 4)]
+    assert words.count(0x0100000f) == 1, (label, words)
+    # A leaf may return via JALR x0,0(ra), but must never write a link.
+    assert all(word & 0x7f not in (0x6f, 0x67) or word == 0x00008067
+               for word in words), (label, words)
+    undefined, _ = run(folder, label + "-undefined", [tool("llvm-nm"), "-u", label + ".o"])
+    assert not undefined.strip(), (label, undefined)
+    elf = (folder / (label + "-elf.stdout")).read_text()
+    assert "R_RISCV_CALL" not in elf and "R_RISCV_JAL" not in elf, elf
+
+
 def main():
     case = Path(sys.argv[1])
     spec = json.loads(Path("inputs.json").read_text())[case.stem]
@@ -198,8 +223,12 @@ def main():
         whirl = (folder/(stem+".T")).read_text()
         if stem.startswith("pr114639") or spec.get("run_apply"):
             assert all(op in whirl for op in ("ALLOCA", "DEALLOCA", "ICALL"))
+        if spec.get("pause_hint"):
+            assert len(re.findall(r"(?m)^\s*VINTRINSIC_CALL .*\bRISCV_PAUSE\b", whirl)) == 1, whirl
         for label in ("gcc", "open64"):
             assemble(folder, label, target, abi, "-misa-spec=2.2" in flags)
+            if spec.get("pause_hint"):
+                check_pause(folder, label, "zihintpause" in target)
             if "trap_return" in spec:
                 check_handler_return(folder, label, spec["trap_return"])
             lines = (folder/(label+".s")).read_text().splitlines()
