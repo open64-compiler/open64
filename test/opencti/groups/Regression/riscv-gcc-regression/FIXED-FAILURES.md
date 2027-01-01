@@ -2323,3 +2323,26 @@ integer-only reduction with loop fission and unswitching enabled. The
 three RV64GC cases recovered by the FP budget change still pass. This is a
 focused compile-only run. Vectors remain deferred. The MIPS and SL LNO paths
 use the same register and loop transformation source files.
+
+### RV32 scalar CORE-V checker, ILP32, `-O0` through `-O3`
+
+| Symptom | Root cause | Resolution |
+| --- | --- | --- |
+| Eight ALU warning fixtures failed instruction comparison after a shift narrowed from 65536 to zero. | The checker required a nonempty GCC opcode list. The optimized reference uses plain arithmetic, including an extra one in four rounded forms at zero shift. | Require the pinned conversion warning at its source line, object validation and independent word checks. Zero shift has zero rounding bias. With inputs 5 and 3 the rounded add and subtract must produce 8 and 2. A deliberately added bias failed the check. |
+| The combined ALU test reported eight extra operations. | Unconditional GCC equality applied four zero-shift and four extension checks even when the fixture excluded them. | Validate both assemblies against 46 active scans at `-O0` and 38 at each optimized level. Retain the immediate, count and disassembly checks. Exercise signed and unsigned operations with shifts 0, 1, 7 and 31 and byte and halfword boundaries. |
+| The MAC and MSU warning tests reported six extra operations each. | GCC folded each constant product. The checker treated that choice as a required instruction sequence. | Verify all six narrowing warnings per fixture. Compare each accumulator store modulo 2^32 against independent multiplication and addition or subtraction. The signed return sum can overflow. |
+
+OpenCTI passed 11/11 at each level (44/44) and 27/27 other scalar unit
+controls at `-O0` using PR #325. The GCC RV32 reference is 14.3.0.
+The existing default remains `-O0`. Set `OPEN64_CORE_V_OPT` to select
+a level for both compilers. The 11 profiles need `OPEN64_QEMU_RISCV32`,
+Clang and LLD in the configured LLVM toolchain. Original objects raised
+SIGILL on all 44 probes. Separate scalar expansions passed 432 observed
+words per level in QEMU, 1,728 total. Native XCValu/XCVmac execution
+and the GCC zero-shift discrepancy still require an extension-capable
+runner. Eight negative controls were rejected. This corrects the checker
+verdicts recorded earlier and leaves the frozen compile screen intact.
+
+Evidence under the primary checkout:
+
+`artifacts/review/riscv/shared-cg/corev-scalar-checks/sha256-1f89f78338151a7d8e2ea8e1e16c4a3ee3fa6c503cb6e04938ec79a5de9abcd9/matrix.csv`

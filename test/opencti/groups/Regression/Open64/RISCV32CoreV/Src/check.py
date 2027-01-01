@@ -1,4 +1,4 @@
-"""Compare RV32 scalar CORE-V assembly and diagnostics at -O0 against GCC."""
+"""Compare RV32 scalar CORE-V assembly and diagnostics against pinned GCC test contracts."""
 import collections
 import hashlib
 import json
@@ -40,6 +40,65 @@ def signature(path):
         immediate = operand if re.fullmatch(r"-?\d+", operand) else None
         forms[mnemonic, immediate] += 1
     return forms
+
+
+def active_scans(data, level):
+    """Decode only the scalar fixture's counted forms and no-opts selectors.
+
+    The pinned input uses register alternatives and an optional trailing decimal
+    immediate. Compare those fields independently of ABI versus numeric names.
+    Reject unknown selectors rather than silently dropping coverage.
+    """
+    counts = collections.Counter()
+    excluded = set()
+    for line in data.decode().splitlines():
+        if "dg-final" not in line:
+            continue
+        scan = re.search(r'scan-assembler-times "([^"]+)" (\d+)(.*)', line)
+        assert scan, line
+        pattern, count, selector = scan.groups()
+        # Separate mnemonic-only scans from immediate forms. Reject selectors
+        # outside this small grammar instead of treating them as unconditional.
+        mnemonic, tab, operands = pattern.partition(r"\t")
+        opcode = mnemonic.replace(chr(92), "")
+        assert tab and re.fullmatch(r"cv\.\w+", opcode), line
+        immediate = re.search(r",(\d+)$", operands)
+        assert not operands or immediate, line
+        key = (opcode, immediate[1] if immediate else None)
+        disabled = re.findall(r'no-opts "([^"]+)"', selector)
+        rest = re.sub(r'no-opts "[^"]+"', "", selector)
+        assert re.sub(r"[{}*/\s]", "", rest) == ("target" if disabled else ""), line
+        assert key not in counts and key not in excluded, key
+        if level in disabled:
+            excluded.add(key)
+        else:
+            counts[key] = int(count)
+    return counts, excluded
+
+
+def verify_forms(data, level, reference, output, warnings, arithmetic):
+    """Enforce active scans on both outputs and retain the O0 selection gate.
+
+    Only manifest entries with a separate value oracle may vary selection at
+    optimized levels. Other inputs retain the existing nonempty comparison.
+    """
+    if arithmetic:
+        counts, excluded = active_scans(data, level)
+        if counts:
+            for compiler, actual in (("gcc", reference), ("open64", output)):
+                active = collections.Counter({k: v for k, v in actual.items() if k not in excluded})
+                assert active == counts, (compiler, counts - active, active - counts)
+        else:
+            # In conversion-only fixtures the successful compilation and
+            # pinned conversion diagnostics carry the contract, even when
+            # constant folding leaves an empty instruction signature.
+            assert warnings and all(item[1] == "warning" for item in warnings)
+            assert not excluded and arithmetic != "combined", "missing positive scan"
+        if level != "-O0":
+            return
+    assert reference and output == reference, {
+        "missing": reference - output, "extra": output - reference
+    }
 
 
 def verify_event_loads(assembly, functions):
@@ -101,7 +160,9 @@ def match_diagnostics(source, stderr, expectations, clang, conversion_destinatio
 
 
 def main():
-    """Use the pinned original source and verify the compiler's normal phase path."""
+    """Verify pinned source, diagnostics, CG artifacts and enrolled value probes."""
+    if not __debug__:
+        raise RuntimeError("OpenCTI requires Python assertions enabled")
     case = Path(sys.argv[1])
     name = case.read_text().strip()
     profiles = json.loads(Path("inputs.json").read_text())
@@ -123,7 +184,12 @@ def main():
     stem = source.stem
     phase = Path(os.environ["OPEN64_RV32_PHASE_DIR"])
     llvm = Path(os.environ["OPEN64_RV32_LLVM_BIN"])
-    flags = [*spec["options"], "-O0", "-ffreestanding", *spec.get("extra_flags", [])]
+    # Select one shared optimization level for both invocations. Keep the
+    # existing default for normal enrollment and record it in the commands.
+    level = os.environ.get("OPEN64_CORE_V_OPT", "-O0")
+    if level not in ("-O0", "-O1", "-O2", "-O3"):
+        raise ValueError(level)
+    flags = [*spec["options"], level, "-ffreestanding", *spec.get("extra_flags", [])]
     gcc = run(folder, "gcc", [os.environ["OPEN64_RV32_GCC"], *flags, "-S", name, "-o", "gcc.s"])
     candidate = run(folder, "open64", [
         os.environ["OPEN64_RV32_DRIVER"], "-clang", "-show", *flags, "-S", "-keep",
@@ -142,9 +208,8 @@ def main():
     else:
         reference = signature(folder / "gcc.s")
         output = signature(folder / "open64.s")
-        assert reference and output == reference, {
-            "missing": reference - output, "extra": output - reference
-        }
+        arithmetic = spec.get("arithmetic")
+        verify_forms(data, level, reference, output, expectations, arithmetic)
         event_functions = spec.get("event_functions")
         if event_functions:
             for compiler in ("gcc", "open64"):
@@ -182,9 +247,25 @@ def main():
             assert extension + "1p0" in elf.stdout
             disassembly = run(folder, compiler + "-disassembly",
                               [llvm / "llvm-objdump", "-dr", compiler + ".o"])
-            assert disassembly.returncode == 0 and "cv." in disassembly.stdout
+            assert disassembly.returncode == 0, disassembly.stderr
+            forms = reference if compiler == "gcc" else output
+            # A folded warning fixture may have no custom op. Every retained
+            # CORE-V instruction must still survive assembly and disassembly.
+            if arithmetic:
+                expected = collections.Counter()
+                for (opcode, _), count in forms.items():
+                    expected[opcode] += count
+                actual = collections.Counter(re.findall(
+                    r"(?m)^\s*[a-f0-9]+:\s+[a-f0-9]+\s+(cv\.\w+)\s+", disassembly.stdout))
+                assert expected == actual, (compiler, expected - actual, actual - expected)
+                assert not re.search(r"R_RISCV_CALL|\b(?:call|tail)\s+", disassembly.stdout), compiler
+            else:
+                assert "cv." in disassembly.stdout, compiler
             if event_functions:
                 assert disassembly.stdout.count("cv.elw") == sum(event_functions.values())
+        if arithmetic:
+            from arithmetic import verify_arithmetic
+            verify_arithmetic(folder, arithmetic, spec["options"], llvm)
         (folder / "assembly-counts.json").write_text(json.dumps(
             {f"{op} {immediate or ''}".strip(): count for (op, immediate), count in output.items()},
             indent=2, sort_keys=True) + "\n")

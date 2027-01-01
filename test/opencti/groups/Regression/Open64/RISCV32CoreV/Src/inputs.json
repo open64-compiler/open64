@@ -1,5 +1,6 @@
 {
   "cv-alu-compile.c": {
+    "arithmetic": "combined",
     "options": [
       "-march=rv32i_xcvalu",
       "-mabi=ilp32"
@@ -14,6 +15,7 @@
     "sha256": "bdd5b1244454d42503f04381fff69a062ec040d8dbfcfc28d51d5b0c58aea655"
   },
   "cv-alu-fail-compile-addn.c": {
+    "arithmetic": "addn",
     "options": [
       "-march=rv32i_xcvalu",
       "-mabi=ilp32"
@@ -21,6 +23,7 @@
     "sha256": "a9f9d16c3d662ee3e6bfca6cb7d8b36e73ace858bd9a3b79a3fdeac2d8e8b020"
   },
   "cv-alu-fail-compile-addrn.c": {
+    "arithmetic": "addrn",
     "options": [
       "-march=rv32i_xcvalu",
       "-mabi=ilp32"
@@ -28,6 +31,7 @@
     "sha256": "4e25e7944403246ebc63c7419ca347f1242bfa9584460d6619e7ad3a3eff8b95"
   },
   "cv-alu-fail-compile-addun.c": {
+    "arithmetic": "addun",
     "options": [
       "-march=rv32i_xcvalu",
       "-mabi=ilp32"
@@ -35,6 +39,7 @@
     "sha256": "932f603d9d15c5e7a7f8df136f3ab2fbacc39bb6dc60f223a58666240e78fa1b"
   },
   "cv-alu-fail-compile-addurn.c": {
+    "arithmetic": "addurn",
     "options": [
       "-march=rv32i_xcvalu",
       "-mabi=ilp32"
@@ -57,6 +62,7 @@
     "sha256": "0b25cd32f130fc5751253316ed78fc79b52364913d4d9358f38a7fb27f210802"
   },
   "cv-alu-fail-compile-subn.c": {
+    "arithmetic": "subn",
     "options": [
       "-march=rv32i_xcvalu",
       "-mabi=ilp32"
@@ -64,6 +70,7 @@
     "sha256": "69f283e0b3f23be24de2373f0a3f3be559bd79fc3ea41c5684703775c7ab46dd"
   },
   "cv-alu-fail-compile-subrn.c": {
+    "arithmetic": "subrn",
     "options": [
       "-march=rv32i_xcvalu",
       "-mabi=ilp32"
@@ -71,6 +78,7 @@
     "sha256": "82d538e7e674f0048541d8fd4a123999c7ad9766882fd92af162cfa93af150cb"
   },
   "cv-alu-fail-compile-subun.c": {
+    "arithmetic": "subun",
     "options": [
       "-march=rv32i_xcvalu",
       "-mabi=ilp32"
@@ -78,6 +86,7 @@
     "sha256": "d78c4699809ee3a26b62d83de86a6799f61a6cbebc4f9a07ca8f45b41f55463b"
   },
   "cv-alu-fail-compile-suburn.c": {
+    "arithmetic": "suburn",
     "options": [
       "-march=rv32i_xcvalu",
       "-mabi=ilp32"
@@ -92,6 +101,7 @@
     "sha256": "04e008f4b01d5247316cd143be9861cfa9fdbaf5f7eb6ee9e58dfb9157d94bc7"
   },
   "cv-mac-fail-compile-mac.c": {
+    "arithmetic": "mac",
     "options": [
       "-march=rv32i_xcvmac",
       "-mabi=ilp32"
@@ -155,6 +165,7 @@
     "sha256": "ea85cd9fe6343295a7a53a0c7e395b84d3936d0dc270f6e58013c720953187ee"
   },
   "cv-mac-fail-compile-msu.c": {
+    "arithmetic": "msu",
     "options": [
       "-march=rv32i_xcvmac",
       "-mabi=ilp32"
