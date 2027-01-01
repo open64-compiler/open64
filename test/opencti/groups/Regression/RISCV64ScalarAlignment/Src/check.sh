@@ -73,7 +73,14 @@ fi
 run_stage inspect.log "$inspector" -st -src "$stem.B" "$stem.T"
 run_stage gcc-compile.log "$gcc" -march=rv64gc -mabi=lp64d -mtune=rocket -O0 \
     "$@" -S "$source" -o gcc.s
+# The assembler can infer arch from -march even when the compiler omits it.
+# Check both producers before assembly and reject dropped CG options.
+if grep -Ei 'warning.*strict_align' compile.log; then
+    exit 1
+fi
 for assembly in "$stem.s" gcc.s; do
+    test "$(grep -Ec '^[[:space:]]*\.attribute[[:space:]]+arch,[[:space:]]*"rv64' "$assembly")" -eq 1
+    test "$(grep -Ec '^[[:space:]]*\.attribute[[:space:]]+unaligned_access,' "$assembly")" -eq 1
     grep -Eq "^[[:space:]]*\.attribute[[:space:]]+unaligned_access,[[:space:]]*$attribute[[:space:]]*$" "$assembly"
 done
 run_stage assemble.log "${cross}as" -march=rv64gc -mabi=lp64d -o open64.o "$stem.s"

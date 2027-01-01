@@ -17,6 +17,16 @@
 #include "cgemit_targ.h"
 #include "expand_riscv.h"
 
+BOOL RISCV_Strict_Align = TRUE;
+
+// Describe the selected ISA and scalar access policy once per assembly file.
+// The frontend slow-misalignment macro covers both default and relaxed modes.
+void CGEMIT_File_Attributes(FILE *file)
+{
+  fprintf(file, "\t.attribute arch, \"%s\"\n", Isa_Name(Target_ISA));
+  fprintf(file, "\t.attribute unaligned_access, %d\n", RISCV_Strict_Align ? 0 : 1);
+}
+
 // Section attributes were obtained from the shared section descriptor.
 void CGEMIT_Prn_Scn_In_Asm(FILE *file, const char *name, Elf64_Word type,
                          Elf64_Word flags, Elf64_Xword entry_size,

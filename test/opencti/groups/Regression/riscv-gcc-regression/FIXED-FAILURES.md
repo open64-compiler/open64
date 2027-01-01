@@ -22,6 +22,52 @@ from acceptance of the original program.
 
 ## Verified fixes
 
+### RISC-V scalar assembly attributes at `-O0`
+
+On RV64GC/LP64D, all five original profiles and three strict-alignment
+controls passed OpenCTI. QEMU exited zero for 8/8 Open64 and 8/8 GCC 14.3.0
+executables. Only `save-restore-1.c` requires execution. Its separate
+`-msave-restore` warning persists. The original frozen comparison is unchanged.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `attribute-1.c` missed `.attribute arch` | Shared CG began the assembly file without asking the target for file attributes. The assembler could infer the ISA from its own options and conceal the omission. | The shared file preamble now invokes an optional target hook. RISC-V uses `Isa_Name(Target_ISA)` once per file. Open64 emits `"rv64gc"` and the assembler expands it to the same ELF ISA string as GCC. |
+| `attribute-5.c` missed `.attribute unaligned_access, 1` and both relaxed alignment fixtures warned | The driver passed `-CG:strict_align=off` but the CG option table lacked the descriptor. Default and relaxed modes share the same frontend macro. | The shared parser accepts the target descriptor. The emitter writes 0 by default or under strict alignment and 1 for relaxed alignment. GCC and Open64 agree on both assembly and ELF tags. The alignment warnings are gone. |
+| Strict mode and conflicting flags require independent coverage | The original four sources require the slow macro, which excludes a final strict setting. | Separate controls checked strict alone, strict then relaxed, and relaxed then strict. Both compilers emitted 0, 1 and 0 respectively. The OpenCTI scalar alignment check now counts both directives and rejects the option warning. |
+
+MIPS and SimpLight use `ASM_DIR_NOREORDER` and `ASM_DIR_NOAT` at the same
+shared file boundary. Their existing options and assembly stay unchanged.
+The RISC-V hook describes the access policy and leaves instruction selection
+to the existing expansion paths.
+
+Evidence including `summary.csv`, `attribute-5/attribute-5.cg.t`,
+`attribute-5/attribute-5.T`, ELF dumps and QEMU commands is retained at
+`artifacts/review/riscv/shared-cg/scalar-attributes-o0/sha256-6853ca1821809a8ae18a088366272c6591115d7c7a07a5fa4136081f09f1f7d9/`.
+
+### Historical qualification before the scalar attribute fix at `-O0`
+
+The five source hashes match the frozen comparison. The separate OpenCTI
+run used RV64GC/LP64D with each source's original options. GCC 14.3.0 passed
+5/5. Open64 met 3/5 source checks, two with warnings. The frozen scores stand.
+GCC 13.3.0 still rejected all four alignment inputs under their own options
+because it did not define `__riscv_misaligned_slow`. Its save/restore source
+compiled with the requested options.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `predef-align-4.c` and `predef-align-6.c` pass | Both check the slow misalignment macro and exclude fast and avoid. | Both compilers passed with `-mtune=rocket`, including the second case with `-mno-strict-align`. Open64 CG warned that it did not recognize `strict_align=off` on the second case. The macro check covers the frontend. |
+| `attribute-1.c` fails its assembly scan | With `-mriscv-attribute`, the shared CG assembly output omits `.attribute arch`. | GCC emits the directive. Open64 passes the macro checks but failed the scan before the fix above. Inspect the compiler assembly before the assembler can infer an ISA from `-march`. |
+| `attribute-5.c` fails its assembly scan | With `-mriscv-attribute -mno-strict-align`, CG warns about `strict_align=off` and emits no `.attribute unaligned_access, 1`. | GCC emits the directive and the object carries the tag. Open64 lacks both. The subsequent file attribute fix above closes this gap. |
+| `save-restore-1.c` preserves `s0` under QEMU | With `-msave-restore -fomit-frame-pointer`, GCC calls save/restore helpers. Open64 warns that `-msave-restore` is unknown and uses an inline frame with `x8` as frame pointer. | Both executables exited zero after the callee clobbered `s0` and the caller checked `0x12345678`. The run verifies register preservation. Helper selection remains unsupported. |
+
+QEMU 7.2.22 exited zero for all five Open64 and five GCC executables.
+Only `save-restore-1.c` requests execution. The four supplemental runs include
+separate callers for the two `foo` functions. The assembly scans remain binding.
+The receipt retains the commands, warnings, WHIRL, CG traces, assembly,
+ELF objects and exit codes alongside `summary.csv` and `SHA256SUMS`.
+
+`artifacts/review/riscv/shared-cg/rocket-save-o0/sha256-3121c96e086dc47279d41751019b4ec4f44e7e7d38f437b2e467453bea026413/`
+
 ### Scalar Zihintpause at `-O0`
 
 The three original GCC sources cover four compile profiles. OpenCTI passed

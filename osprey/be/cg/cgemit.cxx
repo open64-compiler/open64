@@ -9862,6 +9862,9 @@ EMT_Begin_File (
     if (Gen_PIC_Shared || Gen_PIC_Call_Shared)
     ASM_DIR_ABICALLS();
 #endif
+#ifdef ASM_DIR_FILE_ATTRIBUTES
+    ASM_DIR_FILE_ATTRIBUTES();
+#endif
     ASM_DIR_NOREORDER();
     ASM_DIR_NOAT();
 #ifdef TARG_MIPS

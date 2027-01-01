@@ -6,6 +6,17 @@
 
 #include "config_targ.h"
 
+// Register the driver's scalar access policy with the shared CG option group.
+// The generic default assumes naturally aligned scalar accesses.
+extern BOOL RISCV_Strict_Align;
+#define CGTARG_OPTIONS \
+  { OVK_BOOL, OV_INTERNAL, TRUE, "strict_align", "", \
+    0, 0, 0, &RISCV_Strict_Align, NULL },
+
+// Shared EMT_Begin_File owns the single assembly file preamble.
+extern void CGEMIT_File_Attributes(FILE *file);
+#define ASM_DIR_FILE_ATTRIBUTES() CGEMIT_File_Attributes(Asm_File)
+
 // Interrupts restore physical registers after the shared frame is removed.
 #define EETARG_HAS_EXIT_FIXUP 1
 
