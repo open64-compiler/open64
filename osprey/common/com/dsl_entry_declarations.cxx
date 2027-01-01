@@ -3,7 +3,8 @@
 /* Build and structurally verify native entry declaration WNs without a
  * grouping registry or a new image layout. The caller owns the active PU,
  * WN pools and semantic admission. No graph/alias/authority proof is inferred.
- * Design: doc/AI-COMPILER-DSL-REGION-DRR1-A.md. */
+ * Designs: doc/AI-COMPILER-DSL-REGION-DRR1-A.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR1-D.md. */
 #include "dsl_entry_declarations.h"
 #include <limits.h>
 #include "wn.h"
@@ -11,6 +12,7 @@
 #include "wn_pragmas.h"
 #include "pu_info.h"
 #include "symtab.h"
+#include "../ir_image/dsl_image_service.h"
 
 /* Report malformed declarations through the release-build failure path. */
 static BOOL
@@ -21,12 +23,12 @@ DSL_entry_error(FILE *diagnostic, const char *message)
     return FALSE;
 }
 
-/* Recognize only the appended version-one declaration vocabulary. */
+/* Recognize the append-only entry/cache vocabulary for placement checks. */
 static BOOL
 DSL_entry_id(INT32 id)
 {
     return id >= WN_PRAGMA_DSL_ENTRY_PROFILE &&
-           id <= WN_PRAGMA_DSL_ENTRY_RESULT_VALUE;
+           id <= WN_PRAGMA_DSL_CACHE_GRANT;
 }
 
 /* Reject unknown pragma IDs and declarations outside the actual entry block.
@@ -216,7 +218,9 @@ DSL_entry_direction(const WN *entry, const WN *block, BOOL result,
     return TRUE;
 }
 
-/* Structurally validate this PU only; full admission remains DRR1-B/C/D. */
+/* Validate entry roles and placement of all private directives in this PU.
+ * Cache scalar/state joins require the separate cache validator below; no
+ * executable or capability proof is implied by structural success. */
 BOOL
 DSL_entry_declarations_validate(PU_Info *pu, BOOL required, FILE *diagnostic)
 {
@@ -345,5 +349,261 @@ DSL_entry_declarations_attach(PU_Info *pu,
     WN_INSERT_BlockLast(block, prepared);
     const BOOL valid = DSL_entry_declarations_validate(pu, TRUE, diagnostic);
     Is_True(valid, ("DSL entry: constructed declarations violate structural invariant"));
+    return valid;
+}
+
+/* Recognize cache directives without treating ordinary legacy pragmas as cache
+ * obligations. Entry placement/version validation remains the common owner. */
+static BOOL
+DSL_cache_id(INT32 id)
+{
+    return id >= WN_PRAGMA_DSL_CACHE_OWNER && id <= WN_PRAGMA_DSL_CACHE_GRANT;
+}
+
+/* Find direct native declarations; do not search executable code for authority. */
+static const WN *
+DSL_cache_directive(const WN *block, INT32 id, ST_IDX state = ST_IDX_ZERO)
+{
+    for (const WN *wn = WN_first(block); wn != NULL; wn = WN_next(wn))
+        if ((WN_operator(wn) == OPR_PRAGMA || WN_operator(wn) == OPR_XPRAGMA) &&
+            WN_pragma(wn) == id && (state == ST_IDX_ZERO || WN_st_idx(wn) == state))
+            return wn;
+    return NULL;
+}
+
+/* Resolve exactly one local U8 mutable-buffer row under this selected PU.
+ * Ownership flags are checked structurally elsewhere, never used as grants. */
+static BOOL
+DSL_cache_state(PU_Info *pu, ST_IDX st, DSL_STATE_OBJECT_ID *id)
+{
+    if (!DSL_entry_symbol(st) || TY_kind(ST_type(St_Table[st])) != KIND_SCALAR ||
+        TY_mtype(ST_type(St_Table[st])) != MTYPE_U8)
+        return FALSE;
+    UINT32 count = 0;
+    for (UINT32 i = 1; i <= DSL_Effect_Image_State_Object_Count(); ++i) {
+        DSL_STATE_OBJECT_RECORD row;
+        if (!DSL_Effect_Image_Get_State_Object(i, &row)) return FALSE;
+        if (row.owner_pu_st == PU_Info_proc_sym(pu) && row.st == st) {
+            if (row.kind != DSL_STATE_KIND_MUTABLE_BUFFER) return FALSE;
+            *id = row.id; ++count;
+        }
+    }
+    return count == 1;
+}
+
+/* Reuse direct-reference validation with the tensor value's own type, not the
+ * unrelated U8 state-handle type. Declaration kids remain non-executable. */
+static BOOL
+DSL_cache_reference(const WN *wn, const WN *entry)
+{
+    return WN_operator(wn) == OPR_XPRAGMA && WN_kid_count(wn) == 1 &&
+        WN_kid0(wn) != NULL && WN_operator(WN_kid0(wn)) == OPR_LDID &&
+        DSL_entry_symbol(WN_st_idx(WN_kid0(wn))) &&
+        TY_is_tensor_extension(ST_type(St_Table[WN_st_idx(WN_kid0(wn))])) &&
+        DSL_entry_reference(wn, WN_st_idx(WN_kid0(wn)), entry);
+}
+
+/* Join a cache's declared value to its typed entry role, not a legacy REGION
+ * ordinal. This is a declaration consistency check, not an executable proof. */
+static BOOL
+DSL_cache_entry_role(const WN *block, UINT32 layer, DSL_ENTRY_ROLE role,
+                     ST_IDX value, BOOL result)
+{
+    UINT64 ordinal = (result ? 1ULL : 2ULL) + 2ULL * layer + (role == DSL_ENTRY_ROLE_VALUE_CACHE);
+    INT32 role_id = result ? WN_PRAGMA_DSL_ENTRY_RESULT : WN_PRAGMA_DSL_ENTRY_INPUT;
+    INT32 value_id = result ? WN_PRAGMA_DSL_ENTRY_RESULT_VALUE : WN_PRAGMA_DSL_ENTRY_INPUT_VALUE;
+    for (const WN *wn = WN_first(block); wn != NULL; wn = WN_next(wn)) {
+        if (WN_operator(wn) != OPR_PRAGMA || WN_pragma(wn) != role_id ||
+            (UINT64)WN_pragma_arg1(wn) != ordinal) continue;
+        const WN *reference = DSL_cache_directive(block, value_id, WN_st_idx(wn));
+        return WN_pragma_arg2(wn) == role && reference != NULL &&
+               WN_st_idx(WN_kid0(reference)) == value;
+    }
+    return FALSE;
+}
+
+/* Validate the persisted grant domain. Result transport reads a value; this
+ * directive does not authorize writes through an output pointer or any alias. */
+static BOOL
+DSL_cache_grant_valid(UINT32 access, UINT32 grantee)
+{
+    return DSL_cache_grant_bit(access, grantee) != 0 &&
+        (grantee != DSL_CACHE_GRANTEE_RESULT || access == DSL_STATE_EFFECT_READ);
+}
+
+/* Parse one already placed owner and its complete direct companion set.
+ * Scalars/reference uniqueness are checked before copying a transient record. */
+static BOOL
+DSL_cache_parse(PU_Info *pu, const WN *owner, DSL_CACHE_DECLARATION *record)
+{
+    const WN *entry = PU_Info_tree_ptr(pu), *block = WN_func_pragmas(entry);
+    DSL_CACHE_DECLARATION copy = {};
+    copy.binding.state = WN_st_idx(owner);
+    copy.binding.layer = WN_pragma_arg1(owner);
+    copy.binding.role = (DSL_ENTRY_ROLE)WN_pragma_arg2(owner);
+    if (!DSL_cache_state(pu, copy.binding.state, &copy.state_id)) return FALSE;
+    UINT32 inputs = 0, results = 0, owners = 0;
+    for (const WN *wn = WN_first(block); wn != NULL; wn = WN_next(wn)) {
+        if ((WN_operator(wn) != OPR_PRAGMA && WN_operator(wn) != OPR_XPRAGMA) ||
+            !DSL_cache_id(WN_pragma(wn)) || WN_st_idx(wn) != copy.binding.state) continue;
+        if (WN_pragma_flags(wn) != 0 || !DSL_entry_position(WN_Get_Linenum(wn))) return FALSE;
+        INT32 id = WN_pragma(wn);
+        if (id == WN_PRAGMA_DSL_CACHE_INPUT || id == WN_PRAGMA_DSL_CACHE_RESULT) {
+            if (!DSL_cache_reference(wn, entry)) return FALSE;
+            if (id == WN_PRAGMA_DSL_CACHE_INPUT) {
+                ++inputs; copy.binding.input = WN_st_idx(WN_kid0(wn)); copy.input_ty = WN_ty(WN_kid0(wn));
+            } else {
+                ++results; copy.binding.result = WN_st_idx(WN_kid0(wn)); copy.result_ty = WN_ty(WN_kid0(wn));
+            }
+        } else {
+            if (WN_operator(wn) != OPR_PRAGMA || WN_kid_count(wn) != 0) return FALSE;
+            if (id == WN_PRAGMA_DSL_CACHE_OWNER) ++owners;
+            else {
+                if (!DSL_cache_grant_valid(WN_pragma_arg1(wn), WN_pragma_arg2(wn))) return FALSE;
+                UINT32 bit = DSL_cache_grant_bit(WN_pragma_arg1(wn), WN_pragma_arg2(wn));
+                if (copy.grants & bit) return FALSE;
+                copy.grants |= bit;
+            }
+        }
+    }
+    if (owners != 1 || inputs != 1 || results != 1 ||
+        !DSL_cache_entry_role(block, copy.binding.layer, copy.binding.role, copy.binding.input, FALSE) ||
+        !DSL_cache_entry_role(block, copy.binding.layer, copy.binding.role, copy.binding.result, TRUE)) return FALSE;
+    *record = copy;
+    return TRUE;
+}
+
+/* Check cache declarations only when present/required. Legacy absence changes
+ * neither producer behavior nor existing state/effect/operator interpretation. */
+BOOL
+DSL_cache_declarations_validate(PU_Info *pu, BOOL required, FILE *diagnostic)
+{
+    if (!DSL_entry_declarations_validate(pu, FALSE, diagnostic)) return FALSE;
+    const WN *entry = PU_Info_tree_ptr(pu), *block = WN_func_pragmas(entry);
+    UINT32 count = 0, owners = 0;
+    for (const WN *wn = WN_first(block); wn != NULL; wn = WN_next(wn))
+        if ((WN_operator(wn) == OPR_PRAGMA || WN_operator(wn) == OPR_XPRAGMA) && DSL_cache_id(WN_pragma(wn))) {
+            ++count;
+            if (WN_pragma(wn) == WN_PRAGMA_DSL_CACHE_OWNER) ++owners;
+        }
+    if (count == 0) return !required || DSL_entry_error(diagnostic, "required cache declarations are missing");
+    if (!DSL_entry_owner(pu, diagnostic) || !DSL_Effect_Image_Validate(diagnostic)) return FALSE;
+    const WN *profile = DSL_cache_directive(block, WN_PRAGMA_DSL_ENTRY_PROFILE);
+    const WN *layers = DSL_cache_directive(block, WN_PRAGMA_DSL_ENTRY_LAYERS);
+    if (profile == NULL || layers == NULL ||
+        (WN_pragma_arg2(profile) != DSL_ENTRY_PROFILE_DECODE && WN_pragma_arg2(profile) != DSL_ENTRY_PROFILE_DECODE_CALLEE) ||
+        (UINT64)owners != 2ULL * WN_pragma_arg1(layers))
+        return DSL_entry_error(diagnostic, "cache declarations require complete decode K/V slots");
+    for (const WN *wn = WN_first(block); wn != NULL; wn = WN_next(wn)) {
+        if ((WN_operator(wn) != OPR_PRAGMA && WN_operator(wn) != OPR_XPRAGMA) || !DSL_cache_id(WN_pragma(wn))) continue;
+        if (DSL_cache_directive(block, WN_PRAGMA_DSL_CACHE_OWNER, WN_st_idx(wn)) == NULL)
+            return DSL_entry_error(diagnostic, "orphan cache reference/grant");
+        if (WN_pragma(wn) != WN_PRAGMA_DSL_CACHE_OWNER) continue;
+        if (WN_operator(wn) != OPR_PRAGMA || WN_pragma_arg1(wn) < 0 ||
+            WN_pragma_arg1(wn) >= WN_pragma_arg1(layers) ||
+            (WN_pragma_arg2(wn) != DSL_ENTRY_ROLE_KEY_CACHE && WN_pragma_arg2(wn) != DSL_ENTRY_ROLE_VALUE_CACHE))
+            return DSL_entry_error(diagnostic, "invalid cache owner layer/role");
+        for (const WN *other = WN_next(wn); other != NULL; other = WN_next(other))
+            if (WN_operator(other) == OPR_PRAGMA && WN_pragma(other) == WN_PRAGMA_DSL_CACHE_OWNER &&
+                (WN_st_idx(other) == WN_st_idx(wn) || (WN_pragma_arg1(other) == WN_pragma_arg1(wn) && WN_pragma_arg2(other) == WN_pragma_arg2(wn))))
+                return DSL_entry_error(diagnostic, "duplicate state or semantic cache slot");
+        DSL_CACHE_DECLARATION parsed;
+        if (!DSL_cache_parse(pu, wn, &parsed)) return DSL_entry_error(diagnostic, "invalid cache state/type/role/grant join");
+    }
+    return TRUE;
+}
+
+/* Probe or copy a completely validated set; no partial output on bad capacity
+ * or malformed input. The caller must keep the selected source stable. */
+BOOL
+DSL_cache_declarations_read(PU_Info *pu, DSL_CACHE_DECLARATION *records,
+                             UINT32 capacity, UINT32 *count, FILE *diagnostic)
+{
+    if (count == NULL || (records == NULL && capacity != 0) ||
+        !DSL_cache_declarations_validate(pu, FALSE, diagnostic)) return FALSE;
+    const WN *block = WN_func_pragmas(PU_Info_tree_ptr(pu));
+    UINT32 size = 0;
+    for (const WN *wn = WN_first(block); wn != NULL; wn = WN_next(wn))
+        if (WN_operator(wn) == OPR_PRAGMA && WN_pragma(wn) == WN_PRAGMA_DSL_CACHE_OWNER) ++size;
+    if (records != NULL && capacity < size) return DSL_entry_error(diagnostic, "cache output capacity is insufficient");
+    if (records != NULL) {
+        for (const WN *wn = WN_first(block); wn != NULL; wn = WN_next(wn)) {
+            if (WN_operator(wn) != OPR_PRAGMA || WN_pragma(wn) != WN_PRAGMA_DSL_CACHE_OWNER) continue;
+            DSL_CACHE_DECLARATION copy;
+            const BOOL valid = DSL_cache_parse(pu, wn, &copy);
+            Is_True(valid, ("DSL cache: validated native directives changed during read"));
+            if (!valid) return FALSE;
+            records[2 * copy.binding.layer + (copy.binding.role == DSL_ENTRY_ROLE_VALUE_CACHE)] = copy;
+        }
+    }
+    *count = size;
+    return TRUE;
+}
+
+/* Prepare one fresh typed reference in caller-owned WN pools; state and value
+ * symbols already exist and are never created/retyped by this constructor. */
+static void
+DSL_cache_append_reference(WN *block, WN_PRAGMA_ID id, ST_IDX state, ST_IDX value, SRCPOS position)
+{
+    WN *reference = WN_CreateXpragma(id, state, 1);
+    TY_IDX ty = ST_type(St_Table[value]);
+    WN_kid0(reference) = WN_CreateLdid(OPR_LDID, Mtype_comparison(TY_mtype(ty)), TY_mtype(ty), 0, value, ty);
+    WN_pragma_arg2(reference) = 0;
+    WN_Set_Linenum(reference, position); WN_INSERT_BlockLast(block, reference);
+}
+
+/* Preflight every borrowed request scalar and join, then construct off-tree
+ * and splice once. Caller errors never allocate or partially publish a set. */
+BOOL
+DSL_cache_declarations_attach(PU_Info *pu, const DSL_CACHE_DECLARATION_REQUEST *request, FILE *diagnostic)
+{
+    if (!DSL_entry_declarations_validate(pu, TRUE, diagnostic) || !DSL_entry_owner(pu, diagnostic) ||
+        !DSL_cache_declarations_validate(pu, FALSE, diagnostic) || !DSL_Effect_Image_Validate(diagnostic)) return FALSE;
+    const WN *entry = PU_Info_tree_ptr(pu); WN *block = WN_func_pragmas(entry);
+    const WN *profile = DSL_cache_directive(block, WN_PRAGMA_DSL_ENTRY_PROFILE);
+    const WN *layers = DSL_cache_directive(block, WN_PRAGMA_DSL_ENTRY_LAYERS);
+    if (DSL_cache_directive(block, WN_PRAGMA_DSL_CACHE_OWNER) != NULL || request == NULL ||
+        request->version != DSL_ENTRY_DECLARATION_VERSION || !DSL_entry_position(request->source_position) ||
+        (WN_pragma_arg2(profile) != DSL_ENTRY_PROFILE_DECODE && WN_pragma_arg2(profile) != DSL_ENTRY_PROFILE_DECODE_CALLEE) ||
+        (UINT64)request->binding_count != 2ULL * WN_pragma_arg1(layers) || request->bindings == NULL ||
+        request->grant_count > 6ULL * request->binding_count || (request->grant_count != 0 && request->grants == NULL))
+        return DSL_entry_error(diagnostic, "invalid cache construction schema/count/profile");
+    for (UINT32 i = 0; i < request->binding_count; ++i) {
+        const DSL_CACHE_BINDING &binding = request->bindings[i]; DSL_STATE_OBJECT_ID id;
+        if (binding.layer >= (UINT32)WN_pragma_arg1(layers) ||
+            (binding.role != DSL_ENTRY_ROLE_KEY_CACHE && binding.role != DSL_ENTRY_ROLE_VALUE_CACHE) ||
+            !DSL_cache_state(pu, binding.state, &id) || !DSL_entry_symbol(binding.input) || !DSL_entry_symbol(binding.result) ||
+            !TY_is_tensor_extension(ST_type(St_Table[binding.input])) || !TY_is_tensor_extension(ST_type(St_Table[binding.result])) ||
+            !DSL_cache_entry_role(block, binding.layer, binding.role, binding.input, FALSE) ||
+            !DSL_cache_entry_role(block, binding.layer, binding.role, binding.result, TRUE))
+            return DSL_entry_error(diagnostic, "invalid cache construction binding");
+        for (UINT32 j = 0; j < i; ++j)
+            if (request->bindings[j].state == binding.state || (request->bindings[j].layer == binding.layer && request->bindings[j].role == binding.role))
+                return DSL_entry_error(diagnostic, "duplicate cache construction owner");
+    }
+    for (UINT32 i = 0; i < request->grant_count; ++i) {
+        const DSL_CACHE_GRANT &grant = request->grants[i]; BOOL owner = FALSE;
+        for (UINT32 j = 0; j < request->binding_count; ++j) owner |= request->bindings[j].state == grant.state;
+        if (!owner || !DSL_cache_grant_valid(grant.access, grant.grantee)) return DSL_entry_error(diagnostic, "invalid cache construction grant");
+        for (UINT32 j = 0; j < i; ++j)
+            if (request->grants[j].state == grant.state && request->grants[j].access == grant.access && request->grants[j].grantee == grant.grantee)
+                return DSL_entry_error(diagnostic, "duplicate cache construction grant");
+    }
+    WN *prepared = WN_CreateBlock();
+    for (UINT32 i = 0; i < request->binding_count; ++i) {
+        const DSL_CACHE_BINDING &binding = request->bindings[i];
+        WN *owner = WN_CreatePragma(WN_PRAGMA_DSL_CACHE_OWNER, binding.state, binding.layer, binding.role);
+        WN_Set_Linenum(owner, request->source_position); WN_INSERT_BlockLast(prepared, owner);
+        DSL_cache_append_reference(prepared, WN_PRAGMA_DSL_CACHE_INPUT, binding.state, binding.input, request->source_position);
+        DSL_cache_append_reference(prepared, WN_PRAGMA_DSL_CACHE_RESULT, binding.state, binding.result, request->source_position);
+    }
+    for (UINT32 i = 0; i < request->grant_count; ++i) {
+        const DSL_CACHE_GRANT &grant = request->grants[i];
+        WN *wn = WN_CreatePragma(WN_PRAGMA_DSL_CACHE_GRANT, grant.state, grant.access, grant.grantee);
+        WN_Set_Linenum(wn, request->source_position); WN_INSERT_BlockLast(prepared, wn);
+    }
+    WN_INSERT_BlockLast(block, prepared);
+    const BOOL valid = DSL_cache_declarations_validate(pu, TRUE, diagnostic);
+    Is_True(valid, ("DSL cache: constructed directives violate structural invariant"));
     return valid;
 }

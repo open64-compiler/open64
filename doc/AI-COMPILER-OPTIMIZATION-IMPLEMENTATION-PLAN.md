@@ -55,8 +55,11 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   75 native checks, seven mapped images, 24 level/option driver refusals and
   eight unchanged legacy driver pairs). Complete strict topology/numerical/
   alias/state proof and directive removal remain unsupported;
-  **DRR1-D**, state-to-tensor/grantee preflight with unsupported legacy v2
-  gaps explicit. No producer switch follows from these substrate checks.
+  **DRR1-D**, state-to-tensor/grantee preflight
+  ([implemented locally](AI-COMPILER-DSL-REGION-DRR1-D.md): 486 native checks,
+  21 mapped images and 24 additional mandatory driver refusals; read-only
+  identity/access only). Legacy v2 append/result gaps, multi-layer stage proof
+  and writable alias/freshness remain explicitly unsupported. No producer switch follows from these substrate checks.
 - [ ] **DRR2 - CNN production.** Migrate `cnn.basic_block.v1` and
   `cnn.bottleneck.v1` in the multi-PU and FX paths. Compare identity and
   projection shortcuts, a second consumer, renamed modules and a nonmatching

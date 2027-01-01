@@ -6,8 +6,11 @@ transport and structural checks. [DRR1-B](AI-COMPILER-DSL-REGION-DRR1-B.md) adds
 independent straight-line executable derivation and legacy comparison, with
 publication/state/caller proof limits explicit. [DRR1-C](AI-COMPILER-DSL-REGION-DRR1-C.md)
 implements mandatory dispatch, obligation revalidation and consumption refusal;
-complete strict-profile execution and state authority remain open. No legacy
-producer switch. Reviewed at
+complete strict-profile execution remains open.
+[DRR1-D](AI-COMPILER-DSL-REGION-DRR1-D.md) implements typed cache ownership/value
+bindings and independent access-grant preflight. Read-only identity/access
+success does not prove append, writable alias/freshness or complete state
+authority; legacy v2 gaps remain unsupported. No legacy producer switch. Reviewed at
 `95b72f7ecbe184fe3f96836300cee7f1015c8407` under
 PR 329's [v0.17 design](AI_compiler_optimization_design_v0.17.md) and
 [implementation plan](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#dsl-region-retirement).

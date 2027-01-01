@@ -118,7 +118,9 @@ DSL_PU_Transaction_Has_Unsupported_Call (WN *wn)
 
 /* Validate the selected resident source before allocating clone state. Typed
  * declarations, when present, must be structurally valid; absence preserves
- * legacy admission. This does not prove model topology or cache authority. */
+ * legacy admission. Cache-declared sources refuse before allocation because
+ * the existing value clone does not remap state/effect images. This does not
+ * prove model topology or cache authority. */
 static BOOL
 DSL_PU_Transaction_Clone_Preflight
         (PU_Info *source, const char *clone_name,
@@ -138,6 +140,11 @@ DSL_PU_Transaction_Clone_Preflight
             (PU_Info_tree_ptr(source)))
         return DSL_PU_Transaction_Report
                    (diagnostic, "source is not a supported active PU");
+
+    UINT32 cache_count = 0;
+    if (!DSL_cache_declarations_read(source, NULL, 0, &cache_count, diagnostic) || cache_count != 0)
+        return DSL_PU_Transaction_Report(diagnostic,
+            "cache-declared clone requires explicit state/effect remapping (unsupported before allocation)");
 
     for (UINT32 i = 1; i < ST_Table_Size(GLOBAL_SYMTAB); ++i) {
         ST_IDX idx = make_ST_IDX(i, GLOBAL_SYMTAB);

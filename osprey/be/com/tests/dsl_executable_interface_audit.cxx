@@ -5,8 +5,10 @@
  * managed boundary. No producer, IR, legacy row or disposition is repaired.
  * Optional entry mode checks DRR1-C admission on each selected PU without
  * changing the existing B query mode or inferring profiles from legacy code.
- * Designs: doc/AI-COMPILER-DSL-REGION-DRR1-B.md and
- * doc/AI-COMPILER-DSL-REGION-DRR1-C.md. */
+ * Optional cache mode reports DRR1-D state/value/grant preflight; missing
+ * declarations in retained producers remain unsupported. Designs:
+ * doc/AI-COMPILER-DSL-REGION-DRR1-B.md, doc/AI-COMPILER-DSL-REGION-DRR1-C.md
+ * and doc/AI-COMPILER-DSL-REGION-DRR1-D.md. */
 #include <stdio.h>
 #include <string.h>
 #include "defs.h"
@@ -15,6 +17,7 @@
 #include "controls.h"
 #include "dsl_executable_interface.h"
 #include "dsl_entry_admission.h"
+#include "dsl_cache_access.h"
 #include "dsl_region.h"
 #include "err_host.tab"
 #include "errors.h"
@@ -76,12 +79,14 @@ DSL_if_audit_regions(PU_Info *pu, WN *wn, MEM_POOL *pool, UINT32 *count)
 /* Read a matching-target artifact without generation or modification. Exit
  * zero means audit execution completed, not that every reported proof matched;
  * the companion runner must check the explicit disposition oracle. Optional
- * entry mode invokes mandatory admission, never the legacy comparison. */
+ * entry/cache modes invoke their selected-PU services, never the legacy
+ * comparison or a producer/region-derived permission. */
 int
 main(int argc, char **argv)
 {
-    if (argc != 2 && (argc != 3 || strcmp(argv[2], "entry") != 0)) return 2;
-    const BOOL entry_mode = argc == 3;
+    if (argc != 2 && (argc != 3 || (strcmp(argv[2], "entry") != 0 && strcmp(argv[2], "cache") != 0))) return 2;
+    const BOOL entry_mode = argc == 3 && strcmp(argv[2], "entry") == 0;
+    const BOOL cache_mode = argc == 3 && strcmp(argv[2], "cache") == 0;
     setvbuf(stdout, NULL, _IOLBF, 0);
     MEM_Initialize(); Set_Error_Tables(Phases, host_errlist); Init_Error_Handler(10);
     Set_Error_File(NULL); Set_Error_Line(ERROR_LINE_UNKNOWN);
@@ -117,7 +122,13 @@ main(int argc, char **argv)
         WN_Mem_Push(); MEM_POOL_Push(MEM_pu_nz_pool_ptr); MEM_POOL_Push(MEM_pu_pool_ptr);
         Read_Local_Info(MEM_pu_nz_pool_ptr, pu);
         Current_PU_Info = pu; Current_pu = &PU_Info_pu(pu); Current_Map_Tab = PU_Info_maptab(pu);
-        if (entry_mode) {
+        if (cache_mode) {
+            VHO_DSL_CACHE_ACCESS_RESULT facts = {};
+            DSL_INTERFACE_STATUS status = VHO_DSL_cache_access_check(pu, &facts_pool, 1000000, &facts, stderr);
+            printf("CACHE owner=%u index=%u status=%u bindings=%u reads=%u effects=%u\n",
+                (UINT32)PU_Info_proc_sym(pu), ++pu_count, (UINT32)status,
+                facts.binding_count, facts.read_count, facts.effect_count);
+        } else if (entry_mode) {
             DSL_INTERFACE_STATUS status = VHO_DSL_entry_admit(pu, stderr);
             printf("ENTRY owner=%u index=%u status=%u\n",
                 (UINT32)PU_Info_proc_sym(pu), ++pu_count, (UINT32)status);

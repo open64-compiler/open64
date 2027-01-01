@@ -381,6 +381,12 @@ typedef enum {
   WN_PRAGMA_DSL_ENTRY_RESULT,
   WN_PRAGMA_DSL_ENTRY_INPUT_VALUE,
   WN_PRAGMA_DSL_ENTRY_RESULT_VALUE,
+  /* Append-only state/value bindings and grants; entry schema v1.
+   * See doc/AI-COMPILER-DSL-REGION-DRR1-D.md. */
+  WN_PRAGMA_DSL_CACHE_OWNER,
+  WN_PRAGMA_DSL_CACHE_INPUT,
+  WN_PRAGMA_DSL_CACHE_RESULT,
+  WN_PRAGMA_DSL_CACHE_GRANT,
   MAX_WN_PRAGMA			/* last one in enum			*/
 } WN_PRAGMA_ID;
 

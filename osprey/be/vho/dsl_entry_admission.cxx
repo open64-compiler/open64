@@ -4,8 +4,10 @@
  * pattern discovery. Reuse native declaration validation and same-PU facts;
  * refuse missing domain/alias/state proofs rather than lowering unchecked
  * obligations. No persistent records, legacy ownership or producer changes.
- * Design: doc/AI-COMPILER-DSL-REGION-DRR1-C.md. */
+ * Designs: doc/AI-COMPILER-DSL-REGION-DRR1-C.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR1-D.md. */
 #include "dsl_entry_admission.h"
+#include "dsl_cache_access.h"
 #include <set>
 #include <vector>
 #include "cxx_memory.h"
@@ -89,7 +91,7 @@ VHO_DSL_entry_scan(const WN *tree, UINT32 *count, FILE *diagnostic)
             INT32 id = WN_pragma(wn);
             if (id < 0 || id >= MAX_WN_PRAGMA)
                 return VHO_DSL_entry_refuse(diagnostic, DSL_INTERFACE_INVALID, "unknown pragma ID");
-            if (id >= WN_PRAGMA_DSL_ENTRY_PROFILE && id <= WN_PRAGMA_DSL_ENTRY_RESULT_VALUE)
+            if (id >= WN_PRAGMA_DSL_ENTRY_PROFILE && id <= WN_PRAGMA_DSL_CACHE_GRANT)
                 ++found;
         }
         if (opr == OPR_BLOCK) {
@@ -230,9 +232,10 @@ VHO_DSL_ENTRY_GUARD::VHO_DSL_ENTRY_GUARD()
     : _storage("DRR1-C retained entry obligations"), _pu(NULL), _owner(0),
       _symbols(NULL), _map(NULL), _profile(0), _layers(0), _inputs(NULL),
       _results(NULL), _input_count(0), _result_count(0), _captured(FALSE),
-      _unprofiled_lowering(FALSE) {}
+      _unprofiled_lowering(FALSE), _caches(NULL), _cache_count(0) {}
 
-/* Capture structure before optional mutation; no semantic success is implied. */
+/* Capture entry/cache structure and declared grants before optional mutation;
+ * no executable or authority success is implied. */
 DSL_INTERFACE_STATUS
 VHO_DSL_ENTRY_GUARD::Capture(PU_Info *pu, FILE *diagnostic)
 {
@@ -250,6 +253,13 @@ VHO_DSL_ENTRY_GUARD::Capture(PU_Info *pu, FILE *diagnostic)
         _layers = WN_pragma_arg1(VHO_DSL_entry_directive(entry, WN_PRAGMA_DSL_ENTRY_LAYERS));
         _inputs = VHO_DSL_entry_bindings(entry, FALSE, _storage.Pool(), &_input_count);
         _results = VHO_DSL_entry_bindings(entry, TRUE, _storage.Pool(), &_result_count);
+    }
+    if (!DSL_cache_declarations_read(pu, NULL, 0, &_cache_count, diagnostic))
+        return DSL_INTERFACE_INVALID;
+    if (_cache_count != 0) {
+        _caches = TYPE_MEM_POOL_ALLOC_N(DSL_CACHE_DECLARATION, _storage.Pool(), _cache_count);
+        if (!DSL_cache_declarations_read(pu, _caches, _cache_count, &_cache_count, diagnostic))
+            return DSL_INTERFACE_INVALID;
     }
     _pu = pu; _owner = PU_Info_proc_sym(pu);
     _symbols = Scope_tab[CURRENT_SYMTAB].st_tab; _map = Current_Map_Tab;
@@ -283,7 +293,8 @@ VHO_DSL_ENTRY_GUARD::Capture_lowering(PU_Info *pu, WN *tree, FILE *diagnostic)
 }
 
 /* Retained obligations select mandatory checks even when every directive was
- * removed. Fresh facts are temporary and cannot survive this invocation. */
+ * removed, including cache state/value/grants. Fresh executable/access facts
+ * are temporary and cannot survive this invocation. */
 DSL_INTERFACE_STATUS
 VHO_DSL_ENTRY_GUARD::Revalidate(PU_Info *pu, FILE *diagnostic) const
 {
@@ -322,8 +333,29 @@ VHO_DSL_ENTRY_GUARD::Revalidate(PU_Info *pu, FILE *diagnostic) const
     if (!VHO_DSL_entry_same(_inputs, _input_count, inputs, input_count) ||
         !VHO_DSL_entry_same(_results, _result_count, results, result_count))
         return VHO_DSL_entry_refuse(diagnostic, DSL_INTERFACE_MISMATCH, "role/value/type obligation changed without correspondence");
+    UINT32 cache_count = 0;
+    if (!DSL_cache_declarations_read(pu, NULL, 0, &cache_count, diagnostic))
+        return DSL_INTERFACE_INVALID;
+    if (cache_count != _cache_count)
+        return VHO_DSL_entry_refuse(diagnostic, DSL_INTERFACE_MISMATCH, "cache ownership/grant obligations disappeared or appeared");
+    DSL_CACHE_DECLARATION *caches = cache_count == 0 ? NULL :
+        TYPE_MEM_POOL_ALLOC_N(DSL_CACHE_DECLARATION, scratch.Pool(), cache_count);
+    if (cache_count != 0 && !DSL_cache_declarations_read(pu, caches, cache_count, &cache_count, diagnostic))
+        return DSL_INTERFACE_INVALID;
+    for (UINT32 i = 0; i < cache_count; ++i) {
+        const DSL_CACHE_DECLARATION &a = _caches[i], &b = caches[i];
+        if (a.binding.state != b.binding.state || a.binding.input != b.binding.input || a.binding.result != b.binding.result ||
+            a.binding.layer != b.binding.layer || a.binding.role != b.binding.role || a.state_id != b.state_id ||
+            a.input_ty != b.input_ty || a.result_ty != b.result_ty || a.grants != b.grants)
+            return VHO_DSL_entry_refuse(diagnostic, DSL_INTERFACE_MISMATCH, "cache state/value/type/grant changed without correspondence");
+    }
     if (!VHO_DSL_entry_roles(_profile, _layers, inputs, input_count, results, result_count))
         return VHO_DSL_entry_refuse(diagnostic, DSL_INTERFACE_MISMATCH, "mandatory profile role cardinality/order differs");
+    if (_profile == DSL_ENTRY_PROFILE_DECODE || _profile == DSL_ENTRY_PROFILE_DECODE_CALLEE) {
+        VHO_DSL_CACHE_ACCESS_RESULT cache_access;
+        status = VHO_DSL_cache_access_check(pu, scratch.Pool(), VHO_DSL_ENTRY_NODE_LIMIT, &cache_access, diagnostic);
+        if (status != DSL_INTERFACE_OK) return status;
+    }
     DSL_EXECUTABLE_INTERFACE facts;
     status = DSL_executable_interface_derive(pu, WN_func_body(entry), scratch.Pool(),
                                             VHO_DSL_ENTRY_NODE_LIMIT, &facts, diagnostic);

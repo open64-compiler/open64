@@ -3,7 +3,8 @@
 /* Mandatory VHO entry-obligation lifetime in one driver-selected PU. Native
  * declarations remain persistent; snapshots and executable proofs are local
  * to this guard. No legacy producer, mapped format or optimizer option changes.
- * Design: doc/AI-COMPILER-DSL-REGION-DRR1-C.md. */
+ * Designs: doc/AI-COMPILER-DSL-REGION-DRR1-C.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR1-D.md. */
 #ifndef DSL_ENTRY_ADMISSION_INCLUDED
 #define DSL_ENTRY_ADMISSION_INCLUDED
 
@@ -31,6 +32,8 @@ class VHO_DSL_ENTRY_GUARD {
     UINT32 _result_count;
     BOOL _captured;
     BOOL _unprofiled_lowering;
+    DSL_CACHE_DECLARATION *_caches;
+    UINT32 _cache_count;
 
     /* A borrowed PU and an owned pool have one lifetime owner. */
     VHO_DSL_ENTRY_GUARD(const VHO_DSL_ENTRY_GUARD &);
@@ -55,8 +58,8 @@ public:
     DSL_INTERFACE_STATUS Capture_lowering(PU_Info *pu, WN *tree, FILE *diagnostic);
 
     /* Mandatory source admission/revalidation at all optimization levels.
-     * Check current declarations against retained obligations, then recompute
-     * executable inputs/results independently. No declaration kid, legacy row
+     * Check current entry/cache declarations and grants against retained
+     * obligations, then recompute executable inputs/results independently. No declaration kid, legacy row
      * or comment supplies proof. Missing/changed roles diagnose; unavailable
      * topology/alias/state proof returns UNSUPPORTED. No proof is cached and
      * no IR is mutated. All four initial strict profiles remain unsupported. */
