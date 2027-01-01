@@ -923,33 +923,40 @@ add_file_args_first (string_list_t *args, phases_t index)
       add_string(args, rv32 ? "riscv32-unknown-linux-gnu"
                                         : "riscv64-unknown-linux-gnu");
       add_string(args, "-target-abi");
-      const char *query_abi = RISCV_Frontend_ABI();
-      add_string(args, query_abi ? (char *)query_abi : RISCV_ABI_Option());
-      if (!query_abi && RISCV_Has_M()) {
+      add_string(args, RISCV_ABI_Option());
+      if (isa == ISA_RV32E || isa == ISA_RV32EM || isa == ISA_RV64EM) {
+        add_string(args, "-target-feature");
+        add_string(args, "+e");
+      }
+      if (RISCV_Has_Single()) {
+        add_string(args, "-target-feature");
+        add_string(args, "+f");
+      }
+      if (RISCV_Has_M()) {
         add_string(args, "-target-feature");
         add_string(args, "+m");
       }
-      if (!query_abi && RISCV_Has_A()) {
+      if (RISCV_Has_A()) {
         add_string(args, "-target-feature");
         add_string(args, "+a");
       }
-      const char *corev = query_abi ? NULL : RISCV_CoreV_Feature();
+      const char *corev = RISCV_CoreV_Feature();
       if (corev) {
         add_string(args, "-target-feature");
         add_string(args, (char *)corev);
       }
-      const char *extension_feature = query_abi ? NULL : RISCV_GC_Extension_Feature();
-      if (!query_abi && RISCV_Has_FD()) {
+      const char *extension_feature = RISCV_GC_Extension_Feature();
+      if (RISCV_Has_FD()) {
         add_string(args, "-target-feature");
         add_string(args, "+f");
         add_string(args, "-target-feature");
         add_string(args, "+d");
       }
-      if (!query_abi && RISCV_Has_C()) {
+      if (RISCV_Has_C()) {
         add_string(args, "-target-feature");
         add_string(args, "+c");
       }
-      if (!query_abi && isa == ISA_RV64GCV) {
+      if (isa == ISA_RV64GCV) {
         add_string(args, "-target-feature");
         add_string(args, "+v");
       }
@@ -966,11 +973,11 @@ add_file_args_first (string_list_t *args, phases_t index)
       if (RISCV_Fast_Alignment()) {
         add_string(args, "-riscv-fast-unaligned");
       }
-      if (!query_abi && isa == ISA_RV64IMAFDC) {
+      if (isa == ISA_RV64IMAFDC) {
         // Match the exact extension set before forwarding user macro options.
         add_string(args, "-D__riscv_zicsr=2000000");
         add_string(args, "-U__riscv_zifencei");
-      } else if (!query_abi && isa == ISA_RV64GZK) {
+      } else if (isa == ISA_RV64GZK) {
         // Expose the scalar G predefines to the legacy frontend.
         add_string(args, "-D__riscv_zicsr=2000000");
         add_string(args, "-D__riscv_zifencei=2000000");
@@ -979,7 +986,7 @@ add_file_args_first (string_list_t *args, phases_t index)
       if (alignment != NULL) {
         add_string(args, (char *)alignment);
       }
-      if (!query_abi && RISCV_Has_Zihintntl()) {
+      if (RISCV_Has_Zihintntl()) {
         add_string(args, "-riscv-zihintntl");
       }
 #else

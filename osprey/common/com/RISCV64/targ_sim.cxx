@@ -13,7 +13,7 @@ SIM SIM_Info[] = {
     {},
     {
         SIM_LINEAR_VARARGS,
-        {First_Int_Preg_Param_Offset, Last_Int_Preg_Param_Offset, 1}, {1, 0, 1}, {1, 0, 1},
+        {First_Int_Preg_Param_Offset, 18, 1}, {1, 0, 1}, {1, 0, 1},
         {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1}, {1, 0, 1}, {1, 0, 1},
         MTYPE_I8, MTYPE_V, MTYPE_V,
         0, 64, 0,
@@ -21,7 +21,7 @@ SIM SIM_Info[] = {
     },
     {
         SIM_LINEAR_VARARGS | SIM_AGGREGATE_FIELD_OFFSETS | SIM_SEPARATE_REGISTER_HOMES,
-        {First_Int_Preg_Param_Offset, Last_Int_Preg_Param_Offset, 1},
+        {First_Int_Preg_Param_Offset, 18, 1},
         {RV64_FIRST_FP_PARAM_PREG, RV64_LAST_FP_PARAM_PREG, 1}, {1, 0, 1},
         {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1},
         {RV64_FIRST_FP_PARAM_PREG, RV64_FIRST_FP_PARAM_PREG + 1, 1}, {1, 0, 1},
@@ -31,7 +31,7 @@ SIM SIM_Info[] = {
     },
     {
         SIM_LINEAR_VARARGS,
-        {First_Int_Preg_Param_Offset, Last_Int_Preg_Param_Offset, 1}, {1, 0, 1}, {1, 0, 1},
+        {First_Int_Preg_Param_Offset, 18, 1}, {1, 0, 1}, {1, 0, 1},
         {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1}, {1, 0, 1}, {1, 0, 1},
         MTYPE_I4, MTYPE_V, MTYPE_V,
         0, 32, 0,
@@ -39,17 +39,53 @@ SIM SIM_Info[] = {
     },
     {
         SIM_LINEAR_VARARGS | SIM_SEPARATE_REGISTER_HOMES,
-        {First_Int_Preg_Param_Offset, Last_Int_Preg_Param_Offset, 1},
+        {First_Int_Preg_Param_Offset, 18, 1},
         {RV64_FIRST_FP_PARAM_PREG, RV64_LAST_FP_PARAM_PREG, 1}, {1, 0, 1},
         {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1},
         {RV64_FIRST_FP_PARAM_PREG, RV64_FIRST_FP_PARAM_PREG + 1, 1}, {1, 0, 1},
         MTYPE_I4, MTYPE_F8, MTYPE_V,
         0, 32, 0,
         0, 0, 0, 0
+    },
+    {
+        SIM_LINEAR_VARARGS,
+        {First_Int_Preg_Param_Offset, First_Int_Preg_Param_Offset + 5, 1}, {1, 0, 1}, {1, 0, 1},
+        {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1}, {1, 0, 1}, {1, 0, 1},
+        MTYPE_I4, MTYPE_V, MTYPE_V,
+        0, 32, 0,
+        0, 0, 0, 0
+    },
+    {
+        SIM_LINEAR_VARARGS,
+        {First_Int_Preg_Param_Offset, First_Int_Preg_Param_Offset + 5, 1}, {1, 0, 1}, {1, 0, 1},
+        {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1}, {1, 0, 1}, {1, 0, 1},
+        MTYPE_I8, MTYPE_V, MTYPE_V,
+        0, 64, 0,
+        0, 0, 0, 0
+    },
+    {
+        SIM_LINEAR_VARARGS | SIM_SEPARATE_REGISTER_HOMES,
+        {First_Int_Preg_Param_Offset, 18, 1},
+        {RV64_FIRST_FP_PARAM_PREG, RV64_LAST_FP_PARAM_PREG, 1}, {1, 0, 1},
+        {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1},
+        {RV64_FIRST_FP_PARAM_PREG, RV64_FIRST_FP_PARAM_PREG + 1, 1}, {1, 0, 1},
+        MTYPE_I4, MTYPE_F4, MTYPE_V,
+        0, 32, 0,
+        0, 0, 0, 0
+    },
+    {
+        SIM_LINEAR_VARARGS | SIM_SEPARATE_REGISTER_HOMES,
+        {First_Int_Preg_Param_Offset, 18, 1},
+        {RV64_FIRST_FP_PARAM_PREG, RV64_LAST_FP_PARAM_PREG, 1}, {1, 0, 1},
+        {First_Int_Preg_Return_Offset, Last_Int_Preg_Return_Offset, 1},
+        {RV64_FIRST_FP_PARAM_PREG, RV64_FIRST_FP_PARAM_PREG + 1, 1}, {1, 0, 1},
+        MTYPE_I8, MTYPE_F4, MTYPE_V,
+        0, 64, 0,
+        0, 0, 0, 0
     }
 };
 
-// Shared lowering uses a logical offset for each of the eight register
+// Shared lowering uses a logical offset for each of the available register
 // slots before stack arguments. Subtracting this area yields the ABI stack
 // displacement, with the first stack argument at 0(sp).
 INT Formal_Save_Area_Size = 64;
@@ -206,7 +242,7 @@ static PLOC Get_Parameter_Location(TY_IDX type, BOOL output)
         FmtAssert(next_float_param + slots <= MAX_NUMBER_OF_FLOAT_REGISTER_PARAMETERS,
                   ("RV64 LP64D requires floating-point argument registers"));
         PLOC_reg(location) = First_Float_Preg_Param_Offset + next_float_param;
-        PLOC_offset(location) = 8 * next_float_param;
+        PLOC_offset(location) = (RISCV_Single_ABI() ? 4 : 8) * next_float_param;
         PLOC_size(location) = TY_size(type);
         PLOC_separate_home(location) = TRUE;
         next_float_param += slots;
@@ -312,6 +348,6 @@ static PLOC Get_Vararg_Parameter_Location(PLOC)
 // Set the shared logical parameter save area before frame layout.
 void Init_Targ_Sim(void)
 {
-    Formal_Save_Area_Size = MAX_NUMBER_OF_INT_REGISTER_PARAMETERS * Pointer_Size;
+    Formal_Save_Area_Size = (RISCV_Embedded_ABI() ? 6 : MAX_NUMBER_OF_INT_REGISTER_PARAMETERS) * Pointer_Size;
     Is_Caller_Save_GP = FALSE;
 }

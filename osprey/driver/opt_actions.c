@@ -458,7 +458,8 @@ Process_Default_Group (char *default_args)
 #include "../common/com/RISCV64/riscv_scalar_align.h"
 
 /* Record ABI spelling separately from the shared driver's pointer width. */
-enum { RISCV_ABI_LP64, RISCV_ABI_LP64D, RISCV_ABI_ILP32, RISCV_ABI_ILP32D };
+enum { RISCV_ABI_LP64, RISCV_ABI_LP64D, RISCV_ABI_ILP32, RISCV_ABI_ILP32D,
+       RISCV_ABI_ILP32E, RISCV_ABI_LP64E, RISCV_ABI_ILP32F, RISCV_ABI_LP64F };
 static int riscv_abi = UNDEFINED;
 static RV64_SCALAR_ALIGNMENT riscv_scalar_alignment = RV64_SCALAR_ALIGN_DEFAULT;
 static boolean riscv_zihintntl;
@@ -495,38 +496,31 @@ static const RISCV_FEATURE_GROUP riscv_integer_groups[] = {
 };
 static const char *const *riscv_group_features;
 
-/* Clang can describe additional register files and calling conventions for
- * preprocessing. Never propagate a substitute backend ISA or ABI for these.
+/* Query flags also constrain the available arithmetic. Validate them after
+ * option resolution so -march and -mabi are independent of argument order.
  */
-static const struct {
-  const char *name;
-  const char *abi;
-  const char *features[4];
-} riscv_frontend_profiles[] = {
-  {"rv32e", "ilp32e", {"+e"}},
-  {"rv32em", "ilp32e", {"+e", "+m"}},
-  {"rv64em", "lp64e", {"+e", "+m"}},
-  {"rv32if", "ilp32f", {"+f"}},
-  {"rv32imaf", "ilp32f", {"+m", "+a", "+f"}},
-  {"rv64imf", "lp64f", {"+m", "+f"}}
-};
-static const char *riscv_query_abi;
-static const char *riscv_query_isa;
-static const char *riscv_query_requested_abi;
-static boolean riscv_restrict_division;
+static boolean riscv_no_div;
+static boolean riscv_no_fdiv;
 
-/* Preserve division restrictions until the final phase is known. */
 void
-Set_RISCV_Division_Restriction(void)
+Set_RISCV_Division_Restriction(boolean floating)
 {
-  riscv_restrict_division = TRUE;
+  if (floating) riscv_no_fdiv = TRUE;
+  else riscv_no_div = TRUE;
 }
 
-/* A query-only profile supplies all features and bypasses base inference. */
-const char *
-RISCV_Frontend_ABI(void)
+/* A single-float ISA owns F registers but no D operations. */
+boolean
+RISCV_Has_Single(void)
 {
-  return riscv_query_abi;
+  return isa == ISA_RV32IF || isa == ISA_RV32IMAF || isa == ISA_RV64IMF;
+}
+
+/* The embedded integer ABI exposes only x0-x15. */
+static boolean
+RISCV_Embedded(void)
+{
+  return isa == ISA_RV32E || isa == ISA_RV32EM || isa == ISA_RV64EM;
 }
 
 /* Return a feature of the selected group, or NULL after the last one. */
@@ -534,9 +528,7 @@ const char *
 RISCV_Profile_Feature(unsigned index)
 {
   if (riscv_group_features == NULL) return NULL;
-  const unsigned limit = riscv_query_isa
-      ? sizeof(riscv_frontend_profiles[0].features) / sizeof(const char *)
-      : sizeof(riscv_gc_groups[0].features) / sizeof(const char *);
+  const unsigned limit = sizeof(riscv_integer_groups[0].features) / sizeof(const char *);
   return index < limit ? riscv_group_features[index] : NULL;
 }
 
@@ -544,6 +536,10 @@ RISCV_Profile_Feature(unsigned index)
 char *
 RISCV_ABI_Option(void)
 {
+  if (riscv_abi == RISCV_ABI_ILP32E) return "ilp32e";
+  if (riscv_abi == RISCV_ABI_LP64E) return "lp64e";
+  if (riscv_abi == RISCV_ABI_ILP32F) return "ilp32f";
+  if (riscv_abi == RISCV_ABI_LP64F) return "lp64f";
   if (riscv_abi == RISCV_ABI_ILP32) return "ilp32";
   if (riscv_abi == RISCV_ABI_ILP32D) return "ilp32d";
   return riscv_abi == RISCV_ABI_LP64D ? "lp64d" : "lp64";
@@ -560,7 +556,8 @@ RISCV_Has_Zihintntl(void)
 boolean
 RISCV_Is_RV32(void)
 {
-  if (riscv_query_isa) return strncmp(riscv_query_isa, "rv32", 4) == 0;
+  if (isa == ISA_RV32E || isa == ISA_RV32EM ||
+      isa == ISA_RV32IF || isa == ISA_RV32IMAF) return TRUE;
   return isa == ISA_RV32I || RISCV_CoreV_Feature() != NULL ||
          (isa >= ISA_RV32IMAC && isa <= ISA_RV32GC_ZKSED);
 }
@@ -570,6 +567,7 @@ boolean
 RISCV_Has_M(void)
 {
   if (isa == ISA_RV64I || isa == ISA_RV64IA) return FALSE;
+  if (isa == ISA_RV32EM || isa == ISA_RV32IMAF) return TRUE;
   return !RISCV_Is_RV32() || isa == ISA_RV32IMAC ||
          (isa >= ISA_RV32GC && isa <= ISA_RV32GC_ZKSED);
 }
@@ -577,6 +575,7 @@ RISCV_Has_M(void)
 boolean
 RISCV_Has_A(void)
 {
+  if (isa == ISA_RV64EM || isa == ISA_RV64IMF || isa == ISA_RV32EM) return FALSE;
   return isa == ISA_RV64IA || (RISCV_Has_M() && isa != ISA_RV64IM);
 }
 
@@ -683,6 +682,12 @@ Validate_RISCV_Option(const char *option, const char *value, const char *support
 
 /* Keep the exact driver spellings and phase tuple in one table. */
 static const struct { const char *name; int value; } riscv_profiles[] = {
+  {"rv32e", ISA_RV32E},
+  {"rv32em", ISA_RV32EM},
+  {"rv64em", ISA_RV64EM},
+  {"rv32if", ISA_RV32IF},
+  {"rv32imaf", ISA_RV32IMAF},
+  {"rv64imf", ISA_RV64IMF},
   {"rv32i", ISA_RV32I},
   {"rv32i2p0", ISA_RV32I},
   {"rv32i_xcvalu", ISA_RV32I_XCVALU},
@@ -729,8 +734,6 @@ Select_RISCV_ISA(const char *value, size_t length)
       toggle(&isa, riscv_profiles[index].value);
       riscv_gc_feature = NULL;
       riscv_group_features = NULL;
-      riscv_query_abi = NULL;
-      riscv_query_isa = NULL;
       riscv_zihintntl = FALSE;
       return TRUE;
     }
@@ -802,17 +805,6 @@ static void
 Parse_RISCV_March(const char *value)
 {
   if (value != NULL && Select_RISCV_Feature_Group(value)) return;
-  if (value != NULL) {
-    unsigned index;
-    for (index = 0; index < sizeof(riscv_frontend_profiles) / sizeof(riscv_frontend_profiles[0]); ++index) {
-      if (strcmp(value, riscv_frontend_profiles[index].name) == 0) {
-        riscv_query_isa = riscv_frontend_profiles[index].name;
-        riscv_query_abi = riscv_frontend_profiles[index].abi;
-        riscv_group_features = riscv_frontend_profiles[index].features;
-        return;
-      }
-    }
-  }
   if (value != NULL &&
       (strcmp(value, "rv64gc_zihintntl") == 0 || strcmp(value, "rv64gc_zihintntl1p0") == 0)) {
     Select_RISCV_ISA("rv64gc", 6);
@@ -820,7 +812,7 @@ Parse_RISCV_March(const char *value)
     return;
   }
   if (value == NULL || !Select_RISCV_ISA(value, strlen(value))) {
-    error("unsupported RISC-V option -march=%s (supported: rv32i, rv32i2p0, rv32imafdc, rv64i, rv64ia, rv32i_xcvalu, rv32i_xcvmac, rv32i_xcvelw, rv64im, rv64ima, rv64imac, rv64imafdc, rv64gc, rv64gc_zicbom, rv64gc_zicbop, rv64gc_zicboz, rv64gc_zbb, rv64gc_zbkb, rv64gc_ztso, rv64gzk, rv64gcv, rv32imac, rv32gc, rv32gc_zicbom, rv32gc_zicbop, rv32gc_zicboz, rv32gc_zbkb, rv32gc_zknd, rv32gc_zkne, rv32gc_zksed, rv64gc_zknd, rv64gc_zkne, rv64gc_zksed, rv64gc_zihintntl, rv32gc/rv64gc with a supported scalar extension group)",
+    error("unsupported RISC-V option -march=%s (supported: rv32e, rv32em, rv64em, rv32if, rv32imaf, rv64imf, rv32i, rv32i2p0, rv32imafdc, rv64i, rv64ia, rv32i_xcvalu, rv32i_xcvmac, rv32i_xcvelw, rv64im, rv64ima, rv64imac, rv64imafdc, rv64gc, rv64gc_zicbom, rv64gc_zicbop, rv64gc_zicboz, rv64gc_zbb, rv64gc_zbkb, rv64gc_ztso, rv64gzk, rv64gcv, rv32imac, rv32gc, rv32gc_zicbom, rv32gc_zicbop, rv32gc_zicboz, rv32gc_zbkb, rv32gc_zknd, rv32gc_zkne, rv32gc_zksed, rv64gc_zknd, rv64gc_zkne, rv64gc_zksed, rv64gc_zihintntl, rv32gc/rv64gc with a supported scalar extension group)",
           value ? value : "");
   }
 }
@@ -829,16 +821,15 @@ Parse_RISCV_March(const char *value)
 static boolean
 Select_RISCV_ABI(const char *value, size_t length)
 {
-  static const char *const query_abis[] = {"ilp32f", "lp64f", "ilp32e", "lp64e"};
-  unsigned index;
-  for (index = 0; index < sizeof(query_abis) / sizeof(query_abis[0]); ++index) {
-    if (strlen(query_abis[index]) == length && strncmp(value, query_abis[index], length) == 0) {
-      riscv_query_requested_abi = query_abis[index];
-      return TRUE;
-    }
-  }
-  riscv_query_requested_abi = NULL;
-  if (length == sizeof("ilp32") - 1 && strncmp(value, "ilp32", length) == 0) {
+  if (length == sizeof("ilp32e") - 1 && strncmp(value, "ilp32e", length) == 0) {
+    toggle(&riscv_abi, RISCV_ABI_ILP32E);
+  } else if (length == sizeof("lp64e") - 1 && strncmp(value, "lp64e", length) == 0) {
+    toggle(&riscv_abi, RISCV_ABI_LP64E);
+  } else if (length == sizeof("ilp32f") - 1 && strncmp(value, "ilp32f", length) == 0) {
+    toggle(&riscv_abi, RISCV_ABI_ILP32F);
+  } else if (length == sizeof("lp64f") - 1 && strncmp(value, "lp64f", length) == 0) {
+    toggle(&riscv_abi, RISCV_ABI_LP64F);
+  } else if (length == sizeof("ilp32") - 1 && strncmp(value, "ilp32", length) == 0) {
     toggle(&riscv_abi, RISCV_ABI_ILP32);
   } else if (length == sizeof("ilp32d") - 1 && strncmp(value, "ilp32d", length) == 0) {
     toggle(&riscv_abi, RISCV_ABI_ILP32D);
@@ -857,7 +848,7 @@ static void
 Parse_RISCV_ABI(const char *value)
 {
   if (value == NULL || !Select_RISCV_ABI(value, strlen(value))) {
-    error("unsupported RISC-V option -mabi=%s (supported: ilp32, ilp32d, lp64, lp64d)",
+    error("unsupported RISC-V option -mabi=%s (supported: ilp32, ilp32d, lp64, lp64d, ilp32e, lp64e, ilp32f, lp64f)",
           value ? value : "");
   }
 }
@@ -1167,21 +1158,6 @@ void
 Check_Target ( void )
 {
 #ifdef TARG_RISCV64
-  // Preprocessor admission is independent of register allocation. Fail
-  // closed before constructing any phase tuple for an unavailable ABI.
-  if (riscv_query_isa || riscv_query_requested_abi || riscv_restrict_division) {
-    // The preprocessor still needs the width to select its include paths.
-    abi = RISCV_Is_RV32() ? ABI_N32 : ABI_64;
-    const char *requested = riscv_query_requested_abi;
-    if (!requested && riscv_abi != UNDEFINED) requested = RISCV_ABI_Option();
-    if (!option_was_seen(O_E) || !riscv_query_isa || !requested ||
-        strcmp(requested, riscv_query_abi) != 0) {
-      error("unsupported RISC-V code generation or ABI combination for -march=%s -mabi=%s",
-            riscv_query_isa ? riscv_query_isa : "(native)",
-            requested ? requested : "(default)");
-    }
-    return;
-  }
   if (isa == UNDEFINED) {
     isa = riscv_abi == RISCV_ABI_ILP32D ? ISA_RV32GC :
           riscv_abi == RISCV_ABI_ILP32 ? ISA_RV32I : ISA_RV64IM;
@@ -1189,13 +1165,30 @@ Check_Target ( void )
   const boolean rv32 = RISCV_Is_RV32();
   abi = rv32 ? ABI_N32 : ABI_64;
   const boolean has_fd = RISCV_Has_FD();
+  // Keep register-file, XLEN, and ABI_FLEN validation in one place before
+  // constructing the shared -TARG tuple. Do not substitute a wider ABI.
+  const boolean embedded = RISCV_Embedded();
+  const boolean single = RISCV_Has_Single();
   if (riscv_abi == UNDEFINED) {
-    riscv_abi = rv32 ? (has_fd ? RISCV_ABI_ILP32D : RISCV_ABI_ILP32) :
-                (has_fd ? RISCV_ABI_LP64D : RISCV_ABI_LP64);
+    if (embedded) riscv_abi = rv32 ? RISCV_ABI_ILP32E : RISCV_ABI_LP64E;
+    else if (single) riscv_abi = rv32 ? RISCV_ABI_ILP32F : RISCV_ABI_LP64F;
+    else riscv_abi = rv32 ? (has_fd ? RISCV_ABI_ILP32D : RISCV_ABI_ILP32) :
+                            (has_fd ? RISCV_ABI_LP64D : RISCV_ABI_LP64);
   }
-  if (rv32 != (riscv_abi == RISCV_ABI_ILP32 || riscv_abi == RISCV_ABI_ILP32D)) {
-    error(rv32 ? "RISC-V RV32 requires ILP32 or ILP32D" :
+  if (rv32 != (riscv_abi == RISCV_ABI_ILP32 || riscv_abi == RISCV_ABI_ILP32D ||
+               riscv_abi == RISCV_ABI_ILP32E || riscv_abi == RISCV_ABI_ILP32F)) {
+    error(rv32 ? "RISC-V RV32 requires ILP32 or ILP32D, ILP32E or ILP32F" :
           "RISC-V LP64 or LP64D requires RV64");
+    return;
+  }
+  if (embedded != (riscv_abi == RISCV_ABI_ILP32E || riscv_abi == RISCV_ABI_LP64E) ||
+      single != (riscv_abi == RISCV_ABI_ILP32F || riscv_abi == RISCV_ABI_LP64F)) {
+    error("RISC-V E and F profiles require matching register sets and calling conventions");
+    return;
+  }
+  if ((riscv_no_div && isa != ISA_RV32EM && isa != ISA_RV64EM) ||
+      (riscv_no_fdiv && isa != ISA_RV32IF)) {
+    error("unsupported RISC-V division restriction for the selected ISA");
     return;
   }
   if (!has_fd && (riscv_abi == RISCV_ABI_LP64D || riscv_abi == RISCV_ABI_ILP32D)) {

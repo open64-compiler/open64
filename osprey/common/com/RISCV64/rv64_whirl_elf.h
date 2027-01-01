@@ -12,6 +12,8 @@ enum {
   // EM_RISCV is absent from some of the older ELF headers used by Open64.
   RV64_WHIRL_MACHINE = 243,
   RV64_WHIRL_FLAGS = 0,
+  RV64_WHIRL_SINGLE_FLAGS = 0x2,
+  RV64_WHIRL_RVE_FLAGS = 0x8,
   RV64_WHIRL_LP64D_FLAGS = 0x4
 };
 
@@ -39,6 +41,8 @@ inline RV64_WHIRL_HEADER_STATUS RV64_WHIRL_Check_Header(const ELF_HEADER &header
   }
   if (header.e_machine != RV64_WHIRL_MACHINE ||
       (header.e_flags != RV64_WHIRL_FLAGS &&
+       header.e_flags != RV64_WHIRL_SINGLE_FLAGS &&
+       header.e_flags != RV64_WHIRL_RVE_FLAGS &&
        header.e_flags != RV64_WHIRL_LP64D_FLAGS)) {
     return RV64_WHIRL_WRONG_TARGET;
   }

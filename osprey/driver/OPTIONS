@@ -1344,10 +1344,10 @@ I-u%s		;		Cc	ld	"-u %s"
         "Use the generic RISC-V processor"
 -mtune=%s  Set_RISCV_Tune(optargs); ALL NONE ""
         "Select generic, rocket, or thead-c906 scalar alignment defaults"
--mno-div Set_RISCV_Division_Restriction(); ALL anyfe self
-        "Disable integer division for frontend target queries"
--mno-fdiv Set_RISCV_Division_Restriction(); ALL anyfe self
-        "Disable floating-point division for frontend target queries"
+-mno-div Set_RISCV_Division_Restriction(FALSE); ALL anyfe self
+        "Disable integer division for the selected ISA"
+-mno-fdiv Set_RISCV_Division_Restriction(TRUE); ALL anyfe self
+        "Disable floating-point division for the selected ISA"
 -mcmodel=medany ; ALL anyfe self
         "Use the PC-relative RISC-V code model"
 -mcmodel=medlow set_memory_model("small"); ALL anyfe self

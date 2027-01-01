@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 
-def run(folder, label, argv, expect_error=False, driver_error=False):
+def run(folder, label, argv, expect_error=False):
     """Retain exact commands and outputs, and reject crashes or wrong exit status."""
     command = [str(arg) for arg in argv]
     result = subprocess.run(command, cwd=folder, capture_output=True, text=True, timeout=75)
@@ -18,7 +18,7 @@ def run(folder, label, argv, expect_error=False, driver_error=False):
     (folder / (label + ".stderr")).write_text(result.stderr)
     (folder / (label + ".command.json")).write_text(
         json.dumps({"argv": command, "exit": result.returncode}, indent=2) + "\n")
-    expected_status = 2 if driver_error else (1 if expect_error else 0)
+    expected_status = 1 if expect_error else 0
     assert result.returncode == expected_status, (
         label, result.returncode, result.stderr)
     assert not re.search(r"internal compiler error|assertion failure|segmentation fault",
@@ -58,9 +58,56 @@ def assemble(folder, label, target, abi, legacy_isa=False):
         "-mno-relax", "-c", label + ".s", "-o", label + ".o"])
     elf, _ = run(folder, label + "-elf", [tool("llvm-readelf"), "-h", "-A", "-r", label + ".o"])
     assert ("ELF32" if width == "rv32" else "ELF64") in elf and "RISC-V" in elf
-    assert ("double-float ABI" in elf) == abi.endswith("d"), elf
+    # RVE and ABI_FLEN are orthogonal to XLEN and the compressed flag.
+    flags = int(re.search(r"Flags:\s*(0x[0-9a-fA-F]+)", elf).group(1), 16)
+    expected_flags = {"d": 4, "e": 8, "f": 2}.get(abi[-1], 0)
+    assert flags & 14 == expected_flags, (abi, elf)
     assert not re.search(r"\s__builtin_\w+", elf), elf
     return run(folder, label + "-disassembly", [tool("llvm-objdump"), "-dr", label + ".o"])[0]
+
+
+def run_scalar_abi(folder, cc, gcc, flags, target, abi):
+    """Exercise the unmodified program and both directions of the ABI boundary."""
+    bits = target[2:4]
+    embedded = abi.endswith("e")
+    qemu = os.environ["OPEN64_QEMU_RISCV" + bits]
+    # QEMU linux-user takes the E syscall number from t0. Keep the normal
+    # Linux a7 encoding outside the test object in a freestanding shim.
+    exit_call = "li t0,93" if embedded else "li a7,93"
+    (folder / "start.s").write_text(
+        ".globl _start\n_start:\n call main\n " + exit_call + "\n ecall\n")
+    assemble(folder, "start", target, abi)
+
+    def execute(name, objects):
+        """Link freestanding objects under their original ELF ABI and check exit status."""
+        run(folder, name + "-link", [tool("ld.lld"), "-m", "elf" + bits + "lriscv",
+            "--no-relax", "-static", "-e", "_start", "start.o", *objects, "-o", name+".elf"])
+        run(folder, name + "-qemu", [qemu, "./" + name + ".elf"])
+
+    for compiler in ("gcc", "open64"):
+        execute(compiler, [compiler + ".o"])
+    for part in ("checker", "peer"):
+        filename = "abi-" + part + ".c"
+        shutil.copyfile(filename, folder / filename)
+        for compiler in ("gcc", "open64"):
+            label = compiler + "-" + part
+            command = [gcc, *flags, "-fno-inline", "-S"] if compiler == "gcc" else cc
+            define = [] if embedded else ["-DABI_SINGLE"]
+            run(folder, label, [*command, *define, filename, "-o", label + ".s"])
+            disassembly = assemble(folder, label, target, abi)
+            if embedded:
+                # The register bank stops at a5. Include assembly aliases
+                # and numeric spellings, while excluding comments and labels.
+                text = (folder / (label + ".s")).read_text()
+                instructions = "\n".join(line.split("#")[0] for line in text.splitlines()
+                                         if line.strip() and not line.lstrip().startswith("."))
+                assert not re.search(r"\b(?:x(?:1[6-9]|2\d|3[01])|a[67]|s(?:[2-9]|1[01])|t[3-6])\b",
+                                     instructions), label
+            elif part == "peer":
+                assert re.search(r"\bfadd\.s\b", disassembly), label
+                assert not re.search(r"\b(?:fld|fsd|fadd\.d)\b", disassembly), label
+    for caller, callee in (("gcc", "open64"), ("open64", "gcc")):
+        execute(caller + "-to-" + callee, [caller + "-checker.o", callee + "-peer.o"])
 
 
 def main():
@@ -88,21 +135,12 @@ def main():
     if spec.get("optimization") == "-O2":
         cc.append("-Wb,-tt52:1")
     expected = spec["errors"]
-    if spec.get("preprocess_only"):
-        # A target query must satisfy every original #error assertion. Keep
-        # code generation fail-closed until this ABI has a register model.
+    if spec.get("run_scalar_abi"):
+        # Retain the macro checks and also require the normal WHIRL/CG path.
         run(folder, "gcc-cpp", [gcc, *flags, "-E", source.name, "-o", "gcc.i"])
         run(folder, "open64-cpp", [*cc, "-E", source, "-o", "open64.i"])
         for label in ("gcc", "open64"):
             assert re.search(r"\bmain\s*\(", (folder / (label + ".i")).read_text())
-        _, diagnostic = run(folder, "abi-guard", [*cc, source, "-o", "open64.s"], driver_error=True)
-        assert "unsupported RISC-V code generation or ABI" in diagnostic
-        assert not list(folder.glob("*.B")) and not (folder / "open64.s").exists()
-        (folder / "coverage.json").write_text(json.dumps({
-            "profile": target + "/" + abi, "stage": "preprocess", "codegen": "rejected"
-        }, indent=2) + "\n")
-        print("PASS", case.name)
-        return
     _, gcc_diag = run(folder, "gcc", [gcc, *flags, "-S", source.name, "-o", "gcc.s"], bool(expected))
     _, cc_diag = run(folder, "open64", [*cc, source, "-o", "open64.s"], bool(expected))
     if expected:
@@ -128,6 +166,8 @@ def main():
             opcodes = collections.Counter(line.split()[0] for line in lines if line.split())
             for opcode, count in spec["scans"].items():
                 assert opcodes[opcode] == count, (label, opcode, opcodes[opcode], count)
+        if spec.get("run_scalar_abi"):
+            run_scalar_abi(folder, cc, gcc, flags, target, abi)
         if spec.get("run_pack") or spec.get("run_apply"):
             peer = "pack-peer.c" if spec.get("run_pack") else "apply-peer.c"
             shutil.copyfile(peer, folder/peer)
