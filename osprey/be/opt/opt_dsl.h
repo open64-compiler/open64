@@ -5,7 +5,8 @@
 /* PU-local semantic bridge and transient canonical-WHIRL characterization.
  * Contracts: doc/AI-COMPILER-NATIVE-REDUCTION-CONTRACT-v0.1.md and
  * doc/AI-COMPILER-NATIVE-SOFTMAX-CONTRACT-v0.1.md and
- * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md. No persisted fact layout. */
+ * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR3-WOPT.md. No persisted fact layout. */
 
 #ifndef opt_dsl_INCLUDED
 #define opt_dsl_INCLUDED
@@ -16,6 +17,13 @@
 #include "symtab_idx.h"
 
 class WN;
+
+/* Preserve the non-preg storage identity required by an existing runtime
+ * projection of the driver's active PU. Caller supplies a resident symbol;
+ * rows owned by another PU cannot constrain it. No scope activation/allocation.
+ * Consumers are shared register/PRE and value-number FRE admission.
+ * Contract: doc/AI-COMPILER-DSL-REGION-DRR3-WOPT.md. */
+extern BOOL WOPT_DSL_preserve_runtime_handle(ST_IDX st);
 
 
 /* Invocation-only call association journal. Source WNs are comparison tokens,

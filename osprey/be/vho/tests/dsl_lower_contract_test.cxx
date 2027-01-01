@@ -2561,6 +2561,56 @@ DSL_callable_test_alias(const char *directory)
     return DSL_callable_test_checkpoint(program, path);
 }
 
+/* Publish one callable PU for a test-only optimizer interposer. Keeping the
+ * program single-PU lets child writers capture the exact driver-selected
+ * boundary without restoring foreign scopes. Builder owns all WNs/symbols;
+ * main retires its pool on every success/refusal path. */
+static BOOL
+DSL_callable_test_single(const char *directory)
+{
+    if (!DSL_Builder_Begin_Program())
+        return FALSE;
+    DSL_Opcode_Register_Common_Substrate();
+    TY_IDX ty = Create_Tensor_Type_With_Representation("single_i32", "host", "dense");
+    if (ty == TY_IDX_ZERO || !TY_tensor_seal(ty))
+        return FALSE;
+    PU_Info *pu = DSL_Builder_Create_Minimal_PU("callable_single");
+    if (pu == NULL)
+        return FALSE;
+    DSL_BUILDER_SOURCE_POSITION position = {};
+    position.file_id = DSL_Builder_Register_Source_File(pu, __FILE__);
+    position.line = __LINE__;
+    position.column = 1;
+    position.statement_begin = 1;
+    DSL_BUILDER_PU_SOURCE_IDENTITY identity = {};
+    identity.canonical_definition_name = "callable_single";
+    identity.defining_module = "dsl_lower_contract_test";
+    identity.defining_file = __FILE__;
+    identity.defining_line = position.line;
+    if (!DSL_Builder_Set_PU_Source_Identity(pu, &identity))
+        return FALSE;
+    DSL_BUILDER_VALUE input = DSL_Builder_Declare_PU_Formal(pu, "input", 0, ty, &position);
+    if (input == NULL)
+        return FALSE;
+    DSL_BUILDER_VALUE outputs[2];
+    for (UINT32 i = 0; i < 2; ++i) {
+        if (DSL_Builder_Declare_PU_Result(pu, i == 0 ? "computed" : "passthrough",
+                i, ty, DSL_PU_RESULT_TENSOR, &position) == NULL)
+            return FALSE;
+    }
+    DSL_OPCODE_ID relu = DSL_Opcode_Find(DSL_Domain_Find("common"), "common.relu", 2);
+    outputs[0] = DSL_Builder_Create_Operator(relu, 2, &input, 1, NULL, 0);
+    outputs[1] = input;
+    if (outputs[0] == NULL ||
+        !DSL_Builder_Set_Value_Source_Position(outputs[0], &position) ||
+        !DSL_Builder_Append_PU_Value(pu, outputs[0]) ||
+        !DSL_Builder_Return_PU_Values(pu, outputs, 2))
+        return FALSE;
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/single.source.B", directory);
+    return DSL_callable_test_checkpoint(pu, path);
+}
+
 /* Dispatch isolated lanes or run native/legacy parity and malformed-input
  * regressions. Each standalone program owns its fixture state; mapped output
  * at the end is terminal and any failed check returns nonzero. The callable
@@ -2573,6 +2623,11 @@ main(void)
     memset(&empty_pu, 0, sizeof(empty_pu));
 
     Initialize_Test_Context();
+    if (getenv("OPEN64_DSL_CALLABLE_SINGLE_DIR") != NULL) {
+        BOOL valid = DSL_callable_test_single(getenv("OPEN64_DSL_CALLABLE_SINGLE_DIR"));
+        DSL_Builder_Abort_Program();
+        return valid ? 0 : 1;
+    }
     if (getenv("OPEN64_DSL_ALIAS_TEST_DIR") != NULL) {
         BOOL valid = DSL_callable_test_alias(getenv("OPEN64_DSL_ALIAS_TEST_DIR"));
         DSL_Builder_Abort_Program();

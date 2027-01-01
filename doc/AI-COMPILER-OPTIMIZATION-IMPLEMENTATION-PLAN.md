@@ -75,6 +75,9 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   PU-local formal/call-result/hidden-output handle flow through the existing
   runtime projection service. Shared PREOPT callsite transport and reference
   alias fixes preserve mapped boundaries through post-LNO at O0–O3.
+  [Full-WOPT identity preservation](AI-COMPILER-DSL-REGION-DRR3-WOPT.md)
+  retains projected slots through register/PRE and value-number FRE admission;
+  source-to-full-WOPT native/legacy O0–O3 validation is recorded separately.
   Joint FHE qualification and producer-default switching remain open.
 - [ ] **DRR3 - FHE acceptance.** Run the linked FHE checks from capture to
   terminal output. Prove conversion, formal retirement, specialization,

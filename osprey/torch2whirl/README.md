@@ -67,8 +67,10 @@ This frontend-stop command certifies capture and mapped inspection. DRR3 now
 also lowers callable tensor formals, call results and hidden output stores
 through the shared generic runtime handle ABI. For the validated post-LNO
 boundary, replace `-fe` with `-PHASE:l=on:w=off:c=off`; native and legacy
-construction are exercised at O0–O3. Full WOPT handle-projection identity remains
-an open follow-up. Compiler evidence does not certify runtime or FHE execution.
+construction are exercised at O0–O3. The full-WOPT continuation is validated with
+`-PHASE:l=on:w=on:c=off` at O0–O3 in both modes; see
+[runtime handle identity](../../doc/AI-COMPILER-DSL-REGION-DRR3-WOPT.md).
+Compiler evidence does not certify runtime or FHE execution.
 See [callable lowering](../../doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md).
 See the [staged plan and validation](../../doc/AI-COMPILER-DSL-REGION-DRR2.md).
 

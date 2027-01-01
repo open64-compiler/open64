@@ -109,6 +109,11 @@ FHE, target, source spelling and optimization level.
 
 ## Remaining full-WOPT boundary
 
+The historical failure and unsuccessful attempts below are retained as the
+baseline for [the full-WOPT identity repair](AI-COMPILER-DSL-REGION-DRR3-WOPT.md).
+That continuation qualifies full WOPT without changing these original receipts;
+joint FHE acceptance and producer-default switching remain open.
+
 The qualified production matrix ends at post-LNO (`w=off`), including PREOPT,
 at O0–O3. An additional full-WOPT O2 probe still substitutes a preg for the
 first declared input handle slot. The current projection row records ST/TY

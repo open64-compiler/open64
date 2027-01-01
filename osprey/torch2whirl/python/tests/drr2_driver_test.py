@@ -3,9 +3,11 @@
 
 FX images traverse post-LNO. Callable producers retain frontend-stop coverage
 by default; --callable-lowering additionally qualifies the DRR3 source-to-post-LNO
-handoff at every optimization level. Designs:
+handoff at every optimization level. --full-wopt also qualifies the downstream
+optimized handle boundary. Designs:
 doc/AI-COMPILER-DSL-METADATA-PU-OWNERSHIP.md and
-doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md.
+doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md and
+doc/AI-COMPILER-DSL-REGION-DRR3-WOPT.md.
 """
 import argparse
 from pathlib import Path
@@ -16,14 +18,19 @@ def main():
     """Require fresh output, prove actual mode/ABI and requested phase handoff.
 
     Retain source-independent frontend parity across levels; the optional DRR3
-    lane requires every callable terminal image instead of accepting -fe output.
+    lanes require the selected post-LNO or full-WOPT terminal image instead of
+    accepting -fe output. Frontend production and ordinary controls are shared.
     """
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output',type=Path)
     parser.add_argument('--build-root',type=Path,required=True)
     parser.add_argument('--callable-lowering',action='store_true',
         help='run callable selections through post-LNO as well as FX')
+    parser.add_argument('--full-wopt',action='store_true',
+        help='qualify both source families through full WOPT; implies --callable-lowering')
     args=parser.parse_args()
+    if args.full_wopt:
+        args.callable_lowering=True
     out=args.output.resolve();out.mkdir()
     build=args.build_root.resolve()/'osprey/targdir';commands=[];results={}
     def run(label,command,cwd=None,env=None,refusal=False):
@@ -48,16 +55,16 @@ def main():
             for mode in ('legacy','native'):
                 key=f'{family}-O{level}-{mode}';directory=out/key;directory.mkdir()
                 text=run(key,[build/'driver/openpy','-run-build='+str(args.build_root.resolve()),'-show','-keep',f'-O{level}','-c',
-                    *(['-PHASE:l=on:w=off:c=off'] if through_lowering else ['-fe']),f'-Wf,--backend,native,--cnn-region-mode,{mode}'+(',--multiple-pu' if family=='callable' else ''),source],directory,env)
+                    *(['-PHASE:l=on:w='+('on' if args.full_wopt else 'off')+':c=off'] if through_lowering else ['-fe']),f'-Wf,--backend,native,--cnn-region-mode,{mode}'+(',--multiple-pu' if family=='callable' else ''),source],directory,env)
                 assert '--cnn-region-mode '+mode in text, (key,'construction mode was not forwarded')
                 if family=='callable':
                     assert '--multiple-pu' in text, (key,'PU mode was not forwarded')
                 # Qualify only the requested actual process boundary. The
-                # optional callable lane must also reopen its post-LNO image.
+                # optional lanes must reopen the selected optimizer output.
                 loaded=[name for name in ('be.so','wopt.so','ipl.so','lno.so')
                     if any('calling init:' in line and '/'+name in line for line in text.splitlines())]
                 assert set(loaded)==({'be.so','wopt.so','ipl.so','lno.so'} if through_lowering else set()),(key,loaded)
-                for stem,suffix in ([('frontend','.B'),('terminal','.N')] if through_lowering else [('frontend','.B')]):
+                for stem,suffix in ([('frontend','.B'),('terminal','.O' if args.full_wopt else '.N')] if through_lowering else [('frontend','.B')]):
                     original=directory/(source.stem+suffix);assert original.is_file()
                     image=directory/(stem+'.B');shutil.copy2(original,image)
                     run(key+'-'+stem+'-dump',[build/'ir_tools/ir_b2a','-st','-src',image,image.with_suffix('.T')])
@@ -91,7 +98,7 @@ def main():
     assert '--cnn-region-mode requires legacy or native' in text and not rejected.exists()
     (out/'validation.json').write_text(json.dumps(dict(status='passed',vectors=results,
         source_construction_independent_of_optimization_level=True,foreign_controls='ignored including separate operand',invalid_owned_control='refused before publication',
-        qualification=('sixteen source-to-post-LNO vectors; generic runtime callable handle lowering, not FHE or target execution' if args.callable_lowering else 'eight FX source-to-post-LNO vectors and eight callable frontend-stop vectors')),indent=2)+'\n')
+        qualification=('sixteen source-to-full-WOPT vectors; generic runtime handle identity, not FHE or target execution' if args.full_wopt else 'sixteen source-to-post-LNO vectors; generic runtime callable handle lowering, not FHE or target execution' if args.callable_lowering else 'eight FX source-to-post-LNO vectors and eight callable frontend-stop vectors')),indent=2)+'\n')
     print('DRR2 driver forwarding passed:',len(results),'vectors')
 
 

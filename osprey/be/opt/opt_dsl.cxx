@@ -10,7 +10,8 @@
  * doc/AI-COMPILER-REDUCTION-NUMERICAL-BINDING-v0.1.md. No builder or
  * target-selection policy is linked into this backend component. LN-REF-1:
  * doc/AI-COMPILER-LAYERNORM-NATIVE-REFERENCE-CONTRACT-v0.1.md and
- * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md. */
+ * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR3-WOPT.md. */
 
 #include <string.h>
 #include "../../common/ir_image/dsl_image_service.h"
@@ -33,6 +34,24 @@
 #include "dsl_shape.h"
 
 WOPT_DSL_CALLSITE_SCOPE *WOPT_DSL_CALLSITE_SCOPE::_current = NULL;
+
+/* A mapped projection identifies a real slot, not a preg/offset pair. Reuse
+ * that constraint in the active optimizer without changing symbol semantics,
+ * reading foreign locals or retaining image-row borrows across invocations. */
+BOOL
+WOPT_DSL_preserve_runtime_handle(ST_IDX st)
+{
+  if (Current_PU_Info == NULL || ST_IDX_level(st) != CURRENT_SYMTAB)
+    return FALSE;
+  ST_IDX owner = PU_Info_proc_sym(Current_PU_Info);
+  for (UINT32 i = 1; i <= DSL_Runtime_Interface_Image_Value_Count(); ++i) {
+    DSL_RUNTIME_VALUE_PROJECTION_RECORD record;
+    if (DSL_Runtime_Interface_Image_Get_Value(i, &record) &&
+        record.owner_pu_st == owner && record.handle_st == st)
+      return TRUE;
+  }
+  return FALSE;
+}
 
 /* Capture only the driver's current owner, retaining an existing physical
  * association until exactly one emission. No source WN is copied or mutated;
