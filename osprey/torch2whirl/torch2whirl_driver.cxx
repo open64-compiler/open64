@@ -60,8 +60,24 @@ T2W_DRIVER::Run (int argc, char **argv)
     return Run_Conversion (*options);
 }
 
-/* Parse frontend-owned construction options before execution. Native CNN
- * selection is explicit and never depends on compiler optimization level. */
+/* Recognize conventional foreign compiler options whose separate operand must
+ * not be mistaken for Python input. The frontend does not interpret the value. */
+static bool
+T2W_compiler_option_has_operand (std::string_view arg)
+{
+    static const char *options[] = {
+        "-I", "-D", "-U", "-include", "-imacros", "-isystem", "-iquote",
+        "-idirafter", "-isysroot", "--sysroot", "-target", "--target"
+    };
+    for (const char *option : options)
+        if (T2W_Option_Is (arg, option))
+            return true;
+    return false;
+}
+
+/* Select frontend construction controls from the ordinary compiler option
+ * stream. Foreign switches/operands are ignored; malformed owned controls and
+ * multiple source inputs retain diagnostics. Selection never depends on -O. */
 std::optional<T2W_DRIVER::OPTIONS>
 T2W_DRIVER::Parse_Options (int argc, char **argv)
 {
@@ -130,9 +146,13 @@ T2W_DRIVER::Parse_Options (int argc, char **argv)
             continue;
         }
 
-        if (T2W_Option_Is (arg, "--cnn-region-mode")) {
-            if (!Parse_Value_Option (argc, argv, &i, "--cnn-region-mode",
-                                     &options.cnn_region_mode))
+        constexpr std::string_view cnn_prefix = "--cnn-region-mode=";
+        if (T2W_Option_Is (arg, "--cnn-region-mode") ||
+            arg.substr(0, cnn_prefix.size()) == cnn_prefix) {
+            if (arg.substr(0, cnn_prefix.size()) == cnn_prefix)
+                options.cnn_region_mode = std::string(arg.substr(cnn_prefix.size()));
+            else if (!Parse_Value_Option (argc, argv, &i, "--cnn-region-mode",
+                                          &options.cnn_region_mode))
                 return std::nullopt;
             if (options.cnn_region_mode != "legacy" && options.cnn_region_mode != "native") {
                 _err << "torch2whirl: --cnn-region-mode requires legacy or native\n";
@@ -149,9 +169,9 @@ T2W_DRIVER::Parse_Options (int argc, char **argv)
         }
 
         if (!arg.empty() && arg.front() == '-') {
-            _err << "torch2whirl: unknown option: " << arg << '\n';
-            Print_Usage (_err);
-            return std::nullopt;
+            if (T2W_compiler_option_has_operand (arg) && i + 1 < argc)
+                ++i;
+            continue;
         }
 
         if (!options.input_path.empty()) {

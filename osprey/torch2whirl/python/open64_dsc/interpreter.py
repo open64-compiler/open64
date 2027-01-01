@@ -3010,24 +3010,18 @@ class WhirlExportInterpreter:
         model: Any,
         inputs: Sequence[Any],
     ) -> WhirlModule:
-        """Preserve the legacy callable producer until local metadata has PU owners.
+        """Preserve existing callable identities/ABI while selecting CNN construction.
 
-        The global ST metadata table currently aliases equal local ST indices
-        across PUs. Native note insertion/removal changes those collisions;
-        refuse this opt-in path before construction rather than publish changed
-        callable metadata. Existing legacy identities, roles and returns remain
-        unchanged. See the DRR2 callable-metadata blocker in the staged plan.
+        Native bodies append the same typed operations in the same PUs. Only
+        legacy selection constructs wrapper/interface rows; descriptive notes
+        never replace argument roles, context metadata or result channels.
         """
-        if self._options.cnn_region_mode == "native":
-            raise NotImplementedError(
-                "native callable CNN construction requires owner-scoped ST metadata; "
-                "use cnn_region_mode='legacy' until the DRR2 callable gate passes"
-            )
         if len(inputs) != 1:
             raise NotImplementedError("ResNet-20 export expects one image tensor")
         if bool(getattr(model, "training", False)):
             raise NotImplementedError("ResNet-20 export requires eval mode")
 
+        native_cnn = self._options.cnn_region_mode == "native"
         model_name = self._model_name(model)
         entry_name = self._model_class_name(model)
         bn_fold_certification = bool(
@@ -3373,6 +3367,11 @@ class WhirlExportInterpreter:
             actuals: Sequence[_GraphValue],
             signature: Tuple[str, str, str, bool],
         ) -> Tuple[ProgramUnitHandle, TensorTypeHandle]:
+            """Reuse existing signature-qualified callees and their explicit ABI.
+
+            Native construction keeps formals, operation metadata, parameter
+            roles and returned values; it creates no replacement group identity.
+            """
             cached = clone_cache.get(signature)
             if cached is not None:
                 return cached
@@ -3423,37 +3422,42 @@ class WhirlExportInterpreter:
                 self.builder().attach_value_metadata(formal, metadata)
                 value_record(name, formal, formal_type, "formal", metadata)
                 formals.append(_GraphValue(formal, name))
-            block_region = self.builder().region(
-                clone_pu,
-                "cnn.basic_block",
-                1,
-            )
-            self.builder().append_program_unit_region(clone_pu, block_region)
-            self.builder().set_region_source_position(
-                block_region,
-                block_file,
-                block_line,
-            )
-            self.builder().set_region_metadata(
-                block_region,
-                "canonical_class_name",
-                block_definition.canonical_name,
-            )
-            self.builder().set_region_metadata(
-                block_region,
-                "context_specialization",
-                suffix,
-            )
+            block_region = None
             region_inputs: Set[int] = set()
             region_values: Set[int] = set()
-            for ordinal, formal in enumerate(formals):
-                self.builder().declare_region_value(
-                    block_region,
-                    formal.handle,
-                    REGION_INPUT,
-                    ordinal,
+            if native_cnn:
+                self._append_source_note(clone_pu, "BEGIN cnn.basic_block: definition",
+                                         block_definition.source_file, block_line)
+            else:
+                block_region = self.builder().region(
+                    clone_pu,
+                    "cnn.basic_block",
+                    1,
                 )
-                region_inputs.add(formal.handle.value)
+                self.builder().append_program_unit_region(clone_pu, block_region)
+                self.builder().set_region_source_position(
+                    block_region,
+                    block_file,
+                    block_line,
+                )
+                self.builder().set_region_metadata(
+                    block_region,
+                    "canonical_class_name",
+                    block_definition.canonical_name,
+                )
+                self.builder().set_region_metadata(
+                    block_region,
+                    "context_specialization",
+                    suffix,
+                )
+                for ordinal, formal in enumerate(formals):
+                    self.builder().declare_region_value(
+                        block_region,
+                        formal.handle,
+                        REGION_INPUT,
+                        ordinal,
+                    )
+                    region_inputs.add(formal.handle.value)
             cursor = formals[0]
             offset = 1
             identity = clone_identity
@@ -3598,12 +3602,16 @@ class WhirlExportInterpreter:
                     region_inputs,
                     region_values,
                 )
-            self.builder().declare_region_value(
-                block_region,
-                relu2.handle,
-                REGION_OUTPUT | REGION_RESULT,
-                len(region_inputs),
-            )
+            if native_cnn:
+                self._append_source_note(clone_pu, "END cnn.basic_block: definition",
+                                         block_definition.source_file, block_line)
+            else:
+                self.builder().declare_region_value(
+                    block_region,
+                    relu2.handle,
+                    REGION_OUTPUT | REGION_RESULT,
+                    len(region_inputs),
+                )
             self.builder().declare_pu_result(
                 clone_pu,
                 "block_result",

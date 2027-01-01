@@ -103,20 +103,23 @@ class DRR2CnnMigrationTest(unittest.TestCase):
             self.assertEqual(normal, changed)
 
     def test_existing_callable_identity_roles_and_results(self):
-        """Keep legacy callables intact and refuse unsafe opt-in before publication."""
+        """Preserve actual callable identities, roles, returns and metadata in both modes."""
         import torch
         source = _load_python_module(Path(__file__).with_name("models") / "secure_resnet20.py")
         torch.manual_seed(329)
         model = source.create_model().eval()
         legacy, old_objects = self.capture(model, "legacy", pu_mode="multiple")
-        self.assertEqual(len(legacy["procedures"]), 6)
+        native, new_objects = self.capture(model, "native", pu_mode="multiple")
+        self.assertEqual(legacy, native)
+        self.assertEqual(len(native["procedures"]), 6)
         self.assertEqual(sum(o.get("kind") == "region" for o in old_objects), 5)
         fields = ("canonical_class_name", "instance_path", "context_identity", "call_ordinal", "argument_roles")
         old_calls = [tuple(o[key] for key in fields) for o in old_objects if o.get("kind") == "pu_call"]
-        self.assertEqual(len(old_calls), 9)
-        self.assertEqual(sum(len(o[-1]) for o in old_calls), 129)
-        with self.assertRaisesRegex(NotImplementedError, "owner-scoped ST metadata"):
-            self.capture(model, "native", pu_mode="multiple")
+        new_calls = [tuple(o[key] for key in fields) for o in new_objects if o.get("kind") == "pu_call"]
+        self.assertEqual(old_calls, new_calls)
+        self.assertEqual(len(new_calls), 9)
+        self.assertEqual(sum(len(o[-1]) for o in new_calls), 129)
+        self.assertFalse(any(o.get("kind") == "region" for o in new_objects))
 
     def test_explicit_staged_default_and_invalid_selection(self):
         """FHE legacy switching stays gated; malformed controls refuse before capture."""

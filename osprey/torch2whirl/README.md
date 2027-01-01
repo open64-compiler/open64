@@ -48,10 +48,24 @@ Python callers use `WhirlExportOptions(cnn_region_mode="native")` with a native
 backend. Notes carry no grouping, numerical or ownership authority. Required
 operators, operands, tensor types and metadata remain authoritative.
 
-Native multi-PU callable CNN construction currently refuses before publishing
-an image: existing program-global symbol metadata aliases equal local indices
-across PUs. Use `legacy` for callable CNNs until that ownership prerequisite is
-resolved. The legacy default changes only after joint DRR3 FHE qualification.
+Native mode also supports the existing ResNet-20 callable producer with
+`--multiple-pu`. It preserves callable identities, formals, actual/result
+channels and argument-role metadata, while replacing the five callee wrappers
+with ordinary statements and descriptive definition notes. Local symbol
+metadata is qualified by its native PU owner in C++; Python does not encode
+owner IDs or inspect WHIRL tables. Historical unqualified metadata remains a
+legacy view. The legacy default changes only after joint DRR3 FHE qualification.
+For callable capture through `openpy`, use the supported frontend boundary:
+
+```sh
+openpy -keep -O0 -c -fe \
+  -Wf,--cnn-region-mode,native,--multiple-pu \
+  /path/to/open64/osprey/torch2whirl/python/tests/models/secure_resnet20.py
+```
+
+Generic lowering of these unconverted callable formal/result handles remains a
+pre-existing DRR3 gate. This command certifies capture and mapped inspection;
+the inline FX example above also traverses post-LNO.
 See the [staged plan and validation](../../doc/AI-COMPILER-DSL-REGION-DRR2.md).
 
 Combined driver mode is intentionally deferred:

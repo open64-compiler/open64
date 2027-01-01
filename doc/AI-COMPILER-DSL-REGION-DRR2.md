@@ -4,6 +4,12 @@ Base: `c94327250b`. This implements the v0.17 retirement plan in staged local
 commits. DRR3 joint FHE qualification still gates changing the legacy producer
 default. No PR is authorized.
 
+Current local status: the PU ownership defect is fixed by native publication
+`c29ce57300`, and the existing callable CNN producer now supports the explicit
+native selection. See [ownership and callable continuation](AI-COMPILER-DSL-METADATA-PU-OWNERSHIP.md).
+The Batch B refusal and blocker narrative below records the historical boundary;
+it is superseded by the completed construction slice in that continuation.
+
 ## Pre-implementation rationale
 
 The shared invariant is ordered native executable CNN operations and their
@@ -82,7 +88,7 @@ The existing DRR1-D native/mapped protocol is rerun against the rebuilt builder.
 No backend source, phase option, arithmetic contract, layout or external library
 changes in Batch A. Its clean local publication is `93fb1bb660`.
 
-## Batch B: FX CNN construction and explicit callable gate
+## Batch B: initial FX construction and callable gate (historical)
 
 The new `WhirlExportOptions(cnn_region_mode="native")` and frontend
 `--cnn-region-mode native` construct inline BasicBlock and Bottleneck work as
@@ -130,7 +136,7 @@ separate RV64 fixture/reader configuration. The eager CPU outputs are reference
 bytes, not compiler-generated execution. GPU authentication, target execution,
 timing and DRR3 FHE acceptance are unqualified by this batch.
 
-## Callable metadata blocker and next staged batch
+## Callable metadata blocker resolved by the continuation
 
 The stronger audit rejects the attempted native multi-PU migration. The
 program-global `St_tensor_metadata` table uses `ST_TENSOR_METADATA_STORE.st`
@@ -164,8 +170,12 @@ enabling native callable CNN construction:
    bindings to agree across normal, absent and misleading notes.
 5. Continue DRR3 joint FHE qualification before changing any producer default.
 
-DRR2 remains open. This batch completes the native API and FX slice; it does
-not certify callable retirement, FHE acceptance or a production-default switch.
+That batch completed the native API and FX slice. The continuation now fixes
+ownership and completes existing callable construction with 30 native captures,
+six PUs, nine calls and 129 argument bindings. Production-default switching and
+joint FHE acceptance remain gated by DRR3. No artificial Bottleneck callable is
+introduced: Bottleneck is covered in the existing FX producer, and the existing
+multi-PU producer is the ResNet-20 BasicBlock family.
 
 ## Batch B file-by-file compliance review
 

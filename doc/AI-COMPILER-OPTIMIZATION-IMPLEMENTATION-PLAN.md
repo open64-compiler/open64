@@ -66,11 +66,14 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   legal CNN. Preserve callable identity and metadata, not an artificial
   procedure. Gate the FHE producer switch on DRR3 parity.
   [Staged DRR2 progress](AI-COMPILER-DSL-REGION-DRR2.md): native descriptive-note
-  API and opt-in FX migration implemented; legacy remains default. Full symbol
-  metadata auditing found program-global ST metadata collisions across local
-  PUs, so native callable CNN requests explicitly refuse before publication.
-  Owner-scoped metadata and complete callable parity are prerequisites for the
-  next batch; this retirement gate remains open.
+  API, FX migration and existing callable construction implemented; legacy
+  remains default. [PU metadata ownership](AI-COMPILER-DSL-METADATA-PU-OWNERSHIP.md)
+  fixes equal-index collisions without changing mapped layouts. Complete
+  metadata/ABI parity covers 30 captures and normal/absent/misleading notes.
+  Actual driver forwarding is checked through emitted PU/REGION/call facts.
+  Callable capture uses the existing frontend-stop boundary; unconverted
+  callable handle lowering remains an independently reproduced DRR3 gate.
+  Joint FHE qualification and producer-default switching remain open.
 - [ ] **DRR3 - FHE acceptance.** Run the linked FHE checks from capture to
   terminal output. Prove conversion, formal retirement, specialization,
   CKKS expansion, single/group lowering and publication with no DSL wrapper.

@@ -39,7 +39,7 @@ private:
         bool show_version = false;
     };
 
-    /* Parse frontend construction controls before invoking Python. */
+    /* Select owned controls; ignore compiler switches belonging to other phases. */
     std::optional<OPTIONS> Parse_Options (int argc, char **argv);
     T2W_EXIT_CODE Run_Conversion (const OPTIONS &options);
     /* Forward the selected source construction mode without O-level policy. */
