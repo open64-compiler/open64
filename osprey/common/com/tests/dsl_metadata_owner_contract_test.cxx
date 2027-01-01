@@ -253,6 +253,10 @@ DSL_metadata_owner_test_produce(const char *directory)
         DSL_metadata_owner_test_text(indices[1], "legacy-shared", "historical") &&
         DSL_metadata_owner_test_text(indices[1], "pending", "historical-pending"), "legacy_view_second");
     DSL_METADATA_REQUIRE(DSL_Builder_Select_PU(first), "clone_scope");
+    DSL_METADATA_REQUIRE(ST_tensor_copy_metadata(indices[0], 0, ST_st_idx(copy), 0, TRUE) &&
+        DSL_metadata_owner_test_text(ST_st_idx(copy), "role", "copied") &&
+        DSL_metadata_owner_test_text(ST_st_idx(copy), "legacy-shared", "historical"),
+        "legacy_copy_stays_shared_and_owned_override_survives");
     PU_INFO_STORAGE clones("metadata clone scope");
     DSL_METADATA_REQUIRE(clones.Begin(), "clone_storage");
     DSL_PU_CLONE_VALUE_PAIR map[8]; UINT32 count = 0; PU_Info *clone = NULL;

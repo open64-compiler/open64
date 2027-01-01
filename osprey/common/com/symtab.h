@@ -705,6 +705,13 @@ extern BOOL ST_tensor_metadata_at (ST_IDX st, UINT32 ordinal,
  */
 extern BOOL ST_tensor_copy_metadata(ST_IDX source, PU_IDX source_owner,
                                    ST_IDX destination, PU_IDX destination_owner);
+/* Explicit preserve_legacy mode requires local source/destination and both
+ * owners zero. Copy unqualified context without assigning missing ownership;
+ * FALSE selects ordinary qualified copying. Keep the four-argument interface
+ * above for existing shared-component consumers. */
+extern BOOL ST_tensor_copy_metadata(ST_IDX source, PU_IDX source_owner,
+                                   ST_IDX destination, PU_IDX destination_owner,
+                                   BOOL preserve_legacy);
 
 /* Compatibility wrappers for the pre-TensorDescriptorIR naming. */
 extern void TY_tensor_declare_metadata (TY_IDX ty, const char *key);

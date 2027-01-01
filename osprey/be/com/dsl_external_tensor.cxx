@@ -718,20 +718,21 @@ DSL_IR_External_Tensor_Materialization_Request_Init
 }
 
 /*
- * Copy compiler metadata from source ST to a newly materialized tensor ST.
- * This commit helper runs only after the complete request array preflights.
+ * Copy compiler metadata through the common exact-owner service after complete
+ * same-PU preflight. Historical shared bindings retain unqualified transport;
+ * materialization must not manufacture ownership for previously ambiguous data.
  */
 static void
 DSL_IR_Copy_Tensor_Metadata (ST_IDX source, ST_IDX destination)
 {
-    for (UINT32 i = 0; i < ST_tensor_metadata_count(source); ++i) {
-        const char *key;
-        const char *value;
-        TY_DSL_BIND_STATE state;
-        if (ST_tensor_metadata_at(source, i, &key, &value, &state) &&
-            state == TY_DSL_BIND_BOUND && key != NULL && value != NULL)
-            ST_tensor_bind_metadata(destination, key, value);
-    }
+    PU_IDX owner = ST_pu(Scope_tab[CURRENT_SYMTAB].st);
+    BOOL copied = ST_tensor_copy_metadata(source,
+        ST_IDX_level(source) == GLOBAL_SYMTAB ? 0 : owner, destination,
+        ST_IDX_level(destination) == GLOBAL_SYMTAB ? 0 : owner);
+    if (copied && ST_IDX_level(source) != GLOBAL_SYMTAB &&
+        ST_IDX_level(destination) != GLOBAL_SYMTAB)
+        copied = ST_tensor_copy_metadata(source, 0, destination, 0, TRUE);
+    FmtAssert(copied, ("external tensor metadata has invalid preflighted owner map"));
 }
 
 /*

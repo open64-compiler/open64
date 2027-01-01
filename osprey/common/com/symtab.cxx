@@ -1596,16 +1596,31 @@ ST_tensor_valid_owner(ST_IDX st, PU_IDX owner)
     return owner != 0 && owner < PU_Table_Size();
 }
 
-/* Copy only explicit owner-qualified local facts, or authoritative global
- * metadata. The clone/inliner supplies its exact ST map. Legacy unqualified
- * local rows remain shared historical facts and are never assigned an owner.
- * Snapshot before allocation; no scope switch, WN mutation or escaping scratch. */
+/* Preserve the four-argument component interface for ordinary qualified/global
+ * copying. Historical local rows are left untouched by this entry point. */
 BOOL
 ST_tensor_copy_metadata(ST_IDX source, PU_IDX source_owner,
                         ST_IDX destination, PU_IDX destination_owner)
 {
-    if (!ST_tensor_valid_owner(source, source_owner) ||
-        !ST_tensor_valid_owner(destination, destination_owner)) return FALSE;
+    return ST_tensor_copy_metadata(source, source_owner, destination, destination_owner, FALSE);
+}
+
+/* Copy exact qualified/global facts using the caller's ST map. Explicit legacy
+ * mode transports only unqualified local rows into unqualified local rows;
+ * neither mode invents ownership for historical data. Snapshot strings before
+ * allocation; no scope switch, WN mutation or escaping scratch. */
+BOOL
+ST_tensor_copy_metadata(ST_IDX source, PU_IDX source_owner,
+                        ST_IDX destination, PU_IDX destination_owner,
+                        BOOL preserve_legacy)
+{
+    if (preserve_legacy) {
+        if (source_owner != 0 || destination_owner != 0 ||
+            ST_IDX_index(source) == 0 || ST_IDX_index(destination) == 0 ||
+            ST_IDX_level(source) == GLOBAL_SYMTAB ||
+            ST_IDX_level(destination) == GLOBAL_SYMTAB) return FALSE;
+    } else if (!ST_tensor_valid_owner(source, source_owner) ||
+               !ST_tensor_valid_owner(destination, destination_owner)) return FALSE;
     if (source == destination && source_owner == destination_owner) return TRUE;
     ST_TENSOR_METADATA_STORE *row = ST_tensor_metadata_row(source, source_owner);
     if (row == NULL) return TRUE;
