@@ -3,7 +3,8 @@
 Run the candidate object first. On RV32 QEMU without the extension, substitute
 only the custom operations in a separate assembly copy. This exercises actual
 register allocation, loads, stores and calling sequences, not native CORE-V
-execution. The Python reference computes each observable independently.
+execution. The copy advertises M only for multiply substitutions. The Python
+reference computes each observable independently.
 """
 import json
 import os
@@ -138,24 +139,32 @@ def verify_arithmetic(folder, kind, options, llvm):
     expected = [word for _, _, _, values in cases for word in values]
     (folder / "probe.s").write_text(harness(cases))
     (folder / "vectors.json").write_text(json.dumps(cases, indent=2) + "\n")
-    compile_cmd = [llvm / "clang", "--target=riscv32-unknown-linux-gnu", "-mabi=ilp32",
-                   "-march=" + options[0].split("=")[1].replace("rv32i_", "rv32im_"), "-c"]
+    # An in-file arch overrides -march. The original object and probe keep
+    # the requested ISA. Only the MAC/MSU model uses a scalar multiply.
+    arch, = [flag.partition("=")[2] for flag in options if flag.startswith("-march=")]
+    compile_cmd = [llvm / "clang", "--target=riscv32-unknown-linux-gnu", "-mabi=ilp32", "-c"]
     qemu = os.environ["OPEN64_QEMU_RISCV32"]
-    # Keep the original object and probe intact. M is needed only by the
-    # auxiliary multiplication expansion, never by the compiler under test.
     for mode in ("original", "model"):
         obj = "open64.o"
         with (folder / (mode + ".log")).open("w") as log:
             if mode == "original":
-                subprocess.run([*compile_cmd, "probe.s", "-o", "probe.o"], cwd=folder,
+                subprocess.run([*compile_cmd, "-march=" + arch, "probe.s", "-o", "probe.o"], cwd=folder,
                                check=True, stderr=log)
             else:
                 asm = (folder / "open64.s").read_text()
                 model = re.sub(r"(?m)^[ \t]*cv\.(\w+)[ \t]+([^#\n]+)", substitute, asm)
                 assert model != asm
+                model_arch = arch
+                if re.search(r"(?m)^\s*mul\s", model):
+                    # Add M only to the copy that actually contains the substitute.
+                    model_arch = arch.replace("rv32i_", "rv32im_", 1)
+                    assert model_arch != arch
+                    directive = r'(?m)^([ \t]*\.attribute[ \t]+arch,[ \t]*)"' + re.escape(arch) + '"'
+                    model, edits = re.subn(directive, r'\g<1>"' + model_arch + '"', model)
+                    assert edits == 1, (arch, edits)
                 (folder / "model.s").write_text(model)
                 obj = "model.o"
-                subprocess.run([*compile_cmd, "model.s", "-o", obj], cwd=folder,
+                subprocess.run([*compile_cmd, "-march=" + model_arch, "model.s", "-o", obj], cwd=folder,
                                check=True, stderr=log)
             subprocess.run([llvm / "ld.lld", "-m", "elf32lriscv", "--no-relax",
                             "probe.o", obj, "-o", mode], cwd=folder, check=True, stderr=log)

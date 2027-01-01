@@ -5,11 +5,13 @@
 #include "defs.h"
 #include "elf_stuff.h"
 #include "errors.h"
+#include "erglob.h"
 #include "glob.h"
 #include "config_asm.h"
 #include "cgir.h"
 #include "em_elf.h"
 #include "vstring.h"
+#include <string.h>
 #include "cgemit.h"
 #include "cgtarget.h"
 #include "label_util.h"
@@ -33,13 +35,23 @@ INT CGEMIT_Frame_Helper_CFI(FILE *file, OP *op)
   return bytes;
 }
 
+char *RISCV_Arch_Extensions = NULL;
 BOOL RISCV_Strict_Align = TRUE;
 
 // Describe the selected ISA and scalar access policy once per assembly file.
 // The frontend slow-misalignment macro covers both default and relaxed modes.
 void CGEMIT_File_Attributes(FILE *file)
 {
-  fprintf(file, "\t.attribute arch, \"%s\"\n", Isa_Name(Target_ISA));
+  // A file attribute overrides the assembler's -march. Preserve extensions
+  // even when the target uses a base scheduling profile. The internal CG
+  // option can also be set directly, so never quote unchecked assembly text.
+  const char *suffix = RISCV_Arch_Extensions;
+  if (suffix && (!*suffix || suffix[strspn(suffix, "abcdefghijklmnopqrstuvwxyz0123456789_")])) {
+    ErrMsg(EC_Misc_User_Abort, "Invalid scalar RISC-V architecture suffix");
+    return;
+  }
+  fprintf(file, "\t.attribute arch, \"%s%s%s\"\n", Isa_Name(Target_ISA),
+          suffix ? "_" : "", suffix ? suffix : "");
   fprintf(file, "\t.attribute unaligned_access, %d\n", RISCV_Strict_Align ? 0 : 1);
 }
 

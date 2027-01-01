@@ -6,11 +6,14 @@
 
 #include "config_targ.h"
 
-// Extend the shared CG table with the scalar alignment and frame policies.
+// Use the shared CG parser for ISA metadata, alignment and frame policy.
 // Normal frames use inline saves and naturally aligned scalar accesses.
+extern char *RISCV_Arch_Extensions;
 extern BOOL RISCV_Strict_Align;
 extern BOOL RISCV_Save_Restore;
 #define CGTARG_OPTIONS \
+  { OVK_NAME, OV_INTERNAL, TRUE, "arch_extensions", "", \
+    0, 0, 0, &RISCV_Arch_Extensions, NULL }, \
   { OVK_BOOL, OV_INTERNAL, TRUE, "save_restore", "", \
     0, 0, 0, &RISCV_Save_Restore, NULL }, \
   { OVK_BOOL, OV_INTERNAL, TRUE, "strict_align", "", \
