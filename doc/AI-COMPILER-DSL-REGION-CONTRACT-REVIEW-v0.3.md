@@ -4,8 +4,10 @@ Status: v0.3 recommendations approved by the owner for DRR1.
 [DRR1-A implementation](AI-COMPILER-DSL-REGION-DRR1-A.md) adds typed declaration
 transport and structural checks. [DRR1-B](AI-COMPILER-DSL-REGION-DRR1-B.md) adds
 independent straight-line executable derivation and legacy comparison, with
-publication/state/caller proof limits explicit. Mandatory dispatch and state
-authority remain later gates. No legacy producer switch. Reviewed at
+publication/state/caller proof limits explicit. [DRR1-C](AI-COMPILER-DSL-REGION-DRR1-C.md)
+implements mandatory dispatch, obligation revalidation and consumption refusal;
+complete strict-profile execution and state authority remain open. No legacy
+producer switch. Reviewed at
 `95b72f7ecbe184fe3f96836300cee7f1015c8407` under
 PR 329's [v0.17 design](AI_compiler_optimization_design_v0.17.md) and
 [implementation plan](AI-COMPILER-OPTIMIZATION-IMPLEMENTATION-PLAN.md#dsl-region-retirement).

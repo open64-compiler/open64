@@ -10,7 +10,8 @@
  * driver owns their program-boundary publication and whirl2c only emits the
  * selected semantics. This file does not perform IPA or change WHIRL binary
  * layouts. Direct lowering may mutate its tree; copied-tree entry points
- * commit only after canonical verification succeeds.
+ * commit only after canonical verification succeeds. Required entry obligations
+ * cross the DRR1-C admission/consumption gate before mutation and after lowering.
  * Controlling designs: doc/WHIRL-DSL-INFRASTRUCTURE.md,
  * doc/AI-COMPILER-OPTIMIZATION-AIO11-PHYSICAL-PLAN.md,
  * doc/AI-COMPILER-OPTIMIZATION-JOINT-GEMM-PLAN-SEARCH.md,
@@ -21,7 +22,8 @@
  * doc/AI-COMPILER-OPTIMIZATION-AIO10-FETCH-PIPELINE.md, and
  * doc/AI-COMPILER-HARDWARE-RESOURCE-AND-MEMORY-PLANNING-DESIGN-v0.1.md and
  * doc/AI-COMPILER-H20-GEMM-TUNING-TRACKER.md and
- * doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
+ * doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR1-C.md.
  */
 
 #include "../com/dsl_gpu_plan.h"
@@ -39,6 +41,7 @@
 #include <vector>
 
 #include "dsl_lower.h"
+#include "dsl_entry_admission.h"
 #include "dsl_movement_gemm.h"
 #include "dsl_gemm_hierarchy.h"
 #include <sstream>
@@ -2114,7 +2117,8 @@ VHO_DSL_CUDA_Edge_Policy_Consistent (const DSL_TILE_PLAN_RECORD &tile)
         (has_tail ? DSL_TILE_EDGE_PREDICATED : DSL_TILE_EDGE_EXACT);
 }
 
-/* Preflight the active PU and selected plan, lower its working tree, then
+/* Admit required entry obligations before mutation, preflight the selected
+ * plan, lower its working tree, then
  * verify canonical form and site coverage. The caller decides whether this
  * working tree is direct mutation or a copy that can be discarded on failure. */
 static BOOL
@@ -2164,10 +2168,26 @@ VHO_DSL_Lower_Verified_Engine
 
     BOOL valid = pu_info != NULL && tree != NULL &&
                  !(physical_plan != NULL && generated_tile != NULL);
+    VHO_DSL_ENTRY_GUARD entry_guard;
+    DSL_INTERFACE_STATUS entry_status = DSL_INTERFACE_INVALID;
+    if (valid) {
+        entry_status = entry_guard.Capture_lowering(pu_info, tree, diagnostic);
+        if (entry_status == DSL_INTERFACE_OK)
+            entry_status = entry_guard.Revalidate(pu_info, diagnostic);
+        if (entry_status == DSL_INTERFACE_OK)
+            entry_status = entry_guard.Check_consumption(pu_info, tree, diagnostic);
+    }
     BOOL preflight_valid = FALSE;
     if (!valid) {
         VHO_DSL_Lower_Report
             (&context, "program unit or WHIRL tree is missing");
+    } else if (entry_status != DSL_INTERFACE_OK) {
+        if (entry_status == DSL_INTERFACE_UNSUPPORTED)
+            ++context.result.unsupported_node_count;
+        else
+            ++context.result.malformed_node_count;
+        valid = VHO_DSL_Lower_Report(&context,
+            "mandatory entry admission status=%u refused before lowering mutation", (UINT32)entry_status);
     } else {
         preflight_valid = VHO_DSL_Preflight_Physical_Plan
                               (pu_info, physical_plan, &context);
@@ -2230,6 +2250,8 @@ VHO_DSL_Lower_Verified_Engine
                  (tree, diagnostic,
                   &context.result.remaining_executable_carrier_count))
             valid = FALSE;
+        if (valid && entry_guard.Check_consumption(pu_info, tree, diagnostic) != DSL_INTERFACE_OK)
+            valid = VHO_DSL_Lower_Report(&context, "unchecked entry obligations at lowering exit");
         if (context.result.physical_provider_lowered_count !=
             context.result.physical_provider_site_count) {
             VHO_DSL_Lower_Report
@@ -5463,12 +5485,17 @@ VHO_DSL_AI_Is_Standalone_Matmul (WN *tree)
  * construction/publication stays in the backend driver; failed gates abort
  * rather than silently accepting an incomplete optimized program. Imported
  * H1c infeasibility is a user refusal before CUDA image publication, while
- * internal construction contradictions remain compiler invariants. */
+ * internal construction contradictions remain compiler invariants. Required
+ * entry obligations precede optional optimization and are revalidated after it. */
 WN *
 VHO_DSL_Lower_Driver
         (struct pu_info *pu_info,
          WN *tree)
 {
+    VHO_DSL_ENTRY_GUARD entry_guard;
+    if (entry_guard.Capture(pu_info, stderr) != DSL_INTERFACE_OK ||
+        entry_guard.Revalidate(pu_info, stderr) != DSL_INTERFACE_OK)
+        ErrMsg(EC_Misc_User_Abort, "DRR1C: mandatory VHO entry admission failed");
     FmtAssert(VHO_DSL_GEMM_Plan_Search == NULL ||
               strcmp(VHO_DSL_GEMM_Plan_Search, "baseline") == 0 ||
               strcmp(VHO_DSL_GEMM_Plan_Search, "joint") == 0,
@@ -5530,6 +5557,9 @@ VHO_DSL_Lower_Driver
                   ("DSL VHO optimization produced invalid WHIRL"));
     }
 
+    if (entry_guard.Revalidate(pu_info, stderr) != DSL_INTERFACE_OK)
+        ErrMsg(EC_Misc_User_Abort, "DRR1C: entry revalidation failed after optional VHO optimization");
+
     shape_current = VHO_DSL_Shape_Refinement_Is_Current
                         (pu_info, tree, stderr);
     FmtAssert(shape_current,
@@ -5588,6 +5618,8 @@ VHO_DSL_Lower_Driver
             (pu_info, tree, stderr, &lower_result);
     FmtAssert(lower_valid,
               ("DSL lowering did not produce canonical WHIRL"));
+    if (entry_guard.Check_consumption(pu_info, tree, stderr) != DSL_INTERFACE_OK)
+        ErrMsg(EC_Misc_User_Abort, "DRR1C: unchecked obligations after VHO semantic lowering");
     if (VHO_DSL_AI_Opt_Trace &&
         emitted_tile_plan_id != DSL_OPT_PLAN_INVALID_ID &&
         Get_Trace(TP_WOPT2, AI_OPT_TRACE_FLAG)) {

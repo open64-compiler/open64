@@ -178,6 +178,7 @@ extern const WOPT_DSL_NORMALIZATION_DRIVER_API *WOPT_DSL_normalization_driver_ap
 #include "../vho/tensor_quantized_device.h"
 #include "dsl_lower.h"
 #include "dsl_shape_refine.h"
+#include "dsl_entry_admission.h"
 #include "../com/dsl_program_interface_internal.h"
 #include "dsl_pu_transaction.h"
 #include "dsl_ir_image.h"
@@ -2383,7 +2384,8 @@ Check_RV64_CG_Admission(WN *pu)
 
 /* Establish the active PU, check RV64 input before shared lowering, and
  * validate explicit LN4 host extraction before return lowering. Both
- * checks are local to the active PU. */
+ * checks are local to the active PU. Capture required entry obligations before
+ * optional passes and revalidate every semantic handoff at all levels. */
 static WN *
 Preprocess_PU (PU_Info *current_pu)
 {
@@ -2527,6 +2529,13 @@ Preprocess_PU (PU_Info *current_pu)
 
   Check_for_IR_Dump(TP_IR_READ,pu,"IR_READ");
 
+  /* Required entry contracts precede optional discovery/PREOPT, including O0.
+   * Keep this guard across every optional mutation and early return. */
+  VHO_DSL_ENTRY_GUARD entry_guard;
+  if (entry_guard.Capture(current_pu, stderr) != DSL_INTERFACE_OK ||
+      entry_guard.Revalidate(current_pu, stderr) != DSL_INTERFACE_OK)
+    ErrMsg(EC_Misc_User_Abort, "DRR1C: mandatory entry admission failed; no optional fallback");
+
 #ifdef TARG_RISCV64
   if (Run_cg) {
     Check_RV64_CG_Admission(pu);
@@ -2562,7 +2571,11 @@ Preprocess_PU (PU_Info *current_pu)
 
   /* Keep fixed native Low expressions and collective return ABI intact. The
    * ordinary read/context/trace/symbol lifetime setup above still applies. */
-  if(BE_tensor_selected_cuda_input(pu)) return pu;
+  if(BE_tensor_selected_cuda_input(pu)) {
+    if (entry_guard.Check_consumption(current_pu, pu, stderr) != DSL_INTERFACE_OK)
+      ErrMsg(EC_Misc_User_Abort, "DRR1C: unchecked selected-device entry obligations");
+    return pu;
+  }
 
 #ifdef KEY
   if (Early_Goto_Conversion &&
@@ -2617,6 +2630,9 @@ Preprocess_PU (PU_Info *current_pu)
     pu=Adjust_Opt_Level(current_pu,pu,ST_name(PU_Info_proc_sym(current_pu)));
     if(wopt_loaded) Create_Restricted_Map(MEM_pu_nz_pool_ptr);
     if(!w2c_only) REGION_Initialize(pu,FALSE);
+    Set_PU_Info_tree_ptr(current_pu, pu);
+    if (entry_guard.Check_consumption(current_pu, pu, stderr) != DSL_INTERFACE_OK)
+      ErrMsg(EC_Misc_User_Abort, "DRR1C: unchecked terminal entry obligations");
     return pu;
   }
   if (need_fhe_runtime_lower_output || need_fhe_materialization_output ||
@@ -2653,6 +2669,8 @@ Preprocess_PU (PU_Info *current_pu)
     Set_PU_Info_tree_ptr(current_pu, pu);
     Check_for_IR_Dump(TP_GLOBOPT, pu, "DSL_SHAPE_REFINE_AFTER_WOPT");
   }
+  if (entry_guard.Revalidate(current_pu, stderr) != DSL_INTERFACE_OK)
+    ErrMsg(EC_Misc_User_Abort, "DRR1C: entry revalidation failed after optional preprocessing");
 
   if (!w2c_only) {
     VHO_FHE_CONVERT_RESULT convert_result;
@@ -2757,6 +2775,9 @@ Preprocess_PU (PU_Info *current_pu)
           (TP_GLOBOPT, pu, "DSL_SHAPE_REFINE_AFTER_FHE_CONVERT");
     }
 
+    if (entry_guard.Revalidate(current_pu, stderr) != DSL_INTERFACE_OK)
+      ErrMsg(EC_Misc_User_Abort, "DRR1C: entry revalidation failed after semantic conversion");
+
     if (FHE_Checkpoint_Output_Active()) {
       if (wopt_loaded)
         Create_Restricted_Map(MEM_pu_nz_pool_ptr);
@@ -2769,6 +2790,8 @@ Preprocess_PU (PU_Info *current_pu)
     }
   }
 
+  if (entry_guard.Check_consumption(current_pu, pu, stderr) != DSL_INTERFACE_OK)
+    ErrMsg(EC_Misc_User_Abort, "DRR1C: unchecked entry obligations at language VHO boundary");
   Set_Error_Phase ( "Language VHO Processing" );
   pu = VHO_Lower_Driver (current_pu, pu);
 
@@ -2967,7 +2990,9 @@ Preorder_Process_PUs (PU_Info *current_pu)
 
 /* A program-scope transaction retains source/WN frames and explicit clone
  * metadata ownership through all output. Retire wrappers and clone metadata
- * before ending source frames; normal backend traversal remains per-PU. */
+ * before ending source frames; normal backend traversal remains per-PU.
+ * Check mandatory entry admission separately for every selected source and
+ * resulting clone before the transaction or checkpoint publication. */
 static void
 Process_DSL_PU_Specialization_Checkpoint (PU_Info *program)
 {
@@ -2994,6 +3019,28 @@ Process_DSL_PU_Specialization_Checkpoint (PU_Info *program)
   FmtAssert(DSL_PU_Transaction_Load_Mapped_Program
                 (program, MEM_pu_nz_pool_ptr, stderr),
             ("could not load DSL PU specialization program"));
+
+  const SYMTAB_IDX admission_level = CURRENT_SYMTAB;
+  const SCOPE admission_scope = Scope_tab[admission_level];
+  PU *admission_pu = Current_pu;
+  PU_Info *admission_info = Current_PU_Info;
+  WN_MAP_TAB *admission_map = Current_Map_Tab;
+  for (PU_Info *pu = program; pu != NULL; pu = PU_Info_next(pu)) {
+    Restore_Local_Symtab(pu);
+    Current_pu = &PU_Info_pu(pu);
+    Current_PU_Info = pu;
+    Current_Map_Tab = PU_Info_maptab(pu);
+    if (VHO_DSL_entry_admit(pu, stderr) != DSL_INTERFACE_OK)
+      ErrMsg(EC_Misc_User_Abort, "DRR1C: specialization input has unchecked entry obligations");
+  }
+
+  /* Admission selects each source explicitly; restore the policy caller's
+   * exact preflight context rather than imposing a new selected-PU contract. */
+  Current_scope = admission_level;
+  Scope_tab[admission_level] = admission_scope;
+  Current_pu = admission_pu;
+  Current_PU_Info = admission_info;
+  Current_Map_Tab = admission_map;
 
   DSL_PU_TRANSACTION_PLAN plan;
   memset(&plan, 0, sizeof(plan));
@@ -3022,7 +3069,9 @@ Process_DSL_PU_Specialization_Checkpoint (PU_Info *program)
     Restore_Local_Symtab(pu);
     Current_pu = &PU_Info_pu(pu);
     Current_Map_Tab = PU_Info_maptab(pu);
-    valid = DSL_PU_Interface_Image_Validate_PU(pu, stderr) &&
+    Current_PU_Info = pu;
+    valid = VHO_DSL_entry_admit(pu, stderr) == DSL_INTERFACE_OK &&
+            DSL_PU_Interface_Image_Validate_PU(pu, stderr) &&
             DSL_Call_ABI_Image_Validate_PU(pu, stderr) &&
             (!DSL_Program_Interface_Image_Has_Records() ||
              DSL_Program_Interface_Validate_PU(pu, stderr)) &&

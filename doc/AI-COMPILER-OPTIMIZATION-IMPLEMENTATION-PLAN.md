@@ -50,7 +50,11 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   ([implemented locally](AI-COMPILER-DSL-REGION-DRR1-B.md): 11 frozen boundary
   matches, one prefill publication mismatch, three unsupported decode state
   proofs; callable caller remains unsupported); **DRR1-C**, mandatory
-  admission before optional PREOPT, post-change revalidation and rollback;
+  admission before optional PREOPT, post-change revalidation and consumption
+  checks ([enforcement implemented locally](AI-COMPILER-DSL-REGION-DRR1-C.md):
+  75 native checks, seven mapped images, 24 level/option driver refusals and
+  eight unchanged legacy driver pairs). Complete strict topology/numerical/
+  alias/state proof and directive removal remain unsupported;
   **DRR1-D**, state-to-tensor/grantee preflight with unsupported legacy v2
   gaps explicit. No producer switch follows from these substrate checks.
 - [ ] **DRR2 - CNN production.** Migrate `cnn.basic_block.v1` and

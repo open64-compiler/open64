@@ -3,13 +3,18 @@
 /* Explicit offline driver for the DRR1-B same-PU query on retained images.
  * Establish ordinary reader/target/scope/pool lifetime and report every actual
  * managed boundary. No producer, IR, legacy row or disposition is repaired.
- * Design: doc/AI-COMPILER-DSL-REGION-DRR1-B.md. */
+ * Optional entry mode checks DRR1-C admission on each selected PU without
+ * changing the existing B query mode or inferring profiles from legacy code.
+ * Designs: doc/AI-COMPILER-DSL-REGION-DRR1-B.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR1-C.md. */
 #include <stdio.h>
+#include <string.h>
 #include "defs.h"
 #include "config.h"
 #include "config_targ_opt.h"
 #include "controls.h"
 #include "dsl_executable_interface.h"
+#include "dsl_entry_admission.h"
 #include "dsl_region.h"
 #include "err_host.tab"
 #include "errors.h"
@@ -70,11 +75,13 @@ DSL_if_audit_regions(PU_Info *pu, WN *wn, MEM_POOL *pool, UINT32 *count)
 
 /* Read a matching-target artifact without generation or modification. Exit
  * zero means audit execution completed, not that every reported proof matched;
- * the companion runner must check the explicit disposition oracle. */
+ * the companion runner must check the explicit disposition oracle. Optional
+ * entry mode invokes mandatory admission, never the legacy comparison. */
 int
 main(int argc, char **argv)
 {
-    if (argc != 2) return 2;
+    if (argc != 2 && (argc != 3 || strcmp(argv[2], "entry") != 0)) return 2;
+    const BOOL entry_mode = argc == 3;
     setvbuf(stdout, NULL, _IOLBF, 0);
     MEM_Initialize(); Set_Error_Tables(Phases, host_errlist); Init_Error_Handler(10);
     Set_Error_File(NULL); Set_Error_Line(ERROR_LINE_UNKNOWN);
@@ -110,14 +117,20 @@ main(int argc, char **argv)
         WN_Mem_Push(); MEM_POOL_Push(MEM_pu_nz_pool_ptr); MEM_POOL_Push(MEM_pu_pool_ptr);
         Read_Local_Info(MEM_pu_nz_pool_ptr, pu);
         Current_PU_Info = pu; Current_pu = &PU_Info_pu(pu); Current_Map_Tab = PU_Info_maptab(pu);
-        DSL_EXECUTABLE_INTERFACE facts = {};
-        DSL_INTERFACE_STATUS status = DSL_executable_interface_derive
-            (pu, WN_func_body(PU_Info_tree_ptr(pu)), &facts_pool, 1000000, &facts, stderr);
-        printf("PU owner=%u index=%u status=%u derived=%u inputs=%u results=%u escapes=%u\n",
-            (UINT32)PU_Info_proc_sym(pu), ++pu_count, (UINT32)status, facts.owner != 0,
-            facts.input_count, facts.result_count, facts.escape_count);
-        DSL_if_audit_facts(facts);
-        DSL_if_audit_regions(pu, WN_func_body(PU_Info_tree_ptr(pu)), &facts_pool, &region_count);
+        if (entry_mode) {
+            DSL_INTERFACE_STATUS status = VHO_DSL_entry_admit(pu, stderr);
+            printf("ENTRY owner=%u index=%u status=%u\n",
+                (UINT32)PU_Info_proc_sym(pu), ++pu_count, (UINT32)status);
+        } else {
+            DSL_EXECUTABLE_INTERFACE facts = {};
+            DSL_INTERFACE_STATUS status = DSL_executable_interface_derive
+                (pu, WN_func_body(PU_Info_tree_ptr(pu)), &facts_pool, 1000000, &facts, stderr);
+            printf("PU owner=%u index=%u status=%u derived=%u inputs=%u results=%u escapes=%u\n",
+                (UINT32)PU_Info_proc_sym(pu), ++pu_count, (UINT32)status, facts.owner != 0,
+                facts.input_count, facts.result_count, facts.escape_count);
+            DSL_if_audit_facts(facts);
+            DSL_if_audit_regions(pu, WN_func_body(PU_Info_tree_ptr(pu)), &facts_pool, &region_count);
+        }
         DSL_Region_Discard_PU_Store(pu); Free_Local_Info(pu);
         MEM_POOL_Pop(MEM_pu_pool_ptr); MEM_POOL_Pop(MEM_pu_nz_pool_ptr); WN_Mem_Pop();
     }
