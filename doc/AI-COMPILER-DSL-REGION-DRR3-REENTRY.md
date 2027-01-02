@@ -58,7 +58,7 @@ compiler scope unchanged. The caller retains existing diagnostics/assertions.
   consumers; reuse authenticated expensive producer evidence where unchanged.
 - [x] Enumerate every changed/untracked file and record manual compliance;
   complete syntax/space checks and `git diff --check`.
-- [ ] Retain immutable durable receipts/checksums, independently reopen final
+- [x] Retain immutable durable receipts/checksums, independently reopen final
   paths, commit explicit coherent paths locally, no PR/push.
 
 ## Evidence and progress
@@ -66,9 +66,10 @@ compiler scope unchanged. The caller retains existing diagnostics/assertions.
 Fresh staging: `/private/tmp/open64-drr3-reentry.tw7qhvc3`.
 Baseline receipt: `ai-optimization/drr/drr3-fhe/sha256-d7b9d103ee0bed8f468a9c19f1a51e5820d90882f7e57308c96d3294a39466b8`.
 The retained producer is unchanged; authentication and exact reproduction are
-recorded before implementation. Local validation is complete below; durable
-promotion, independent final-path reopening and final documentation/commit
-closure remain required.
+recorded before implementation. The implementation is committed locally as
+`9bde878979`; local validation, immutable promotion and independent final-path
+reopening passed. The final continuity-document update records that closure;
+no PR or push is part of this milestone.
 
 The first projected-slot repair still rejects the frozen image. Its final store
 has the correct pointer ST/TY, but the optimizer represents the RHS in a
@@ -203,3 +204,36 @@ The inherited `.B` ELF machine placeholder does not establish MIPS qualification
 There is no ciphertext inference, GPU correctness, target hardware or performance
 claim. Legacy producers/defaults and both-owner retirement review remain separate
 gates.
+
+## Durable evidence and final review
+
+The primary immutable receipt retains both tool versions, source snapshots,
+before/after images and full dumps, raw differences, all accepted and failed
+attempts, byte-oracle sources/executables, commands and the nine-file code
+review. The supplemental receipt retains the independent offline proof and
+the final eleven-file compliance review, including the two continuity documents.
+
+- [Primary receipt](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/drr3-reentry/sha256-5ab89dbebe43c52fe716565677f0792938cafe6af0b5dcc33cf8de0e41d80668/receipt.json)
+- [Actual re-entry mapped before/after diff](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/drr3-reentry/sha256-5ab89dbebe43c52fe716565677f0792938cafe6af0b5dcc33cf8de0e41d80668/traces/callable.optimizer-reentry.before-after.raw.diff)
+- [Read-only admission no-op diff](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/drr3-reentry/sha256-5ab89dbebe43c52fe716565677f0792938cafe6af0b5dcc33cf8de0e41d80668/reentry-qualified/focused/callable.reentry.before-after.raw.diff)
+- [Source-pipeline compatibility](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/drr3-reentry/sha256-5ab89dbebe43c52fe716565677f0792938cafe6af0b5dcc33cf8de0e41d80668/reports/source-driver-baseline-parity.json)
+- [Independent final-path proof](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/drr3-reentry-final-path/sha256-ff2eb30a92fc3c757a791ff46df7c05b9e1bbe037aa9efc802c60143c2519bb4/reopen/verification.json)
+- [Final file-by-file compliance](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/drr3-reentry-final-path/sha256-ff2eb30a92fc3c757a791ff46df7c05b9e1bbe037aa9efc802c60143c2519bb4/final-compliance.json)
+
+The independent replay used the pinned image with networking disabled and only
+retained tools, sources and inputs mounted. It authenticated 3,354 files and
+reopened 87 unique mapped images, reran four native/legacy O0/O3 optimizer
+re-entry cases, checked prior-reader agreement and compiled-source parity,
+executed the packed byte oracle, repeated all four packed refusals and the old
+admission refusal, and regenerated/executed both 147-operation cached host traces.
+No live checkout or build cache was mounted.
+
+The first two replay attempts caught a source-availability mismatch in early
+cached FHE dumps: `/out/capture/secure_resnet20.py` and
+`/evidence/native/secure_resnet20.py` were absent when those early dumps were
+made. With authenticated sources at the recorded paths, both complete dumps
+match the prior immutable receipt exactly. The accepted replay authenticates
+those complete reference traces through the inherited manifest and uses exact
+input-stem output names in separate trace directories. The incomplete early
+dumps, complete source-interleaved dumps, raw differences and failed harness
+attempts remain retained. No `.B`, dump or generated source is normalized.

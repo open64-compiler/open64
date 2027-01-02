@@ -92,9 +92,13 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   sixteen normal driver vectors and independent durable final-path replay).
   Producer defaults
   and both-owner review remain separate gates.
-  Generic callable optimizer-image re-entry through ordinary source-shape
-  admission is a separately retained baseline limitation; qualify that boundary
-  before claiming general post-optimizer `whirl2c` re-entry.
+  [Generic callable optimizer-image re-entry](AI-COMPILER-DSL-REGION-DRR3-REENTRY.md)
+  is repaired locally: source/projected result admission, terminal VHO routing
+  and packed initializer printing preserve the existing mapped format. The
+  frozen/fresh O0–O3 matrix passes 32 optimizer re-entry cases with compiled
+  C/header parity, prior-reader agreement and exact fresh source-pipeline dumps.
+  The broader builder fixture's authenticated pre-existing sealing-expectation
+  failure remains separate; producer defaults and both-owner review stay open.
 - [ ] **DRR4 - Prefill.** Migrate `transformer.decoder_layer.v1` and
   `transformer.prefill.v1` together. Verify the strict source profile and
   wiring without nested handles, including one/multiple layers, first-use

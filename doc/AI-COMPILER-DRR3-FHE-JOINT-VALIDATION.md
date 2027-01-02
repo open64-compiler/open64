@@ -245,7 +245,10 @@ O2). Those images retain projected handles with source-interface rows. This is
 an existing, separate generic re-entry limitation; it is not counted as a new
 successful callable source-emission lane or repaired by disabling admission.
 Raw diagnostics are retained in `generic-emission-parity-reviewed` and its
-report. Ordinary `whirl2c` also writes its wall-clock translation time into one
+report. This describes the historical joint-FHE receipt; the subsequent
+[generic re-entry repair](AI-COMPILER-DSL-REGION-DRR3-REENTRY.md) resolves that
+boundary locally without weakening source admission or changing mapped layouts.
+Ordinary `whirl2c` also writes its wall-clock translation time into one
 header-comment line. Source comparisons retain the raw diff and permit only
 that exact comment-line difference; they do not rewrite generated C or
 normalize any WHIRL dump.
@@ -324,6 +327,8 @@ in the supplemental receipt; no dump is normalized and the primary receipt
 remains immutable.
 
 This closes the requested joint compiler/host checks. DRR3's producer-default
-switch and both-owner review remain open, as does the separately recorded
-generic callable optimizer-image re-entry limitation. No ciphertext inference,
-provider hardware or performance qualification is claimed.
+switch and both-owner review remain open. The separately recorded generic
+callable optimizer-image re-entry limitation is resolved by the linked follow-up,
+which rechecks these unchanged native/legacy terminal images, emitted C and host
+traces. The original receipt and its historical failures remain immutable.
+No ciphertext inference, provider hardware or performance qualification is claimed.
