@@ -20,6 +20,17 @@ recorded profile. Record the later failure in the evidence when only the
 frontend recovered. Keep an expected-rejection test's success separate
 from acceptance of the original program.
 
+## Original scalar CPU and macro profiles on `83d95942ef`
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| The generic screen blocked 34 CPU and macro fixtures. | The fixed RV64 profile and pinned wrapper omitted or rejected the required flags. | With original target options, all 25 scalar macro fixtures passed at every level, including PIC and alignment. OpenCTI verified 100/128 scalar checks across `-O0` through `-O3`. Two vector-dependent fixtures remain deferred. |
+| Seven named CPU fixtures still fail at every level. | Open64 rejects named `-mcpu` profiles before frontend checks. | All seven compiled with GCC 14.3.0. Keep all 28 Open64 failures open. GCC 14 alone hit an illegal th.sdd instruction on generic QEMU for the T-Head C906 at -O0. No CPU substitutions. |
+| The two GCC references gave different macro results. | CPU and extension support varies by release. The GCC builds also default to PIC for four medlow fixtures. | GCC 13.3.0 compiled 17/32 per level and GCC 14.3.0 compiled 28/32. All 84 original-profile Open64 and GCC 14 QEMU pairs agreed. The other 16 Open64 executions matched separate GCC 14 `-fno-pic` controls. |
+| Embedded ABI probes timed out or trapped after returning from main. | The exit stub placed the syscall number in a7 while QEMU read t0. | Relinked the same E objects with the corrected exit stub and passed all 12 OpenCTI reruns. |
+
+Receipt: `artifacts/review/riscv/pr338/scalar-original-targets/sha256-f46537116fd804a927f9a5335a32b4d3a59792130cb274b8fc39780404c746c2/`.
+
 ## PR #338 merged scalar verification on `83d95942ef`
 
 | Symptom | Root cause | Resolution and verification |
