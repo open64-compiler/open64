@@ -173,10 +173,10 @@ static char *make_string_attach(char *pchBase,char *pchExt)
 	return str;
 }
 
+/* Copy all bytes from fpTmp to fpTarget and close fpTmp. */
 static void append_tmp(FILE *fpTarget, FILE *fpTmp)
 {
-	char ch;
-	fputc(EOF,fpTmp);
+    int ch;
 	fflush(fpTmp);
 	rewind(fpTmp);
 	while ((ch=fgetc(fpTmp))!=EOF)

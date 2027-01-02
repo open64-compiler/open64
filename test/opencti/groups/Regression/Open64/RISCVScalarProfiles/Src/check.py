@@ -43,7 +43,7 @@ def check_diagnostics(source, stderr, expectations, compiler):
 
 
 def assemble(folder, label, target, abi, legacy_isa=False):
-    """Verify actual machine, XLEN and float ABI in the independently assembled object."""
+    """Verify the original object profile and probe base instructions on a separate copy."""
     width = target[:4]
     # GCC emits an explicit I 2.0 attribute for ISA 2.2. Its own assembler
     # accepts this spelling even when LLVM requires I 2.1.
@@ -55,9 +55,18 @@ def assemble(folder, label, target, abi, legacy_isa=False):
     elif vendor in ("xtheadint", "xtheadfmv"):
         assembler = [os.environ["OPEN64_RV32_GCC"]]
         if label == "open64":
-            # Also prove the emitted instructions require only the GC base.
+            # Assemble the untouched file with the vendor profile below.
+            # For the independent GC-only probe, change just its ISA contract:
+            # the assembler gives the file directive priority over -march.
+            text = (folder / (label + ".s")).read_text()
+            base = width + "gc"
+            directive = r'(?m)^([ \t]*\.attribute[ \t]+arch,[ \t]*)"' + re.escape(target) + '"'
+            base_text, edits = re.subn(directive, r'\g<1>"' + base + '"', text)
+            assert edits == 1, target
+            probe = label + "-base.s"
+            (folder / probe).write_text(base_text)
             run(folder, label + "-base", [tool("clang"), "--target=riscv" + width[2:],
-                "-march=" + width + "gc", "-mabi=" + abi, "-c", label + ".s",
+                "-march=" + base, "-mabi=" + abi, "-c", probe,
                 "-o", label + "-base.o"])
     elif legacy_isa and label == "gcc":
         assembler = [os.environ["OPEN64_RV32_GCC"], "-misa-spec=2.2"]

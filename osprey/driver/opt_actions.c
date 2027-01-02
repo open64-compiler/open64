@@ -464,6 +464,10 @@ static int riscv_abi = UNDEFINED;
 static RV64_SCALAR_ALIGNMENT riscv_scalar_alignment = RV64_SCALAR_ALIGN_DEFAULT;
 static boolean riscv_zihintntl;
 static const char *riscv_gc_feature;
+/* Keep the validated assembler spelling separate from Clang feature strings.
+ * A predefined macro can describe an ISA extension without enabling opcodes.
+ */
+static const char *riscv_arch_extensions;
 static boolean riscv_fast_align;
 static boolean riscv_save_restore;
 
@@ -753,6 +757,7 @@ Select_RISCV_ISA(const char *value, size_t length)
     if (strlen(name) == length && strncmp(value, name, length) == 0) {
       toggle(&isa, riscv_profiles[index].value);
       riscv_gc_feature = NULL;
+      riscv_arch_extensions = NULL;
       riscv_group_features = NULL;
       riscv_zihintntl = FALSE;
       return TRUE;
@@ -784,6 +789,7 @@ Select_RISCV_Group(const char *value, size_t base_length,
     if (strcmp(value + base_length + 1, groups[index].suffix) == 0) {
       if (!Select_RISCV_ISA(value, base_length)) return FALSE;
       riscv_group_features = groups[index].features;
+      riscv_arch_extensions = groups[index].suffix;
       return TRUE;
     }
   }
@@ -818,6 +824,7 @@ Select_RISCV_Feature_Group(const char *value)
     if (strcmp(value + 7, features[index] + 1) == 0) {
       if (!Select_RISCV_ISA(value, 6)) return FALSE;
       riscv_gc_feature = features[index];
+      riscv_arch_extensions = features[index] + 1;
       return TRUE;
     }
   }
@@ -833,6 +840,7 @@ Parse_RISCV_March(const char *value)
       (strcmp(value, "rv64gc_zihintntl") == 0 || strcmp(value, "rv64gc_zihintntl1p0") == 0)) {
     Select_RISCV_ISA("rv64gc", 6);
     riscv_zihintntl = TRUE;
+    riscv_arch_extensions = "zihintntl";
     return;
   }
   if (value == NULL || !Select_RISCV_ISA(value, strlen(value))) {
@@ -1238,6 +1246,12 @@ Check_Target ( void )
   const char *feature = RISCV_Profile_Feature(0);
   if (feature && strcmp(feature, "+zihintpause") == 0)
     add_option_seen(add_string_option(O_TARG_, "zihintpause=on"));
+  /* The shared phase profile still governs instruction selection. Only the
+   * assembler needs the extension spelling absent from that profile.
+   */
+  if (riscv_arch_extensions != NULL)
+    add_option_seen(add_string_option(O_CG_, concat_strings(
+        "arch_extensions=", (char *)riscv_arch_extensions)));
   /* A mandatory frame pointer needs the normal inline prologue. */
   if (riscv_save_restore && fomit_fp == 1)
     add_option_seen(add_string_option(O_CG_, "save_restore=on"));

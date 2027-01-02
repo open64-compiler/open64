@@ -20,7 +20,80 @@ recorded profile. Record the later failure in the evidence when only the
 frontend recovered. Keep an expected-rejection test's success separate
 from acceptance of the original program.
 
+## Scalar OpenCTI replay after PR #335 at `-O0`
+
+The merged [develop revision 8b46388e1e](https://github.com/open64-compiler/open64/commit/8b46388e1ebbfb288def1ac19db1384856bba076)
+completed 53/53 jobs with 935 scalar cases. All 3,124 deferred entries stayed
+out. The frozen GCC 13.3.0 compile-only comparison used RV64GC/LP64D. Open64
+produced 818 distinct RV64 objects and rejected 117 cases. GCC passed 865.
+All 935 input hashes and Open64 verdicts matched the merged PR #332 replay.
+
+| Frozen GCC verdict | Open64 passed | Open64 failed |
+| --- | ---: | ---: |
+| Passed | 810 | 55 |
+| Failed | 8 | 62 |
+
+The **separate profile checks passed 92/98**, down from 98/98 on PR #332.
+Six checks failed across four sources. All six Open64 compiles and original
+assembly steps succeeded. The profile checks use GCC 14.3.0 and the upstream
+directives. They preserve the original scores.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| 32 GCC-only CORE-V cases | The frozen RV64 recipe omits the required RV32 extensions and ILP32. | 13 positive and 17 negative controls passed. Two more compiled, then failed the arithmetic model checks below. |
+| 13 GCC-only scalar profiles | The generic recipe omits required ISA, ABI, dialect or PIC options. | All 13 passed with their declared settings. |
+| 10 GCC-only negative tests | The compile-only screen counts required target attribute or immediate errors as failures. | All ten expected diagnostic checks passed. That accounts for 53/55 GCC-only cases, with two pending model checks. |
+| Both rejected 62 | 49 target macro assertions, six intrinsic or header gaps, five assembly or CSR diagnostics and two invalid interrupt handlers. | Both interrupt rejections matched the expected errors. The two T-Head sources are among the 49 profile assertions. Preserve the other joint rejections for separate profile, header and diagnostic review. |
+| Eight Open64-only passes | Frozen GCC lacked a required alignment macro in four cases, reserved s0 in one and rejected PAUSE in three. | Keep the frozen outcomes. The PAUSE controls passed. The save/restore execution and alignment scans below used their own options. |
+| Four T-Head ELF failures on `xtheadint.c` and `xtheadfmv.c` | The driver separates the vendor feature from the base ISA. The new architecture directive names only `rv32gc` or `rv64gc`, overriding the assembler profile and dropping the requested vendor tag. | Resolved in the scalar replay below. Preserve the selected scalar extension when emitting the ISA. Removing just the directive in diagnostic copies recovered all four tags and checks. Verify both XLENs and the base-instruction check after the fix. |
+| Two failed controls on `cv-mac-fail-compile-{mac,msu}.c` | The auxiliary model replaces CORE-V operations with multiply and add or subtract. Its copied `rv32i_xcvmac` directive overrides the model's `rv32im_xcvmac`, leaving MUL unavailable. | Resolved in the scalar replay below. Adjust only the model ISA. Removing just that directive from both model copies yielded QEMU exit zero. The compiler-produced objects stayed byte-identical. Native CORE-V execution remains unverified. |
+
+The six diagnostic replays cover four sources already counted in the
+matrix. The original 92/98 score stands. The fix and the subsequent
+98/98 result appear below.
+There is no new scalar compile rejection versus PR #332. The results cover
+compile-only behavior and the named controls. Vector work remains deferred.
+
+The retained bundle includes `campaign-O0/comparison.csv` (935 pairs),
+`triage.csv` (125 cases), `qualification-comparison.csv` (98 controls),
+`diagnostics.csv` (six isolated reproductions), source hashes, phase logs,
+ELF dumps, assembly, WHIRL and checksums.
+
+`artifacts/review/riscv/pr335/scalar-o0/sha256-66c49b6236368678aeb85cb68984b66e19f35a09c9783df93c9951f6da683b29/`
+
 ## Verified fixes
+
+### Scalar T-Head attributes and CORE-V arithmetic after PR #335 at `-O0`
+
+OpenCTI reran the same 98 scalar profiles on [2f0d7ad246](https://github.com/open64-compiler/open64/commit/2f0d7ad2466e96f854369954d9a7b1e878ae42b1).
+**98/98 passed** across 23 group runs in eight parallel shards. The prior
+92/98 result above and the frozen compile-only matrix remain historical.
+The Open64 commands and source inputs matched the previous replay. GCC 14.3.0
+provided the profile reference. Scalar scope only. Vectors remain deferred.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| Four T-Head objects lacked the selected extension at both XLENs. | The driver retained the validated feature for preprocessing but forwarded only the base ISA to CG. An in-file arch directive takes precedence over the assembler's `-march`. | Pass the validated scalar suffix through the shared CG option table to the existing RISC-V file hook. Keep instruction selection on the base profile. All four unchanged assembly files produced the GCC-matched `xtheadint1p0` or `xtheadfmv1p0` ELF tag. GC-only probes use separate copies with identical instruction text. |
+| A later base ISA must clear an earlier extension. | The extension and the base must change together when the driver selects a profile. | Clear extension state on base selection. Four additional RV32/RV64 checks verified both orders of base and vendor `-march`. Only the final setting appeared in the ISA string and object. |
+| `cv-mac-fail-compile-mac.c` and `cv-mac-fail-compile-msu.c` could not assemble the arithmetic model. | The substitute uses MUL. Its copied `rv32i_xcvmac` directive overrode the model command's M extension. | Only the model copy with a multiply now uses `rv32im_xcvmac` in both the directive and assembler options. Both originals stayed byte-identical to the PR #335 assembly and objects. MAC and MSU each matched 6/6 reference words. The nine ALU models retained their original ISA. |
+
+Shared CG still owns option processing, the once-per-file assembly preamble
+and register allocation. As with SimpLight and MIPS file directives, only
+the target hook spells the ISA. The driver reuses the existing scalar ISA
+tables. The T-Head base probe cannot change the object under test.
+
+QEMU returned zero for 13 Open64 binaries, 13 GCC binaries and six mixed
+binaries in each direction (**38/38**). For the 11 scalar CORE-V arithmetic
+fixtures, QEMU trapped on the original instructions with SIGILL. All eleven
+substitution models exited zero and matched **432/432** expected 32-bit words.
+Native CORE-V arithmetic remains unverified. Expected errors are checked as
+diagnostics. The 98-case profile run does not rescore the 935-case campaign.
+
+Evidence includes `98-checks.csv`, `thead.csv`, `corev.csv`, `qemu.csv`,
+`compiler-and-cti.diff`, profile input files, original and model assembly,
+annotated WHIRL, CG traces, object attributes, runtime logs and checksums.
+
+`artifacts/review/riscv/shared-cg/scalar-isa-profiles-o0/sha256-3cabbcb32a70eba88a15df3571e3effdb2687a6a7a1e7c0cf7f2604a3cbf89fe/`
 
 ### RV64 integer save/restore helpers at `-O0`
 
