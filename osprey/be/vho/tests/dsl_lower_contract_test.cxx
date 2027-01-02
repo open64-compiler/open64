@@ -6,7 +6,8 @@
  * child-isolated mapped checkpoints around the existing VHO transformation.
  * Design: doc/VHO-DSL-OPTIMIZATION-PLAN.md and
  * doc/AI-COMPILER-DSL-REGION-COMPAT-CLEANUP-v0.1.md and
- * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md.
+ * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR3-REENTRY.md.
  */
 
 #include <stdio.h>
@@ -44,7 +45,9 @@
 #include "dsl_region.h"
 #include "dsl_runtime_interface.h"
 #include "dsl_pu_interface_verify.h"
+#include "dsl_program_interface_internal.h"
 #include "open64_dsl_runtime_abi.h"
+#include "irbdata.h"
 
 BOOL Run_vsaopt = FALSE;
 INT8 Debug_Level = 0;
@@ -2277,6 +2280,97 @@ DSL_callable_test_flow(PU_Info *pu, ST_IDX operand_st, ST_IDX computation_st,
     return reads == 1 && mirrors == 1 && returns == (results == NULL ? 0 : 2);
 }
 
+/* Exercise read-only source/projected admission without relying on producer
+ * commit flags. The driver has selected this PU and owns its WN pool. Temporary
+ * malformed stores/formals are restored on every path; copied RHS nodes are
+ * explicitly deleted. Computed preg and pass-through outputs share one pointer
+ * ABI, while wrong widths, destinations, source positions and owners refuse.
+ * Empty mapped commit eligibility cannot excuse a malformed result store. */
+static BOOL
+DSL_callable_test_reentry(PU_Info *pu, PU_Info *other)
+{
+    WN *entry = PU_Info_tree_ptr(pu);
+    WN *body = WN_func_body(entry);
+    BOOL valid = DSL_validate_active_pu_boundaries(pu, entry, stderr);
+    UINT32 result_checks = 0;
+    for (UINT32 id = 1; id <= DSL_Runtime_Interface_Image_Value_Count(); ++id) {
+        DSL_RUNTIME_VALUE_PROJECTION_RECORD projection;
+        if (!DSL_Runtime_Interface_Image_Get_Value(id, &projection))
+            return FALSE;
+        if (projection.owner_pu_st != PU_Info_proc_sym(pu) ||
+            projection.binding_kind != DSL_RUNTIME_BINDING_RESULT_FORMAL)
+            continue;
+        WN *store = NULL;
+        WN *leave = NULL;
+        WN *preg = NULL;
+        for (WN *stmt = WN_first(body); stmt != NULL; stmt = WN_next(stmt)) {
+            if (WN_operator(stmt) == OPR_STID &&
+                WN_st_idx(stmt) == projection.handle_st)
+                store = stmt;
+            if (WN_operator(stmt) == OPR_RETURN)
+                leave = stmt;
+            if (WN_operator(stmt) == OPR_STID && WN_kid0(stmt) != NULL &&
+                WN_operator(WN_kid0(stmt)) == OPR_LDID &&
+                ST_class(WN_st(WN_kid0(stmt))) == CLASS_PREG &&
+                WN_rtype(WN_kid0(stmt)) == TY_mtype(projection.handle_ty))
+                preg = WN_kid0(stmt);
+        }
+        Is_True(store != NULL && leave != NULL && preg != NULL,
+            ("DSL callable reentry: expected projected result/store/preg owner=%u value=%u",
+             (UINT32)PU_Info_proc_sym(pu), projection.source_value_id));
+        if (store == NULL || leave == NULL || preg == NULL)
+            return FALSE;
+        WN *saved_rhs = WN_kid0(store);
+        WN *machine_rhs = WN_COPY_Tree(preg);
+        WN_kid0(store) = machine_rhs;
+        valid = valid && DSL_validate_active_pu_boundaries(pu, entry, stderr);
+        WN *narrow_rhs = WN_Intconst(MTYPE_I4, 1);
+        WN_kid0(store) = narrow_rhs;
+        valid = valid && !DSL_validate_active_pu_boundaries(pu, entry, NULL);
+        Is_True(!DSL_Program_Interface_Image_Has_Records(),
+                ("DSL callable reentry: generic fixture acquired program rows"));
+        DSL_Program_Interface_Mark_Mapped_Committed();
+        valid = valid && !DSL_validate_active_pu_boundaries(pu, entry, NULL);
+        DSL_Program_Interface_Reset_Commit_State();
+        WN_kid0(store) = saved_rhs;
+        WN_DELETE_Tree(narrow_rhs);
+        WN_DELETE_Tree(machine_rhs);
+
+        TY_IDX saved_ty = WN_ty(store);
+        WN_set_ty(store, MTYPE_To_TY(Pointer_Mtype));
+        valid = valid && !DSL_validate_active_pu_boundaries(pu, entry, NULL);
+        WN_set_ty(store, saved_ty);
+        WN *previous = WN_prev(store);
+        WN_EXTRACT_FromBlock(body, store);
+        valid = valid && !DSL_validate_active_pu_boundaries(pu, entry, NULL);
+        if (previous != NULL) WN_INSERT_BlockAfter(body, previous, store);
+        else WN_INSERT_BlockFirst(body, store);
+        previous = WN_prev(leave);
+        WN_EXTRACT_FromBlock(body, leave);
+        valid = valid && !DSL_validate_active_pu_boundaries(pu, entry, NULL);
+        if (previous != NULL) WN_INSERT_BlockAfter(body, previous, leave);
+        else WN_INSERT_BlockFirst(body, leave);
+
+        WN *formal = WN_formal(entry, projection.formal_ordinal);
+        ST_IDX saved_st = WN_st_idx(formal);
+        WN_st_idx(formal) = projection.source_st;
+        valid = valid && !DSL_validate_active_pu_boundaries(pu, entry, NULL);
+        WN_st_idx(formal) = saved_st;
+        SRCPOS saved_position = ST_Srcpos(St_Table[projection.handle_st]);
+        Set_ST_Srcpos(St_Table[projection.handle_st], saved_position ^ 1);
+        valid = valid && !DSL_validate_active_pu_boundaries(pu, entry, NULL);
+        Set_ST_Srcpos(St_Table[projection.handle_st], saved_position);
+        valid = valid && DSL_validate_active_pu_boundaries(pu, entry, stderr);
+        ++result_checks;
+    }
+    valid = valid && !DSL_validate_active_pu_boundaries
+        (other, PU_Info_tree_ptr(other), NULL);
+    valid = valid && DSL_validate_active_pu_boundaries(pu, entry, stderr);
+    fprintf(stderr, "CALLABLE REENTRY owner=%u results=%u restored=%d\n",
+        (UINT32)PU_Info_proc_sym(pu), result_checks, valid);
+    return valid;
+}
+
 /* Build a real leaf, forwarding callee and entry using the existing two-result
  * ABI. Exercise formal ingress, direct pass-through, call-result reuse and
  * hidden output stores without an artificial grouping identity. Negative
@@ -2476,6 +2570,27 @@ DSL_callable_test_lowering(const char *directory)
     snprintf(path, sizeof(path), "%s/callable.after.B", directory);
     if (!DSL_callable_test_checkpoint(pus[0], path))
         return FALSE;
+    /* Snapshot immediately around repeated read-only admission after all
+     * temporary negative mutations are restored; expected raw diff is empty. */
+    for (UINT32 i = 0; i < 3; ++i) {
+        DSL_callable_test_select(pus[i]);
+        if (!DSL_callable_test_reentry(pus[i], pus[(i + 1) % 3]))
+            return FALSE;
+    }
+    snprintf(path, sizeof(path), "%s/callable.reentry.before.B", directory);
+    if (!DSL_callable_test_checkpoint(pus[0], path))
+        return FALSE;
+    for (UINT32 round = 0; round < 2; ++round) {
+        for (UINT32 i = 0; i < 3; ++i) {
+            DSL_callable_test_select(pus[i]);
+            if (!DSL_validate_active_pu_boundaries
+                    (pus[i], PU_Info_tree_ptr(pus[i]), stderr))
+                return FALSE;
+        }
+    }
+    snprintf(path, sizeof(path), "%s/callable.reentry.after.B", directory);
+    if (!DSL_callable_test_checkpoint(pus[0], path))
+        return FALSE;
     puts("CALLABLE PASS: three PUs, two results per call, pass-through, owner turnover, six preflight refusals");
     return TRUE;
 }
@@ -2611,10 +2726,100 @@ DSL_callable_test_single(const char *directory)
     return DSL_callable_test_checkpoint(pu, path);
 }
 
+/* Publish real flat packed INITVs plus ordinary BLOCK/string controls using
+ * existing table constructors. The selected fixture owns program storage and
+ * source positions; the child writer leaves parent tables untouched. Deliberate
+ * malformed variants test consumer refusal, never an alternate image format. */
+static BOOL
+DSL_callable_test_packed_initializers(const char *directory, const char *variant)
+{
+    if (!DSL_Builder_Begin_Program()) return FALSE;
+    PU_Info *pu = DSL_Builder_Create_Minimal_PU("packed_initializer_fixture");
+    if (pu == NULL) return FALSE;
+    SRCPOS position = 0;
+    SRCPOS_filenum(position) = DSL_Builder_Register_Source_File(pu, __FILE__);
+    SRCPOS_linenum(position) = __LINE__;
+    SRCPOS_column(position) = 1;
+    WN_Set_Linenum(PU_Info_tree_ptr(pu), position);
+    Set_ST_Srcpos(St_Table[PU_Info_proc_sym(pu)], position);
+    const BOOL positive = variant == NULL || strcmp(variant, "positive") == 0;
+    TY_IDX observer_ty = Make_Function_Type(MTYPE_To_TY(MTYPE_V));
+    PU_IDX observer_pu;
+    PU_Init(New_PU(observer_pu), observer_ty, GLOBAL_SYMTAB + 1);
+    ST *observer = New_ST(GLOBAL_SYMTAB);
+    ST_Init(observer, Save_Str("DSL_packed_observe"), CLASS_FUNC,
+        SCLASS_EXTERN, EXPORT_PREEMPTIBLE, observer_ty);
+    Set_ST_pu(observer, observer_pu);
+    Set_ST_Srcpos(*observer, position);
+    const char *names[4] = {"packed_unsigned", "packed_signed",
+                            "block_control", "string_control"};
+    for (UINT32 index = 0; index < (positive ? 4U : 1U); ++index) {
+        UINT64 size = index < 2 ? 32 : 4;
+        if (!positive && strcmp(variant, "oversize") == 0) size = 1;
+        TY_IDX ty = Make_Array_Type(index == 1 ? MTYPE_I1 : MTYPE_U1, 1, size);
+        ST *symbol = New_ST(CURRENT_SYMTAB);
+        ST_Init(symbol, Save_Str(names[index]), CLASS_VAR, SCLASS_PSTATIC, EXPORT_LOCAL, ty);
+        Set_ST_is_initialized(symbol);
+        Set_ST_Srcpos(*symbol, position);
+        INITV_IDX first = New_INITV();
+        INITO_IDX inito = New_INITO(symbol, first);
+        if (!positive) {
+            if (strcmp(variant, "float") == 0)
+                INITV_Init_Float(first, MTYPE_F4, 1.0);
+            else if (strcmp(variant, "relocation") == 0)
+                INITV_Init_Symoff(first, symbol, 0);
+            else {
+                INITV_Init_Integer(first, MTYPE_U8, 0x1234);
+                if (strcmp(variant, "cycle") == 0) Set_INITV_next(first, first);
+                else if (strcmp(variant, "oversize") != 0) return FALSE;
+            }
+        } else if (index < 2) {
+            const TYPE_ID mtypes[5] = {MTYPE_U2, MTYPE_I2, MTYPE_U4, MTYPE_U8, MTYPE_U1};
+            const INT64 values[5] = {0x1234, -2, 0x89abcdefLL, 0x0123456789abcdefLL, 0xa5};
+            INITV_IDX previous = INITV_IDX_ZERO;
+            for (UINT32 field = 0; field < 5; ++field) {
+                INITV_IDX inv = field == 0 ? first : New_INITV();
+                INITV_Init_Integer(inv, mtypes[field], values[field], field == 4 ? 3 : 1);
+                previous = Append_INITV(inv, inito, previous);
+            }
+            INITV_IDX padding = New_INITV();
+            INITV_Init_Pad(padding, 3);
+            Append_INITV(padding, inito, previous);
+        } else if (index == 2) {
+            INITV_IDX child = New_INITV();
+            INITV_Init_Integer(child, MTYPE_U1, 7, 2);
+            INITV_Init_Block(first, child);
+        } else {
+            char text[4] = {'x', 'y', 0, 0};
+            INITV_Init_String(first, text, sizeof(text));
+        }
+        WN *use = WN_Call(MTYPE_V, MTYPE_V, 3, observer);
+        WN_Set_Call_Default_Flags(use);
+        WN_kid(use, 0) = WN_CreateParm(MTYPE_U4, WN_Intconst(MTYPE_U4, index),
+            MTYPE_To_TY(MTYPE_U4), WN_PARM_BY_VALUE);
+        WN_kid(use, 1) = WN_CreateParm(MTYPE_U8, WN_Intconst(MTYPE_U8, size),
+            MTYPE_To_TY(MTYPE_U8), WN_PARM_BY_VALUE);
+        WN_kid(use, 2) = WN_CreateParm(Pointer_Mtype, WN_Lda(Pointer_Mtype, 0, symbol),
+            Make_Pointer_Type(ty), WN_PARM_BY_VALUE | WN_PARM_READ_ONLY |
+            WN_PARM_PASSED_NOT_SAVED);
+        WN_Set_Linenum(use, position);
+        WN_INSERT_BlockLast(WN_func_body(PU_Info_tree_ptr(pu)), use);
+    }
+    WN *leave = WN_CreateReturn();
+    WN_Set_Linenum(leave, position);
+    WN_INSERT_BlockLast(WN_func_body(PU_Info_tree_ptr(pu)), leave);
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/packed.source.B", directory);
+    if (!DSL_callable_test_checkpoint(pu, path)) return FALSE;
+    printf("PACKED INIT variant=%s endian=%s\n", positive ? "positive" : variant,
+        Target_Byte_Sex == LITTLE_ENDIAN ? "little" : "big");
+    return TRUE;
+}
+
 /* Dispatch isolated lanes or run native/legacy parity and malformed-input
  * regressions. Each standalone program owns its fixture state; mapped output
  * at the end is terminal and any failed check returns nonzero. The callable
- * and scalar isolated lanes retire builder-owned pool state on every exit. */
+ * scalar and packed-initializer lanes retire builder-owned pool state on every exit. */
 int
 main(void)
 {
@@ -2623,6 +2828,12 @@ main(void)
     memset(&empty_pu, 0, sizeof(empty_pu));
 
     Initialize_Test_Context();
+    if (getenv("OPEN64_DSL_PACKED_INIT_TEST_DIR") != NULL) {
+        BOOL valid = DSL_callable_test_packed_initializers
+            (getenv("OPEN64_DSL_PACKED_INIT_TEST_DIR"), getenv("OPEN64_DSL_PACKED_INIT_VARIANT"));
+        DSL_Builder_Abort_Program();
+        return valid ? 0 : 1;
+    }
     if (getenv("OPEN64_DSL_CALLABLE_SINGLE_DIR") != NULL) {
         BOOL valid = DSL_callable_test_single(getenv("OPEN64_DSL_CALLABLE_SINGLE_DIR"));
         DSL_Builder_Abort_Program();

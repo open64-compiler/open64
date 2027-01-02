@@ -38,7 +38,9 @@ extern BOOL DSL_PU_Interface_Image_Validate_PU
                                 (PU_Info *pu, FILE *diagnostic);
 
 /* Verify the active PU's FUNC_ENTRY, local-symbol owner and represented call,
- * formal and REGION boundaries. Borrow the driver-owned root and diagnostic
+ * formal and REGION boundaries. Source results retain tensor contracts; generic
+ * projected results require the existing runtime ABI and physical pointer-store
+ * channel. Borrow the driver-owned root, resident symbols/maps and diagnostic
  * stream. FALSE leaves compiler scope and program state unchanged. */
 extern BOOL DSL_validate_active_pu_boundaries
                                 (PU_Info *pu, WN *tree, FILE *diagnostic);

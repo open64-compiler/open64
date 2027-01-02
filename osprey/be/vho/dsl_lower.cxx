@@ -58,6 +58,8 @@
 #include "../com/dsl_region.h"
 #include "../com/dsl_pu_interface_verify.h"
 #include "../com/dsl_runtime_interface.h"
+#include "../com/dsl_program_interface.h"
+#include "../com/dsl_program_interface_internal.h"
 #include "dsl_shape_refine.h"
 #include "dsl_tensor_analysis_opt.h"
 #include "dsl_tensor_evolution_opt.h"
@@ -5742,7 +5744,10 @@ VHO_DSL_AI_Is_Standalone_Matmul (WN *tree)
  * rather than silently accepting an incomplete optimized program. Imported
  * H1c infeasibility is a user refusal before CUDA image publication, while
  * internal construction contradictions remain compiler invariants. Required
- * entry obligations precede optional optimization and are revalidated after it. */
+ * entry obligations precede optional optimization and are revalidated after it.
+ * An already canonical owned runtime projection crosses the existing physical
+ * lowered-form verifiers without rerunning source-only candidate/escape rules;
+ * explicit source CUDA requests refuse. Re-entry does not mutate its tree. */
 WN *
 VHO_DSL_Lower_Driver
         (struct pu_info *pu_info,
@@ -5776,6 +5781,38 @@ VHO_DSL_Lower_Driver
                              (pu_info, tree, stderr);
     FmtAssert(shape_current,
               ("DSL lowering received stale tensor shape state"));
+
+    /* Source tensors and physical handles have different escape contracts.
+     * Only a complete, carrier-free owned projection may use the terminal
+     * checks; neither foreign rows nor program-commit eligibility is proof. */
+    BOOL projected = FALSE;
+    for (UINT32 id = 1; id <= DSL_Runtime_Interface_Image_Value_Count(); ++id) {
+        DSL_RUNTIME_VALUE_PROJECTION_RECORD projection;
+        if (DSL_Runtime_Interface_Image_Get_Value(id, &projection) &&
+            projection.owner_pu_st == PU_Info_proc_sym(pu_info))
+            projected = TRUE;
+    }
+    if (projected && VHO_DSL_Lowered_Tree_Is_Canonical(tree, NULL, NULL)) {
+        if (VHO_DSL_CUDA_Whirl_Output != NULL ||
+            VHO_DSL_CUDA_Tile_Output != NULL || VHO_DSL_CUDA_Tile_Apply)
+            ErrMsg(EC_Misc_User_Abort,
+                   "DSL CUDA planning requires source tensor WHIRL, not a lowered runtime image");
+        BOOL valid = DSL_IR_Image_Validate_Lowered_Relations(stderr) &&
+            DSL_Runtime_Interface_Image_Validate(stderr) &&
+            DSL_Runtime_Interface_Validate_PU(pu_info, stderr) &&
+            DSL_Program_Interface_Image_Validate(stderr) &&
+            DSL_validate_active_pu_boundaries(pu_info, tree, stderr);
+        /* Program retirement/threading requires null-initialized result slots;
+         * generic callable projections retain their existing output-only ABI. */
+        if (valid && DSL_Program_Interface_Image_Has_Records() &&
+            DSL_Program_Interface_PU_Is_Committed(PU_Info_proc_sym(pu_info)))
+            valid = DSL_Program_Interface_Validate_Lowered_PU(pu_info, stderr);
+        if (!valid || entry_guard.Check_consumption
+                          (pu_info, tree, stderr) != DSL_INTERFACE_OK)
+            ErrMsg(EC_Misc_User_Abort,
+                   "DSL runtime image failed lowered-form re-entry validation");
+        return tree;
+    }
 
     DSL_GATEKEEPER_RESULT gatekeeper_result;
     BOOL gatekeeper_valid = DSL_Gatekeeper_Verify_PU

@@ -15,8 +15,10 @@
 #include "dsl_pu_interface_verify.h"
 #include "dsl_pu_interface_verify_internal.h"
 #include "dsl_program_interface_internal.h"
+#include "dsl_program_interface.h"
 #include "../../common/ir_image/dsl_image_service.h"
 #include "dsl_runtime_interface_internal.h"
+#include "dsl_runtime_interface.h"
 #include "dsl_ir_transaction_internal.h"
 #include "dsl_region.h"
 #include "dsl_shape.h"
@@ -196,8 +198,11 @@ DSL_validate_shape_value_provenance (PU_Info *pu, DSL_IR_VALUE_ID value_id,
            DSL_shape_value_has_source(pu, value, proposed_ty, source, &path);
 }
 
-/* Collect matching native result stores and returns from one active tree.
- * These are structural checks. Control-flow legality belongs to its phase. */
+/* Collect structural result stores/returns from one borrowed active tree.
+ * Source tensor stores preserve exact RHS TY identity. A projected pointer
+ * channel can consume a machine-typed preg or direct handle expression; its
+ * zero-offset store descriptor/RHS width must match that pointer ABI. This is
+ * not dominance or expression-provenance proof; owning phases retain those. */
 static void
 DSL_scan_native_result (WN *wn, ST_IDX st, TY_IDX ty,
                         BOOL *stored, BOOL *returned)
@@ -208,8 +213,15 @@ DSL_scan_native_result (WN *wn, ST_IDX st, TY_IDX ty,
     if (opr == OPR_RETURN || opr == OPR_RETURN_VAL)
         *returned = TRUE;
     if (opr == OPR_STID && WN_st_idx(wn) == st && WN_ty(wn) == ty &&
-        WN_kid0(wn) != NULL && WN_ty(WN_kid0(wn)) == ty)
-        *stored = TRUE;
+        WN_kid0(wn) != NULL) {
+        if (TY_kind(ty) == KIND_POINTER) {
+            if (WN_offset(wn) == 0 && WN_desc(wn) == TY_mtype(ty) &&
+                WN_rtype(WN_kid0(wn)) == TY_mtype(ty))
+                *stored = TRUE;
+        } else if (WN_ty(WN_kid0(wn)) == ty) {
+            *stored = TRUE;
+        }
+    }
     if (opr == OPR_BLOCK) {
         for (WN *stmt = WN_first(wn); stmt != NULL; stmt = WN_next(stmt))
             DSL_scan_native_result(stmt, st, ty, stored, returned);
@@ -219,14 +231,29 @@ DSL_scan_native_result (WN *wn, ST_IDX st, TY_IDX ty,
     }
 }
 
-/* Validate the source-image hidden result suffix after physical formal
- * checks. Runtime projections retain their existing verifier contract. */
+/* Validate the hidden-result suffix against its current physical channel.
+ * Generic projected PUs must first satisfy the existing runtime ABI verifier;
+ * preserved source identities do not require obsolete tensor stores. Complete
+ * program-interface transactions retain their existing stronger verifier path.
+ * Borrow only resident active-PU state; malformed/partial rows refuse without
+ * mutation or using foreign projection/commit state as authority. */
 static BOOL
 DSL_verify_native_result_formals (PU_Info *pu, WN *entry, FILE *diagnostic)
 {
     const ST_IDX owner = PU_Info_proc_sym(pu);
-    if (DSL_Program_Interface_PU_Is_Committed(owner))
-        return TRUE;
+    if (DSL_Program_Interface_Image_Has_Records() &&
+        DSL_Program_Interface_PU_Is_Committed(owner))
+        return DSL_Program_Interface_Validate_PU(pu, diagnostic);
+    BOOL projected = FALSE;
+    for (UINT32 id = 1; id <= DSL_Runtime_Interface_Image_Value_Count(); ++id) {
+        DSL_RUNTIME_VALUE_PROJECTION_RECORD row;
+        if (!DSL_Runtime_Interface_Image_Get_Value(id, &row))
+            return FALSE;
+        if (row.owner_pu_st == owner)
+            projected = TRUE;
+    }
+    if (projected && !DSL_Runtime_Interface_Validate_PU(pu, diagnostic))
+        return FALSE;
     BOOL saw_result = FALSE;
     for (INT32 i = 0; i < WN_num_formals(entry); ++i) {
         DSL_PU_FORMAL_RECORD formal;
@@ -238,9 +265,21 @@ DSL_verify_native_result_formals (PU_Info *pu, WN *entry, FILE *diagnostic)
         BOOL result = ST_sclass(St_Table[formal.formal_st]) == SCLASS_FORMAL_REF;
         BOOL stored = FALSE;
         BOOL returned = FALSE;
-        if (result)
-            DSL_scan_native_result(entry, formal.formal_st, formal.formal_ty,
+        if (result) {
+            ST_IDX physical_st = formal.formal_st;
+            TY_IDX physical_ty = formal.formal_ty;
+            if (projected) {
+                DSL_RUNTIME_VALUE_PROJECTION_RECORD projection;
+                if (!DSL_Runtime_Interface_Image_Find_Value
+                        (owner, formal.formal_value_id, &projection) ||
+                    projection.binding_kind != DSL_RUNTIME_BINDING_RESULT_FORMAL)
+                    return FALSE;
+                physical_st = projection.handle_st;
+                physical_ty = projection.handle_ty;
+            }
+            DSL_scan_native_result(entry, physical_st, physical_ty,
                                    &stored, &returned);
+        }
         if ((saw_result && !result) || (result && (!stored || !returned))) {
             if (diagnostic != NULL)
                 fprintf(diagnostic, "DSL native result formal %u is invalid\n",
@@ -252,8 +291,10 @@ DSL_verify_native_result_formals (PU_Info *pu, WN *entry, FILE *diagnostic)
     return TRUE;
 }
 
-/* Establish local ST residency before invoking checks that dereference PU
- * symbols. Shape admission and rollback share this read-only boundary. */
+/* Establish local ST residency before inspecting represented boundaries.
+ * Shape admission and rollback share source and projected-result verification;
+ * the latter uses current physical slots, not process-local eligibility alone.
+ * No tree, image, pool ownership or active-PU context is changed. */
 BOOL
 DSL_validate_active_pu_boundaries (PU_Info *pu, WN *tree, FILE *diagnostic)
 {
