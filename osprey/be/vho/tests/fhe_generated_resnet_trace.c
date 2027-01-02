@@ -137,7 +137,12 @@ open64_fhe_linear_plain_v1(open64_fhe_model_v1_t model,
 #define TRACE_P4 p, p, p, p
 #define TRACE_P6 TRACE_P4, p, p
 
-/* Execute the real six-PU generated program with non-dereferenced handles. */
+/* Execute generated callable WHIRL with non-dereferenced handles and a fresh
+ * null output slot, as required by the void/hidden-result caller protocol.
+ * An injected selector/evaluator failure must stop the entire call chain at
+ * that operation and leave output unpublished; successful execution visits
+ * all 147 operations. No ciphertext correctness is inferred from these stubs.
+ * See doc/AI-COMPILER-DRR3-FHE-JOINT-VALIDATION.md. */
 int
 main(int argc, char **argv)
 {
@@ -162,8 +167,12 @@ main(int argc, char **argv)
                  p, p, p, p, model, p, p, p);
   printf("SUMMARY selects=%u evals=%u output=%s\n", trace_select_count,
          trace_eval_count, output ? "set" : "null");
-  if (trace_fail_select || trace_fail_eval)
-    return output == 0 ? 0 : 1;
+  if (trace_fail_select)
+    return output == 0 && trace_select_count == trace_fail_select &&
+        trace_eval_count + 1 == trace_fail_select ? 0 : 1;
+  if (trace_fail_eval)
+    return output == 0 && trace_select_count == trace_fail_eval &&
+        trace_eval_count == trace_fail_eval ? 0 : 1;
   return trace_select_count == 147 && trace_eval_count == 147 && output != 0
       ? 0 : 1;
 }

@@ -60,6 +60,7 @@ static char *rcs_id = "$Source: /proj/osprey/CVS/open64/osprey1.0/be/whirl2c/ini
 #endif /* _KEEP_RCS_ID */
 
 #include "whirl2c_common.h"
+#include "config.h"
 #include "st2c.h"
 #include "ty2c.h"
 #include "tcon2c.h"
@@ -730,6 +731,90 @@ INITV2C_translate(TOKEN_BUFFER tokens,
 } /* INITV2C_translate */
 
    
+/* Print a flat packed integer/PAD chain as the target bytes of a one-
+ * dimensional byte array. Preflight all indices, repeats, sizes and supported
+ * kinds before touching tokens. Existing TCON/literal services supply values;
+ * no table mutation, target policy, heap scratch or host-byte-order assumption.
+ * Caller keeps target/tables stable across both passes. FALSE leaves tokens
+ * unchanged. See
+ * doc/AI-COMPILER-DSL-REGION-DRR3-REENTRY.md. */
+static BOOL
+INITV2C_flat_byte_array(TOKEN_BUFFER tokens, TY_IDX ty, INITV_IDX first)
+{
+   if (Target_Byte_Sex != LITTLE_ENDIAN && Target_Byte_Sex != BIG_ENDIAN)
+      return FALSE;
+   for (UINT32 pass = 0; pass < 2; ++pass)
+   {
+      UINT64 initialized = 0;
+      UINT32 visited = 0;
+      if (pass != 0) Append_Token_Special(tokens, '{');
+      for (INITV_IDX inv = first; inv != 0; inv = INITV_next(inv))
+      {
+         if (inv >= INITV_Table_Size() || ++visited >= INITV_Table_Size())
+            return FALSE;
+         const INITVKIND kind = INITV_kind(inv);
+         UINT64 width = 0;
+         UINT64 bits = 0;
+         if (kind == INITVKIND_PAD)
+            width = INITV_pad(Initv_Table[inv]);
+         else if (kind == INITVKIND_ZERO || kind == INITVKIND_ONE ||
+                  kind == INITVKIND_VAL)
+         {
+            if (kind == INITVKIND_VAL &&
+                (INITV_tc(Initv_Table[inv]) == 0 ||
+                 INITV_tc(Initv_Table[inv]) >= TCON_Table_Size()))
+               return FALSE;
+            TYPE_ID mtype = kind == INITVKIND_VAL ?
+                TCON_ty(INITV_tc_val(Initv_Table[inv])) :
+                INITV_mtype(Initv_Table[inv]);
+            if (mtype <= MTYPE_UNKNOWN || mtype > MTYPE_LAST ||
+                !MTYPE_is_integral(mtype)) return FALSE;
+            TCON value = TCON_For_Initv(inv);
+            width = MTYPE_byte_size(mtype);
+            if (width != 1 && width != 2 && width != 4 && width != 8)
+               return FALSE;
+            bits = (UINT64)Targ_To_Host(value);
+         }
+         else return FALSE;
+         UINT64 repeat = INITV_repeat(inv);
+         if (repeat == 0 || initialized > TY_size(ty) ||
+             (width != 0 && repeat > (TY_size(ty) - initialized) / width))
+            return FALSE;
+         if (pass == 0) initialized += width * repeat;
+         else
+         {
+            for (UINT64 copy = 0; copy < repeat; ++copy)
+               for (UINT64 byte = 0; byte < width; ++byte)
+               {
+                  if (initialized != 0) Append_Token_Special(tokens, ',');
+                  UINT64 value = 0;
+                  if (kind != INITVKIND_PAD)
+                  {
+                     UINT64 shift = Target_Byte_Sex == LITTLE_ENDIAN ?
+                                    byte : width - byte - 1;
+                     value = (bits >> (shift * 8)) & 255;
+                  }
+                  TYPE_ID element_mtype = TY_mtype(TY_AR_etype(ty));
+                  INT64 literal = element_mtype == MTYPE_I1 && value >= 128 ?
+                                  (INT64)value - 256 : (INT64)value;
+                  TCON2C_translate(tokens, Host_To_Targ(element_mtype, literal));
+                  ++initialized;
+               }
+         }
+      }
+      if (pass != 0)
+      {
+         if (initialized == 0) Append_Token_String(tokens, "0");
+         Append_Token_Special(tokens, '}');
+      }
+   }
+   return TRUE;
+}
+
+/* Translate the existing initialized object without modifying its tables.
+ * Flat integral byte arrays preserve packed target bytes; other aggregates,
+ * strings, scalars, common/equivalence objects and ordinary relocations retain
+ * their paths. Unsupported packed relocations/malformed images diagnose. */
 void
 INITO2C_translate(TOKEN_BUFFER tokens, INITO_IDX inito)
 {
@@ -738,6 +823,31 @@ INITO2C_translate(TOKEN_BUFFER tokens, INITO_IDX inito)
     * attribute (offset in data section) has no significance for 
     * the translation to C.
     */
+   TY_IDX ty = ST_type(INITO_st(inito));
+   INITV_IDX first = INITO_val(inito);
+   BOOL flat_bytes = !Stab_Is_Common_Block(INITO_st(inito)) &&
+       !Stab_Is_Equivalence_Block(INITO_st(inito)) &&
+       TY_Is_Array(ty) && TY_AR_ndims(ty) == 1 &&
+       (TY_mtype(TY_AR_etype(ty)) == MTYPE_U1 ||
+        TY_mtype(TY_AR_etype(ty)) == MTYPE_I1);
+   if (flat_bytes && (first == 0 || first >= INITV_Table_Size()))
+   {
+      ErrMsg(EC_Misc_User_Abort,
+         "WHIRL2C: invalid packed byte-array initializer index");
+      return;
+   }
+   if (flat_bytes &&
+       INITV_kind(first) != INITVKIND_BLOCK &&
+       !(INITV_kind(first) == INITVKIND_VAL &&
+         INITV_tc(Initv_Table[first]) != 0 &&
+         INITV_tc(Initv_Table[first]) < TCON_Table_Size() &&
+         TCON_ty(INITV_tc_val(Initv_Table[first])) == MTYPE_STRING))
+   {
+      if (!INITV2C_flat_byte_array(tokens, ty, first))
+         ErrMsg(EC_Misc_User_Abort,
+            "WHIRL2C: invalid or unsupported packed byte-array initializer");
+      return;
+   }
    if (Stab_Is_Common_Block(INITO_st(inito)) ||
        Stab_Is_Equivalence_Block(INITO_st(inito)))
    {

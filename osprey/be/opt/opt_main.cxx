@@ -1446,6 +1446,12 @@ Do_Pre_Before_Ivr(COMP_UNIT *comp_unit)
 } // Do_Pre_Before_Ivr
 
 
+/* Run the existing optimizer within its driver-selected PU/REGION scope. DSL
+ * callsite identity transport shares this exact invocation lifetime, including
+ * early returns; its destructor drops source WN tokens without dereferencing
+ * them, including after the existing optimizer pools have been reclaimed.
+ * No cross-PU transformation or mapped-layout extension is introduced. */
+
 WN *
 Pre_Optimizer(OPT_PHASE phase, WN *wn_tree, DU_MANAGER *du_mgr,
 	      ALIAS_MANAGER *alias_mgr)
@@ -1470,6 +1476,8 @@ Pre_Optimizer(OPT_PHASE phase, WN *wn_tree, DU_MANAGER *du_mgr,
   Is_True(WN_opcode(wn_orig)==OPC_FUNC_ENTRY || WN_opcode(wn_orig)==OPC_REGION,
 	  ("Pre_Optimizer, unknown WHIRL entry point"));
 
+  // Own callsite borrows only until this PREOPT/full-WOPT invocation returns.
+  WOPT_DSL_CALLSITE_SCOPE dsl_callsite_scope;
   WOPT_DSL_semantic_info_reset();
   /* Preserve the typed reduction boundary; PREOPT validates, but does not
    * choose a parallel reduction tree or lower it to target arithmetic. */

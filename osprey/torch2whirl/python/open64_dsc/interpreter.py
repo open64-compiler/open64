@@ -3010,11 +3010,18 @@ class WhirlExportInterpreter:
         model: Any,
         inputs: Sequence[Any],
     ) -> WhirlModule:
+        """Preserve existing callable identities/ABI while selecting CNN construction.
+
+        Native bodies append the same typed operations in the same PUs. Only
+        legacy selection constructs wrapper/interface rows; descriptive notes
+        never replace argument roles, context metadata or result channels.
+        """
         if len(inputs) != 1:
             raise NotImplementedError("ResNet-20 export expects one image tensor")
         if bool(getattr(model, "training", False)):
             raise NotImplementedError("ResNet-20 export requires eval mode")
 
+        native_cnn = self._options.cnn_region_mode == "native"
         model_name = self._model_name(model)
         entry_name = self._model_class_name(model)
         bn_fold_certification = bool(
@@ -3360,6 +3367,11 @@ class WhirlExportInterpreter:
             actuals: Sequence[_GraphValue],
             signature: Tuple[str, str, str, bool],
         ) -> Tuple[ProgramUnitHandle, TensorTypeHandle]:
+            """Reuse existing signature-qualified callees and their explicit ABI.
+
+            Native construction keeps formals, operation metadata, parameter
+            roles and returned values; it creates no replacement group identity.
+            """
             cached = clone_cache.get(signature)
             if cached is not None:
                 return cached
@@ -3410,37 +3422,42 @@ class WhirlExportInterpreter:
                 self.builder().attach_value_metadata(formal, metadata)
                 value_record(name, formal, formal_type, "formal", metadata)
                 formals.append(_GraphValue(formal, name))
-            block_region = self.builder().region(
-                clone_pu,
-                "cnn.basic_block",
-                1,
-            )
-            self.builder().append_program_unit_region(clone_pu, block_region)
-            self.builder().set_region_source_position(
-                block_region,
-                block_file,
-                block_line,
-            )
-            self.builder().set_region_metadata(
-                block_region,
-                "canonical_class_name",
-                block_definition.canonical_name,
-            )
-            self.builder().set_region_metadata(
-                block_region,
-                "context_specialization",
-                suffix,
-            )
+            block_region = None
             region_inputs: Set[int] = set()
             region_values: Set[int] = set()
-            for ordinal, formal in enumerate(formals):
-                self.builder().declare_region_value(
-                    block_region,
-                    formal.handle,
-                    REGION_INPUT,
-                    ordinal,
+            if native_cnn:
+                self._append_source_note(clone_pu, "BEGIN cnn.basic_block: definition",
+                                         block_definition.source_file, block_line)
+            else:
+                block_region = self.builder().region(
+                    clone_pu,
+                    "cnn.basic_block",
+                    1,
                 )
-                region_inputs.add(formal.handle.value)
+                self.builder().append_program_unit_region(clone_pu, block_region)
+                self.builder().set_region_source_position(
+                    block_region,
+                    block_file,
+                    block_line,
+                )
+                self.builder().set_region_metadata(
+                    block_region,
+                    "canonical_class_name",
+                    block_definition.canonical_name,
+                )
+                self.builder().set_region_metadata(
+                    block_region,
+                    "context_specialization",
+                    suffix,
+                )
+                for ordinal, formal in enumerate(formals):
+                    self.builder().declare_region_value(
+                        block_region,
+                        formal.handle,
+                        REGION_INPUT,
+                        ordinal,
+                    )
+                    region_inputs.add(formal.handle.value)
             cursor = formals[0]
             offset = 1
             identity = clone_identity
@@ -3585,12 +3602,16 @@ class WhirlExportInterpreter:
                     region_inputs,
                     region_values,
                 )
-            self.builder().declare_region_value(
-                block_region,
-                relu2.handle,
-                REGION_OUTPUT | REGION_RESULT,
-                len(region_inputs),
-            )
+            if native_cnn:
+                self._append_source_note(clone_pu, "END cnn.basic_block: definition",
+                                         block_definition.source_file, block_line)
+            else:
+                self.builder().declare_region_value(
+                    block_region,
+                    relu2.handle,
+                    REGION_OUTPUT | REGION_RESULT,
+                    len(region_inputs),
+                )
             self.builder().declare_pu_result(
                 clone_pu,
                 "block_result",
@@ -5547,6 +5568,21 @@ class WhirlExportInterpreter:
                 ValueHandle(handle), file_id, line
             )
 
+    def _append_source_note(
+        self, program_unit: ProgramUnitHandle, text: str, path: Any, line: Any,
+    ) -> None:
+        """Append a descriptive note using the emission driver's explicit PU.
+
+        Missing source locations omit the optional note. No name/position or
+        note pairing selects semantic admission, matching, uses or ownership.
+        """
+        if not isinstance(path, str) or not path or not isinstance(line, int) or line <= 0:
+            return
+        builder = self.builder()
+        builder.select_program_unit(program_unit)
+        file_id = builder.register_source_file(program_unit, path)
+        builder.append_program_unit_comment(program_unit, text, file_id, line)
+
     def _bind_fx_source_position(
         self,
         program_unit: ProgramUnitHandle,
@@ -5574,11 +5610,18 @@ class WhirlExportInterpreter:
         body_markers: List[str],
         graph_operators: List[WhirlOperatorRecord],
     ) -> None:
+        """Emit actual FX operations in order with optional native CNN notes.
+
+        Legacy wrappers remain the staged default. Native notes create no
+        group handles and never constrain real uses, results or operator checks.
+        """
         graph, traced_module = captured_graph
         env: Dict[int, _GraphValue] = {}
         attr_env: Dict[str, _GraphValue] = {}
         input_index = 0
         output_source_node = None
+        native_cnn = self._options.cnn_region_mode == "native"
+        active_note: Optional[Tuple[str, str, int]] = None
         active_region_path: Optional[str] = None
         active_region: Optional[RegionHandle] = None
         active_region_values: Set[int] = set()
@@ -5586,6 +5629,8 @@ class WhirlExportInterpreter:
         active_region_last_value: Optional[ValueHandle] = None
 
         def finish_region() -> None:
+            """Close inspection notes or the existing legacy output declaration."""
+            nonlocal active_note
             nonlocal active_region
             nonlocal active_region_last_value
             if active_region is not None and active_region_last_value is not None:
@@ -5595,6 +5640,10 @@ class WhirlExportInterpreter:
                     REGION_OUTPUT | REGION_RESULT,
                     len(active_region_inputs),
                 )
+            if active_note is not None:
+                label, path, line = active_note
+                self._append_source_note(entry_pu, f"END {label}", path, line)
+            active_note = None
             active_region = None
             active_region_last_value = None
 
@@ -5651,17 +5700,19 @@ class WhirlExportInterpreter:
                         if region_kind == "Bottleneck"
                         else "cnn.basic_block"
                     )
-                    active_region = self.builder().region(entry_pu, contract, 1)
-                    self.builder().append_program_unit_region(
-                        entry_pu, active_region
-                    )
                     path = metadata.get("open64_source_path")
                     line = metadata.get("open64_source_line")
-                    if isinstance(path, str) and isinstance(line, int):
-                        file_id = self.builder().register_source_file(entry_pu, path)
-                        self.builder().set_region_source_position(
-                            active_region, file_id, line
-                        )
+                    if native_cnn:
+                        label = f"{contract}: {region_path}"
+                        self._append_source_note(entry_pu, f"BEGIN {label}", path, line)
+                        if isinstance(path, str) and isinstance(line, int) and line > 0:
+                            active_note = (label, path, line)
+                    else:
+                        active_region = self.builder().region(entry_pu, contract, 1)
+                        self.builder().append_program_unit_region(entry_pu, active_region)
+                        if isinstance(path, str) and isinstance(line, int):
+                            file_id = self.builder().register_source_file(entry_pu, path)
+                            self.builder().set_region_source_position(active_region, file_id, line)
 
             operands = self._fx_operator_operands(
                 operator_plan.name,
@@ -5715,6 +5766,11 @@ class WhirlExportInterpreter:
                 active_region_values.add(handle.value)
                 active_region_last_value = handle
             self._bind_fx_source_position(entry_pu, node, handle)
+            if active_note is not None:
+                path = metadata.get("open64_source_path")
+                line = metadata.get("open64_source_line")
+                if isinstance(path, str) and isinstance(line, int) and line > 0:
+                    active_note = (active_note[0], path, line)
             operators.append(operator_plan.name)
             body_markers.append(operator_plan.name)
             graph_operators.append(

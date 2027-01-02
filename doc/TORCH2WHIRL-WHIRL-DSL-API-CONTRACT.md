@@ -563,6 +563,23 @@ Merge only after native infrastructure PR
 If the API is frontend-only metadata with no durable IR consequence, the
 frontend PR may proceed independently.
 
+## DRR2 ordinary source notes
+
+`DSL_builder_append_PU_comment(pu, text, source_position)` appends one ordinary
+COMMENT to the already selected builder-owned PU. Text and source-position
+storage are borrowed for the call only. A registered positive line and valid
+column are required; reserved `__WHIRL_DSL*` semantic/provenance prefixes are
+rejected before allocation. The native implementation owns WN and CLASS_NAME
+symbol creation and source positions. It creates no semantic value, grouping
+handle, classifier pragma, contract or registry row and never selects a scope.
+
+The frontend binding passes opaque PU handles, strings and file/line/column
+scalars. Pending value dependencies must be appended before a surrounding note
+when source order requires it; the note API never materializes values itself.
+BEGIN/END spelling is descriptive only and is not an admission or matching
+boundary. See [DRR2 staged migration](AI-COMPILER-DSL-REGION-DRR2.md). Native API
+publication precedes frontend consumption; the FHE default remains gated by DRR3.
+
 ## Handoff Template For New API Requests
 
 Use this template when asking the main agent for new WHIRL DSL API support:

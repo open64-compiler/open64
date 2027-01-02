@@ -3,6 +3,8 @@
  *
  * Checked construction of ordinary WHIRL calls used by FHE runtime lowering.
  * ABI names and semantic argument selection remain FHE-consumer policy.
+ * Source-call guard consumers supply active-PU scope and their expected census.
+ * See doc/AI-COMPILER-DRR3-FHE-JOINT-VALIDATION.md.
  */
 
 #ifndef fhe_standard_whirl_INCLUDED
@@ -14,6 +16,7 @@
 #include "symtab.h"
 
 class WN;
+struct pu_info;
 
 typedef enum {
     VHO_FHE_STANDARD_PARM_INVALID = 0,
@@ -78,5 +81,25 @@ extern BOOL VHO_FHE_Standard_Null_Initializer_Valid
 extern BOOL VHO_FHE_Standard_Null_Guard_Valid
                                 (const WN *check, ST_IDX result_st,
                                  SRCPOS source_position, FILE *diagnostic);
+
+/* Preflight complete active-PU source-call identities, fresh hidden-result slots
+ * and expected census before installing immediate null-result returns. Borrow
+ * PU/pools; no peer activation or image edits. Allocation follows WN policy;
+ * owning checkpoint aborts on late failure. Caller supplies its model census. */
+extern BOOL VHO_FHE_standard_install_call_guards
+    (struct pu_info *pu, UINT32 expected_count, FILE *diagnostic);
+
+/* Read-only final-boundary check of the same complete void-call ABI protocol.
+ * Require resident locals/maps and the owning caller's census. Refuse missing,
+ * malformed or stale guards without repairing IR or switching scope. */
+extern BOOL VHO_FHE_standard_verify_call_guards
+    (struct pu_info *pu, UINT32 expected_count, FILE *diagnostic);
+
+/* Check surviving public ciphertext output types/PARM attributes when terminal
+ * canonicalization has retired managed rows. Borrow the active PU/maps/pool;
+ * reject malformed straight-line callable guards without mutation or inference
+ * of source identity. Ordinary void calls without this ABI are unaffected. */
+extern BOOL VHO_FHE_standard_verify_terminal_call_guards
+    (struct pu_info *pu, FILE *diagnostic);
 
 #endif /* fhe_standard_whirl_INCLUDED */

@@ -99,6 +99,7 @@
 #include "const.h"	  // for symbol/TCON-related
 
 #include "opt_config.h"
+#include "opt_dsl.h"
 #include "opt_wn.h"
 #include "opt_util.h"
 #include "opt_cfg.h"
@@ -2804,9 +2805,22 @@ VALNUM_FRE::_get_worklist_info(EXP_WORKLST *w,
 } // VALNUM_FRE::_get_worklist_info
 
 
+/* Admit an existing value-number class only when every occurrence permits
+ * replacement. Runtime-projected storage identity is stricter than pointer
+ * equality: keep its complete class out of FRE, while ordinary classes retain
+ * the established redundancy/profitability rules. No IR or row mutation here.
+ * Contract: doc/AI-COMPILER-DSL-REGION-DRR3-WOPT.md. */
 BOOL 
 VALNUM_FRE::_is_vnfre_candidate(EXP_WORKLST *w) const
 {
+   for (EXP_OCCURS *occ = w->Real_occurs().Head(); occ != NULL; occ = occ->Next()) {
+      CODEREP *cr = occ->Occurrence();
+      if (cr->Kind() == CK_VAR && _comp_unit->Opt_stab()->St(cr->Aux_id()) != NULL &&
+          WOPT_DSL_preserve_runtime_handle
+              (ST_st_idx(_comp_unit->Opt_stab()->St(cr->Aux_id()))))
+         return FALSE;
+   }
+
    // We do not consider just a single occurrence a candidate (will be
    // handled by EPRE).
    //

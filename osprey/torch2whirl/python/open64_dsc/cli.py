@@ -116,6 +116,7 @@ def _sample_inputs_from_module(module: ModuleType) -> Optional[Sequence[Any]]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
+    """Recognize frontend construction controls; CNN selection is independent of O level."""
     parser = argparse.ArgumentParser(
         prog="torch2whirl-python",
         description="Export a Python/PyTorch model through open64_dsc.",
@@ -146,6 +147,10 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=("mock", "native"),
         help="open64_dsc backend to use",
     )
+    parser.add_argument(
+        "--cnn-region-mode", choices=("legacy", "native"), default="legacy",
+        help="CNN construction: legacy wrappers or native statements/notes; FHE default switch awaits DRR3",
+    )
     pu_group = parser.add_mutually_exclusive_group()
     pu_group.add_argument(
         "--single-pu",
@@ -175,6 +180,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def run(argv: Optional[Sequence[str]] = None) -> int:
+    """Load and export with explicit source controls; native publication owns abort."""
     parser = _build_parser()
     args = parser.parse_args(argv)
     output_path = Path(args.output)
@@ -204,6 +210,7 @@ def run(argv: Optional[Sequence[str]] = None) -> int:
         entry=args.entry,
         backend=args.backend,
         pu_mode=args.pu_mode,
+        cnn_region_mode=args.cnn_region_mode,
         external_data_file=_external_data_file_for_output(output_path),
     )
     try:

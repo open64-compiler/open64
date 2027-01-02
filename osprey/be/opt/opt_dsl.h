@@ -4,16 +4,64 @@
 
 /* PU-local semantic bridge and transient canonical-WHIRL characterization.
  * Contracts: doc/AI-COMPILER-NATIVE-REDUCTION-CONTRACT-v0.1.md and
- * doc/AI-COMPILER-NATIVE-SOFTMAX-CONTRACT-v0.1.md. No persisted fact layout. */
+ * doc/AI-COMPILER-NATIVE-SOFTMAX-CONTRACT-v0.1.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR3-WOPT.md. No persisted fact layout. */
 
 #ifndef opt_dsl_INCLUDED
 #define opt_dsl_INCLUDED
 
+#include <vector>
 #include "defs.h"
 #include "dsl_opcode.h"
 #include "symtab_idx.h"
 
 class WN;
+
+/* Preserve the non-preg storage identity required by an existing runtime
+ * projection of the driver's active PU. Caller supplies a resident symbol;
+ * rows owned by another PU cannot constrain it. No scope activation/allocation.
+ * Consumers are shared register/PRE and value-number FRE admission.
+ * Contract: doc/AI-COMPILER-DSL-REGION-DRR3-WOPT.md. */
+extern BOOL WOPT_DSL_preserve_runtime_handle(ST_IDX st);
+
+
+/* Invocation-only call association journal. Source WNs are comparison tokens,
+ * borrowed from the active optimizer input and released at emission/scope exit.
+ * No entry is persisted or interpreted as authority over a foreign PU. */
+typedef struct {
+  UINT32 callsite_id;
+  const WN *source;
+  BOOL emitted;
+} WOPT_DSL_CALLSITE_BINDING;
+
+/* Own bounded callsite transport for one PREOPT/full-WOPT invocation. Nested
+ * invocations restore their predecessor; vector scratch and source borrows die
+ * with the stack scope. STMTREP stores only a four-byte token in existing LP64
+ * padding, preserving its 112-byte size and CODEREP's 88-byte size.
+ * Design: doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md. */
+class WOPT_DSL_CALLSITE_SCOPE {
+  static WOPT_DSL_CALLSITE_SCOPE *_current;
+  WOPT_DSL_CALLSITE_SCOPE *_previous;
+  std::vector<WOPT_DSL_CALLSITE_BINDING> _bindings;
+  /* Invocation journals cannot be copied or outlive their stack owner. */
+  WOPT_DSL_CALLSITE_SCOPE(const WOPT_DSL_CALLSITE_SCOPE &);
+  /* Assignment cannot transfer live source borrows between invocations. */
+  WOPT_DSL_CALLSITE_SCOPE &operator=(const WOPT_DSL_CALLSITE_SCOPE &);
+public:
+  /* Install this invocation's empty journal without retaining an outer input. */
+  inline WOPT_DSL_CALLSITE_SCOPE() : _previous(_current) { _current = this; }
+  /* Restore outer scope; automatic vector destruction releases all scratch. */
+  inline ~WOPT_DSL_CALLSITE_SCOPE() { _current = _previous; }
+  /* Borrow the currently executing invocation's journal, or NULL outside it. */
+  static inline WOPT_DSL_CALLSITE_SCOPE *Current() { return _current; }
+  /* Capture an existing active-PU call association; ordinary calls return zero.
+   * The returned token belongs only to this scope; no mapped mutation occurs. */
+  UINT32 Import(const WN *source);
+  /* Compare/rebind exactly once to the emitted call of the same callee. Refuse
+   * stale/missing/duplicated tokens without changing the association. */
+  BOOL Emit(UINT32 token, WN *target);
+};
 
 /* Transient R1 facts derived only from canonical active-PU WHIRL. These are
  * neither mapped-image records nor executable realization choices. The sum

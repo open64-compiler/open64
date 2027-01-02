@@ -31,6 +31,7 @@
 #include "dsl_ir_image.h"
 #include "dsl_opcode.h"
 #include "fhe_semantic_runtime_lower.h"
+#include "fhe_standard_whirl.h"
 #include "pu_info.h"
 #include "stab.h"
 #include "strtab.h"
@@ -539,7 +540,11 @@ void Delete_Detached_Blocks(std::vector<Prepared_Group> *prepared)
 
 }  // namespace
 
-/* Build and atomically commit one standard-WHIRL block per source context. */
+/* Prepare source-context blocks, commit them through existing atomic group
+ * transactions, then lower constants and install complete source-call guards
+ * within the active PU. Borrow driver pools/maps; output counts publish only
+ * after verification. A late failure aborts the owning whole-file checkpoint,
+ * rather than claiming whole-PU rollback across the separate transactions. */
 bool VHO_FHE_CKKS2C_Lower_Active_PU(
     PU_Info *pu_info, const std::vector<VHO_FHE_CKKS2C_GROUP> &groups,
     const std::vector<VHO_FHE_CKKS2C_PUBLIC_ROUTE> &routes,
@@ -875,6 +880,18 @@ bool VHO_FHE_CKKS2C_Lower_Active_PU(
     counts.output_handle_count += prepared[index].sequence.output_handle_count;
     counts.status_check_count += prepared[index].sequence.status_check_count;
   }
+  /* Source callees report failure through a null hidden result, independently
+   * of the status-returning runtime operations inside their bodies. */
+  UINT32 source_calls = 0;
+  for (UINT32 id = 1; id <= DSL_Call_Image_Callsite_Count(); ++id) {
+    DSL_CALLSITE_METADATA_RECORD call;
+    if (!DSL_Call_Image_Get_Callsite(id, &call)) return false;
+    if (call.owner_pu_st == owner) ++source_calls;
+  }
+  if (!VHO_FHE_standard_install_call_guards(pu_info, source_calls, diagnostic) ||
+      !VHO_FHE_standard_verify_call_guards(pu_info, source_calls, diagnostic))
+    return Report(diagnostic, 0, "source-call failure propagation is incomplete");
+  counts.inserted_statement_count += source_calls;
   *result = counts;
   return true;
 }

@@ -2,6 +2,11 @@
  * Copyright (C) 2026 Open64 Project
  */
 
+/* Native frontend constructors expose opaque compiler objects and preserve
+ * mapped WHIRL compatibility. Ordinary source comments are descriptive only;
+ * the caller owns the active program/PU lifetime and semantic values.
+ * Designs: doc/WHIRL-DSL-INFRASTRUCTURE.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR2.md. */
 #ifndef dsl_builder_INCLUDED
 #define dsl_builder_INCLUDED
 
@@ -364,6 +369,17 @@ extern BOOL DSL_Builder_Verify_Program
  * The marker-named entry points below remain compatibility wrappers for
  * earlier tests and callers.
  */
+/* Append one ordinary source comment to the already selected builder PU.
+ * Borrow nonempty text and a registered positive line/valid column position;
+ * reject reserved __WHIRL_DSL* semantic/provenance prefixes. Create only a WN
+ * and its CLASS_NAME ST, both source-positioned in builder-owned storage; no
+ * value/group handle or managed row is created. FALSE precedes allocation or
+ * mutation on invalid input/context; allocation failure follows compiler policy.
+ * Never select a scope, traverse PUs or materialize pending semantic values. */
+extern BOOL DSL_builder_append_PU_comment
+    (DSL_BUILDER_PROGRAM_UNIT pu, const char *text,
+     const DSL_BUILDER_SOURCE_POSITION *source_position);
+
 extern BOOL DSL_Builder_Append_PU_Value
                                 (DSL_BUILDER_PROGRAM_UNIT pu,
                                  DSL_BUILDER_VALUE value);

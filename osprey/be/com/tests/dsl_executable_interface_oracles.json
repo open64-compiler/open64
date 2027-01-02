@@ -1,0 +1,37 @@
+{
+  "schema": "open64.drr1b.corpus-oracles.v1",
+  "basis": "Approved v0.3: executable first uses, native callable ABI, explicit publication and unbound legacy-v2 state. Frozen producers remain unchanged.",
+  "status_values": {"match": 0, "mismatch": 1, "unsupported": 2, "invalid": 3},
+  "cases": {
+    "resnet": {
+      "file": "qualified/resnet/resnet.B",
+      "pu_status": [0],
+      "regions": [[0, 1, 1], [0, 1, 1]],
+      "reason": "Both inline BasicBlock results are read by executable consumers outside their respective bodies."
+    },
+    "bottleneck": {
+      "file": "qualified/bottleneck/bottleneck.B",
+      "pu_status": [0],
+      "regions": [[0, 1, 1], [0, 1, 1]],
+      "reason": "Both Bottleneck boundaries have one incoming value and one actual live-out. Existing result ordinal one remains valid."
+    },
+    "prefill": {
+      "file": "qualified/prefill/prefill.B",
+      "pu_status": [0],
+      "regions": [[1, 26, 0], [0, 12, 1], [0, 12, 1]],
+      "reason": "Decoder live-outs match. The outer prefill's last OutputLogits definition has no demonstrated external result/publication channel: mismatch, not a manufactured result."
+    },
+    "decode": {
+      "file": "qualified/decode/decode.B",
+      "pu_status": [2],
+      "regions": [[2, null, null], [2, null, null], [2, null, null]],
+      "reason": "Stateful decode needs state-to-value/access and alias proof. No partial input/result facts are published; DRR1-D remains open."
+    },
+    "resnet20-callable": {
+      "file": "qualified/resnet20-callable/resnet.B",
+      "pu_status": [2, 0, 0, 0, 0, 0],
+      "regions": [[0, 13, 1], [0, 19, 1], [0, 13, 1], [0, 19, 1], [0, 13, 1]],
+      "reason": "All five callee bodies match actual formal identities and result stores/RETURN. Projection blocks execute downsample inputs first but retain physical formal ABI order. The opaque tensor caller needs a call/alias summary."
+    }
+  }
+}

@@ -37,7 +37,9 @@ typedef struct {
     UINT32 physical_provider_lowered_count;
 } VHO_DSL_LOWER_RESULT;
 
-/* DSL-specific peer of the existing language-oriented VHO_Lower_Driver. */
+/* DSL-specific peer of the existing language-oriented VHO_Lower_Driver.
+ * Mandatory entry admission precedes optional optimization at every level;
+ * revalidation and terminal consumption checks cannot be disabled by options. */
 extern WN *VHO_DSL_Lower_Driver (struct pu_info *pu_info, WN *tree);
 
 /* The driver owns device PUs and atomic program-boundary publication. Count
@@ -90,7 +92,13 @@ extern BOOL VHO_DSL_Lower_Verified_Program_Unit_With_Generated_Tile_Bound
      const DSL_TILE_PLAN_RECORD *tile, UINT32 device_entry_ordinal,
      FILE *diagnostic, VHO_DSL_LOWER_RESULT *result);
 
-/* Testable engine for a tree that has already passed the DSL gatekeeper. */
+/* Lower a gatekeeper-verified tree only after mandatory entry admission.
+ * Refuse unsupported private obligations before mutation; direct lowering
+ * otherwise retains its existing caller-owned failure/rollback contract.
+ * Straight-line callable source flow uses the shared runtime-handle ABI and may
+ * replace the entry: reload PU_Info_tree_ptr on success. Original tensor types
+ * and logical image rows remain inspection evidence; no foreign PU is activated.
+ * See doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md. */
 extern BOOL VHO_DSL_Lower_Verified_Program_Unit
                                 (struct pu_info *pu_info,
                                  WN *tree,

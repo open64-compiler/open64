@@ -20,6 +20,60 @@ The staged boundary is:
 3. write a binary WHIRL artifact,
 4. hand the artifact to `opencc -x whirl`.
 
+## Staged CNN REGION retirement
+
+The default `--cnn-region-mode legacy` preserves existing producers. For the
+validated inline FX CNN slice, explicitly select native statements and optional
+source notes:
+
+```sh
+torch2whirl --backend native --cnn-region-mode native --single-pu \
+  -o cnn.B /path/to/open64/osprey/torch2whirl/python/tests/models/drr2_cnn.py
+python3 -m open64_dsc.cli --backend native --cnn-region-mode native \
+  -o cnn.B /path/to/open64/osprey/torch2whirl/python/tests/models/drr2_cnn.py
+```
+
+The matching built compiler forwards frontend controls through `-Wf`:
+
+```sh
+/path/to/build/osprey/targdir/driver/openpy -run-build=/path/to/build \
+  -keep -O0 -c -PHASE:l=on:w=off:c=off \
+  -Wf,--backend,native,--cnn-region-mode,native \
+  /path/to/open64/osprey/torch2whirl/python/tests/models/drr2_cnn.py
+```
+
+This validated phase vector ends at post-LNO mapped WHIRL; it does not generate
+or execute target code. Selection is independent of optimization level.
+Python callers use `WhirlExportOptions(cnn_region_mode="native")` with a native
+backend. Notes carry no grouping, numerical or ownership authority. Required
+operators, operands, tensor types and metadata remain authoritative.
+
+Native mode also supports the existing ResNet-20 callable producer with
+`--multiple-pu`. It preserves callable identities, formals, actual/result
+channels and argument-role metadata, while replacing the five callee wrappers
+with ordinary statements and descriptive definition notes. Local symbol
+metadata is qualified by its native PU owner in C++; Python does not encode
+owner IDs or inspect WHIRL tables. Historical unqualified metadata remains a
+legacy view. The legacy default changes only after joint DRR3 FHE qualification.
+For callable capture through `openpy`, use the supported frontend boundary:
+
+```sh
+openpy -keep -O0 -c -fe \
+  -Wf,--cnn-region-mode,native,--multiple-pu \
+  /path/to/open64/osprey/torch2whirl/python/tests/models/secure_resnet20.py
+```
+
+This frontend-stop command certifies capture and mapped inspection. DRR3 now
+also lowers callable tensor formals, call results and hidden output stores
+through the shared generic runtime handle ABI. For the validated post-LNO
+boundary, replace `-fe` with `-PHASE:l=on:w=off:c=off`; native and legacy
+construction are exercised at O0–O3. The full-WOPT continuation is validated with
+`-PHASE:l=on:w=on:c=off` at O0–O3 in both modes; see
+[runtime handle identity](../../doc/AI-COMPILER-DSL-REGION-DRR3-WOPT.md).
+Compiler evidence does not certify runtime or FHE execution.
+See [callable lowering](../../doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md).
+See the [staged plan and validation](../../doc/AI-COMPILER-DSL-REGION-DRR2.md).
+
 Combined driver mode is intentionally deferred:
 
 ```text

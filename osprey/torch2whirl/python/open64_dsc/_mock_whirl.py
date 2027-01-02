@@ -565,6 +565,31 @@ def set_value_source_position(
     return True
 
 
+def append_program_unit_comment(
+    program_unit: int, text: str, file_id: int, line: int,
+    column: int, statement_begin: bool, basic_block_begin: bool,
+) -> bool:
+    """Record a nonsemantic source note in the selected mock owner, not a value.
+
+    Match native owner/source/prefix preflight; never select a PU or allocate a
+    region/value handle. Serialization retains notes separately from values.
+    """
+    if (program_unit != _active_program_unit or program_unit not in _objects or
+            not text or text.startswith("__WHIRL_DSL") or file_id <= 0 or
+            line <= 0 or column < 0 or column > 4095):
+        raise RuntimeError("failed to append ordinary program unit comment")
+    record = dict(_objects[program_unit])
+    files = record.get("source_files", ())
+    if file_id > len(files):
+        raise RuntimeError("failed to append ordinary program unit comment")
+    comments = list(record.get("comments", ()))
+    comments.append(dict(text=text, source_position=_source_position(
+        file_id, line, column, statement_begin, basic_block_begin)))
+    record["comments"] = comments
+    _objects[program_unit] = record
+    return True
+
+
 def create_region(
     program_unit: int,
     parent_region: int,
@@ -877,6 +902,7 @@ def inspect_program_unit_markers(
 
 
 def finalize_mapped_image(path: str, module_manifest: Mapping[str, object]) -> bool:
+    """Write mock manifest/note evidence only; this is not native binary WHIRL."""
     output_path = Path(path)
     if not str(output_path):
         return False
@@ -895,6 +921,12 @@ def finalize_mapped_image(path: str, module_manifest: Mapping[str, object]) -> b
         f"graph_source={module_manifest.get('graph_source', '')}",
         f"input_count={module_manifest.get('input_count', 0)}",
     ]
+
+    # Notes are inspection text, never body values or a grouping contract.
+    for handle, record in _objects.items():
+        if record.get("kind") == "program_unit":
+            for ordinal, note in enumerate(record.get("comments", ())):
+                lines.append(f"source_note.{handle}.{ordinal}={note['text']}")
 
     body_markers = entry_function.get("body_markers", ())
     if isinstance(body_markers, Sequence) and not isinstance(body_markers, str):

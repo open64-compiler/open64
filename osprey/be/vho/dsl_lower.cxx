@@ -10,7 +10,8 @@
  * driver owns their program-boundary publication and whirl2c only emits the
  * selected semantics. This file does not perform IPA or change WHIRL binary
  * layouts. Direct lowering may mutate its tree; copied-tree entry points
- * commit only after canonical verification succeeds.
+ * commit only after canonical verification succeeds. Required entry obligations
+ * cross the DRR1-C admission/consumption gate before mutation and after lowering.
  * Controlling designs: doc/WHIRL-DSL-INFRASTRUCTURE.md,
  * doc/AI-COMPILER-OPTIMIZATION-AIO11-PHYSICAL-PLAN.md,
  * doc/AI-COMPILER-OPTIMIZATION-JOINT-GEMM-PLAN-SEARCH.md,
@@ -21,7 +22,9 @@
  * doc/AI-COMPILER-OPTIMIZATION-AIO10-FETCH-PIPELINE.md, and
  * doc/AI-COMPILER-HARDWARE-RESOURCE-AND-MEMORY-PLANNING-DESIGN-v0.1.md and
  * doc/AI-COMPILER-H20-GEMM-TUNING-TRACKER.md and
- * doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md.
+ * doc/AI-COMPILER-H20-BF16-TILING-INTEGRATION-PLAN-v0.1.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR1-C.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md.
  */
 
 #include "../com/dsl_gpu_plan.h"
@@ -39,6 +42,7 @@
 #include <vector>
 
 #include "dsl_lower.h"
+#include "dsl_entry_admission.h"
 #include "dsl_movement_gemm.h"
 #include "dsl_gemm_hierarchy.h"
 #include <sstream>
@@ -53,6 +57,9 @@
 #include "dsl_opcode.h"
 #include "../com/dsl_region.h"
 #include "../com/dsl_pu_interface_verify.h"
+#include "../com/dsl_runtime_interface.h"
+#include "../com/dsl_program_interface.h"
+#include "../com/dsl_program_interface_internal.h"
 #include "dsl_shape_refine.h"
 #include "dsl_tensor_analysis_opt.h"
 #include "dsl_tensor_evolution_opt.h"
@@ -779,6 +786,233 @@ VHO_DSL_Find_Result_Preg
     return 0;
 }
 
+/* Find a canonical source symbol only in this invocation's resident PU plan.
+ * The returned ordinal indexes bounded scratch; a miss grants no handle. */
+static INT32
+VHO_DSL_Callable_Value
+        (ST_IDX st, const std::vector<DSL_RUNTIME_VALUE_PROJECTION_REQUEST> &values)
+{
+    for (UINT32 i = 0; i < values.size(); ++i) {
+        if (values[i].expected_source_st == st)
+            return i;
+    }
+    return -1;
+}
+
+/* Validate one direct source read against already established entry/definition/
+ * call-result flow. Never initialize a missing value or consult a foreign PU. */
+static BOOL
+VHO_DSL_Callable_Read
+        (WN *load, const std::vector<DSL_RUNTIME_VALUE_PROJECTION_REQUEST> &values,
+         const std::vector<BOOL> &ready, VHO_DSL_LOWER_CONTEXT *context)
+{
+    INT32 index = load != NULL && WN_operator(load) == OPR_LDID ?
+        VHO_DSL_Callable_Value(WN_st_idx(load), values) : -1;
+    if (index < 0 || !ready[index] || WN_offset(load) != 0 ||
+        WN_ty(load) != values[index].expected_source_ty)
+        return VHO_DSL_Lower_Report(context,
+            "callable tensor read has no preceding typed handle definition");
+    return TRUE;
+}
+
+/* Preflight a straight-line callable body before creating any handle or row.
+ * Input formals start ready, hidden outputs do not. Calls read all inputs before
+ * defining outputs; only exact source result stores publish returns. Managed
+ * wrappers supply statement order only. Joins, indirect access, unknown calls,
+ * duplicate definitions and post-return computation refuse without mutation.
+ * Scratch is bounded by resident value/statement counts and dies at return. */
+static BOOL
+VHO_DSL_Callable_Flow
+        (WN *tree, std::vector<DSL_RUNTIME_VALUE_PROJECTION_REQUEST> &values,
+         std::vector<DSL_RUNTIME_CALL_PROJECTION_REQUEST> *calls,
+         std::vector<BOOL> *ready, BOOL *returned,
+         VHO_DSL_LOWER_CONTEXT *context)
+{
+    if (WN_operator(tree) == OPR_BLOCK) {
+        for (WN *stmt = WN_first(tree); stmt != NULL; stmt = WN_next(stmt)) {
+            if (!VHO_DSL_Callable_Flow(stmt, values, calls, ready, returned, context))
+                return FALSE;
+        }
+        return TRUE;
+    }
+    if (WN_operator(tree) == OPR_COMMENT)
+        return TRUE;
+    if (*returned)
+        return VHO_DSL_Lower_Report(context, "callable computation follows RETURN");
+    if (WN_operator(tree) == OPR_REGION &&
+        DSL_Region_Is_Managed_WN(context->pu_info, tree))
+        return VHO_DSL_Callable_Flow(WN_region_body(tree), values, calls,
+                                     ready, returned, context);
+    if (WN_operator(tree) == OPR_RETURN) {
+        for (UINT32 i = 0; i < values.size(); ++i) {
+            if (values[i].binding_kind == DSL_RUNTIME_BINDING_RESULT_FORMAL &&
+                !(*ready)[i])
+                return VHO_DSL_Lower_Report(context, "callable RETURN has an unbound result");
+        }
+        *returned = TRUE;
+        return TRUE;
+    }
+    if (WN_operator(tree) == OPR_STID && WN_kid_count(tree) == 1) {
+        INT32 index = VHO_DSL_Callable_Value(WN_st_idx(tree), values);
+        WN *rhs = WN_kid0(tree);
+        if (index < 0 || (*ready)[index] || WN_offset(tree) != 0 ||
+            WN_ty(tree) != values[index].expected_source_ty)
+            return VHO_DSL_Lower_Report(context, "callable store is not a unique typed definition");
+        if (DSL_WN_Is_Native(rhs) &&
+            values[index].binding_kind == DSL_RUNTIME_BINDING_LOCAL_VALUE) {
+            for (INT kid = 0; kid < WN_kid_count(rhs); ++kid) {
+                if (!VHO_DSL_Callable_Read(WN_kid(rhs, kid), values, *ready, context))
+                    return FALSE;
+            }
+        } else if (values[index].binding_kind == DSL_RUNTIME_BINDING_RESULT_FORMAL) {
+            if (!VHO_DSL_Callable_Read(rhs, values, *ready, context))
+                return FALSE;
+        } else {
+            return VHO_DSL_Lower_Report(context, "unsupported callable tensor store");
+        }
+        (*ready)[index] = TRUE;
+        return TRUE;
+    }
+    if (WN_operator(tree) == OPR_CALL) {
+        DSL_CALLSITE_METADATA_RECORD callsite;
+        if (!DSL_Call_Image_Find_Callsite(tree, &callsite) ||
+            callsite.owner_pu_st != PU_Info_proc_sym(context->pu_info) ||
+            callsite.callee_pu_st != WN_st_idx(tree))
+            return VHO_DSL_Lower_Report(context, "callable call has no owned ABI boundary");
+        std::vector<UINT32> outputs;
+        for (INT ordinal = 0; ordinal < WN_kid_count(tree); ++ordinal) {
+            WN *parm = WN_kid(tree, ordinal);
+            WN *address = WN_operator(parm) == OPR_PARM ? WN_kid0(parm) : NULL;
+            INT32 index = address != NULL && WN_operator(address) == OPR_LDA ?
+                VHO_DSL_Callable_Value(WN_st_idx(address), values) : -1;
+            if (index < 0 || WN_offset(address) != 0)
+                return VHO_DSL_Lower_Report(context, "callable call has an unsupported actual");
+            BOOL output = WN_Parm_Out(parm);
+            if ((!output && !(*ready)[index]) || (output && (*ready)[index]) ||
+                (output && values[index].binding_kind != DSL_RUNTIME_BINDING_LOCAL_VALUE))
+                return VHO_DSL_Lower_Report(context, "callable actual has invalid definition order");
+            for (UINT32 i = 0; output && i < outputs.size(); ++i) {
+                if (outputs[i] == (UINT32)index)
+                    return VHO_DSL_Lower_Report(context, "callable call aliases result slots");
+            }
+            DSL_RUNTIME_CALL_PROJECTION_REQUEST request = {};
+            request.owner_pu_st = callsite.owner_pu_st;
+            request.callsite_id = callsite.id;
+            request.source_value_id = values[index].source_value_id;
+            request.actual_ordinal = request.callee_formal_ordinal = ordinal;
+            request.direction = output ? DSL_RUNTIME_CALL_RESULT : DSL_RUNTIME_CALL_INPUT;
+            calls->push_back(request);
+            if (output)
+                outputs.push_back(index);
+        }
+        for (UINT32 i = 0; i < outputs.size(); ++i)
+            (*ready)[outputs[i]] = TRUE;
+        return TRUE;
+    }
+    return VHO_DSL_Lower_Report(context,
+        "callable handle lowering requires straight-line direct tensor flow");
+}
+
+/* Adapt only this resident callable's canonical tensor identities to the
+ * already established generic runtime void-pointer ABI. Plan construction is
+ * PU-local; declared peer rows are checked by the shared service, never loaded
+ * as physical scopes. Inline and already projected PUs keep their existing path.
+ * Preflight is read-only; Apply owns the established late-failure contract and
+ * replaces PU_Info_tree_ptr. Specialized copied-tree APIs refuse this handoff. */
+static BOOL
+VHO_DSL_Prepare_Callable
+        (WN **tree, VHO_DSL_LOWER_CONTEXT *context, BOOL *projected)
+{
+    *projected = FALSE;
+    if (WN_operator(*tree) != OPR_FUNC_ENTRY)
+        return TRUE;
+    ST_IDX owner = PU_Info_proc_sym(context->pu_info);
+    for (UINT32 i = 1; i <= DSL_Runtime_Interface_Image_Value_Count(); ++i) {
+        DSL_RUNTIME_VALUE_PROJECTION_RECORD record;
+        if (DSL_Runtime_Interface_Image_Get_Value(i, &record) && record.owner_pu_st == owner)
+            return TRUE;
+    }
+    BOOL callable = FALSE;
+    for (INT ordinal = 0; ordinal < WN_num_formals(*tree); ++ordinal) {
+        if (TY_is_tensor_extension(ST_type(WN_st(WN_formal(*tree, ordinal)))))
+            callable = TRUE;
+    }
+    for (UINT32 i = 1; i <= DSL_Call_Image_Callsite_Count(); ++i) {
+        DSL_CALLSITE_METADATA_RECORD callsite;
+        if (DSL_Call_Image_Get_Callsite(i, &callsite) && callsite.owner_pu_st == owner)
+            callable = TRUE;
+    }
+    if (!callable)
+        return TRUE;
+    if (*tree != PU_Info_tree_ptr(context->pu_info) ||
+        context->physical_plan != NULL || context->generated_tile != NULL)
+        return VHO_DSL_Lower_Report(context, "callable projection requires the direct active PU tree");
+
+    std::vector<DSL_RUNTIME_VALUE_PROJECTION_REQUEST> values;
+    std::vector<DSL_RUNTIME_CALL_PROJECTION_REQUEST> calls;
+    std::vector<BOOL> ready;
+    TY_IDX handle_ty = Make_Pointer_Type(MTYPE_To_TY(MTYPE_V));
+    for (UINT32 i = 1; i < ST_Table_Size(CURRENT_SYMTAB); ++i) {
+        ST &st = Scope_tab[CURRENT_SYMTAB].st_tab->Entry(i);
+        if (ST_class(st) != CLASS_VAR || !TY_is_tensor_extension(ST_type(st)))
+            continue;
+        DSL_IR_VALUE_RECORD source;
+        if (!DSL_IR_Image_Find_PU_Value(ST_st_idx(st), ST_name(st),
+                ST_name(St_Table[owner]), &source) || source.ty != ST_type(st))
+            return VHO_DSL_Lower_Report(context, "callable tensor has no exact owned source value");
+        DSL_RUNTIME_VALUE_PROJECTION_REQUEST request = {};
+        request.owner_pu_st = owner;
+        request.source_value_id = source.id;
+        request.expected_source_st = ST_st_idx(st);
+        request.expected_source_ty = source.ty;
+        request.handle_ty = handle_ty;
+        request.binding_kind = DSL_RUNTIME_BINDING_LOCAL_VALUE;
+        request.formal_ordinal = DSL_RUNTIME_INTERFACE_INVALID_ORDINAL;
+        for (INT ordinal = 0; ordinal < WN_num_formals(*tree); ++ordinal) {
+            if (WN_st_idx(WN_formal(*tree, ordinal)) != ST_st_idx(st))
+                continue;
+            if (ST_sclass(st) != SCLASS_FORMAL && ST_sclass(st) != SCLASS_FORMAL_REF)
+                return VHO_DSL_Lower_Report(context, "callable formal has unsupported storage");
+            request.formal_ordinal = ordinal;
+            request.binding_kind = ST_sclass(st) == SCLASS_FORMAL ?
+                DSL_RUNTIME_BINDING_INPUT_FORMAL : DSL_RUNTIME_BINDING_RESULT_FORMAL;
+        }
+        values.push_back(request);
+        ready.push_back(request.binding_kind == DSL_RUNTIME_BINDING_INPUT_FORMAL);
+    }
+    BOOL returned = FALSE;
+    if (!VHO_DSL_Callable_Flow(WN_func_body(*tree), values, &calls, &ready,
+                              &returned, context))
+        return FALSE;
+    DSL_RUNTIME_INTERFACE_PLAN plan = {};
+    plan.values = values.empty() ? NULL : &values[0];
+    plan.value_count = values.size();
+    plan.calls = calls.empty() ? NULL : &calls[0];
+    plan.call_count = calls.size();
+    DSL_RUNTIME_INTERFACE_RESULT result;
+    if (!DSL_runtime_interface_apply_local_pu(context->pu_info, &plan,
+                                             context->diagnostic, &result))
+        return FALSE;
+    *tree = PU_Info_tree_ptr(context->pu_info);
+    *projected = TRUE;
+    return TRUE;
+}
+
+/* Borrow the existing owner-qualified runtime slot for a canonical tensor
+ * source. This lookup alone does not prove initialization; callable preflight
+ * or the existing complete-plan producer owns that obligation. */
+static BOOL
+VHO_DSL_Runtime_Projection
+        (ST_IDX st, VHO_DSL_LOWER_CONTEXT *context,
+         DSL_RUNTIME_VALUE_PROJECTION_RECORD *projection)
+{
+    DSL_IR_VALUE_RECORD value;
+    ST_IDX owner = PU_Info_proc_sym(context->pu_info);
+    return DSL_IR_Image_Find_PU_Value(st, ST_name(St_Table[st]),
+               ST_name(St_Table[owner]), &value) &&
+        DSL_Runtime_Interface_Image_Find_Value(owner, value.id, projection);
+}
+
 /* Find a normalized compatibility value in the active lowering context;
  * no symbol or descriptor is synthesized by this lookup. */
 static const VHO_DSL_COMPATIBILITY_VALUE *
@@ -1239,7 +1473,8 @@ VHO_DSL_Payload_Double_Bits
 }
 
 /* Lower a validated definition to an effectful runtime call using PU-local
- * operand bindings and any preselected provider; failures propagate without
+ * operand bindings, admitted runtime formals/results and any preselected
+ * provider; failures propagate without
  * installing the call. The enclosing tree engine owns replacement/rollback. */
 static BOOL
 VHO_DSL_Build_Runtime_Call
@@ -1351,7 +1586,12 @@ VHO_DSL_Build_Runtime_Call
                 return FALSE;
             PREG_NUM preg = VHO_DSL_Find_Result_Preg
                                 (WN_st_idx(operand), context);
-            if (preg == 0) {
+            DSL_RUNTIME_VALUE_PROJECTION_RECORD projection;
+            WN *handle = preg != 0 ? WN_LdidPreg(Pointer_Mtype, preg) : NULL;
+            if (handle == NULL &&
+                VHO_DSL_Runtime_Projection(WN_st_idx(operand), context, &projection))
+                handle = WN_Ldid(Pointer_Mtype, 0, projection.handle_st, projection.handle_ty);
+            if (handle == NULL) {
                 VHO_DSL_Lower_Report
                     (context,
                      "%s kid%u is not defined by an earlier DSL value",
@@ -1359,7 +1599,7 @@ VHO_DSL_Build_Runtime_Call
                 return FALSE;
             }
             WN_kid(call, parameter++) = VHO_DSL_Pointer_Parm
-                                            (WN_LdidPreg(Pointer_Mtype, preg));
+                                            (handle);
         }
     }
 
@@ -1789,7 +2029,8 @@ VHO_DSL_Normalize_Compatibility
 }
 
 /* Replace one validated definition with runtime call/result WHIRL and
- * register its result binding; the caller owns transactional tree isolation. */
+ * register its result binding and mirror a projected handle when present;
+ * the caller owns transactional tree isolation. */
 static BOOL
 VHO_DSL_Lower_Definition
         (WN *block,
@@ -1852,6 +2093,17 @@ VHO_DSL_Lower_Definition
     }
     WN_INSERT_BlockBefore(block, statement, call);
     WN_INSERT_BlockBefore(block, statement, capture);
+
+    /* Call actuals and hidden return stores read the same captured handle. */
+    DSL_RUNTIME_VALUE_PROJECTION_RECORD runtime_value;
+    if (VHO_DSL_Runtime_Projection(result_st, context, &runtime_value)) {
+        WN *store = WN_CreateStid(OPR_STID, MTYPE_V, Pointer_Mtype,
+                            0, runtime_value.handle_st,
+                            runtime_value.handle_ty,
+                            WN_LdidPreg(Pointer_Mtype, preg));
+        WN_Set_Linenum(store, source_position);
+        WN_INSERT_BlockBefore(block, statement, store);
+    }
 
     VHO_DSL_LOWERED_VALUE lowered;
     lowered.source_st = result_st;
@@ -2114,8 +2366,10 @@ VHO_DSL_CUDA_Edge_Policy_Consistent (const DSL_TILE_PLAN_RECORD &tile)
         (has_tail ? DSL_TILE_EDGE_PREDICATED : DSL_TILE_EDGE_EXACT);
 }
 
-/* Preflight the active PU and selected plan, lower its working tree, then
- * verify canonical form and site coverage. The caller decides whether this
+/* Admit required entry obligations before mutation, preflight the selected
+ * plan, lower its working tree, then
+ * project an admitted callable through the existing ABI service, then verify
+ * canonical form, boundary projections and site coverage. The caller decides whether this
  * working tree is direct mutation or a copy that can be discarded on failure. */
 static BOOL
 VHO_DSL_Lower_Verified_Engine
@@ -2164,10 +2418,26 @@ VHO_DSL_Lower_Verified_Engine
 
     BOOL valid = pu_info != NULL && tree != NULL &&
                  !(physical_plan != NULL && generated_tile != NULL);
+    VHO_DSL_ENTRY_GUARD entry_guard;
+    DSL_INTERFACE_STATUS entry_status = DSL_INTERFACE_INVALID;
+    if (valid) {
+        entry_status = entry_guard.Capture_lowering(pu_info, tree, diagnostic);
+        if (entry_status == DSL_INTERFACE_OK)
+            entry_status = entry_guard.Revalidate(pu_info, diagnostic);
+        if (entry_status == DSL_INTERFACE_OK)
+            entry_status = entry_guard.Check_consumption(pu_info, tree, diagnostic);
+    }
     BOOL preflight_valid = FALSE;
     if (!valid) {
         VHO_DSL_Lower_Report
             (&context, "program unit or WHIRL tree is missing");
+    } else if (entry_status != DSL_INTERFACE_OK) {
+        if (entry_status == DSL_INTERFACE_UNSUPPORTED)
+            ++context.result.unsupported_node_count;
+        else
+            ++context.result.malformed_node_count;
+        valid = VHO_DSL_Lower_Report(&context,
+            "mandatory entry admission status=%u refused before lowering mutation", (UINT32)entry_status);
     } else {
         preflight_valid = VHO_DSL_Preflight_Physical_Plan
                               (pu_info, physical_plan, &context);
@@ -2225,11 +2495,20 @@ VHO_DSL_Lower_Verified_Engine
         valid = preflight_valid;
     }
     if (preflight_valid) {
-        valid = VHO_DSL_Lower_Tree(tree, &context);
+        BOOL projected = FALSE;
+        valid = VHO_DSL_Prepare_Callable(&tree, &context, &projected);
+        if (valid)
+            valid = VHO_DSL_Lower_Tree(tree, &context);
+        if (valid && projected)
+            valid = DSL_Runtime_Interface_Validate_PU(pu_info, diagnostic) &&
+                    DSL_Call_ABI_Image_Validate_PU(pu_info, diagnostic) &&
+                    DSL_PU_Interface_Image_Validate_PU(pu_info, diagnostic);
         if (!VHO_DSL_Lowered_Tree_Is_Canonical
                  (tree, diagnostic,
                   &context.result.remaining_executable_carrier_count))
             valid = FALSE;
+        if (valid && entry_guard.Check_consumption(pu_info, tree, diagnostic) != DSL_INTERFACE_OK)
+            valid = VHO_DSL_Lower_Report(&context, "unchecked entry obligations at lowering exit");
         if (context.result.physical_provider_lowered_count !=
             context.result.physical_provider_site_count) {
             VHO_DSL_Lower_Report
@@ -2336,7 +2615,8 @@ VHO_DSL_Lower_Verified_Program_Unit_With_Generated_Tile_Bound
 }
 
 /* Lower a gatekeeper-verified active PU directly to runtime WHIRL; the
- * caller owns the tree and must not assume copied-tree rollback on failure. */
+ * caller owns the tree and must not assume copied-tree rollback on failure.
+ * Callable projection replaces the entry in PU_Info; reload that binding. */
 BOOL
 VHO_DSL_Lower_Verified_Program_Unit
         (struct pu_info *pu_info,
@@ -5463,12 +5743,20 @@ VHO_DSL_AI_Is_Standalone_Matmul (WN *tree)
  * construction/publication stays in the backend driver; failed gates abort
  * rather than silently accepting an incomplete optimized program. Imported
  * H1c infeasibility is a user refusal before CUDA image publication, while
- * internal construction contradictions remain compiler invariants. */
+ * internal construction contradictions remain compiler invariants. Required
+ * entry obligations precede optional optimization and are revalidated after it.
+ * An already canonical owned runtime projection crosses the existing physical
+ * lowered-form verifiers without rerunning source-only candidate/escape rules;
+ * explicit source CUDA requests refuse. Re-entry does not mutate its tree. */
 WN *
 VHO_DSL_Lower_Driver
         (struct pu_info *pu_info,
          WN *tree)
 {
+    VHO_DSL_ENTRY_GUARD entry_guard;
+    if (entry_guard.Capture(pu_info, stderr) != DSL_INTERFACE_OK ||
+        entry_guard.Revalidate(pu_info, stderr) != DSL_INTERFACE_OK)
+        ErrMsg(EC_Misc_User_Abort, "DRR1C: mandatory VHO entry admission failed");
     FmtAssert(VHO_DSL_GEMM_Plan_Search == NULL ||
               strcmp(VHO_DSL_GEMM_Plan_Search, "baseline") == 0 ||
               strcmp(VHO_DSL_GEMM_Plan_Search, "joint") == 0,
@@ -5493,6 +5781,38 @@ VHO_DSL_Lower_Driver
                              (pu_info, tree, stderr);
     FmtAssert(shape_current,
               ("DSL lowering received stale tensor shape state"));
+
+    /* Source tensors and physical handles have different escape contracts.
+     * Only a complete, carrier-free owned projection may use the terminal
+     * checks; neither foreign rows nor program-commit eligibility is proof. */
+    BOOL projected = FALSE;
+    for (UINT32 id = 1; id <= DSL_Runtime_Interface_Image_Value_Count(); ++id) {
+        DSL_RUNTIME_VALUE_PROJECTION_RECORD projection;
+        if (DSL_Runtime_Interface_Image_Get_Value(id, &projection) &&
+            projection.owner_pu_st == PU_Info_proc_sym(pu_info))
+            projected = TRUE;
+    }
+    if (projected && VHO_DSL_Lowered_Tree_Is_Canonical(tree, NULL, NULL)) {
+        if (VHO_DSL_CUDA_Whirl_Output != NULL ||
+            VHO_DSL_CUDA_Tile_Output != NULL || VHO_DSL_CUDA_Tile_Apply)
+            ErrMsg(EC_Misc_User_Abort,
+                   "DSL CUDA planning requires source tensor WHIRL, not a lowered runtime image");
+        BOOL valid = DSL_IR_Image_Validate_Lowered_Relations(stderr) &&
+            DSL_Runtime_Interface_Image_Validate(stderr) &&
+            DSL_Runtime_Interface_Validate_PU(pu_info, stderr) &&
+            DSL_Program_Interface_Image_Validate(stderr) &&
+            DSL_validate_active_pu_boundaries(pu_info, tree, stderr);
+        /* Program retirement/threading requires null-initialized result slots;
+         * generic callable projections retain their existing output-only ABI. */
+        if (valid && DSL_Program_Interface_Image_Has_Records() &&
+            DSL_Program_Interface_PU_Is_Committed(PU_Info_proc_sym(pu_info)))
+            valid = DSL_Program_Interface_Validate_Lowered_PU(pu_info, stderr);
+        if (!valid || entry_guard.Check_consumption
+                          (pu_info, tree, stderr) != DSL_INTERFACE_OK)
+            ErrMsg(EC_Misc_User_Abort,
+                   "DSL runtime image failed lowered-form re-entry validation");
+        return tree;
+    }
 
     DSL_GATEKEEPER_RESULT gatekeeper_result;
     BOOL gatekeeper_valid = DSL_Gatekeeper_Verify_PU
@@ -5529,6 +5849,9 @@ VHO_DSL_Lower_Driver
         FmtAssert(gatekeeper_valid,
                   ("DSL VHO optimization produced invalid WHIRL"));
     }
+
+    if (entry_guard.Revalidate(pu_info, stderr) != DSL_INTERFACE_OK)
+        ErrMsg(EC_Misc_User_Abort, "DRR1C: entry revalidation failed after optional VHO optimization");
 
     shape_current = VHO_DSL_Shape_Refinement_Is_Current
                         (pu_info, tree, stderr);
@@ -5588,6 +5911,9 @@ VHO_DSL_Lower_Driver
             (pu_info, tree, stderr, &lower_result);
     FmtAssert(lower_valid,
               ("DSL lowering did not produce canonical WHIRL"));
+    tree = PU_Info_tree_ptr(pu_info);
+    if (entry_guard.Check_consumption(pu_info, tree, stderr) != DSL_INTERFACE_OK)
+        ErrMsg(EC_Misc_User_Abort, "DRR1C: unchecked obligations after VHO semantic lowering");
     if (VHO_DSL_AI_Opt_Trace &&
         emitted_tile_plan_id != DSL_OPT_PLAN_INVALID_ID &&
         Get_Trace(TP_WOPT2, AI_OPT_TRACE_FLAG)) {

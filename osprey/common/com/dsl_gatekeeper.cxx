@@ -4,6 +4,11 @@
  * row sum: doc/AI-COMPILER-NATIVE-REDUCTION-CONTRACT-v0.1.md.
  */
 
+/* Common native WHIRL integrity and shape checks distinguish executable uses
+ * from structurally validated typed entry references. Declaration acceptance
+ * never supplies access authority or full profile admission; VHO owns those
+ * selected-PU proofs. Designs: doc/WHIRL-DSL-INFRASTRUCTURE.md and
+ * doc/AI-COMPILER-DSL-REGION-DRR1-D.md. */
 #include <stdarg.h>
 #include "../ir_image/dsl_lowered_relation.h"
 #include "../ir_image/dsl_image_service.h"
@@ -17,6 +22,8 @@
 #include <vector>
 
 #include "dsl_gatekeeper.h"
+#include "dsl_entry_declarations.h"
+#include "wn_pragmas.h"
 #include "dsl_ir_image.h"
 #include "dsl_ckks_event.h"
 #include "dsl_memory_behavior.h"
@@ -35,6 +42,8 @@ typedef struct {
     ST_IDX owner_pu_st;
     FILE *diagnostic;
     DSL_GATEKEEPER_MODE mode;
+    BOOL entry_references_valid;
+    TY_IDX return_ty;
     DSL_GATEKEEPER_RESULT result;
 } DSL_GATEKEEPER_CONTEXT;
 
@@ -1174,6 +1183,35 @@ DSL_Gatekeeper_Verify_Native_Node
     return valid;
 }
 
+/* Validate private references only in the driver's selected resident scope;
+ * a whole-program caller must not activate foreign locals implicitly. Preserve
+ * legacy/fragment checks when no private declarations exist. The return type
+ * is a physical ABI check, not permission or complete result publication. */
+static BOOL
+DSL_gatekeeper_entry_references(PU_Info *pu, DSL_GATEKEEPER_CONTEXT *context)
+{
+    context->entry_references_valid = FALSE;
+    context->return_ty = TY_IDX_ZERO;
+    WN *entry = PU_Info_tree_ptr(pu);
+    if (WN_operator(entry) != OPR_FUNC_ENTRY) return TRUE;
+    if (!DSL_cache_declarations_validate(pu, FALSE, context->diagnostic))
+        return DSL_Gatekeeper_Report(context, "invalid typed entry/cache declarations");
+    WN *block = WN_func_pragmas(entry);
+    for (WN *wn = WN_first(block); wn != NULL; wn = WN_next(wn))
+        if (WN_operator(wn) == OPR_PRAGMA && WN_pragma(wn) == WN_PRAGMA_DSL_ENTRY_PROFILE)
+            context->entry_references_valid = TRUE;
+    if (context->entry_references_valid) {
+        TY_IDX prototype = PU_prototype(PU_Info_pu(pu));
+        if (TY_IDX_index(prototype) == 0 || TY_IDX_index(prototype) >= TY_Table_Size() || TY_kind(prototype) != KIND_FUNCTION)
+            return DSL_Gatekeeper_Report(context, "typed entry has no native function prototype");
+        context->return_ty = TY_ret_type(prototype);
+    }
+    return TRUE;
+}
+
+/* Verify native nodes and actual escapes recursively. Only the four typed
+ * reference directives validated at this PU's entry are non-executable; an
+ * ABI-typed direct return is structural transport, not semantic admission. */
 static BOOL
 DSL_Gatekeeper_Verify_Tree
         (WN *wn,
@@ -1184,6 +1222,10 @@ DSL_Gatekeeper_Verify_Tree
     if (wn == NULL)
         return TRUE;
 
+    if (context->entry_references_valid && WN_operator(wn) == OPR_XPRAGMA &&
+        (WN_pragma(wn) == WN_PRAGMA_DSL_ENTRY_INPUT_VALUE || WN_pragma(wn) == WN_PRAGMA_DSL_ENTRY_RESULT_VALUE ||
+         WN_pragma(wn) == WN_PRAGMA_DSL_CACHE_INPUT || WN_pragma(wn) == WN_PRAGMA_DSL_CACHE_RESULT))
+        return TRUE;
     BOOL valid = TRUE;
     if (DSL_WN_Is_Native(wn)) {
         if (parent == NULL || WN_operator(parent) != OPR_STID ||
@@ -1199,6 +1241,10 @@ DSL_Gatekeeper_Verify_Tree
         DSL_Gatekeeper_Is_Result_Symbol(context, WN_st_idx(wn))) {
         BOOL direct_operand = WN_operator(wn) == OPR_LDID && parent != NULL &&
                               DSL_WN_Is_Native(parent);
+        BOOL declared_return = context->entry_references_valid && parent != NULL &&
+            WN_operator(parent) == OPR_RETURN_VAL && parent_kid == 0 && WN_operator(wn) == OPR_LDID &&
+            WN_ty(wn) == context->return_ty && WN_ty(wn) == ST_type(St_Table[WN_st_idx(wn)]) &&
+            WN_offset(wn) == 0 && WN_field_id(wn) == 0;
         BOOL result_copy = WN_operator(wn) == OPR_LDID && parent != NULL &&
                            WN_operator(parent) == OPR_STID &&
                            ST_sclass(St_Table[WN_st_idx(parent)]) ==
@@ -1221,7 +1267,7 @@ DSL_Gatekeeper_Verify_Tree
                               WN_Parm_Passed_Not_Saved(parent) &&
                               (WN_Parm_Read_Only(parent) ||
                                WN_Parm_Out(parent));
-        if (!direct_operand && !result_copy && !promoted_copy &&
+        if (!direct_operand && !declared_return && !result_copy && !promoted_copy &&
             !projected_input_copy &&
             !projected_call &&
             !call_interface)
@@ -1247,6 +1293,9 @@ DSL_Gatekeeper_Verify_Tree
     return valid;
 }
 
+/* Check this resident PU's native graph/shape and private reference structure;
+ * scoped declarations require its already selected locals. No authority or
+ * entry execution is admitted here, and no WN/ST/type is changed. */
 BOOL
 DSL_Gatekeeper_Verify_PU_Mode
         (PU_Info *pu,
@@ -1299,6 +1348,10 @@ DSL_Gatekeeper_Verify_PU_Mode
         valid = DSL_Gatekeeper_Report
                     (&context, "program unit tree is not in memory");
     else {
+        if (!DSL_gatekeeper_entry_references(pu, &context)) {
+            if (result != NULL) *result = context.result;
+            return FALSE;
+        }
         if (!DSL_Gatekeeper_Collect_Results(PU_Info_tree_ptr(pu), &context))
             valid = FALSE;
         context.result.result_symbol_count = context.result_symbols.size();
@@ -1387,6 +1440,9 @@ DSL_Gatekeeper_Verify_No_Native_PU (PU_Info *pu, FILE *diagnostic)
     return DSL_Gatekeeper_No_Native_Tree(PU_Info_tree_ptr(pu), diagnostic);
 }
 
+/* Aggregate existing program integrity checks without selecting local scopes.
+ * Private declarations are checked only against the driver's current owner;
+ * foreign private references refuse rather than trigger implicit activation. */
 BOOL
 DSL_Gatekeeper_Verify_Program_Mode
         (PU_Info *pu_tree,
@@ -1431,6 +1487,7 @@ DSL_Gatekeeper_Verify_Program_Mode
                         (&context, "program unit tree is not in memory");
             continue;
         }
+        if (!DSL_gatekeeper_entry_references(pu, &context)) { valid = FALSE; continue; }
         if (!DSL_Gatekeeper_Collect_Results(PU_Info_tree_ptr(pu), &context))
             valid = FALSE;
     }
@@ -1439,6 +1496,7 @@ DSL_Gatekeeper_Verify_Program_Mode
     for (PU_Info *pu = pu_tree; pu != NULL; pu = PU_Info_next(pu)) {
         if (PU_Info_state(pu, WT_TREE) == Subsect_InMem) {
             context.owner_pu_st = PU_Info_proc_sym(pu);
+            if (!DSL_gatekeeper_entry_references(pu, &context)) { valid = FALSE; continue; }
             if (!DSL_Gatekeeper_Verify_Tree
                      (PU_Info_tree_ptr(pu), NULL, -1, &context))
                 valid = FALSE;

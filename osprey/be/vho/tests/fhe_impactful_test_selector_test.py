@@ -143,6 +143,23 @@ class ImpactfulTestSelectorTest(unittest.TestCase):
                          ["osprey/be/vho/new_pass.cxx"])
         self.assertIn("full-s6-0c-certification", lanes)
 
+    def test_callable_image_consumers_select_reentry_oracles(self) -> None:
+        """Known emission/admission consumers require real mapped/compiled replay.
+
+        Keep generic transaction escalation for shared verifiers; classify only
+        the exact read-only initializer and new harness paths as consumer work.
+        """
+        for path in ("osprey/be/whirl2c/init2c.cxx",
+                     "osprey/be/vho/tests/dsl_callable_reentry_test.py"):
+            with self.subTest(path=path):
+                plan = SELECTOR.select_lanes([path], self.manifest)
+                self.assertEqual(plan["unknown_files"], [])
+                self.assertEqual({lane["name"] for lane in plan["lanes"]}, {
+                    "hygiene", "callable-image-reentry",
+                    "backend-link-boundary", "mapped-reopen"})
+        self.assertIn("full-s6-0c-certification", self.lanes(
+            "osprey/be/com/dsl_pu_interface_verify.cxx"))
+
     def test_owner_private_verifier_header_selects_transaction_gates(self) -> None:
         """The new private header reaches the same gates as its implementation."""
 

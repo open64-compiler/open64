@@ -114,6 +114,7 @@
 #include "opt_config.h"
 #include "erglob.h"
 #include "opt_htable.h"
+#include "opt_dsl.h"
 #include "opt_util.h"
 #include "opt_base.h"
 #include "opt_sym.h"
@@ -705,6 +706,11 @@ static INT32 Get_byte_size (ST * st, WN * wn, UINT& field_id)
 }
 #endif
 
+/* Intern the resident symbol/access through the existing AUX table. Runtime
+ * projection slots retain their storage identity through shared register/PRE
+ * admission; ordinary symbols keep the established rules. No ST semantic flags,
+ * mapped rows or foreign PU state are changed. Caller owns the optimizer pool.
+ * Contract: doc/AI-COMPILER-DSL-REGION-DRR3-WOPT.md. */
 // KEY: Bugs 9989, 10139: Added field-id information for LDID and STID
 // even for non-bit-fields. But for non-bit-fields, we do not need to
 // match field-id while searching for existing symbol idx.
@@ -846,6 +852,9 @@ OPT_STAB::Enter_symbol(OPERATOR opr, ST* st, INT64 ofst,
 	  ("OPT_STAB::Enter_symbol: st chain must be defined.\n"));
   AUX_ID idx = st_chain_info->List_head();
   Is_True(idx != 0, ("OPT_STAB::Enter_symbol: idx is 0."));
+
+  // A projected handle's physical ST is part of its existing mapped contract.
+  no_register = no_register || WOPT_DSL_preserve_runtime_handle(ST_st_idx(st));
   
   // Lookup the opt_stab first
   while (idx && aux_stab[idx].St() != NULL) {

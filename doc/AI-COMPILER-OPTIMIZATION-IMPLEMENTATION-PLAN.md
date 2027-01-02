@@ -14,6 +14,27 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   checkpoints. Map each old check to an independent proof, a legacy-only
   check or an explicit blocker. Review the transformer contract registry and
   diagnostic IDs, not only the predicates currently dispatched by name.
+  [DRR0 inventory](AI-COMPILER-DSL-REGION-DRR0-BASELINE-v0.1.md) and
+  [immutable pins](AI-COMPILER-DSL-REGION-DRR0-REFERENCES-v0.1.json):
+  five forms recovered, six proof inventories, 129 FHE argument joins and
+  nine result flows. The
+  [v0.2 capture and decision review](AI-COMPILER-DSL-REGION-DRR0-CAPTURE-v0.2.md)
+  adds the missing Bottleneck, fresh authenticated producers for all six
+  forms and a callable CNN, and ABI-bounded repeatability checks. Historical
+  invocations remain unknown; those images remain input-only references.
+  The [v0.3 contract review](AI-COMPILER-DSL-REGION-CONTRACT-REVIEW-v0.3.md)
+  recommends versioned native entry PRAGMA/XPRAGMA declarations, existing
+  call/result plumbing and explicit cache state-to-value/access grants.
+  It separates functional append from later in-place optimization and
+  identifies missing current-K/V/result bindings in the legacy v2 carrier.
+  The owner approved P1/P2/S1/S2 and authorized DRR1-A. Its
+  [typed declaration substrate](AI-COMPILER-DSL-REGION-DRR1-A.md) fixes the
+  version-one pragma schema and matching-reader boundary without changing
+  mapped layouts or legacy producers. The
+  [compatibility cleanup](AI-COMPILER-DSL-REGION-COMPAT-CLEANUP-v0.1.md)
+  resolves the fixture LOC/target diagnostics and retains a paired mixed
+  native/managed mapped input/output. EH/MP coverage remains in DRR7.
+  No producer switch approved.
 - [ ] **DRR1 - Prove interfaces before deleting declarations.** On the same
   PU compare legacy interfaces with independently derived inputs, results,
   real escapes and effects; never seed the new analysis with the old rows.
@@ -21,16 +42,66 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   failures, call/return/hidden-result bindings and rollback. Introduce plain
   source-positioned comments through the native builder; test statement
   splicing and comment independence before switching producers.
+  Following owner approval of v0.3, implement four gates in order:
+  **DRR1-A**, typed declarations with version/owner checks, mapped/ASCII
+  inspection and clone/remap tests (implemented and validated locally; see
+  the linked evidence and inherited test limitations); **DRR1-B**, independent
+  executable interface derivation and same-PU legacy comparison
+  ([implemented locally](AI-COMPILER-DSL-REGION-DRR1-B.md): 11 frozen boundary
+  matches, one prefill publication mismatch, three unsupported decode state
+  proofs; callable caller remains unsupported); **DRR1-C**, mandatory
+  admission before optional PREOPT, post-change revalidation and consumption
+  checks ([enforcement implemented locally](AI-COMPILER-DSL-REGION-DRR1-C.md):
+  75 native checks, seven mapped images, 24 level/option driver refusals and
+  eight unchanged legacy driver pairs). Complete strict topology/numerical/
+  alias/state proof and directive removal remain unsupported;
+  **DRR1-D**, state-to-tensor/grantee preflight
+  ([implemented locally](AI-COMPILER-DSL-REGION-DRR1-D.md): 486 native checks,
+  21 mapped images and 24 additional mandatory driver refusals; read-only
+  identity/access only). Legacy v2 append/result gaps, multi-layer stage proof
+  and writable alias/freshness remain explicitly unsupported. No producer switch follows from these substrate checks.
 - [ ] **DRR2 - CNN production.** Migrate `cnn.basic_block.v1` and
   `cnn.bottleneck.v1` in the multi-PU and FX paths. Compare identity and
   projection shortcuts, a second consumer, renamed modules and a nonmatching
   legal CNN. Preserve callable identity and metadata, not an artificial
   procedure. Gate the FHE producer switch on DRR3 parity.
+  [Staged DRR2 progress](AI-COMPILER-DSL-REGION-DRR2.md): native descriptive-note
+  API, FX migration and existing callable construction implemented; legacy
+  remains default. [PU metadata ownership](AI-COMPILER-DSL-METADATA-PU-OWNERSHIP.md)
+  fixes equal-index collisions without changing mapped layouts. Complete
+  metadata/ABI parity covers 30 captures and normal/absent/misleading notes.
+  Actual driver forwarding is checked through emitted PU/REGION/call facts.
+  [DRR3 callable lowering](AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md) implements
+  PU-local formal/call-result/hidden-output handle flow through the existing
+  runtime projection service. Shared PREOPT callsite transport and reference
+  alias fixes preserve mapped boundaries through post-LNO at O0–O3.
+  [Full-WOPT identity preservation](AI-COMPILER-DSL-REGION-DRR3-WOPT.md)
+  retains projected slots through register/PRE and value-number FRE admission;
+  source-to-full-WOPT native/legacy O0–O3 validation is recorded separately.
+  Joint FHE qualification and producer-default switching remain open.
 - [ ] **DRR3 - FHE acceptance.** Run the linked FHE checks from capture to
   terminal output. Prove conversion, formal retirement, specialization,
   CKKS expansion, single/group lowering and publication with no DSL wrapper.
   Keep legacy handling for existing inputs. Obtain both owners' review
   before replacing production REGION-count assertions with semantic checks.
+  [Joint FHE validation](AI-COMPILER-DRR3-FHE-JOINT-VALIDATION.md) records
+  authenticated parameter replay, paired legacy/native conversion, independent
+  physical call witnesses for the 49 surviving source inputs and nine results,
+  and the completed fresh expansion/publication compiler/host acceptance lane
+  (147 operations, all 294 failure positions, exact legacy .B/.T parity,
+  sixteen normal driver vectors and independent durable final-path replay).
+  Producer defaults
+  and both-owner review remain separate gates.
+  [Generic callable optimizer-image re-entry](AI-COMPILER-DSL-REGION-DRR3-REENTRY.md)
+  is repaired locally: source/projected result admission, terminal VHO routing
+  and packed initializer printing preserve the existing mapped format. The
+  frozen/fresh O0–O3 matrix passes 32 optimizer re-entry cases with compiled
+  C/header parity, prior-reader agreement and exact fresh source-pipeline dumps.
+  [Builder sealing expectations](AI-COMPILER-BUILDER-SEALING-EXPECTATIONS.md)
+  repairs the separate fixture-only failure: canonical construction admits
+  without sealing, while mutable legacy fixtures retain rejection-before-sealing
+  coverage. The full builder suite and focused lanes now pass; producer defaults
+  and both-owner review stay open.
 - [ ] **DRR4 - Prefill.** Migrate `transformer.decoder_layer.v1` and
   `transformer.prefill.v1` together. Verify the strict source profile and
   wiring without nested handles, including one/multiple layers, first-use
@@ -41,6 +112,11 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   Test swapped K/V, cross-layer modification, missing/duplicate effects,
   bad position, wrong order and legitimate independent caches. A missing
   ownership proof blocks removal, not verification. Re-run prefill unchanged.
+  Require complete current-K/V, old-cache and position operands, explicit
+  updated-cache result/publication bindings, and the source's functional
+  append contract. Old inputs remain unchanged; in-place realization needs
+  separate ownership/alias/liveness proof. Preserve v2 interpretation and
+  qualify any additive operation version before decode migration.
 - [ ] **DRR6 - Remove normal-path dependencies.** After the last producer,
   retire unused Python/mock/native bridge and builder REGION creation APIs,
   normal registry allocation, symbol redirection/pruning, cloning callbacks

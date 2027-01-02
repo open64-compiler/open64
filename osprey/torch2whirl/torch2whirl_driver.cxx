@@ -60,6 +60,24 @@ T2W_DRIVER::Run (int argc, char **argv)
     return Run_Conversion (*options);
 }
 
+/* Recognize conventional foreign compiler options whose separate operand must
+ * not be mistaken for Python input. The frontend does not interpret the value. */
+static bool
+T2W_compiler_option_has_operand (std::string_view arg)
+{
+    static const char *options[] = {
+        "-I", "-D", "-U", "-include", "-imacros", "-isystem", "-iquote",
+        "-idirafter", "-isysroot", "--sysroot", "-target", "--target"
+    };
+    for (const char *option : options)
+        if (T2W_Option_Is (arg, option))
+            return true;
+    return false;
+}
+
+/* Select frontend construction controls from the ordinary compiler option
+ * stream. Foreign switches/operands are ignored; malformed owned controls and
+ * multiple source inputs retain diagnostics. Selection never depends on -O. */
 std::optional<T2W_DRIVER::OPTIONS>
 T2W_DRIVER::Parse_Options (int argc, char **argv)
 {
@@ -128,6 +146,21 @@ T2W_DRIVER::Parse_Options (int argc, char **argv)
             continue;
         }
 
+        constexpr std::string_view cnn_prefix = "--cnn-region-mode=";
+        if (T2W_Option_Is (arg, "--cnn-region-mode") ||
+            arg.substr(0, cnn_prefix.size()) == cnn_prefix) {
+            if (arg.substr(0, cnn_prefix.size()) == cnn_prefix)
+                options.cnn_region_mode = std::string(arg.substr(cnn_prefix.size()));
+            else if (!Parse_Value_Option (argc, argv, &i, "--cnn-region-mode",
+                                          &options.cnn_region_mode))
+                return std::nullopt;
+            if (options.cnn_region_mode != "legacy" && options.cnn_region_mode != "native") {
+                _err << "torch2whirl: --cnn-region-mode requires legacy or native\n";
+                return std::nullopt;
+            }
+            continue;
+        }
+
         if (T2W_Option_Is (arg, "--model-factory")) {
             if (!Parse_Value_Option (argc, argv, &i, "--model-factory",
                                      &options.model_factory))
@@ -136,9 +169,9 @@ T2W_DRIVER::Parse_Options (int argc, char **argv)
         }
 
         if (!arg.empty() && arg.front() == '-') {
-            _err << "torch2whirl: unknown option: " << arg << '\n';
-            Print_Usage (_err);
-            return std::nullopt;
+            if (T2W_compiler_option_has_operand (arg) && i + 1 < argc)
+                ++i;
+            continue;
         }
 
         if (!options.input_path.empty()) {
@@ -170,6 +203,8 @@ T2W_DRIVER::Run_Conversion (const OPTIONS &options)
     return Run_Python_Cli (options);
 }
 
+/* Forward opaque source/construction controls to the Python frontend and
+ * preserve existing process failure reporting; no backend policy is chosen. */
 T2W_EXIT_CODE
 T2W_DRIVER::Run_Python_Cli (const OPTIONS &options)
 {
@@ -184,6 +219,8 @@ T2W_DRIVER::Run_Python_Cli (const OPTIONS &options)
     args.push_back (options.model_factory);
     args.push_back ("--backend");
     args.push_back (options.backend);
+    args.push_back ("--cnn-region-mode");
+    args.push_back (options.cnn_region_mode);
     if (options.single_pu)
         args.push_back ("--single-pu");
     if (options.multiple_pu)
@@ -275,14 +312,16 @@ T2W_DRIVER::Build_Pythonpath () const
     return pythonpath;
 }
 
-/* Describe the driver syntax; sample operands may instead come from the module. */
+/* Describe frontend construction controls; sample operands may come from the
+ * module. CNN mode is explicit and independent of compiler optimization level. */
 void
 T2W_DRIVER::Print_Usage (std::ostream &stream) const
 {
     stream << "usage: torch2whirl [--help] [--version] "
            << "[--entry <name>] [--model-factory <name>] "
            << "[--single-pu|--multiple-pu] "
-           << "[--backend mock|native] [--sample-input shape:<dims>] "
+           << "[--backend mock|native] [--cnn-region-mode legacy|native] "
+           << "[--sample-input shape:<dims>] "
            << "-o|--output <output.whirl> <input.py>\n";
 }
 

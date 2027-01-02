@@ -5,6 +5,7 @@
 # available in the current worktree.
 # Compile relocated services at their owning paths, including each split unit.
 # Ownership: doc/DSL-BACKEND-OWNERSHIP-RELOCATION.md.
+# Typed entry construction/clone fixture: doc/AI-COMPILER-DSL-REGION-DRR1-A.md.
 
 set -euo pipefail
 
@@ -58,6 +59,7 @@ sources=(
   "osprey/be/vho/dsl_pu_specialize.cxx"
   "osprey/be/com/dsl_pu_transaction.cxx"
   "osprey/be/com/tests/dsl_pu_transaction_contract_test.cxx"
+  "osprey/be/com/tests/dsl_entry_declarations_contract_test.cxx"
   "osprey/be/vho/dsl_opt.cxx"
   "osprey/be/vho/dsl_opt_plan_opt.cxx"
   "osprey/be/vho/dsl_tensor_evolution_opt.cxx"
@@ -122,6 +124,7 @@ sources=(
   "osprey/be/vho/tests/fhe_semantic_convert_test.cxx"
   "osprey/be/vho/tests/dsl_runtime_abi_contract_test.cxx"
   "osprey/common/com/dsl_builder.cxx"
+  "osprey/common/com/dsl_entry_declarations.cxx"
   "osprey/common/fhe/fhe_image.cxx"
   "osprey/common/fhe/fhe_image_print.cxx"
   "osprey/common/fhe/fhe_plan.cxx"

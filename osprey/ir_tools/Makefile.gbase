@@ -162,6 +162,13 @@ LDIRT += dsl_builder_contract_test dsl_builder_contract_test.o
 LDIRT += dsl_pu_transaction_contract_test \
 	dsl_pu_transaction_contract_test.o
 LDIRT += dsl_pu_storage_contract_test dsl_pu_storage_contract_test.o
+LDIRT += dsl_entry_declarations_contract_test dsl_entry_declarations_contract_test.o
+LDIRT += dsl_executable_interface_contract_test dsl_executable_interface_contract_test.o
+LDIRT += dsl_source_comment_contract_test dsl_source_comment_contract_test.o
+LDIRT += dsl_metadata_owner_contract_test dsl_metadata_owner_contract_test.o
+LDIRT += dsl_cache_access_contract_test dsl_cache_access_contract_test.o dsl_cache_access.o
+LDIRT += dsl_entry_admission_contract_test dsl_entry_admission_contract_test.o dsl_entry_admission.o
+LDIRT += dsl_executable_interface_audit dsl_executable_interface_audit.o dsl_executable_interface.o dsl_legacy_interface_compare.o
 LDIRT += dsl_tensor_evolution_contract_test \
 	dsl_tensor_evolution_contract_test.o
 LDIRT += dsl_opt_plan_contract_test dsl_opt_plan_contract_test.o
@@ -197,6 +204,7 @@ LDIRT += dsl_wgmma_opt.o dsl_wgmma_contract_test.o dsl_wgmma_contract_test
 LDIRT += dsl_wgmma_pipeline_model_opt.o dsl_wgmma_pipeline_contract_test.o dsl_wgmma_pipeline_contract_test
 LDIRT += dsl_wgmma_pipeline_model_test.o dsl_wgmma_pipeline_model_test
 LDIRT += dsl_lower_contract_test dsl_lower_contract_test.o
+LDIRT += dsl_wopt_checkpoint.so
 LDIRT += dsl_opt_contract_test dsl_opt_contract_test.o
 LDIRT += dsl_shape_refine_contract_test dsl_shape_refine_contract_test.o
 LDIRT += dsl_shape_refine.o
@@ -257,6 +265,7 @@ COMMON_COM_CXX_SRC = \
   dsl_builder.cxx \
   dsl_gatekeeper.cxx \
   dsl_domain.cxx \
+  dsl_entry_declarations.cxx \
   dsl_memory_behavior.cxx \
   dsl_opcode.cxx \
   dsl_telemetry_profile.cxx \
@@ -544,6 +553,55 @@ dsl_pu_storage_contract_test: dsl_builder.o dsl_contract.o dwarf_DST_producer.o 
 
 dsl_pu_storage_contract_test.o: $(BE_COM_DIR)/tests/dsl_pu_storage_contract_test.cxx $(COMMON_COM_DIR)/pu_info_storage.h
 	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+# Exercise typed declarations through the real native clone/backend boundary.
+dsl_entry_declarations_contract_test: dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o controls.o dsl_entry_declarations_contract_test.o $(BUILD_AREA)/be/$(BE_SO)
+	$(link.c++f) -o $@ dsl_entry_declarations_contract_test.o controls.o dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o $(BUILD_AREA)/be/$(BE_SO) $(LDFLAGS)
+
+dsl_entry_declarations_contract_test.o: $(BE_COM_DIR)/tests/dsl_entry_declarations_contract_test.cxx $(COMMON_COM_DIR)/dsl_entry_declarations.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+# Same-PU executable proofs use actual native builder and backend services.
+dsl_executable_interface_contract_test: dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o controls.o dsl_executable_interface_contract_test.o $(BUILD_AREA)/be/$(BE_SO)
+	$(link.c++f) -o $@ dsl_executable_interface_contract_test.o controls.o dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o $(BUILD_AREA)/be/$(BE_SO) $(LDFLAGS)
+
+dsl_executable_interface_contract_test.o: $(BE_COM_DIR)/tests/dsl_executable_interface_contract_test.cxx $(BE_COM_DIR)/dsl_executable_interface.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+# Ordinary source notes use real selected-PU builder ownership and mapped WNs.
+dsl_source_comment_contract_test: dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o controls.o dsl_source_comment_contract_test.o $(BUILD_AREA)/be/$(BE_SO)
+	$(link.c++f) -o $@ dsl_source_comment_contract_test.o controls.o dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o $(BUILD_AREA)/be/$(BE_SO) $(LDFLAGS)
+
+dsl_source_comment_contract_test.o: $(COMMON_COM_DIR)/tests/dsl_source_comment_contract_test.cxx $(COMMON_COM_DIR)/dsl_builder.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+# PU metadata ownership uses native scopes, cloning and mapped compatibility.
+dsl_metadata_owner_contract_test: dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o controls.o dsl_metadata_owner_contract_test.o $(BUILD_AREA)/be/$(BE_SO)
+	$(link.c++f) -o $@ dsl_metadata_owner_contract_test.o controls.o dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o $(BUILD_AREA)/be/$(BE_SO) $(LDFLAGS)
+
+dsl_metadata_owner_contract_test.o: $(COMMON_COM_DIR)/tests/dsl_metadata_owner_contract_test.cxx $(COMMON_COM_DIR)/dsl_builder.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+# Independent cache binding/access checks use real builder/backend ownership.
+dsl_cache_access_contract_test: dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o controls.o dsl_cache_access_contract_test.o $(BUILD_AREA)/be/$(BE_SO)
+	$(link.c++f) -o $@ dsl_cache_access_contract_test.o controls.o dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o $(BUILD_AREA)/be/$(BE_SO) $(LDFLAGS)
+
+dsl_cache_access_contract_test.o: $(BE_VHO_DIR)/tests/dsl_cache_access_contract_test.cxx $(BE_VHO_DIR)/dsl_cache_access.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+# Mandatory entry lifetime checks use real builder/backend ownership.
+dsl_entry_admission_contract_test: dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o controls.o dsl_entry_admission_contract_test.o $(BUILD_AREA)/be/$(BE_SO)
+	$(link.c++f) -o $@ dsl_entry_admission_contract_test.o controls.o dsl_builder.o dsl_contract.o dwarf_DST_producer.o dsl_simp.o $(BUILD_AREA)/be/$(BE_SO) $(LDFLAGS)
+
+dsl_entry_admission_contract_test.o: $(BE_VHO_DIR)/tests/dsl_entry_admission_contract_test.cxx $(BE_VHO_DIR)/dsl_entry_admission.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+# Explicit matching-target reader; query services remain separate from producers.
+dsl_executable_interface_audit: $(OBJECTS) controls.o dsl_entry_admission.o dsl_cache_access.o dsl_executable_interface.o dsl_legacy_interface_compare.o dsl_executable_interface_audit.o
+	$(link.c++f) -o $@ dsl_executable_interface_audit.o dsl_entry_admission.o dsl_cache_access.o dsl_executable_interface.o dsl_legacy_interface_compare.o controls.o $(OBJECTS) $(LDFLAGS)
+
+dsl_executable_interface_audit.o: $(BE_COM_DIR)/tests/dsl_executable_interface_audit.cxx $(BE_COM_DIR)/dsl_executable_interface.h $(BE_VHO_DIR)/dsl_cache_access.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
 endif
 
 dsl_tensor_evolution_contract_test: $(OBJECTS) controls.o \
@@ -795,7 +853,7 @@ DSL_GEMM_COST_CONTRACT_OBJS = dsl_bf16_shadow_model.o dsl_bf16_plan_opt.o dsl_mo
 
 dsl_physical_plan_contract_test: $(DSL_GEMM_COST_CONTRACT_OBJS)
 
-dsl_physical_plan_contract_test: $(OBJECTS) controls.o dsl_lower.o \
+dsl_physical_plan_contract_test: $(OBJECTS) controls.o dsl_lower.o dsl_entry_admission.o dsl_cache_access.o dsl_executable_interface.o \
 		dsl_opt.o dsl_shape_refine.o dsl_runtime_variant_opt.o \
 		dsl_telemetry_feedback_opt.o \
 		$(DSL_FACT_CAPTURE_OPT_OBJS) \
@@ -805,7 +863,7 @@ dsl_physical_plan_contract_test: $(OBJECTS) controls.o dsl_lower.o \
 		dsl_physical_plan_opt.o \
 		dsl_physical_plan_contract_test.o
 	$(link.c++f) -o $@ dsl_physical_plan_contract_test.o controls.o \
-		dsl_lower.o dsl_opt.o dsl_shape_refine.o \
+	    dsl_lower.o dsl_entry_admission.o dsl_cache_access.o dsl_executable_interface.o dsl_opt.o dsl_shape_refine.o \
 		$(DSL_FACT_CAPTURE_OPT_OBJS) \
 		$(DSL_SELECTION_OPT_OBJS) \
 		dsl_runtime_variant_opt.o dsl_telemetry_feedback_opt.o \
@@ -818,16 +876,27 @@ dsl_physical_plan_contract_test.o: \
 	$(COMMON_COM_DIR)/tests/dsl_physical_plan_contract_test.cxx
 	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
 
-dsl_lower_contract_test: $(OBJECTS) controls.o dsl_lower.o \
+dsl_lower_contract_test: $(OBJECTS) controls.o dsl_lower.o dsl_entry_admission.o dsl_cache_access.o dsl_executable_interface.o \
 		dsl_opt.o dsl_shape_refine.o dsl_lower_contract_test.o
 	$(link.c++f) -o $@ dsl_lower_contract_test.o controls.o \
-		dsl_lower.o dsl_opt.o dsl_shape_refine.o $(OBJECTS) $(LDFLAGS) $(DSL_GEMM_COST_CONTRACT_OBJS) $(DSL_FACT_CAPTURE_OPT_OBJS) $(DSL_SELECTION_OPT_OBJS) dsl_distributed_candidate_opt.o dsl_residency_candidate_opt.o dsl_tile_candidate_opt.o dsl_fetch_pipeline_opt.o dsl_physical_plan_opt.o dsl_runtime_variant_opt.o dsl_telemetry_feedback_opt.o
+	    dsl_lower.o dsl_entry_admission.o dsl_cache_access.o dsl_executable_interface.o dsl_opt.o dsl_shape_refine.o $(OBJECTS) $(LDFLAGS) $(DSL_GEMM_COST_CONTRACT_OBJS) $(DSL_FACT_CAPTURE_OPT_OBJS) $(DSL_SELECTION_OPT_OBJS) dsl_distributed_candidate_opt.o dsl_residency_candidate_opt.o dsl_tile_candidate_opt.o dsl_fetch_pipeline_opt.o dsl_physical_plan_opt.o dsl_runtime_variant_opt.o dsl_telemetry_feedback_opt.o
+
+# Test-only ELF interposition; production components gain no dependency.
+dsl_wopt_checkpoint.so: $(BE_OPT_DIR)/tests/dsl_wopt_checkpoint.cxx \
+        $(BE_OPT_DIR)/opt_dsl.h $(BUILD_TOT)/common/ir_image/dsl_image_service.h
+	$(cxx) $(CPPFLAGS) $(CXXFLAGS) -shared $< -o $@ -ldl
 
 dsl_lower_contract_test.o: \
 	$(BE_VHO_DIR)/tests/dsl_lower_contract_test.cxx
 	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
 
-dsl_lower.o: $(BE_VHO_DIR)/dsl_lower.cxx
+dsl_cache_access.o: $(BE_VHO_DIR)/dsl_cache_access.cxx $(BE_VHO_DIR)/dsl_cache_access.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+dsl_entry_admission.o: $(BE_VHO_DIR)/dsl_entry_admission.cxx $(BE_VHO_DIR)/dsl_entry_admission.h $(BE_VHO_DIR)/dsl_cache_access.h
+	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
+
+dsl_lower.o: $(BE_VHO_DIR)/dsl_lower.cxx $(BE_VHO_DIR)/dsl_entry_admission.h
 	$(cxx) -c $(CPPFLAGS) $(CXXFLAGS) $< -o $@
 
 dsl_opt.o: $(BE_VHO_DIR)/dsl_opt.cxx
@@ -1599,13 +1668,13 @@ LDIRT += dsl_bf16_plan_opt.o dsl_bf16_fixed_plan_contract_test \
     dsl_bf16_shared_plan_contract_test.o
 
 # Live driver-owned scope proves rejection before compiler-table allocation.
-dsl_bf16_live_handoff_contract_test: $(OBJECTS) controls.o dsl_lower.o dsl_opt.o \
+dsl_bf16_live_handoff_contract_test: $(OBJECTS) controls.o dsl_lower.o dsl_entry_admission.o dsl_cache_access.o dsl_executable_interface.o dsl_opt.o \
     dsl_shape_refine.o $(DSL_GEMM_COST_CONTRACT_OBJS) $(DSL_FACT_CAPTURE_OPT_OBJS) \
     $(DSL_SELECTION_OPT_OBJS) dsl_distributed_candidate_opt.o dsl_residency_candidate_opt.o \
     dsl_tile_candidate_opt.o dsl_fetch_pipeline_opt.o dsl_physical_plan_opt.o \
     dsl_runtime_variant_opt.o dsl_telemetry_feedback_opt.o dsl_gpu_profile_owner_test.o \
     dsl_bf16_live_handoff_contract_test.o
-	$(link.c++f) -o $@ dsl_bf16_live_handoff_contract_test.o controls.o dsl_lower.o \
+	$(link.c++f) -o $@ dsl_bf16_live_handoff_contract_test.o controls.o dsl_lower.o dsl_entry_admission.o dsl_cache_access.o dsl_executable_interface.o \
 	    dsl_opt.o dsl_shape_refine.o $(OBJECTS) $(LDFLAGS) $(DSL_GEMM_COST_CONTRACT_OBJS) \
 	    $(DSL_FACT_CAPTURE_OPT_OBJS) $(DSL_SELECTION_OPT_OBJS) dsl_distributed_candidate_opt.o \
 	    dsl_residency_candidate_opt.o dsl_tile_candidate_opt.o dsl_fetch_pipeline_opt.o \

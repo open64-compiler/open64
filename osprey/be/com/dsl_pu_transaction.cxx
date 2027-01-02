@@ -16,6 +16,7 @@
 #include "const.h"
 #include "cxx_memory.h"
 #include "dsl_ir_image.h"
+#include "dsl_entry_declarations.h"
 #include "dsl_ir_transaction_internal.h"
 #include "dsl_pu_transaction.h"
 #include "dsl_region.h"
@@ -115,6 +116,11 @@ DSL_PU_Transaction_Has_Unsupported_Call (WN *wn)
     return FALSE;
 }
 
+/* Validate the selected resident source before allocating clone state. Typed
+ * declarations, when present, must be structurally valid; absence preserves
+ * legacy admission. Cache-declared sources refuse before allocation because
+ * the existing value clone does not remap state/effect images. This does not
+ * prove model topology or cache authority. */
 static BOOL
 DSL_PU_Transaction_Clone_Preflight
         (PU_Info *source, const char *clone_name,
@@ -135,6 +141,11 @@ DSL_PU_Transaction_Clone_Preflight
         return DSL_PU_Transaction_Report
                    (diagnostic, "source is not a supported active PU");
 
+    UINT32 cache_count = 0;
+    if (!DSL_cache_declarations_read(source, NULL, 0, &cache_count, diagnostic) || cache_count != 0)
+        return DSL_PU_Transaction_Report(diagnostic,
+            "cache-declared clone requires explicit state/effect remapping (unsupported before allocation)");
+
     for (UINT32 i = 1; i < ST_Table_Size(GLOBAL_SYMTAB); ++i) {
         ST_IDX idx = make_ST_IDX(i, GLOBAL_SYMTAB);
         if (strcmp(ST_name(St_Table[idx]), clone_name) == 0)
@@ -147,7 +158,8 @@ DSL_PU_Transaction_Clone_Preflight
             return DSL_PU_Transaction_Report
                        (diagnostic, "PU-local static needs promotion");
     }
-    if (!DSL_IR_Image_Validate(diagnostic) ||
+    if (!DSL_entry_declarations_validate(source, FALSE, diagnostic) ||
+        !DSL_IR_Image_Validate(diagnostic) ||
         !DSL_Call_Image_Validate(diagnostic) ||
         !DSL_PU_Interface_Image_Validate_PU(source, diagnostic) ||
         !DSL_Region_Verify_PU(source, diagnostic))
@@ -175,7 +187,9 @@ DSL_PU_Transaction_Clone_Preflight
 
 /* Clone only into the caller's active program metadata frame. Adopt native
  * scope/map identities before managed validation so cleanup survives failure
- * and writer bookkeeping. No helper-local frame owns escaping clone state. */
+ * and writer bookkeeping. Validate optional typed declarations before native
+ * allocation and after owner/reference remapping. No helper-local frame owns
+ * escaping clone state; later semantic admission remains the caller's job. */
 BOOL
 DSL_PU_Transaction_Clone_Active
         (PU_INFO_STORAGE &storage, PU_Info *source, const char *clone_name,
@@ -260,6 +274,8 @@ DSL_PU_Transaction_Clone_Active
         clone_failure = "logical value image validation failed";
     else if (!DSL_PU_Interface_Image_Validate_PU(clone_info, diagnostic))
         clone_failure = "clone formal interface validation failed";
+    else if (!DSL_entry_declarations_validate(clone_info, FALSE, diagnostic))
+        clone_failure = "clone entry declaration validation failed";
     else if (!DSL_Region_Verify_PU(clone_info, diagnostic))
         clone_failure = "clone REGION validation failed";
     if (clone_failure != NULL) {

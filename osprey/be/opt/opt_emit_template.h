@@ -874,6 +874,11 @@ Gen_exp_wn(STMTREP* stmt, CODEREP *exp, EMITTER *emitter)
   return wn;
 }
 
+/* Re-emit one optimizer statement through the shared PREOPT/mainopt engine.
+ * Preserve an annotated CALL's existing logical identity via its retained
+ * STMTREP ID and compare/replace physical association before source WN release.
+ * No source-name matching, foreign scope, new ABI or mapped field is introduced.
+ * Contract: doc/AI-COMPILER-DSL-REGION-DRR3-CALLABLE.md. */
 template < class EMITTER >WN *
 Gen_stmt_wn(STMTREP *srep, STMT_CONTAINER *stmt_container, EMITTER *emitter)
 {
@@ -1065,6 +1070,13 @@ Gen_stmt_wn(STMTREP *srep, STMT_CONTAINER *stmt_container, EMITTER *emitter)
 	WN_call_flag(rwn) = srep->Call_flags();
       if (OPCODE_has_sym(opc))
 	WN_st_idx(rwn) = ST_st_idx(srep->St());
+      if (srep->DSL_callsite_token() != 0) {
+        WOPT_DSL_CALLSITE_SCOPE *scope = WOPT_DSL_CALLSITE_SCOPE::Current();
+        const BOOL rebound = scope != NULL && scope->Emit(srep->DSL_callsite_token(), rwn);
+        Is_True(rebound, ("WOPT: DSL callsite token %u lost its physical association", srep->DSL_callsite_token()));
+        if (!rebound)
+          FmtAssert(FALSE, ("WOPT: DSL callsite re-emission lost or duplicated its association"));
+      }
       if (opr == OPR_FORWARD_BARRIER ||
 	  opr == OPR_BACKWARD_BARRIER ||
 	  opr == OPR_DEALLOCA) 

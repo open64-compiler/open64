@@ -42,7 +42,8 @@ if ! (cd "$stage" && \
 fi
 mv "$stage/$stem.w2c.h" "$artifact_dir/$stem.w2c.h"
 mv "$stage/$stem.w2c.c" "$artifact_dir/$stem.w2c.c"
-rmdir "$stage"
+# Retain normal driver phase traces beside staged diagnostics. A successful
+# emission may leave an empty .t file even after both C products are moved.
 test -s "$artifact_dir/$stem.w2c.c"
 test -s "$artifact_dir/$stem.w2c.h"
 test "$(grep -c '^FUNC_ENTRY' "$artifact_dir/$stem.T")" -eq 6
@@ -106,12 +107,14 @@ if python3 "$source_root/osprey/be/vho/tests/fhe_generated_resnet_schedule_check
   exit 1
 fi
 
-for mode in 's 1' 's 74' 's 147' 'e 74'; do
-  label="${mode// /-}"
-  # Word splitting is intentional for the two explicit mode arguments.
-  "$artifact_dir/generated_trace" $mode \
-    >"$artifact_dir/fail-$label.log"
-  grep -Fq 'output=null' "$artifact_dir/fail-$label.log"
+# Cover failure in entry operations and every specialized/reused callee.
+# The trace executable checks exact stopping counts as well as null output.
+for mode in s e; do
+  for ((index = 1; index <= 147; ++index)); do
+    "$artifact_dir/generated_trace" "$mode" "$index" \
+      >"$artifact_dir/fail-$mode-$index.log"
+    grep -Fq 'output=null' "$artifact_dir/fail-$mode-$index.log"
+  done
 done
 grep -Fxq 'SUMMARY selects=74 evals=73 output=null' \
   "$artifact_dir/fail-s-74.log"
@@ -185,7 +188,6 @@ hash_files=(
   whirl2c.log generated-c-build.log trace-build.log mock-build.log
   wrong-handle-compile.log
   generated-trace.log mock-positive.log
-  fail-s-1.log fail-s-74.log fail-s-147.log fail-e-74.log
   mock-wrong-ordinal.log mock-missing-resource.log
   mock-missing-coefficient.log mock-wrong-handle.log
   malformed-schedule.json commands.txt
@@ -196,6 +198,16 @@ fi
 if [[ -f "$artifact_dir/reject-unlowered.log" ]]; then
   hash_files+=(reject-unlowered.log)
 fi
+for phase_trace in "$stage"/*; do
+  if [[ -f "$phase_trace" ]]; then
+    hash_files+=(".whirl2c-stage/${phase_trace##*/}")
+  fi
+done
+for mode in s e; do
+  for ((index = 1; index <= 147; ++index)); do
+    hash_files+=("fail-$mode-$index.log")
+  done
+done
 (cd "$artifact_dir" && sha256sum "${hash_files[@]}" >SHA256SUMS)
 echo "S5-H generated C and standalone mock certification passed"
 echo "review generated C: $artifact_dir/$stem.w2c.c"

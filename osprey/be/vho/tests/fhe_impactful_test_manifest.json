@@ -1,6 +1,10 @@
 {
   "schema_version": 1,
   "lanes": {
+    "callable-image-reentry": {
+      "status": "environment",
+      "command": "python3 -B osprey/be/vho/tests/dsl_callable_reentry_test.py <fresh-output> --build-root <build> --previous-receipt <authenticated-prior-receipt> --optimizer-root <fresh-drr2-driver-full-wopt-output>; retain frozen/fresh O0-O3 re-entry, compiled source parity, prior-reader agreement and packed byte/refusal oracles"
+    },
     "hbt-shared-retirement": {
       "status": "environment",
       "command": "Rebuild production be/be.so and linked BF16 catalog/live/shadow tests; authenticate and replay both frozen33-case BF16 corpora plus resource/default/fallback boundaries; require exact B/T/native and host contracts using the unchanged HBT4 comparator. Retain source/table mutation negatives and compiler cost; no GPU qualification."
@@ -143,6 +147,17 @@
     }
   },
   "rules": [
+    {
+      "name": "callable-image-admission-and-initializer-consumer",
+      "patterns": [
+        "osprey/be/com/dsl_pu_interface_verify*",
+        "osprey/be/vho/dsl_lower.cxx",
+        "osprey/be/vho/tests/dsl_lower_contract_test.cxx",
+        "osprey/be/whirl2c/init2c.cxx",
+        "osprey/be/vho/tests/dsl_callable_reentry_test.py"
+      ],
+      "lanes": ["hygiene", "callable-image-reentry", "backend-link-boundary", "mapped-reopen"]
+    },
     {
       "name": "hbt-source-derived-candidate-retirement",
       "patterns": ["osprey/be/vho/dsl_bf16_plan_opt.*", "osprey/be/vho/tests/dsl_bf16_fixed_plan_contract_test.cxx"],

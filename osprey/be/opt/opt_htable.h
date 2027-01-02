@@ -2048,6 +2048,10 @@ private:
   // so as to restore it during CODEMAP -> WHIRL translation
   mUINT32 _constraint_graph_callsite_id;
 
+  // Borrow a scoped DSL callsite token through this optimizer invocation.
+  // This is transient STMTREP state, never a mapped WHIRL field.
+  mUINT32 _dsl_callsite_id;
+
   union {
     UINT32     _label_flags;  // the label flags
 #ifndef KEY
@@ -2081,7 +2085,9 @@ private:
   UINT        _unused : 12;      // allocate new flag bits from here.
 #endif
 
-  // initializer to be called by all constructors
+  /* Establish empty optimizer-owned statement state for every constructor.
+   * No source callsite is borrowed until import assigns a scoped token; all
+   * pointer/list ownership remains with the existing optimizer pools. */
   void Init(void)		{ _lhs = _rhs = NULL;
 				  _opr = OPERATOR_UNKNOWN;
 				  _rtype = _desc = MTYPE_UNKNOWN;
@@ -2109,6 +2115,7 @@ private:
 				  _sl2_internal_mem_ofst = 0;
 #endif
                                   _constraint_graph_callsite_id = 0;
+                                  _dsl_callsite_id = 0;
 				}
 
   STMTREP (const STMTREP&);
@@ -2459,6 +2466,13 @@ public:
   {
     _constraint_graph_callsite_id = c;
   }
+
+  /* Return this optimizer invocation's callsite transport token; zero denotes
+   * an ordinary statement. The actual identity and source borrow live in scope. */
+  inline mUINT32 DSL_callsite_token(void) const { return _dsl_callsite_id; }
+
+  /* Retain bounded invocation-local transport without growing STMTREP. */
+  inline void Set_DSL_callsite_token(mUINT32 token) { _dsl_callsite_id = token; }
 
   BOOL      Callee_returns_new_heap_memory(void) const;
   BOOL      Callee_frees_heap_memory(void) const;

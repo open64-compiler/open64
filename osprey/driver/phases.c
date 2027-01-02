@@ -3854,8 +3854,9 @@ run_xfa(void)
 	run_phase(ldphase, ldpath, args);
 }
 
-/* Run the selected phase pipeline for one input. Reject unsupported RISC-V
- * compiler output modes before checking or launching external tools. */
+/* Run the selected phase pipeline for one input. Every frontend receives its
+ * normal phase options, including explicit -Wf construction controls. Reject
+ * unsupported RISC-V output modes before launching external tools. */
 void
 run_compiler (int argc, char *argv[])
 {
@@ -3922,8 +3923,7 @@ run_compiler (int argc, char *argv[])
 			    option_was_seen(O_finline_functions))) {
 				prepend_option_seen (add_string_option(O_INLINE_, "none"));
 			}
-                        if (phase_order[i] != P_torch2whirl)
-                            copy_phase_options (args, phase_order[i]);
+                        copy_phase_options (args, phase_order[i]);
                         
 			if (!cmd_line_updated &&
 			    phase_order[i] > P_any_optfe &&
