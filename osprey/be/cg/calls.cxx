@@ -1340,8 +1340,12 @@ Can_Be_Tail_Call(ST *pu_st, BB *exit_bb)
 // level filter before we analyze each exit block to see if there
 // is a potential tail-call there.
 //
+// Reject procedure-wide hazards before examining individual exit blocks.
+// Only the target knows whether the current ABI requires a special return.
 static BOOL Can_Do_Tail_Calls_For_PU ()
 {
+  if (!EETARG_Can_Do_Tail_Calls()) return FALSE;
+
   // If the PU performs dynamic stack allocations then it could somehow
   // pass a pointer to the stack to the tail-called routine.
   if (Current_PU_Stack_Model == SMODEL_DYNAMIC) return FALSE;

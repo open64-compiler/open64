@@ -59,6 +59,14 @@ extern void EETARG_Call_Mcount(BB *bb);
 extern void EETARG_Fixup_Entry_Code (BB *bb);
 extern void EETARG_Fixup_Exit_Code (BB *bb);
 
+// May the current procedure bypass its epilogue? Shared CG still checks
+// each candidate call. Targets with ordinary returns need no extra veto.
+#ifdef TARG_RISCV64
+extern BOOL EETARG_Can_Do_Tail_Calls();
+#else
+inline BOOL EETARG_Can_Do_Tail_Calls() { return TRUE; }
+#endif
+
 //  Replace the call OP with a jump.
 extern OP *EETARG_Build_Jump_Instead_Of_Call(OP *call_op);
 
