@@ -27,9 +27,10 @@ expected-mutable-state argument, supplied by each caller; verify both initial
 admission and the number of newly sealed descriptors against that expectation.
 Keep the existing seal service, final admission and negative mutation checks.
 Do not remove the unsealed negative, weaken production admission or unseal an
-interned type. The helper borrows the selected PU/tree, mutates only existing
-mutable descriptors through the established service, never activates a peer
-and does not publish an image itself. No new pool, persistent record, library
+interned type. The existing builder driver retains program verification and
+PU selection; the sealing walk borrows that PU's tree and changes only its
+mutable descriptors through the existing service. The helper does not publish
+an image or grant backend passes a wider scope. No new pool, record, library
 dependency, optimization or production option is introduced.
 
 ## Mandatory compliance checklist
@@ -47,7 +48,7 @@ dependency, optimization or production option is introduced.
 - [x] Classify source impact; reuse authenticated unchanged production-component
   identities instead of presenting a fixture rebuild as a backend change.
 - [x] Enumerate every modified/new file, review compliance and run diff checks.
-- [ ] Retain immutable evidence/checksums, reopen final paths, and commit
+- [x] Retain immutable evidence/checksums, reopen final paths, and commit
   coherent verified work locally; no PR/push.
 
 ## Validation and evidence plan
@@ -101,3 +102,26 @@ platform remains the Linux amd64/X8664 n64 scaffold, not target hardware or
 performance qualification. Existing unrelated comment debt in untouched portions
 of the long fixture is outside this narrow repair; every touched function's
 contract and the file's architectural comment are reviewed.
+
+## Durable evidence and completion
+
+The implementation and continuity documents are committed locally as
+`d84223a36e`. The immutable primary receipt retains both fixture versions and
+readers, exact source snapshots, all baseline failures, fresh successes,
+before/after legacy binaries/full dumps, raw empty differences, selected test
+artifacts, component identities and the scoped five-file review. The final-path
+receipt joins the implementation and evidence-closure commits.
+
+- [Primary receipt](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/builder-sealing/sha256-ecf4bc2d8e6f03f2ef1bcd2e7897e98be44748bc9fdd2dde51af83b07d1b014c/receipt.json)
+- [Canonical native mapped trace](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/builder-sealing/sha256-ecf4bc2d8e6f03f2ef1bcd2e7897e98be44748bc9fdd2dde51af83b07d1b014c/qualified/native/traces/native.T)
+- [Legacy mutable raw no-op diff](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/builder-sealing/sha256-ecf4bc2d8e6f03f2ef1bcd2e7897e98be44748bc9fdd2dde51af83b07d1b014c/qualified/common/common.before-after.raw.diff)
+- [Independent final-path verification](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/builder-sealing-final-path/sha256-f37c181c86cdc32269815d0e4c040e00f90b11ab4f19b0c1d3fa0bf0085db5e3/reopen/verification.json)
+- [Final scoped file review](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/builder-sealing-final-path/sha256-f37c181c86cdc32269815d0e4c040e00f90b11ab4f19b0c1d3fa0bf0085db5e3/final-compliance.json)
+
+Independent replay used only frozen tools, inputs and sources from the durable
+receipt, with networking disabled and no active checkout or build-cache mount.
+It authenticated 256 retained files, reproduced all three prior failures, passed
+all six repaired lanes and checked 15 freshly produced old/new mapped image
+records against their complete retained dumps. Every new image also agreed
+with the previous reader. No IR or dump was normalized. All mandatory scoped
+checks are complete; no PR or push is part of this milestone.
