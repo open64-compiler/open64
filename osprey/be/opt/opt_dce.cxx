@@ -3428,8 +3428,9 @@ DCE::Mark_statement_live( STMTREP *stmt ) const
 }
 
 // ====================================================================
-// Determine if there are GOTO statements that we must keep around
-// because they make create loops that do not appear to terminate.
+// Preserve possible nontermination before aggressive DCE prunes edges.
+// Use the current PU's CFG and existing SSA liveness; do not change the
+// graph or rebuild loop analysis during the marking sweep.
 // ====================================================================
 
 void
@@ -3437,8 +3438,46 @@ DCE::Mark_infinite_loops_live( void ) const
 {
   if (Tracing())
     fprintf( TFile, "DCE::Mark_infinite_loops_live\n");
-  // only have infinite loops if there are blocks that do not reach
-  // the exit block, which causes us to create a fake exit
+  // A path to a real exit does not prove that execution takes it. In DFS
+  // postorder a successor not yet finished is an ancestor (or the block
+  // itself). Every cycle has such an edge, even with multiple entries.
+  if (Enable_aggressive_dce()) {
+    BB_NODE_SET finished(_cfg->Total_bb_count(), _cfg,
+                         _cfg->Loc_pool(), BBNS_EMPTY);
+    POBB_ITER blocks(_cfg);
+    BB_NODE *tail;
+    FOR_ALL_ELEM(tail, blocks, Init()) {
+      BB_LIST_ITER edges;
+      BB_NODE *head;
+      FOR_ALL_ELEM(head, edges, Init(tail->Succ())) {
+        if (head == _cfg->Fake_exit_bb() || finished.MemberP(head))
+          continue;
+
+        // Only a current IVR trip count for this loop can discharge its
+        // backedge. An outer count says nothing about a nested cycle.
+        BB_LOOP *loop = _cfg->Loops_valid() ? head->Innermost() : NULL;
+        if (loop && loop->Header() == head && loop->Loopback() == tail &&
+            loop->Well_formed() &&
+            (loop->Trip_count_expr() || loop->Trip_count_stmt()))
+          continue;
+
+        // The latch may be a fallthrough. Its control dependences keep
+        // the exit test and all SSA values needed to evaluate it live.
+        if (Tracing())
+          fprintf(TFile, "DCE: preserve possible nontermination BB%d -> BB%d\n",
+                  tail->Id(), head->Id());
+        STMTREP *branch = tail->Branch_stmtrep();
+        if (branch)
+          Mark_statement_live(branch);
+        else
+          Mark_block_live(tail);
+        break;
+      }
+      finished.Union1D(tail);
+    }
+  }
+
+  // Preserve the existing treatment of blocks with no path to a real exit.
   if ( _cfg->Exit_bb() == _cfg->Fake_exit_bb() ) {
     BB_LIST_ITER pred_iter;
     BB_NODE *pred;
