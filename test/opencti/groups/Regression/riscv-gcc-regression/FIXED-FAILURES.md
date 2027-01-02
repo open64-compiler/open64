@@ -20,6 +20,17 @@ recorded profile. Record the later failure in the evidence when only the
 frontend recovered. Keep an expected-rejection test's success separate
 from acceptance of the original program.
 
+## Named scalar RISC-V CPUs after `83d95942ef`
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| Seven named CPU tests failed at all four levels. | The driver accepted only generic and never derived the CPU's scalar ISA. | Resolve CPU defaults before shared target validation, then reuse the existing frontend features and assembler attributes. All 28 OpenCTI checks passed at `-O0` through `-O3`. The other 100 scalar profile assemblies matched the previous run excluding comments. |
+| The U74 override requires RV32IC and the E34 requires ILP32 with F instructions. | An explicit ISA supersedes the CPU default. ISA support for F is independent of the floating-point calling convention. | Preserve explicit `-march` in either order. Allow ILP32 on RV32IMAF in the driver and phase validator. Eight precedence and diagnostic controls passed. |
+| GCC comparison was incomplete for three CPU profiles. | GCC 13.3.0 rejects P450 and Nanhu. Generic QEMU rejects GCC 14.3.0's C906 `th.sdd` at `-O0`. | All 28 Open64 executables returned zero. All 20 runnable frozen GCC checks and 27 runnable GCC 14.3.0 checks agreed. GCC 14.3.0 compiled 28/28. The C906 vendor runtime comparison remains open. |
+
+Scalar CPU selection only. Both vector fixtures remain deferred.
+Receipt: `artifacts/review/riscv/pr338/named-cpu-profiles/sha256-1f2ff74dda219a30e2bbf7b087f5b2609ff21e9d5ac9a97d4172cf0a96512be7/`.
+
 ## Original scalar CPU and macro profiles on `83d95942ef`
 
 | Symptom | Root cause | Resolution and verification |
