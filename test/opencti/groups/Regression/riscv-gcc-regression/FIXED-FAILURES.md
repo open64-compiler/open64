@@ -20,6 +20,18 @@ recorded profile. Record the later failure in the evidence when only the
 frontend recovered. Keep an expected-rejection test's success separate
 from acceptance of the original program.
 
+## PR #338 merged scalar verification on `83d95942ef`
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `pr107786-2.c` and `pr107786.c` returned early at `-O2` and `-O3` when c was zero. | Aggressive DCE treated a possible exit as proof of termination and removed control of the backedge. | Shared WOPT keeps the backedge control live when termination is unproven. Both WHIRL dumps retain the branch. All 8 two-state OpenCTI checks passed at `-O0` through `-O3`. Zero reached the QEMU time bound and one returned zero. All 16 additional controls matched, including deletion of the finite dead loop. |
+| Both wrong returns passed the object check. | Compiling a valid object does not test whether the loop exits. | All 212 OpenCTI jobs completed with 935 scalar cases and 818 objects per level. No verdict changed versus `ffc9103696`. All 88 paired QEMU checks matched GCC, including 64 run checks and 24 supplemental checks. The `-O0` GCC reference for `save-restore-1.c` used `-fomit-frame-pointer` for execution. |
+
+The 55 GCC-only compile passes per level retain the earlier classification
+of 32 RV32 CORE-V cases, 13 target or language profile differences and 10
+expected diagnostics. Vectors remain deferred.
+Receipt: `artifacts/review/riscv/pr338/merged-scalar-loops/sha256-91312afc35b1ac9790de7d827d1e405fc8c1e91c48efc2513a45e0beead7e4df/`.
+
 ## Shared WOPT aggressive DCE and possible nontermination
 
 Revision `ffc9103696` replays `pr107786-2.c`, `pr107786.c` with the same
