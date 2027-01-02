@@ -20,13 +20,26 @@ recorded profile. Record the later failure in the evidence when only the
 frontend recovered. Keep an expected-rejection test's success separate
 from acceptance of the original program.
 
+## Scalar CPU and macro replay after PR #339 on `9417e37970`
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| Seven CPU names and 25 scalar macro fixtures needed verification after merge. | The generic wrapper cannot apply each original CPU, ISA, ABI and tuning profile. | Rebuilt the merged driver and backend. At each of `-O0`, `-O1`, `-O2` and `-O3`, OpenCTI passed 7/7 named and 25/25 macro checks. All 128 Open64 QEMU runs exited zero. |
+| Four medlow fixtures per level failed GCC 14 assertions. | GCC 14 defaults to PIC with these flags. | Kept the 16 rejections separate. All 16 supplemental GCC 14 `-fno-pic` controls matched. Frozen GCC 13.3 matched 68/68 runnable original commands. |
+| GCC 14.3.0's `mcpu-thead-c906.c` trapped at `-O0` while Open64 exited zero. | QEMU 7.2 lacked XTheadMemPair. With the extension disabled, QEMU 10.0.13 reproduced SIGILL at `th.sdd`. | OpenCTI passed the paired replay with `rv64,v=false,xtheadmempair=true`. The original GCC executable ran `th.sdd` and `th.ldd`. Both original binaries exited zero with empty stdout and stderr. This closes 28/28 named CPU and 112/112 executable scalar GCC 14.3.0 comparisons under the original options. |
+| The 24 alignment objects differed from the earlier replay. | The earlier assembler used LP64D for the six RV64IM profiles. | Matched the frontend's LP64 ABI. Only the ELF float-ABI tag changed in the relocatable objects. Assembly excluding comments matched across all 128 checks. |
+
+Both vector-dependent fixtures remain deferred.
+C906 scalar replay: `artifacts/review/riscv/pr339/c906-scalar-o0/sha256-dd5ce48c1ca448dc472d16fb243cfd712f014a91b306807cd98eb0f3ba0572e2/`.
+Receipt: `artifacts/review/riscv/pr339/merged-scalar-profiles/sha256-3ddef69713989c665e0828485a1c10b4e00ce01bc552c4326e46ede3602c6d58/`.
+
 ## Named scalar RISC-V CPUs after `83d95942ef`
 
 | Symptom | Root cause | Resolution and verification |
 | --- | --- | --- |
 | Seven named CPU tests failed at all four levels. | The driver accepted only generic and never derived the CPU's scalar ISA. | Resolve CPU defaults before shared target validation, then reuse the existing frontend features and assembler attributes. All 28 OpenCTI checks passed at `-O0` through `-O3`. The other 100 scalar profile assemblies matched the previous run excluding comments. |
 | The U74 override requires RV32IC and the E34 requires ILP32 with F instructions. | An explicit ISA supersedes the CPU default. ISA support for F is independent of the floating-point calling convention. | Preserve explicit `-march` in either order. Allow ILP32 on RV32IMAF in the driver and phase validator. Eight precedence and diagnostic controls passed. |
-| GCC comparison was incomplete for three CPU profiles. | GCC 13.3.0 rejects P450 and Nanhu. Generic QEMU rejects GCC 14.3.0's C906 `th.sdd` at `-O0`. | All 28 Open64 executables returned zero. All 20 runnable frozen GCC checks and 27 runnable GCC 14.3.0 checks agreed. GCC 14.3.0 compiled 28/28. The C906 vendor runtime comparison remains open. |
+| GCC comparison was incomplete for three CPU profiles. | GCC 13.3.0 rejects P450 and Nanhu. Generic QEMU rejects GCC 14.3.0's C906 `th.sdd` at `-O0`. | All 28 Open64 executables returned zero. All 20 runnable frozen GCC checks and 27 runnable GCC 14.3.0 checks agreed. GCC 14.3.0 compiled 28/28. The C906 vendor runtime comparison remains open. The merged PR #339 replay above closes the C906 comparison. |
 
 Scalar CPU selection only. Both vector fixtures remain deferred.
 Receipt: `artifacts/review/riscv/pr338/named-cpu-profiles/sha256-1f2ff74dda219a30e2bbf7b087f5b2609ff21e9d5ac9a97d4172cf0a96512be7/`.
