@@ -20,6 +20,18 @@ recorded profile. Record the later failure in the evidence when only the
 frontend recovered. Keep an expected-rejection test's success separate
 from acceptance of the original program.
 
+## Scalar CPU and macro replay after PR #339 on `9417e37970`
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| Seven CPU names and 25 scalar macro fixtures needed verification after merge. | The generic wrapper cannot apply each original CPU, ISA, ABI and tuning profile. | Rebuilt the merged driver and backend. At each of `-O0`, `-O1`, `-O2` and `-O3`, OpenCTI passed 7/7 named and 25/25 macro checks. All 128 Open64 QEMU runs exited zero. |
+| Four medlow fixtures per level failed GCC 14 assertions. | GCC 14 defaults to PIC with these flags. | Kept the 16 rejections separate. All 16 supplemental GCC 14 `-fno-pic` controls matched. Frozen GCC 13.3 matched 68/68 runnable original commands. |
+| The GCC 14 C906 reference traps at `-O0`. | Generic scalar QEMU lacks the vendor store-pair `th.sdd`. | The Open64 binary exited zero. All 111 runnable GCC 14 comparisons with original options agreed. The remaining vendor comparison needs a compatible CPU or emulator. |
+| The 24 alignment objects differed from the earlier replay. | The earlier assembler used LP64D for the six RV64IM profiles. | Matched the frontend's LP64 ABI. Only the ELF float-ABI tag changed in the relocatable objects. Assembly excluding comments matched across all 128 checks. |
+
+Both vector-dependent fixtures remain deferred.
+Receipt: `artifacts/review/riscv/pr339/merged-scalar-profiles/sha256-3ddef69713989c665e0828485a1c10b4e00ce01bc552c4326e46ede3602c6d58/`.
+
 ## Named scalar RISC-V CPUs after `83d95942ef`
 
 | Symptom | Root cause | Resolution and verification |
