@@ -1,10 +1,10 @@
 /*
- * Native contract test for the minimal DSL builder boundary.
+ * Native contract tests for the C++ DSL builder boundary.
  *
- * This deliberately exercises the future Python-facing construction surface
- * without adding Python bindings or backend lowering dependencies.
- * Design: doc/WHIRL-DSL-INFRASTRUCTURE.md; mapped .B compatibility and
- * driver-selected PU ownership remain production API responsibilities.
+ * Fixtures cover canonical/mutable descriptors, malformed inputs and mapped
+ * publication without changing production admission or .B compatibility.
+ * Design: doc/WHIRL-DSL-INFRASTRUCTURE.md and
+ * doc/AI-COMPILER-BUILDER-SEALING-EXPECTATIONS.md; the driver owns PU selection.
  */
 
 #include <stdio.h>
@@ -1582,13 +1582,13 @@ Seal_Fixture_Native_Types(WN *tree, UINT32 *sealed_count)
     return TRUE;
 }
 
-/* Verify the restored legacy fixture, prove admission rejects its unsealed
- * types, then seal the selected PU's native definitions and recheck admission.
- * The fixture driver owns this preparation; production checks stay unchanged.
- * Rejection prevents publication and reports the complete verifier diagnostic.
+/* Check caller-declared canonical/mutable state after restoring negatives.
+ * Canonical definitions must admit and sealing must be a no-op; mutable ones
+ * must first refuse, then require sealing and admit. Builder driver owns PU
+ * selection; late failure blocks publication without undoing sealed types.
  */
 static BOOL
-Verify_Builder_Program_For_Test(PU_Info *pu)
+Verify_Builder_Program_For_Test(PU_Info *pu, BOOL expect_mutable_types)
 {
     char diagnostic[8192];
     DSL_BUILDER_VERIFY_RESULT result;
@@ -1604,30 +1604,30 @@ Verify_Builder_Program_For_Test(PU_Info *pu)
     if (!valid || !DSL_Builder_Select_PU(pu))
         return FALSE;
     if (DSL_Gatekeeper_Verify_PU_Mode
-            (pu, DSL_GATEKEEPER_ADMISSION, NULL, &admission)) {
-        fprintf(stderr, "admission accepted an unsealed legacy fixture\n");
+            (pu, DSL_GATEKEEPER_ADMISSION, NULL, &admission) == expect_mutable_types) {
+        fprintf(stderr, "fixture admission disagrees with declared sealing state\n");
         return FALSE;
     }
     UINT32 sealed_count = 0;
     BOOL sealed = Seal_Fixture_Native_Types
                       (PU_Info_tree_ptr(pu), &sealed_count);
-    Is_True(sealed && sealed_count != 0,
-            ("legacy builder fixture failed descriptor sealing"));
-    if (!sealed || sealed_count == 0)
+    Is_True(sealed && ((sealed_count != 0) == expect_mutable_types),
+            ("builder fixture sealing disagrees with declared starting state"));
+    if (!sealed || ((sealed_count != 0) != expect_mutable_types))
         return FALSE;
     BOOL admitted = DSL_Gatekeeper_Verify_PU_Mode
                         (pu, DSL_GATEKEEPER_ADMISSION, stderr, &admission);
     Is_True(admitted,
-            ("legacy builder fixture remains inadmissible after sealing"));
+            ("builder fixture remains inadmissible after sealing"));
     if (!admitted)
         return FALSE;
-    printf("legacy fixture admission passed after sealing %u descriptors\n",
-           sealed_count);
+    printf("fixture admission passed: mutable=%u newly_sealed=%u\n",
+           expect_mutable_types ? 1U : 0U, sealed_count);
     return TRUE;
 }
 
-/* Exercise native construction and fail-closed mutation checks, restore the
- * valid program, then seal legacy types and verify admission before output.
+/* Exercise canonical native construction and fail-closed mutation checks.
+ * After restoration require admission without sealing before mapped output.
  */
 static int
 Check_Production_Native_Builder(void)
@@ -1882,7 +1882,7 @@ Check_Production_Native_Builder(void)
                    "gatekeeper_contract_test.B" : retained_artifact;
     request.flags = 0;
     (void) unlink(request.path);
-    if (failed || !Verify_Builder_Program_For_Test(pu) ||
+    if (failed || !Verify_Builder_Program_For_Test(pu, FALSE) ||
         !DSL_Builder_Finalize_Mapped_Image(&request) ||
         access(request.path, F_OK) != 0) {
         fprintf(stderr, "gatekeeper blocked valid mapped-image output\n");
@@ -3172,7 +3172,7 @@ Check_Llama2_Common_Substrate(void)
                    "llama2_common_substrate.B" : artifact;
     request.flags = 0;
     (void) unlink(request.path);
-    if (failed || !Verify_Builder_Program_For_Test(pu) ||
+    if (failed || !Verify_Builder_Program_For_Test(pu, TRUE) ||
         !DSL_Builder_Finalize_Mapped_Image(&request) ||
         access(request.path, F_OK) != 0) {
         fprintf(stderr, "item-23 mapped-image finalization failed\n");
@@ -3526,7 +3526,7 @@ Check_Llama2_Transformer_Expressions(void)
                    "llama2_transformer_expressions.B" : artifact;
     request.flags = 0;
     (void) unlink(request.path);
-    if (failed || !Verify_Builder_Program_For_Test(pu) ||
+    if (failed || !Verify_Builder_Program_For_Test(pu, TRUE) ||
         !DSL_Builder_Finalize_Mapped_Image(&request) ||
         access(request.path, F_OK) != 0) {
         fprintf(stderr, "item-24 mapped-image finalization failed\n");
@@ -4032,7 +4032,7 @@ Check_Llama2_Transformer_Regions(void)
                    "llama2_transformer_regions.B" : artifact;
     request.flags = 0;
     (void) unlink(request.path);
-    if (failed || !Verify_Builder_Program_For_Test(pu) ||
+    if (failed || !Verify_Builder_Program_For_Test(pu, TRUE) ||
         !DSL_Builder_Finalize_Mapped_Image(&request) ||
         access(request.path, F_OK) != 0) {
         fprintf(stderr, "item-25 mapped-image finalization failed\n");

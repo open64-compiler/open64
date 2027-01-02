@@ -97,8 +97,11 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   and packed initializer printing preserve the existing mapped format. The
   frozen/fresh O0–O3 matrix passes 32 optimizer re-entry cases with compiled
   C/header parity, prior-reader agreement and exact fresh source-pipeline dumps.
-  The broader builder fixture's authenticated pre-existing sealing-expectation
-  failure remains separate; producer defaults and both-owner review stay open.
+  [Builder sealing expectations](AI-COMPILER-BUILDER-SEALING-EXPECTATIONS.md)
+  repairs the separate fixture-only failure: canonical construction admits
+  without sealing, while mutable legacy fixtures retain rejection-before-sealing
+  coverage. The full builder suite and focused lanes now pass; producer defaults
+  and both-owner review stay open.
 - [ ] **DRR4 - Prefill.** Migrate `transformer.decoder_layer.v1` and
   `transformer.prefill.v1` together. Verify the strict source profile and
   wiring without nested handles, including one/multiple layers, first-use

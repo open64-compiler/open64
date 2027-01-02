@@ -190,11 +190,15 @@ the read-only admission pair is the exact image no-op, and the independently
 emitted C/header comparisons establish unchanged executable spelling across the
 optimizer re-entry. No mapped dump is normalized.
 
-The broad default `dsl_builder_contract_test` retains a pre-existing failure:
+At the re-entry milestone, the broad default `dsl_builder_contract_test`
+retained a pre-existing failure:
 `admission accepted an unsealed legacy fixture`. The authenticated old and new
 executables both return 1 with byte-identical full output. Its focused callable,
 CKKS and view modes pass independently. This work neither repairs that unrelated
-fixture expectation nor claims a clean broad-builder suite. Intermediate
+fixture expectation nor claims a clean broad-builder suite. The subsequent
+[fixture-only sealing repair](AI-COMPILER-BUILDER-SEALING-EXPECTATIONS.md)
+resolves it and qualifies the full builder suite; the historical receipt remains
+immutable. Intermediate
 invocation/setup attempts, the original phase failures, and the initial blank
 legacy diagnostic are retained; new packed refusals use the normal compiler
 user-error service so they remain explicit.

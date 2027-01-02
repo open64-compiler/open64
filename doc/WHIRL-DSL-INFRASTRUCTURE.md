@@ -1085,14 +1085,18 @@ layout nor the ELF section contract.  A tensor-specific sealed-type scan uses
 complete, insertion-order-independent equivalence and ignores diagnostic `TY`
 names; the generic Open64 type hash remains unchanged.
 
-Legacy native/transformer contract fixtures deliberately use mutable descriptor
+Legacy mutable contract fixtures, including the transformer lanes, use descriptor
 construction for their malformed-type tests. After restoring those mutations,
 the fixture driver must seal the descriptors of its selected PU's native
 definitions through `TY_tensor_seal` before finalization. Strict verification
 of a complete shape alone is not admission: mapped publication additionally
-requires canonical tensor types. The fixtures prove rejection before sealing
-and admission afterwards; production gates, layouts, and compatibility wrappers
-are unchanged. REGION source positions identify the actual C++ fixture, not a
+requires canonical tensor types. Mutable fixtures prove rejection before sealing
+and admission afterwards. The production-native fixture instead interns its
+descriptors and must admit without newly sealing types. The shared test helper
+checks each caller's declared starting state; see
+[builder sealing expectations](AI-COMPILER-BUILDER-SEALING-EXPECTATIONS.md).
+Production gates, layouts and compatibility wrappers are unchanged.
+REGION source positions identify the actual C++ fixture, not a
 nonexistent Python placeholder, so retained `ir_b2a -st -src` output can
 interleave the original producer source.
 
