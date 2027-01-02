@@ -5,17 +5,55 @@
 #include "defs.h"
 #include "elf_stuff.h"
 #include "errors.h"
+#include "erglob.h"
 #include "glob.h"
 #include "config_asm.h"
 #include "cgir.h"
 #include "em_elf.h"
 #include "vstring.h"
+#include <string.h>
 #include "cgemit.h"
 #include "cgtarget.h"
 #include "label_util.h"
 #include "ti_asm.h"
 #include "cgemit_targ.h"
 #include "expand_riscv.h"
+
+// The helper places ra at CFA-8 followed by the callee-save prefix.
+// Return the additional CFA displacement for the shared frame tracker.
+// The restore tail has no fallthrough PC inside the caller.
+INT CGEMIT_Frame_Helper_CFI(FILE *file, OP *op)
+{
+  if (OP_code(op) != TOP_save_gprs) return 0;
+  const INT count = TN_value(OP_opnd(op, 0));
+  const INT bytes = ((count + 2) / 2) * 16;
+  fprintf(file, "\t.cfi_def_cfa_offset %d\n\t.cfi_offset 1, -8\n", bytes);
+  for (INT i = 0; i < count; ++i) {
+    const INT column = i < 2 ? 8 + i : 18 + i - 2;
+    fprintf(file, "\t.cfi_offset %d, -%d\n", column, 8 * (i + 2));
+  }
+  return bytes;
+}
+
+char *RISCV_Arch_Extensions = NULL;
+BOOL RISCV_Strict_Align = TRUE;
+
+// Describe the selected ISA and scalar access policy once per assembly file.
+// The frontend slow-misalignment macro covers both default and relaxed modes.
+void CGEMIT_File_Attributes(FILE *file)
+{
+  // A file attribute overrides the assembler's -march. Preserve extensions
+  // even when the target uses a base scheduling profile. The internal CG
+  // option can also be set directly, so never quote unchecked assembly text.
+  const char *suffix = RISCV_Arch_Extensions;
+  if (suffix && (!*suffix || suffix[strspn(suffix, "abcdefghijklmnopqrstuvwxyz0123456789_")])) {
+    ErrMsg(EC_Misc_User_Abort, "Invalid scalar RISC-V architecture suffix");
+    return;
+  }
+  fprintf(file, "\t.attribute arch, \"%s%s%s\"\n", Isa_Name(Target_ISA),
+          suffix ? "_" : "", suffix ? suffix : "");
+  fprintf(file, "\t.attribute unaligned_access, %d\n", RISCV_Strict_Align ? 0 : 1);
+}
 
 // Section attributes were obtained from the shared section descriptor.
 void CGEMIT_Prn_Scn_In_Asm(FILE *file, const char *name, Elf64_Word type,
@@ -115,6 +153,8 @@ static TN *Local_Branch_Target(OP *op)
 // transfers. Inline assembly can emit arbitrary bytes and has no size here.
 static INT Maximum_Asm_Words(const OP *op, const TN *target)
 {
+  // call and tail can each occupy an unrelaxed AUIPC/JALR pair.
+  if (OP_code(op) == TOP_save_gprs || OP_code(op) == TOP_restore_gprs) return 2;
   return target ? (OP_cond(op) ? 3 : 2) : OP_Real_Inst_Words(op);
 }
 

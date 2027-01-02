@@ -5181,6 +5181,8 @@ Prolog_save_code(BB *entrybb)
   INT callee_num;
 
   for (callee_num = 0; callee_num < Callee_Saved_Regs_Count; callee_num++) {
+    // Explicit clobbers may already belong to a paired frame helper.
+    if (Frame_Helper_Saves(CALLEE_ded_tn(callee_num))) continue;
     TN *tn = CALLEE_tn(callee_num);
     ISA_REGISTER_CLASS cl = TN_save_rclass(tn);
     REGISTER reg = TN_save_reg(tn);
@@ -5215,6 +5217,8 @@ Epilog_restore_code(BB *exitbb)
   INT callee_num;
 
   for (callee_num = 0; callee_num < Callee_Saved_Regs_Count; callee_num++) {
+    // Explicit clobbers may already belong to a paired frame helper.
+    if (Frame_Helper_Saves(CALLEE_ded_tn(callee_num))) continue;
     TN *tn = CALLEE_tn(callee_num);
     ISA_REGISTER_CLASS cl = TN_save_rclass(tn);
     REGISTER reg = TN_save_reg(tn);

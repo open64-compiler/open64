@@ -20,7 +20,159 @@ recorded profile. Record the later failure in the evidence when only the
 frontend recovered. Keep an expected-rejection test's success separate
 from acceptance of the original program.
 
+## Scalar OpenCTI replay after PR #335 at `-O0`
+
+The merged [develop revision 8b46388e1e](https://github.com/open64-compiler/open64/commit/8b46388e1ebbfb288def1ac19db1384856bba076)
+completed 53/53 jobs with 935 scalar cases. All 3,124 deferred entries stayed
+out. The frozen GCC 13.3.0 compile-only comparison used RV64GC/LP64D. Open64
+produced 818 distinct RV64 objects and rejected 117 cases. GCC passed 865.
+All 935 input hashes and Open64 verdicts matched the merged PR #332 replay.
+
+| Frozen GCC verdict | Open64 passed | Open64 failed |
+| --- | ---: | ---: |
+| Passed | 810 | 55 |
+| Failed | 8 | 62 |
+
+The **separate profile checks passed 92/98**, down from 98/98 on PR #332.
+Six checks failed across four sources. All six Open64 compiles and original
+assembly steps succeeded. The profile checks use GCC 14.3.0 and the upstream
+directives. They preserve the original scores.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| 32 GCC-only CORE-V cases | The frozen RV64 recipe omits the required RV32 extensions and ILP32. | 13 positive and 17 negative controls passed. Two more compiled, then failed the arithmetic model checks below. |
+| 13 GCC-only scalar profiles | The generic recipe omits required ISA, ABI, dialect or PIC options. | All 13 passed with their declared settings. |
+| 10 GCC-only negative tests | The compile-only screen counts required target attribute or immediate errors as failures. | All ten expected diagnostic checks passed. That accounts for 53/55 GCC-only cases, with two pending model checks. |
+| Both rejected 62 | 49 target macro assertions, six intrinsic or header gaps, five assembly or CSR diagnostics and two invalid interrupt handlers. | Both interrupt rejections matched the expected errors. The two T-Head sources are among the 49 profile assertions. Preserve the other joint rejections for separate profile, header and diagnostic review. |
+| Eight Open64-only passes | Frozen GCC lacked a required alignment macro in four cases, reserved s0 in one and rejected PAUSE in three. | Keep the frozen outcomes. The PAUSE controls passed. The save/restore execution and alignment scans below used their own options. |
+| Four T-Head ELF failures on `xtheadint.c` and `xtheadfmv.c` | The driver separates the vendor feature from the base ISA. The new architecture directive names only `rv32gc` or `rv64gc`, overriding the assembler profile and dropping the requested vendor tag. | Resolved in the scalar replay below. Preserve the selected scalar extension when emitting the ISA. Removing just the directive in diagnostic copies recovered all four tags and checks. Verify both XLENs and the base-instruction check after the fix. |
+| Two failed controls on `cv-mac-fail-compile-{mac,msu}.c` | The auxiliary model replaces CORE-V operations with multiply and add or subtract. Its copied `rv32i_xcvmac` directive overrides the model's `rv32im_xcvmac`, leaving MUL unavailable. | Resolved in the scalar replay below. Adjust only the model ISA. Removing just that directive from both model copies yielded QEMU exit zero. The compiler-produced objects stayed byte-identical. Native CORE-V execution remains unverified. |
+
+The six diagnostic replays cover four sources already counted in the
+matrix. The original 92/98 score stands. The fix and the subsequent
+98/98 result appear below.
+There is no new scalar compile rejection versus PR #332. The results cover
+compile-only behavior and the named controls. Vector work remains deferred.
+
+The retained bundle includes `campaign-O0/comparison.csv` (935 pairs),
+`triage.csv` (125 cases), `qualification-comparison.csv` (98 controls),
+`diagnostics.csv` (six isolated reproductions), source hashes, phase logs,
+ELF dumps, assembly, WHIRL and checksums.
+
+`artifacts/review/riscv/pr335/scalar-o0/sha256-66c49b6236368678aeb85cb68984b66e19f35a09c9783df93c9951f6da683b29/`
+
 ## Verified fixes
+
+### Scalar T-Head attributes and CORE-V arithmetic after PR #335 at `-O0`
+
+OpenCTI reran the same 98 scalar profiles on [2f0d7ad246](https://github.com/open64-compiler/open64/commit/2f0d7ad2466e96f854369954d9a7b1e878ae42b1).
+**98/98 passed** across 23 group runs in eight parallel shards. The prior
+92/98 result above and the frozen compile-only matrix remain historical.
+The Open64 commands and source inputs matched the previous replay. GCC 14.3.0
+provided the profile reference. Scalar scope only. Vectors remain deferred.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| Four T-Head objects lacked the selected extension at both XLENs. | The driver retained the validated feature for preprocessing but forwarded only the base ISA to CG. An in-file arch directive takes precedence over the assembler's `-march`. | Pass the validated scalar suffix through the shared CG option table to the existing RISC-V file hook. Keep instruction selection on the base profile. All four unchanged assembly files produced the GCC-matched `xtheadint1p0` or `xtheadfmv1p0` ELF tag. GC-only probes use separate copies with identical instruction text. |
+| A later base ISA must clear an earlier extension. | The extension and the base must change together when the driver selects a profile. | Clear extension state on base selection. Four additional RV32/RV64 checks verified both orders of base and vendor `-march`. Only the final setting appeared in the ISA string and object. |
+| `cv-mac-fail-compile-mac.c` and `cv-mac-fail-compile-msu.c` could not assemble the arithmetic model. | The substitute uses MUL. Its copied `rv32i_xcvmac` directive overrode the model command's M extension. | Only the model copy with a multiply now uses `rv32im_xcvmac` in both the directive and assembler options. Both originals stayed byte-identical to the PR #335 assembly and objects. MAC and MSU each matched 6/6 reference words. The nine ALU models retained their original ISA. |
+
+Shared CG still owns option processing, the once-per-file assembly preamble
+and register allocation. As with SimpLight and MIPS file directives, only
+the target hook spells the ISA. The driver reuses the existing scalar ISA
+tables. The T-Head base probe cannot change the object under test.
+
+QEMU returned zero for 13 Open64 binaries, 13 GCC binaries and six mixed
+binaries in each direction (**38/38**). For the 11 scalar CORE-V arithmetic
+fixtures, QEMU trapped on the original instructions with SIGILL. All eleven
+substitution models exited zero and matched **432/432** expected 32-bit words.
+Native CORE-V arithmetic remains unverified. Expected errors are checked as
+diagnostics. The 98-case profile run does not rescore the 935-case campaign.
+
+Evidence includes `98-checks.csv`, `thead.csv`, `corev.csv`, `qemu.csv`,
+`compiler-and-cti.diff`, profile input files, original and model assembly,
+annotated WHIRL, CG traces, object attributes, runtime logs and checksums.
+
+`artifacts/review/riscv/shared-cg/scalar-isa-profiles-o0/sha256-3cabbcb32a70eba88a15df3571e3effdb2687a6a7a1e7c0cf7f2604a3cbf89fe/`
+
+### RV64 integer save/restore helpers at `-O0`
+
+The upstream `save-restore-1.c` run fixture is enrolled in
+`Regression/Open64/RISCVScalarProfiles` with its original source hash and
+`-msave-restore -fomit-frame-pointer` on RV64GC/LP64D. GCC 14.3.0 is the
+reference. These focused results supplement the frozen compile-only campaign.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| The driver warned about `-msave-restore`. The original runtime pass used an inline frame. | The driver lacked both option spellings. The generic temporary estimate selected a frame pointer in `s0` even for a fixed SP-relative frame. | The driver honors the final enable/disable choice and explicit frame-pointer omission. Shared CG delegates eligible saves through the target entry/exit hooks. Like GCC, `f` links through `t0` to `__riscv_save_1` and tails to `__riscv_restore_1`. The helper relocations are present. QEMU verified that the caller recovered its original `s0` across the nested call. |
+| Larger clobber sets initially saved registers twice. | Shared entry/exit expansion recognized helper ownership, but the local allocator also generated inline spills. | Both paths now query the same ownership decision. Prefixes 0, 1, 2 and 12 matched GCC. The two-register and full-prefix controls verified that helper-owned saves and reloads disappeared from `f`. Sparse saves and the ninth stack argument retained inline protection in the affected caller. GCC chose a helper for the stack-argument caller. Both preserved the result. |
+| Initial unwind rows lost the outer save area when the local frame was released. | Shared CG counted only its own SP adjustment. | Keep the helper area in the shared CFA until the restore tail. In `f` the CFA offset goes from 16 to 32 and back to 16, with `ra` at CFA−8 and `s0` at CFA−16. The tests checked assembly, relocations and execution. Throwing across a helper was outside this run. |
+
+Shared `calls.cxx` owns the save list, local allocation and all ordinary spills.
+The SimpLight and MIPS counterparts are `EETARG_Fixup_Entry_Code`,
+`EETARG_Save_Extra_Callee_Tns` and `EETARG_Restore_Extra_Callee_Tns` in
+their respective `entry_exit_targ.cxx` files. Both retain the default inline
+strategy. RISC-V supplies the ABI register order, helper count, link through
+`t0`, restore tail and unwind offsets. Frames with incoming FP-relative slots,
+dynamic allocation, exception scopes, interrupts, or global register allocation
+retain inline saves. The two helper symbols are provided by the target runtime.
+
+OpenCTI passed **21/21** on the final build. One checked-in fixture enrollment,
+a 16-case matrix including the fixture again and 15 controls, and four alignment
+regressions ran through the script driver. QEMU exited zero on **21/21 Open64**
+and **21/21 GCC** programs using the same static reference runtime. Four of the
+runs per compiler were supplemental alignment probes. Vectors stayed deferred.
+
+Evidence includes `summary.csv`, `enrolled/results.txt`, `implementation.diff`,
+`enrolled/save-restore-1/save-restore-1.T`, the matching CG trace, GCC and
+Open64 objects, disassembly and individual QEMU command receipts at
+`artifacts/review/riscv/shared-cg/save-restore-o0/sha256-c23659443e7bacda186766ca4bae993add7c5414e3ffbaf4f0d90122c5faf215/`.
+
+### RISC-V scalar assembly attributes at `-O0`
+
+On RV64GC/LP64D, all five original profiles and three strict-alignment
+controls passed OpenCTI. QEMU exited zero for 8/8 Open64 and 8/8 GCC 14.3.0
+executables. Only `save-restore-1.c` requires execution. Its original
+`-msave-restore` warning was resolved in the helper replay above. The original frozen comparison is unchanged.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `attribute-1.c` missed `.attribute arch` | Shared CG began the assembly file without asking the target for file attributes. The assembler could infer the ISA from its own options and conceal the omission. | The shared file preamble now invokes an optional target hook. RISC-V uses `Isa_Name(Target_ISA)` once per file. Open64 emits `"rv64gc"` and the assembler expands it to the same ELF ISA string as GCC. |
+| `attribute-5.c` missed `.attribute unaligned_access, 1` and both relaxed alignment fixtures warned | The driver passed `-CG:strict_align=off` but the CG option table lacked the descriptor. Default and relaxed modes share the same frontend macro. | The shared parser accepts the target descriptor. The emitter writes 0 by default or under strict alignment and 1 for relaxed alignment. GCC and Open64 agree on both assembly and ELF tags. The alignment warnings are gone. |
+| Strict mode and conflicting flags require independent coverage | The original four sources require the slow macro, which excludes a final strict setting. | Separate controls checked strict alone, strict then relaxed, and relaxed then strict. Both compilers emitted 0, 1 and 0 respectively. The OpenCTI scalar alignment check now counts both directives and rejects the option warning. |
+
+MIPS and SimpLight use `ASM_DIR_NOREORDER` and `ASM_DIR_NOAT` at the same
+shared file boundary. Their existing options and assembly stay unchanged.
+The RISC-V hook describes the access policy and leaves instruction selection
+to the existing expansion paths.
+
+Evidence including `summary.csv`, `attribute-5/attribute-5.cg.t`,
+`attribute-5/attribute-5.T`, ELF dumps and QEMU commands is retained at
+`artifacts/review/riscv/shared-cg/scalar-attributes-o0/sha256-6853ca1821809a8ae18a088366272c6591115d7c7a07a5fa4136081f09f1f7d9/`.
+
+### Historical qualification before the scalar attribute fix at `-O0`
+
+The five source hashes match the frozen comparison. The separate OpenCTI
+run used RV64GC/LP64D with each source's original options. GCC 14.3.0 passed
+5/5. Open64 met 3/5 source checks, two with warnings. The frozen scores stand.
+GCC 13.3.0 still rejected all four alignment inputs under their own options
+because it did not define `__riscv_misaligned_slow`. Its save/restore source
+compiled with the requested options.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `predef-align-4.c` and `predef-align-6.c` pass | Both check the slow misalignment macro and exclude fast and avoid. | Both compilers passed with `-mtune=rocket`, including the second case with `-mno-strict-align`. Open64 CG warned that it did not recognize `strict_align=off` on the second case. The macro check covers the frontend. |
+| `attribute-1.c` fails its assembly scan | With `-mriscv-attribute`, the shared CG assembly output omits `.attribute arch`. | GCC emits the directive. Open64 passes the macro checks but failed the scan before the fix above. Inspect the compiler assembly before the assembler can infer an ISA from `-march`. |
+| `attribute-5.c` fails its assembly scan | With `-mriscv-attribute -mno-strict-align`, CG warns about `strict_align=off` and emits no `.attribute unaligned_access, 1`. | GCC emits the directive and the object carries the tag. Open64 lacks both. The subsequent file attribute fix above closes this gap. |
+| `save-restore-1.c` preserves `s0` under QEMU | With `-msave-restore -fomit-frame-pointer`, GCC calls save/restore helpers. Open64 warns that `-msave-restore` is unknown and uses an inline frame with `x8` as frame pointer. | Both executables exited zero after the callee clobbered `s0` and the caller checked `0x12345678`. The run verifies register preservation. See the later helper qualification above. |
+
+QEMU 7.2.22 exited zero for all five Open64 and five GCC executables.
+Only `save-restore-1.c` requests execution. The four supplemental runs include
+separate callers for the two `foo` functions. The assembly scans remain binding.
+The receipt retains the commands, warnings, WHIRL, CG traces, assembly,
+ELF objects and exit codes alongside `summary.csv` and `SHA256SUMS`.
+
+`artifacts/review/riscv/shared-cg/rocket-save-o0/sha256-3121c96e086dc47279d41751019b4ec4f44e7e7d38f437b2e467453bea026413/`
 
 ### Scalar Zihintpause at `-O0`
 

@@ -43,7 +43,7 @@ def check_diagnostics(source, stderr, expectations, compiler):
 
 
 def assemble(folder, label, target, abi, legacy_isa=False):
-    """Verify actual machine, XLEN and float ABI in the independently assembled object."""
+    """Verify the original object profile and probe base instructions on a separate copy."""
     width = target[:4]
     # GCC emits an explicit I 2.0 attribute for ISA 2.2. Its own assembler
     # accepts this spelling even when LLVM requires I 2.1.
@@ -55,9 +55,18 @@ def assemble(folder, label, target, abi, legacy_isa=False):
     elif vendor in ("xtheadint", "xtheadfmv"):
         assembler = [os.environ["OPEN64_RV32_GCC"]]
         if label == "open64":
-            # Also prove the emitted instructions require only the GC base.
+            # Assemble the untouched file with the vendor profile below.
+            # For the independent GC-only probe, change just its ISA contract:
+            # the assembler gives the file directive priority over -march.
+            text = (folder / (label + ".s")).read_text()
+            base = width + "gc"
+            directive = r'(?m)^([ \t]*\.attribute[ \t]+arch,[ \t]*)"' + re.escape(target) + '"'
+            base_text, edits = re.subn(directive, r'\g<1>"' + base + '"', text)
+            assert edits == 1, target
+            probe = label + "-base.s"
+            (folder / probe).write_text(base_text)
             run(folder, label + "-base", [tool("clang"), "--target=riscv" + width[2:],
-                "-march=" + width + "gc", "-mabi=" + abi, "-c", label + ".s",
+                "-march=" + base, "-mabi=" + abi, "-c", probe,
                 "-o", label + "-base.o"])
     elif legacy_isa and label == "gcc":
         assembler = [os.environ["OPEN64_RV32_GCC"], "-misa-spec=2.2"]
@@ -169,6 +178,29 @@ def check_pause(folder, label, mnemonic):
     assert "R_RISCV_CALL" not in elf and "R_RISCV_JAL" not in elf, elf
 
 
+def run_save_restore(folder, label, gcc, flags):
+    """Check t0 linkage, the matching return and the caller's s0 at runtime."""
+    asm = (folder / (label + ".s")).read_text()
+    # Open64 can omit .size. A restore in main must never satisfy f's scan.
+    body = asm.split("\nf:", 1)[1].split("\nmain:", 1)[0].split(".size", 1)[0]
+    assert not re.search(r"(?m)^\s*sd\s+(?:ra|s0|x1|x8),", body), body
+    elf = (folder / (label + "-elf.stdout")).read_text()
+    for helper in ("__riscv_save_1", "__riscv_restore_1"):
+        assert re.search(r"R_RISCV_CALL(?:_PLT)?\s+\w+\s+" + helper + r"\b", elf), elf
+    assert re.search(r"(?m)^\s*call\s+t0,\s*__riscv_save_1\b", body), body
+    assert re.search(r"(?m)^\s*tail\s+__riscv_restore_1\b", body), body
+    assert not re.search(r"(?m)^\s*(?:addi\s+(?:x8,x2|s0,sp),|mv\s+s0,sp)", body), body
+    diagnostics = (folder / (label + ".stderr")).read_text()
+    assert not re.search(r"(?i)warning.*(?:save-restore|save_restore)", diagnostics)
+    if label == "open64":
+        for rule in (r"def_cfa_offset\s+16", r"offset\s+1,\s*-8", r"offset\s+8,\s*-16"):
+            assert re.search(r"\.cfi_" + rule + r"\b", body), body
+    # Use the same reference runtime for both objects. The original program
+    # exits successfully only if f preserves the sentinel across the call.
+    run(folder, label + "-link", [gcc, *flags, "-static", label+".o", "-o", label+".elf"])
+    run(folder, label + "-qemu", [os.environ["OPEN64_QEMU_RISCV64"], "./"+label+".elf"])
+
+
 def main():
     case = Path(sys.argv[1])
     spec = json.loads(Path("inputs.json").read_text())[case.stem]
@@ -193,6 +225,10 @@ def main():
           "-Yb," + os.environ["OPEN64_RV32_PHASE_DIR"], "-Wb,-tt14:0xffffffff,-tt54:3"]
     if spec.get("optimization") == "-O2":
         cc.append("-Wb,-tt52:1")
+    if spec.get("run_save_restore"):
+        # The upstream run fixture includes stdlib.h for exit and abort.
+        sysroot, _ = run(folder, "sysroot", [gcc, "-print-sysroot"])
+        cc.extend(["-isystem", str(Path(sysroot.strip()) / "usr/include")])
     expected = spec["errors"]
     if spec.get("run_scalar_abi"):
         # Retain the macro checks and also require the normal WHIRL/CG path.
@@ -227,6 +263,8 @@ def main():
             assert len(re.findall(r"(?m)^\s*VINTRINSIC_CALL .*\bRISCV_PAUSE\b", whirl)) == 1, whirl
         for label in ("gcc", "open64"):
             assemble(folder, label, target, abi, "-misa-spec=2.2" in flags)
+            if spec.get("run_save_restore"):
+                run_save_restore(folder, label, gcc, flags)
             if spec.get("pause_hint"):
                 check_pause(folder, label, "zihintpause" in target)
             if "trap_return" in spec:

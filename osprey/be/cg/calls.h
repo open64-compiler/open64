@@ -134,6 +134,10 @@ extern PREG_NUM Return_Float_Preg[2];
 
 extern BOOL Gen_Frame_Pointer;
 
+// Query the current PU's prologue owner using the dedicated physical TN.
+// Explicit clobber spills and post-allocation saves must agree on ownership.
+extern BOOL Frame_Helper_Saves(TN *reg);
+
 /* assign a special preg to each CALLEE_tn.  also ra, and gp */
 extern void Init_Callee_Saved_Regs_for_REGION( ST *pu, BOOL is_region );
 

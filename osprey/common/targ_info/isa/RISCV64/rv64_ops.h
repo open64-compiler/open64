@@ -209,7 +209,11 @@
 #define RV64_CALL_DIRECT(X) X(jal_call, 0x0000006f)
 #define RV64_CALL_INDIRECT(X) X(jalr_call, 0x00000067)
 #define RV64_RETURN(X) X(ret, 0x00000067)
-#define RV64_LINK_TRANSFERS(X) RV64_CALL_DIRECT(X) RV64_CALL_INDIRECT(X) RV64_RETURN(X)
+// Late assembly transfers use the psABI millicode convention. The assembler
+// expands each to a relocatable AUIPC/JALR pair and the linker may relax it.
+#define RV64_FRAME_HELPERS(X) X(save_gprs, 0x00000297) X(restore_gprs, 0x00000317)
+#define RV64_LINK_TRANSFERS(X) RV64_CALL_DIRECT(X) RV64_CALL_INDIRECT(X) RV64_RETURN(X) \
+  RV64_FRAME_HELPERS(X)
 // Cache block operations use rs1, with rd fixed at zero. Prefetch offsets
 // encode their upper seven bits and require the low five bits to be zero.
 #define RV64_ZICBOM(X) \

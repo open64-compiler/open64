@@ -1100,5 +1100,18 @@
       "pause": 0
     },
     "pause_hint": true
+  },
+  "save-restore-1": {
+    "source": "save-restore-1.c",
+    "sha256": "441adc8b6de03fadbb6bd3dca493c227a227b17e02b7a6f55bd08f03f3aa6723",
+    "options": [
+      "-march=rv64gc",
+      "-mabi=lp64d",
+      "-msave-restore",
+      "-fomit-frame-pointer"
+    ],
+    "errors": [],
+    "scans": {},
+    "run_save_restore": true
   }
 }

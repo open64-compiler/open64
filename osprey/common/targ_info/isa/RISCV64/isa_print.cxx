@@ -20,6 +20,8 @@ static const char *RV64_Asm_Name(TOP top)
     case TOP_addi_pcrel: return "addi";
     case TOP_ld_pcrel: return "ld";
     case TOP_lw_pcrel: return "lw";
+    case TOP_save_gprs: return "call";
+    case TOP_restore_gprs: return "tail";
     case TOP_jalr_call:
     case TOP_ret: return "jalr";
     case TOP_pause_raw: return ".insn 4, 0x0100000f";
@@ -180,6 +182,16 @@ int main()
   Instruction_Print_Group(load, RV64_LOAD(RV64_TOP) RV64_FP_LOAD(RV64_TOP)
                           XCVELW_OPS(CORE_V_TOP)
                           RV64_JR(RV64_TOP) RV64_CALL_INDIRECT(RV64_TOP) TOP_UNDEFINED);
+
+  // t0 links the prologue without destroying ra. The epilogue returns directly.
+  ISA_PRINT_TYPE save = ISA_Print_Type_Create("save_gprs", "%s t0,__riscv_save_%s");
+  Name();
+  Operand(0);
+  Instruction_Print_Group(save, TOP_save_gprs, TOP_UNDEFINED);
+  ISA_PRINT_TYPE restore = ISA_Print_Type_Create("restore_gprs", "%s __riscv_restore_%s");
+  Name();
+  Operand(0);
+  Instruction_Print_Group(restore, TOP_restore_gprs, TOP_UNDEFINED);
 
   ISA_PRINT_TYPE ret = ISA_Print_Type_Create("return", "%s zero,0(%s)");
   Name();
