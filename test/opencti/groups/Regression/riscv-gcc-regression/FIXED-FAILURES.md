@@ -20,6 +20,21 @@ recorded profile. Record the later failure in the evidence when only the
 frontend recovered. Keep an expected-rejection test's success separate
 from acceptance of the original program.
 
+## Shared WOPT aggressive DCE and possible nontermination
+
+Revision `ffc9103696` replays `pr107786-2.c`, `pr107786.c` with the same
+WHIRL previously used to isolate the first `-O2` control-flow change.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| Both compile-only loop probes returned zero at `-O2` and `-O3` with zero-initialized c. GCC kept looping. | The CFG had an exit path, but the test never took it. The fake-exit guard missed this cycle. Aggressive DCE removed BB5 to BB6 and replaced the loop with a return. | Mark the control of a potentially diverging backedge live in shared WOPT. The matched IVR trip count exemption keeps counted-loop deletion available. Both loops retain the test and backedge. All 16 LP64 QEMU observations matched GCC across four levels. Seeding c to one still returns zero in all eight LP64D controls. |
+| Compile-only verdicts missed the wrong return. | Both assemblies produced legal RV64 objects. | All 212 OpenCTI jobs completed. Each level verified 935 cases and 818 objects with zero compile-verdict changes. All 88 paired QEMU checks passed, including 64 run tests and 24 supplemental comparisons. Eight additional loop checks each verified a bounded wait and a returning path. |
+
+The bounded waits are corroborated by the emitted WHIRL and assembly. The 16
+additional control checks include a counted dead loop, self-loop, nested loops,
+two-entry cycle and volatile read. No deferred vector inputs were enrolled.
+Receipt: `artifacts/review/riscv/pr336/wopt-loop-termination/sha256-8bacae45fa38bc8e9416592522f90b59cf4cf8a68e71324e58607e3c32628430/`.
+
 ## Interrupt handler exit recovery at `-O2`
 
 Scalar OpenCTI replay of `89a85e18f9` against merged `c7c84b6ae6` with the
