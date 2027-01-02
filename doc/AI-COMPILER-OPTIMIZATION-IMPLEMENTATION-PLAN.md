@@ -87,7 +87,10 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   [Joint FHE validation](AI-COMPILER-DRR3-FHE-JOINT-VALIDATION.md) records
   authenticated parameter replay, paired legacy/native conversion, independent
   physical call witnesses for the 49 surviving source inputs and nine results,
-  and the separate fresh expansion/publication acceptance lane. Producer defaults
+  and the completed fresh expansion/publication compiler/host acceptance lane
+  (147 operations, all 294 failure positions, exact legacy .B/.T parity,
+  sixteen normal driver vectors and independent durable final-path replay).
+  Producer defaults
   and both-owner review remain separate gates.
   Generic callable optimizer-image re-entry through ordinary source-shape
   admission is a separately retained baseline limitation; qualify that boundary

@@ -62,13 +62,15 @@ authoritative rather than rerunning it because a frontend test changed.
 | No new backend dependencies; normal components link and load | Initial six-component baseline exact; repaired components rebuilt with link/symbol/load evidence; no new library dependency |
 | Immediate before/after `.B`, separate `-st -src` `.T`, raw diffs and sources | All matrix boundaries retained; 16 owner before/after dumps exact, raw-byte differences classified |
 | Focused positive, refusal and rollback/publication tests | Boundary matrix, six interface-plan negatives, single/group lowering and six publication cases pass |
-| Immutable evidence, receipts, checksums and final-path reopen | All inputs/products staged and checksummed for promotion; independent final-path verification remains the evidence-closure step |
+| Immutable evidence, receipts, checksums and final-path reopen | Immutable primary receipt and independent final-path proof passed: 3,256 files, 70 unique mapped images, fresh emitted-C execution and all 294 failure positions |
 | Enumerate every tracked/untracked milestone file, review and diff-check | Fifteen files manually reviewed; `reports/compliance-final.json`, syntax/space checks and diff-check |
-| Explicit-path coherent local commit, no PR | Implementation committed after required compiler/host checks; evidence closure follows separately; no PR |
+| Explicit-path coherent local commit, no PR | Implementation commit `9a42f7d897`; separate final documentation/evidence closure; no PR |
 
 ## Evidence and status
 
-Staging: `/private/tmp/open64-drr3-fhe.a_n324kf`. Historical S6-0c and
+Accepted durable evidence and proof are linked below. The original staging
+directory is `/private/tmp/open64-drr3-fhe.a_n324kf`; it is not the sole accepted
+copy. Historical S6-0c and
 S6-0d/D4 inputs are read only and remain unchanged. Joint DRR3 acceptance
 and both-owner default-switch approval remain separate gates. This milestone
 can complete the joint compiler checks without changing those defaults.
@@ -287,3 +289,41 @@ legacy parity. Failed/development attempts remain separately identified by
 `reports/failed-artifact-map.json`. These results qualify compiler conversion,
 materialization/publication and host ABI behavior. Ciphertext inference,
 provider hardware, performance and a producer-default switch remain unqualified.
+
+## Durable evidence and independent verification
+
+Implementation is committed locally as `9a42f7d897`. The primary receipt
+retains both compiler versions, authenticated source/payloads, all failed and
+accepted attempts, exact before/after images, raw dumps/diffs, generated C,
+component identities, commands, manual fifteen-file compliance review and
+checksums. The final-path receipt joins the implementation and documentation
+commits; no PR or push is part of this milestone.
+
+- [Primary receipt](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/drr3-fhe/sha256-d7b9d103ee0bed8f468a9c19f1a51e5820d90882f7e57308c96d3294a39466b8/receipt.json)
+- [Terminal mapped trace](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/drr3-fhe/sha256-d7b9d103ee0bed8f468a9c19f1a51e5820d90882f7e57308c96d3294a39466b8/native/traces/secure_resnet20.public-final.T)
+- [Callee guard before/after diff](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/drr3-fhe/sha256-d7b9d103ee0bed8f468a9c19f1a51e5820d90882f7e57308c96d3294a39466b8/guard-review/callee-publication.before-after.raw.diff)
+- [Independent final-path verification](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/drr3-fhe-final-path/sha256-8ccdd0def5b62ca1151dc9a49eb00d700cfd37da3fd484a7002c95ea15972114/verification.json)
+- [Final file-by-file compliance](/Users/shinmingliu/open64/artifacts/review/ai-optimization/drr/drr3-fhe-final-path/sha256-8ccdd0def5b62ca1151dc9a49eb00d700cfd37da3fd484a7002c95ea15972114/final-compliance.json)
+
+Two isolated offline containers used only this retained receipt's tools, data
+and replay sources, with no active checkout or build-cache mount. They
+authenticated all 3,256 files, checked 70 unique mapped images (102 entries
+including exact aliases), replayed four projected audits and the standalone
+control fixture, regenerated/compiled C, executed all 147 operations and all
+294 failure positions, reran mock contracts and rejected the original unguarded
+terminal image. The emitted header is exact; C differs only in the existing
+translation-time comment, with the complete raw diff retained.
+
+The first final-path harness attempt selected a driver's `.t` phase trace as a
+`.T` dump on a case-insensitive host. Its successful mapped-reader commands and
+raw traces were preserved. The resumed harness selects only explicitly produced
+`frontend.B`/`frontend.T` and `terminal.B`/`terminal.T` driver pairs. It reuses
+a trace only when the exact successful independent reader command, input/output
+paths and full expected checksum match. Both attempts and the correction remain
+in the supplemental receipt; no dump is normalized and the primary receipt
+remains immutable.
+
+This closes the requested joint compiler/host checks. DRR3's producer-default
+switch and both-owner review remain open, as does the separately recorded
+generic callable optimizer-image re-entry limitation. No ciphertext inference,
+provider hardware or performance qualification is claimed.
