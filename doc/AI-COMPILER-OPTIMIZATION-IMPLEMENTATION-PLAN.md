@@ -84,6 +84,14 @@ for live and legacy paths until DRR7. This does not change the H20 queue.
   CKKS expansion, single/group lowering and publication with no DSL wrapper.
   Keep legacy handling for existing inputs. Obtain both owners' review
   before replacing production REGION-count assertions with semantic checks.
+  [Joint FHE validation](AI-COMPILER-DRR3-FHE-JOINT-VALIDATION.md) records
+  authenticated parameter replay, paired legacy/native conversion, independent
+  physical call witnesses for the 49 surviving source inputs and nine results,
+  and the separate fresh expansion/publication acceptance lane. Producer defaults
+  and both-owner review remain separate gates.
+  Generic callable optimizer-image re-entry through ordinary source-shape
+  admission is a separately retained baseline limitation; qualify that boundary
+  before claiming general post-optimizer `whirl2c` re-entry.
 - [ ] **DRR4 - Prefill.** Migrate `transformer.decoder_layer.v1` and
   `transformer.prefill.v1` together. Verify the strict source profile and
   wiring without nested handles, including one/multiple layers, first-use

@@ -53,12 +53,6 @@ typedef struct {
     UINT32 evaluation_count;
 } VHO_FHE_RUNTIME_PRODUCTION_STATE;
 
-typedef struct {
-    WN *call;
-    ST_IDX result_st;
-    SRCPOS source_position;
-} VHO_FHE_RUNTIME_CALL_RESULT_GUARD;
-
 static VHO_FHE_RUNTIME_PRODUCTION_STATE VHO_FHE_runtime_production;
 
 /* Emit one stable production diagnostic without changing the active PU. */
@@ -245,119 +239,20 @@ VHO_FHE_Runtime_Production_Failure
     return block;
 }
 
-/* Preflight the v1 void/hidden-result ABI before adding any caller guards. */
+/* Preserve S5's model census while reusing the shared void-call ABI guards. */
 static BOOL
-VHO_FHE_Runtime_Production_Call_Guards
-        (PU_Info *pu_info, std::vector<VHO_FHE_RUNTIME_CALL_RESULT_GUARD> *guards,
-         FILE *diagnostic)
+VHO_FHE_Runtime_Production_Install_Call_Guards(PU_Info *pu_info, FILE *diagnostic)
 {
-    WN *entry = pu_info == NULL ? NULL : PU_Info_tree_ptr(pu_info);
-    if (guards == NULL || pu_info != Current_PU_Info)
-        return VHO_FHE_Runtime_Production_Report
-                   (diagnostic, "CFHELOWER-CALL-000",
-                    "runtime PU has no valid function entry");
-    if (!VHO_FHE_Standard_Function_Body_Valid(entry, diagnostic))
-        return FALSE;
-    WN *body = WN_func_body(entry);
-    for (WN *call = WN_first(body); call != NULL; call = WN_next(call)) {
-        if (WN_opcode(call) != OPC_VCALL)
-            continue;
-        DSL_CALLSITE_METADATA_RECORD callsite;
-        if (!DSL_Call_Image_Find_Callsite(call, &callsite) ||
-            callsite.owner_pu_st != PU_Info_proc_sym(pu_info) ||
-            callsite.callee_pu_st != WN_st_idx(call))
-            return VHO_FHE_Runtime_Production_Report
-                       (diagnostic, "CFHELOWER-CALL-001",
-                        "runtime callsite identity is invalid");
-        ST_IDX result_st = ST_IDX_ZERO;
-        for (INT32 i = 0; i < WN_kid_count(call); ++i) {
-            WN *parm = WN_kid(call, i);
-            if (parm == NULL || WN_operator(parm) != OPR_PARM ||
-                !WN_Parm_Out(parm))
-                continue;
-            WN *address = WN_kid_count(parm) == 1 ? WN_kid0(parm) : NULL;
-            if (result_st != ST_IDX_ZERO ||
-                !WN_Parm_By_Reference(parm) ||
-                !WN_Parm_Passed_Not_Saved(parm) ||
-                address == NULL || WN_operator(address) != OPR_LDA)
-                return VHO_FHE_Runtime_Production_Report
-                           (diagnostic, "CFHELOWER-CALL-002",
-                            "runtime call has no unique result slot");
-            result_st = WN_st_idx(address);
-        }
-        WN *initialization = WN_prev(call);
-        if (!VHO_FHE_Standard_Null_Initializer_Valid
-                 (initialization, result_st, diagnostic))
-            return FALSE;
-        if (TY_mtype(ST_type(result_st)) != Pointer_Mtype ||
-            WN_Get_Linenum(call) == 0)
-            return VHO_FHE_Runtime_Production_Report
-                       (diagnostic, "CFHELOWER-CALL-003",
-                        "runtime result slot is not freshly null");
-        VHO_FHE_RUNTIME_CALL_RESULT_GUARD guard;
-        guard.call = call;
-        guard.result_st = result_st;
-        guard.source_position = WN_Get_Linenum(call);
-        guards->push_back(guard);
-    }
-    return TRUE;
+    return VHO_FHE_standard_install_call_guards(pu_info,
+        DSL_Call_Image_PU_Has_Calls(PU_Info_proc_sym(pu_info)) ? 9U : 0U, diagnostic);
 }
 
-/* A failed void callee leaves its fresh hidden result null; stop its caller. */
+/* Reopened S5 images must satisfy the same shared physical guard protocol. */
 static BOOL
-VHO_FHE_Runtime_Production_Install_Call_Guards
-        (PU_Info *pu_info, FILE *diagnostic)
+VHO_FHE_Runtime_Production_Verify_Call_Guards(PU_Info *pu_info, FILE *diagnostic)
 {
-    std::vector<VHO_FHE_RUNTIME_CALL_RESULT_GUARD> guards;
-    if (!VHO_FHE_Runtime_Production_Call_Guards
-             (pu_info, &guards, diagnostic))
-        return FALSE;
-    if (guards.size() !=
-        (DSL_Call_Image_PU_Has_Calls(PU_Info_proc_sym(pu_info)) ? 9U : 0U))
-        return VHO_FHE_Runtime_Production_Report
-                   (diagnostic, "CFHELOWER-CALL-004",
-                    "runtime PU call count is invalid");
-    WN *body = WN_func_body(PU_Info_tree_ptr(pu_info));
-    for (UINT32 i = 0; i < guards.size(); ++i) {
-        const VHO_FHE_RUNTIME_CALL_RESULT_GUARD &guard = guards[i];
-        TY_IDX result_ty = ST_type(guard.result_st);
-        WN *result = WN_CreateLdid
-                         (OPR_LDID, Pointer_Mtype, Pointer_Mtype, 0,
-                          guard.result_st, result_ty);
-        WN *test = WN_EQ(Pointer_Mtype, result,
-                         WN_Zerocon(Pointer_Mtype));
-        WN *failure = WN_CreateBlock();
-        WN *leave = WN_CreateReturn();
-        WN_Set_Linenum(leave, guard.source_position);
-        WN_INSERT_BlockLast(failure, leave);
-        WN *check = WN_CreateIf(test, failure, WN_CreateBlock());
-        WN_Set_Linenum(check, guard.source_position);
-        WN_INSERT_BlockAfter(body, guard.call, check);
-    }
-    return TRUE;
-}
-
-/* Reopened middle WHIRL must retain the exact fail-closed call boundary. */
-static BOOL
-VHO_FHE_Runtime_Production_Verify_Call_Guards
-        (PU_Info *pu_info, FILE *diagnostic)
-{
-    std::vector<VHO_FHE_RUNTIME_CALL_RESULT_GUARD> guards;
-    if (!VHO_FHE_Runtime_Production_Call_Guards
-             (pu_info, &guards, diagnostic) ||
-        guards.size() !=
-            (DSL_Call_Image_PU_Has_Calls(PU_Info_proc_sym(pu_info))
-                 ? 9U : 0U))
-        return FALSE;
-    for (UINT32 i = 0; i < guards.size(); ++i) {
-        const VHO_FHE_RUNTIME_CALL_RESULT_GUARD &guard = guards[i];
-        WN *check = WN_next(guard.call);
-        if (!VHO_FHE_Standard_Null_Guard_Valid
-                 (check, guard.result_st, guard.source_position,
-                  diagnostic))
-            return FALSE;
-    }
-    return TRUE;
+    return VHO_FHE_standard_verify_call_guards(pu_info,
+        DSL_Call_Image_PU_Has_Calls(PU_Info_proc_sym(pu_info)) ? 9U : 0U, diagnostic);
 }
 
 /* Replace one full PU after the plan and all source identities are checked. */

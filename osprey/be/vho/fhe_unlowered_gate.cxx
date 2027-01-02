@@ -9,6 +9,9 @@
 #include "fhe_plan.h"
 #include "dsl_opcode.h"
 #include "wn.h"
+#include "pu_info.h"
+#include "fhe_standard_whirl.h"
+#include "../../common/ir_image/dsl_image_service.h"
 
 static VHO_FHE_UNLOWERED_SEMANTIC_GATE VHO_FHE_unlowered_semantic_gate;
 
@@ -53,6 +56,10 @@ VHO_FHE_Unlowered_Gate_Reset (void)
     VHO_FHE_unlowered_semantic_gate = NULL;
 }
 
+/* Inspect only the driver-selected PU with resident locals/maps. Reject live
+ * carriers, incomplete source-call failure guards or semantic callback failure
+ * before publication/emission, including independently reopened images. Borrow
+ * all state, report counts without mutation, and leave abort to the caller. */
 BOOL
 VHO_FHE_Unlowered_Gate_Program_Unit
         (struct pu_info *pu_info, WN *tree, FILE *diagnostic,
@@ -77,7 +84,22 @@ VHO_FHE_Unlowered_Gate_Program_Unit
                         "before the standard-WHIRL boundary\n",
                         local_result.executable_dsl_carrier_count);
         }
+        if (!VHO_FHE_standard_verify_terminal_call_guards(pu_info, diagnostic))
+            ++local_result.error_count;
         if (VHO_FHE_Unlowered_Has_FHE_Image()) {
+            /* Reopening must check source-call failure propagation even when
+             * no production callback accumulated producer-local state. */
+            UINT32 source_calls = 0;
+            for (UINT32 id = 1; id <= DSL_Call_Image_Callsite_Count(); ++id) {
+                DSL_CALLSITE_METADATA_RECORD call;
+                if (!DSL_Call_Image_Get_Callsite(id, &call)) {
+                    ++local_result.error_count;
+                    break;
+                }
+                if (call.owner_pu_st == PU_Info_proc_sym(pu_info)) ++source_calls;
+            }
+            if (!VHO_FHE_standard_verify_call_guards(pu_info, source_calls, diagnostic))
+                ++local_result.error_count;
             if (VHO_FHE_unlowered_semantic_gate == NULL) {
                 ++local_result.error_count;
                 if (diagnostic != NULL)

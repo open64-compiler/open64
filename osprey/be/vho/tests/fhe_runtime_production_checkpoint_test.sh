@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 #
 # Certify S5-G six-PU production runtime lowering and binary-last publication.
+# Use the current approved provider package while preserving legacy IR/ABI
+# checks. Joint validation: doc/AI-COMPILER-DRR3-FHE-JOINT-VALIDATION.md.
 #
 # Design references:
 #   doc/FHE-SYNC5-NATIVE-OWNERSHIP-AUDIT.md, S5-G
@@ -15,7 +17,7 @@ backend="${OPEN64_BE:?set the rebuilt be executable}"
 be_library="${OPEN64_BE_LIBRARY_DIR:?set the rebuilt be.so directory}"
 ir_b2a="${OPEN64_IR_B2A:?set the rebuilt ir_b2a executable}"
 artifact_dir="${OPEN64_FHE_RUNTIME_ARTIFACT_DIR:?set a host-mounted directory}"
-provider_sha="5c7c072b90c1461cb5278b2beb38fdad1713815dc048e68cef8dd94d99731b58"
+provider_sha="48617ea13ac68540f8bc9a2c179811951e5c48a1d252386e38ef4980c3a948a6"
 stem="secure_resnet20.mid"
 binary="$artifact_dir/$stem.B"
 trace="$artifact_dir/$stem.T"
@@ -41,6 +43,11 @@ LD_LIBRARY_PATH="$be_library${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
   -FHE:provider_manifest="$artifact_dir/ace-ant-subset-capability.json":provider_sha256="$provider_sha" \
   "$artifact_dir/secure_resnet20.interfaced-initialized.B" \
   >"$artifact_dir/backend.log" 2>&1
+# Preserve the driver trace before .T inspection on case-insensitive hosts.
+phase_trace="$artifact_dir/secure_resnet20.interfaced-initialized.t"
+if [[ -f "$phase_trace" ]]; then
+  mv "$phase_trace" "$artifact_dir/secure_resnet20.interfaced-initialized.backend-phase.t"
+fi
 "$ir_b2a" -st -src "$binary" "$trace" \
   >>"$artifact_dir/backend.log" 2>&1
 "$ir_b2a" -st -src \
@@ -164,6 +171,15 @@ else
     secure_resnet20.interfaced-initialized.B \
     secure_resnet20.interfaced-initialized.T \
     ace-ant-subset-capability.json >SHA256SUMS)
+fi
+
+phase_trace="$artifact_dir/secure_resnet20.interfaced-initialized.backend-phase.t"
+if [[ -f "$phase_trace" ]]; then
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$artifact_dir" && sha256sum "${phase_trace##*/}" >>SHA256SUMS)
+  else
+    (cd "$artifact_dir" && shasum -a 256 "${phase_trace##*/}" >>SHA256SUMS)
+  fi
 fi
 
 echo "FHE six-PU production runtime checkpoint passed"

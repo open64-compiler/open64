@@ -131,17 +131,29 @@ static std::vector<dsl_builder_pu_source_identity *>
     DSL_builder_pu_source_identities;
 static std::vector<dsl_builder_call_record *> DSL_builder_call_registry;
 
-static PU_INFO_STORAGE DSL_builder_storage("DSL builder program metadata");
 static BOOL DSL_builder_wn_frame_active = FALSE;
 
+/* Construct the existing allocation-free owner on first program-storage use.
+ * Control-only links may discard this accessor and all native PU dependencies.
+ * The static owner still outlives its program frames; reset/abort and eventual
+ * destruction retain PU_INFO_STORAGE's real Release protocol. No pool or WN
+ * frame is opened here. See doc/AI-COMPILER-DRR3-FHE-JOINT-VALIDATION.md. */
+static PU_INFO_STORAGE &
+DSL_builder_program_storage(void)
+{
+    static PU_INFO_STORAGE storage("DSL builder program metadata");
+    return storage;
+}
+
 /* Lazily begin builder-owned metadata and WN frames before creating a PU.
- * Their lifetime ends at program replacement/abort, never at helper return. */
+ * Constructing the owner alone opens no pool. Frame lifetime ends at program
+ * replacement/abort, never at helper return. */
 static BOOL
 DSL_Builder_Start_Storage (void)
 {
-    if (DSL_builder_storage.Pool() != NULL)
+    if (DSL_builder_program_storage().Pool() != NULL)
         return TRUE;
-    if (!DSL_builder_storage.Begin())
+    if (!DSL_builder_program_storage().Begin())
         return FALSE;
     WN_Mem_Push();
     DSL_builder_wn_frame_active = TRUE;
@@ -180,7 +192,7 @@ DSL_Builder_Reset_Program (void)
     DSL_FHE_Image_Reset();
     DSL_FHE_Plan_Image_Reset();
     DSL_Region_Reset();
-    DSL_builder_storage.Release();
+    DSL_builder_program_storage().Release();
     if (DSL_builder_wn_frame_active) {
         WN_Mem_Pop();
         DSL_builder_wn_frame_active = FALSE;
@@ -3599,7 +3611,7 @@ DSL_Builder_Create_Minimal_PU (const char *name)
 
     if (!DSL_Builder_Start_Storage())
         return NULL;
-    MEM_POOL *pool = DSL_builder_storage.Pool();
+    MEM_POOL *pool = DSL_builder_program_storage().Pool();
     function_ty = Make_Function_Type(MTYPE_To_TY(MTYPE_V));
     pu = &New_PU(pu_idx);
     PU_Init(*pu, function_ty, GLOBAL_SYMTAB + 1);
@@ -3663,7 +3675,7 @@ DSL_Builder_Create_Minimal_PU (const char *name)
     DSL_Builder_PU_Last = pu_info;
 
     Save_Local_Symtab(Current_scope, pu_info);
-    const BOOL adopted = DSL_builder_storage.Adopt(pu_info, Scope_tab[Current_scope]);
+    const BOOL adopted = DSL_builder_program_storage().Adopt(pu_info, Scope_tab[Current_scope]);
     FmtAssert(adopted, ("DSL builder native PU ownership registration failed"));
     DSL_Builder_Active_PU = pu_info;
     Current_PU_Info = pu_info;
@@ -4705,15 +4717,15 @@ DSL_Builder_Set_Region_Source_Position
                (region, USRCPOS_srcpos(position));
 }
 
-/* Preflight borrowed source text/position and exact active builder ownership
- * before WN_CreateComment allocates a WN/name ST. Append in source order only;
- * no activation, semantic value materialization, grouping or table rewrite. */
+/* Preflight source text/position and active ownership before WN/name-ST allocation.
+ * Append source-ordered comments and set WN/ST positions; no PU activation,
+ * semantic value materialization, grouping or managed DSL relationship rewrite. */
 BOOL
 DSL_builder_append_PU_comment(DSL_BUILDER_PROGRAM_UNIT pu, const char *text,
                              const DSL_BUILDER_SOURCE_POSITION *source_position)
 {
     if (pu == NULL || pu != DSL_Builder_Active_PU || Current_PU_Info != pu ||
-        DSL_builder_storage.Pool() == NULL || text == NULL || text[0] == '\0' ||
+        DSL_builder_program_storage().Pool() == NULL || text == NULL || text[0] == '\0' ||
         strncmp(text, "__WHIRL_DSL", 11) == 0 ||
         !DSL_Builder_Source_Position_Valid(source_position) || source_position->line == 0 ||
         PU_Info_state(pu, WT_SYMTAB) != Subsect_InMem ||

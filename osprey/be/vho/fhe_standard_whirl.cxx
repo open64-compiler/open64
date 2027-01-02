@@ -3,9 +3,15 @@
  *
  * Standard WHIRL construction for the SYNC-5 runtime ABI boundary.  This
  * file deliberately knows no FHE operation names or schedule semantics.
+ * Shared active-PU call guards serve S5 and grouped S6 lowering without
+ * changing mapped-image contracts; see
+ * doc/AI-COMPILER-DRR3-FHE-JOINT-VALIDATION.md.
  */
 
 #include <string.h>
+#include <vector>
+#include "pu_info.h"
+#include "../../common/ir_image/dsl_image_service.h"
 
 #include "fhe_standard_whirl.h"
 #include "mtypes.h"
@@ -383,5 +389,182 @@ VHO_FHE_Commit_Standard_Call
     }
     WN_DELETE_Tree(result->block);
     result->block = NULL;
+    return TRUE;
+}
+
+/* Invocation-owned physical witnesses borrow the active PU until return. */
+typedef struct {
+    WN *call;
+    ST_IDX result_st;
+    SRCPOS source_position;
+} VHO_FHE_STANDARD_CALL_GUARD;
+
+/* The public ABI preserves this output type after managed rows are retired.
+ * Inspect types only; ordinary void calls without this ABI are not candidates. */
+static BOOL
+VHO_FHE_standard_has_ciphertext_output(const WN *call)
+{
+    for (INT32 i = 0; i < WN_kid_count(call); ++i) {
+        const WN *parm = WN_kid(call, i);
+        if (parm == NULL || WN_operator(parm) != OPR_PARM)
+            continue;
+        TY_IDX ty = WN_ty(parm);
+        if (!VHO_FHE_Standard_TY_Valid(ty) || TY_kind(ty) != KIND_POINTER)
+            continue;
+        ty = TY_pointed(ty);
+        if (!VHO_FHE_Standard_TY_Valid(ty) || TY_kind(ty) != KIND_POINTER)
+            continue;
+        ty = TY_pointed(ty);
+        if (VHO_FHE_Standard_TY_Valid(ty) && TY_kind(ty) == KIND_STRUCT &&
+            TY_name(ty) != NULL &&
+            strcmp(TY_name(ty), "open64_fhe_ciphertext_v1_s") == 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Borrow active-PU trees/maps and collect complete physical source-call
+ * witnesses before mutation. Managed mode requires exact callsite identities;
+ * terminal mode uses the surviving public output type. Reject malformed calls;
+ * the local vector owns scratch only and cannot escape the invocation. */
+static BOOL
+VHO_FHE_standard_collect_call_guards
+        (PU_Info *pu_info, std::vector<VHO_FHE_STANDARD_CALL_GUARD> *guards,
+         BOOL managed, FILE *diagnostic)
+{
+    WN *entry = pu_info == NULL ? NULL : PU_Info_tree_ptr(pu_info);
+    if (guards == NULL || pu_info != Current_PU_Info)
+        return VHO_FHE_Standard_Guard_Report
+                   (diagnostic, "CFHELOWER-CALL-000",
+                    "runtime PU has no valid function entry");
+    if (!VHO_FHE_Standard_Function_Body_Valid(entry, diagnostic))
+        return FALSE;
+    WN *body = WN_func_body(entry);
+    for (WN *call = WN_first(body); call != NULL; call = WN_next(call)) {
+        if (WN_opcode(call) != OPC_VCALL)
+            continue;
+        if (!managed && !VHO_FHE_standard_has_ciphertext_output(call))
+            continue;
+        DSL_CALLSITE_METADATA_RECORD callsite;
+        if (managed && (!DSL_Call_Image_Find_Callsite(call, &callsite) ||
+            callsite.owner_pu_st != PU_Info_proc_sym(pu_info) ||
+            callsite.callee_pu_st != WN_st_idx(call)))
+            return VHO_FHE_Standard_Guard_Report
+                       (diagnostic, "CFHELOWER-CALL-001",
+                        "runtime callsite identity is invalid");
+        ST_IDX result_st = ST_IDX_ZERO;
+        for (INT32 i = 0; i < WN_kid_count(call); ++i) {
+            WN *parm = WN_kid(call, i);
+            if (parm == NULL || WN_operator(parm) != OPR_PARM ||
+                !WN_Parm_Out(parm))
+                continue;
+            WN *address = WN_kid_count(parm) == 1 ? WN_kid0(parm) : NULL;
+            if (result_st != ST_IDX_ZERO ||
+                !WN_Parm_By_Reference(parm) ||
+                !WN_Parm_Passed_Not_Saved(parm) ||
+                address == NULL || WN_operator(address) != OPR_LDA)
+                return VHO_FHE_Standard_Guard_Report
+                           (diagnostic, "CFHELOWER-CALL-002",
+                            "runtime call has no unique result slot");
+            result_st = WN_st_idx(address);
+        }
+        WN *initialization = WN_prev(call);
+        if (!VHO_FHE_Standard_Null_Initializer_Valid
+                 (initialization, result_st, diagnostic))
+            return FALSE;
+        if (TY_mtype(ST_type(result_st)) != Pointer_Mtype ||
+            WN_Get_Linenum(call) == 0)
+            return VHO_FHE_Standard_Guard_Report
+                       (diagnostic, "CFHELOWER-CALL-003",
+                        "runtime result slot is not freshly null");
+        VHO_FHE_STANDARD_CALL_GUARD guard;
+        guard.call = call;
+        guard.result_st = result_st;
+        guard.source_position = WN_Get_Linenum(call);
+        guards->push_back(guard);
+    }
+    UINT32 declared = 0;
+    for (UINT32 id = 1; id <= DSL_Call_Image_Callsite_Count(); ++id) {
+        DSL_CALLSITE_METADATA_RECORD row;
+        if (!DSL_Call_Image_Get_Callsite(id, &row)) return FALSE;
+        if (row.owner_pu_st == PU_Info_proc_sym(pu_info)) ++declared;
+    }
+    if (managed && guards->size() != declared)
+        return VHO_FHE_Standard_Guard_Report(diagnostic, "CFHELOWER-CALL-004",
+            "physical and managed source-call coverage disagree");
+    return TRUE;
+}
+
+/* Preflight every source-call witness and census, then insert ordinary IF/
+ * RETURN guards using the active WN pool. A failed void callee leaves its
+ * caller-initialized slot null. Late failure is owned by checkpoint abort. */
+BOOL
+VHO_FHE_standard_install_call_guards
+        (PU_Info *pu_info, UINT32 expected_count, FILE *diagnostic)
+{
+    std::vector<VHO_FHE_STANDARD_CALL_GUARD> guards;
+    if (!VHO_FHE_standard_collect_call_guards
+             (pu_info, &guards, TRUE, diagnostic))
+        return FALSE;
+    if (guards.size() != expected_count)
+        return VHO_FHE_Standard_Guard_Report
+                   (diagnostic, "CFHELOWER-CALL-004",
+                    "runtime PU call count is invalid");
+    WN *body = WN_func_body(PU_Info_tree_ptr(pu_info));
+    for (UINT32 i = 0; i < guards.size(); ++i) {
+        const VHO_FHE_STANDARD_CALL_GUARD &guard = guards[i];
+        TY_IDX result_ty = ST_type(guard.result_st);
+        WN *result = WN_CreateLdid
+                         (OPR_LDID, Pointer_Mtype, Pointer_Mtype, 0,
+                          guard.result_st, result_ty);
+        WN *test = WN_EQ(Pointer_Mtype, result,
+                         WN_Zerocon(Pointer_Mtype));
+        WN *failure = WN_CreateBlock();
+        WN *leave = WN_CreateReturn();
+        WN_Set_Linenum(leave, guard.source_position);
+        WN_INSERT_BlockLast(failure, leave);
+        WN *check = WN_CreateIf(test, failure, WN_CreateBlock());
+        WN_Set_Linenum(check, guard.source_position);
+        WN_INSERT_BlockAfter(body, guard.call, check);
+    }
+    return TRUE;
+}
+
+/* Reopened middle WHIRL must retain the exact fail-closed call boundary. */
+BOOL
+VHO_FHE_standard_verify_call_guards
+        (PU_Info *pu_info, UINT32 expected_count, FILE *diagnostic)
+{
+    std::vector<VHO_FHE_STANDARD_CALL_GUARD> guards;
+    if (!VHO_FHE_standard_collect_call_guards
+             (pu_info, &guards, TRUE, diagnostic) ||
+        guards.size() != expected_count)
+        return FALSE;
+    for (UINT32 i = 0; i < guards.size(); ++i) {
+        const VHO_FHE_STANDARD_CALL_GUARD &guard = guards[i];
+        WN *check = WN_next(guard.call);
+        if (!VHO_FHE_Standard_Null_Guard_Valid
+                 (check, guard.result_st, guard.source_position,
+                  diagnostic))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* Reopened terminal images retain ABI types and PARM flags, but not managed
+ * callsite rows. Inspect those physical witnesses without mutation or a model
+ * census; unrelated void calls impose no FHE failure-propagation obligation. */
+BOOL
+VHO_FHE_standard_verify_terminal_call_guards(PU_Info *pu_info, FILE *diagnostic)
+{
+    std::vector<VHO_FHE_STANDARD_CALL_GUARD> guards;
+    if (!VHO_FHE_standard_collect_call_guards(pu_info, &guards, FALSE, diagnostic))
+        return FALSE;
+    for (UINT32 i = 0; i < guards.size(); ++i) {
+        const VHO_FHE_STANDARD_CALL_GUARD &guard = guards[i];
+        if (!VHO_FHE_Standard_Null_Guard_Valid(WN_next(guard.call),
+                guard.result_st, guard.source_position, diagnostic))
+            return FALSE;
+    }
     return TRUE;
 }

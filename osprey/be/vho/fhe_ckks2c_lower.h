@@ -43,8 +43,13 @@ struct VHO_FHE_CKKS2C_LOWER_RESULT {
  * function derives the PU tree, native definitions, logical operands, runtime
  * projections, and ReLU group order from authoritative compiler state. Six
  * ReLU private groups become one context block so intermediate handles remain
- * local; every other source context owns one private group. Caller output
- * changes only after the grouped transaction commits successfully.
+ * local; every other source context owns one private group. Then lower constants
+ * and install/verify null-result guards for all active-PU source calls. Borrow
+ * driver-owned locals/maps/pools; no peer activation. Caller output counts change
+ * only after all checks pass and include the added top-level guards. A late
+ * failure requires aborting the owning checkpoint; the individual group
+ * transactions do not imply whole-PU rollback. See
+ * doc/AI-COMPILER-DRR3-FHE-JOINT-VALIDATION.md.
  */
 bool VHO_FHE_CKKS2C_Lower_Active_PU(
     struct pu_info *pu_info,
