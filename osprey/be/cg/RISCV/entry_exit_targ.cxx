@@ -184,6 +184,13 @@ void EETARG_Fixup_Exit_Code(BB *bb)
   }
 }
 
+// An interrupt handler must regain control to restore the interrupted
+// context and execute mret, sret or uret, even when its last action is a call.
+BOOL EETARG_Can_Do_Tail_Calls()
+{
+  return (Get_Current_PU().flags & RISCV_INTERRUPT_MASK) == 0;
+}
+
 // Return an unlinked jump with the call's operands and source position.
 // The shared caller owns CFG and operation-list edits.
 OP *EETARG_Build_Jump_Instead_Of_Call(OP *call)

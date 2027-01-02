@@ -18,7 +18,10 @@ int main()
                     RV64_ATOMIC(RV64_TOP) RV64_SC(RV64_TOP)
                     RV64_VSTORE(RV64_TOP) RV64_VSTORE_MASKED(RV64_TOP)
                     RV64_VSTORE64(RV64_TOP) RV64_VSTORE64_MASKED(RV64_TOP) TOP_UNDEFINED);
+  // Trap returns terminate the block just like ordinary returns. Shared
+  // scheduling must keep context and stack restoration before the transfer.
   Instruction_Group(ISA_Property_Create("xfer"), RV64_BRANCH(RV64_TOP)
+                    RV64_TRAP_RETURNS(RV64_TOP)
                     RV64_J(RV64_TOP) RV64_JR(RV64_TOP)
                     RV64_LINK_TRANSFERS(RV64_TOP) TOP_UNDEFINED);
   Instruction_Group(ISA_Property_Create("cond"), RV64_BRANCH(RV64_TOP) TOP_UNDEFINED);

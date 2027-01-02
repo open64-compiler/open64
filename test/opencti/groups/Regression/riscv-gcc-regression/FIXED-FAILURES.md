@@ -20,6 +20,27 @@ recorded profile. Record the later failure in the evidence when only the
 frontend recovered. Keep an expected-rejection test's success separate
 from acceptance of the original program.
 
+## Interrupt handler exit recovery at `-O2`
+
+Scalar OpenCTI replay of `89a85e18f9` against merged `c7c84b6ae6` with the
+same frozen GCC 13.3.0 baseline, source packets, RV64GC/LP64D and `-O2` commands.
+The affected fixtures are `interrupt-fcsr-1.c`, `xtheadint-push-pop.c`, `xtheadmempair-interrupt-fcsr.c`.
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| Three handlers passed at `-O0` and `-O1` but lost their trap returns at `-O2`. | Shared CG replaced the final linked call with a sibling jump, bypassing mandatory interrupt context restoration. | Veto tail calls for interrupt procedures before changing the CFG. Identical WHIRL replays now keep the call. An ordinary function retains its sibling jump at `-O2` and `-O3`. |
+| The first fix compiled but placed trap returns before the restore sequence at optimized levels. | The RISC-V ISA table classified trap returns as indirect jumps but omitted the transfer property required by shared scheduling. | Add all three returns to the transfer group and relink the property table in `be.so`. All 20 focused compiles passed across `-O0` through `-O3`. All 28 inspected trap returns followed link register restoration and stack release, including the two-path control. |
+
+All 53 jobs completed. Of 935 scalar cases, 810 passed both compilers,
+55 passed only GCC, eight passed only Open64 and 62 failed both. Exactly
+three cases recovered. No new failures appeared relative to the merged
+`-O2` run or the paired `-O1` run. The inherited 55 consist of 32 RV32 CORE-V
+profiles, 13 scalar option differences and ten required diagnostics.
+Compile-only evidence covers generated code. Privileged execution remains
+unverified. Vectors remain deferred.
+
+Receipt: `artifacts/review/riscv/interrupt-tail/scalar-o2/sha256-c9eadb2bf95585dfbc6c60a008344326da335a27142da4d1387d28c02547bf10/`.
+
 ## Scalar OpenCTI replay after PR #335 at `-O0`
 
 The merged [develop revision 8b46388e1e](https://github.com/open64-compiler/open64/commit/8b46388e1ebbfb288def1ac19db1384856bba076)
