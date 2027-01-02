@@ -138,7 +138,9 @@ static BOOL Select_Target_Profile(BOOL is_64bit, INT isa, TARGET_ABI abi)
 {
   const bool has_fd = RV64_Has_FD(isa);
   const bool rv32 = RISCV_Is_RV32_ISA(isa);
+  // Scalar F instructions may coexist with the integer calling convention.
   const bool supported = abi == Default_ABI(isa) ||
+      (isa == TARGET_ISA_rv32imaf && abi == ABI_ilp32) ||
       (has_fd && isa != TARGET_ISA_rv64gcv && abi == (rv32 ? ABI_ilp32 : ABI_lp64));
   if (is_64bit == rv32 || !supported ||
       (!rv32 && isa != TARGET_ISA_rv64i && isa != TARGET_ISA_rv64ia &&

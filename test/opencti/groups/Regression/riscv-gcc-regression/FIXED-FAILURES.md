@@ -20,6 +20,40 @@ recorded profile. Record the later failure in the evidence when only the
 frontend recovered. Keep an expected-rejection test's success separate
 from acceptance of the original program.
 
+## Named scalar RISC-V CPUs after `83d95942ef`
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| Seven named CPU tests failed at all four levels. | The driver accepted only generic and never derived the CPU's scalar ISA. | Resolve CPU defaults before shared target validation, then reuse the existing frontend features and assembler attributes. All 28 OpenCTI checks passed at `-O0` through `-O3`. The other 100 scalar profile assemblies matched the previous run excluding comments. |
+| The U74 override requires RV32IC and the E34 requires ILP32 with F instructions. | An explicit ISA supersedes the CPU default. ISA support for F is independent of the floating-point calling convention. | Preserve explicit `-march` in either order. Allow ILP32 on RV32IMAF in the driver and phase validator. Eight precedence and diagnostic controls passed. |
+| GCC comparison was incomplete for three CPU profiles. | GCC 13.3.0 rejects P450 and Nanhu. Generic QEMU rejects GCC 14.3.0's C906 `th.sdd` at `-O0`. | All 28 Open64 executables returned zero. All 20 runnable frozen GCC checks and 27 runnable GCC 14.3.0 checks agreed. GCC 14.3.0 compiled 28/28. The C906 vendor runtime comparison remains open. |
+
+Scalar CPU selection only. Both vector fixtures remain deferred.
+Receipt: `artifacts/review/riscv/pr338/named-cpu-profiles/sha256-1f2ff74dda219a30e2bbf7b087f5b2609ff21e9d5ac9a97d4172cf0a96512be7/`.
+
+## Original scalar CPU and macro profiles on `83d95942ef`
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| The generic screen blocked 34 CPU and macro fixtures. | The fixed RV64 profile and pinned wrapper omitted or rejected the required flags. | With original target options, all 25 scalar macro fixtures passed at every level, including PIC and alignment. OpenCTI verified 100/128 scalar checks across `-O0` through `-O3`. Two vector-dependent fixtures remain deferred. |
+| Seven named CPU fixtures still fail at every level. | Open64 rejects named `-mcpu` profiles before frontend checks. | All seven compiled with GCC 14.3.0. Keep all 28 Open64 failures open. GCC 14 alone hit an illegal th.sdd instruction on generic QEMU for the T-Head C906 at -O0. No CPU substitutions. |
+| The two GCC references gave different macro results. | CPU and extension support varies by release. The GCC builds also default to PIC for four medlow fixtures. | GCC 13.3.0 compiled 17/32 per level and GCC 14.3.0 compiled 28/32. All 84 original-profile Open64 and GCC 14 QEMU pairs agreed. The other 16 Open64 executions matched separate GCC 14 `-fno-pic` controls. |
+| Embedded ABI probes timed out or trapped after returning from main. | The exit stub placed the syscall number in a7 while QEMU read t0. | Relinked the same E objects with the corrected exit stub and passed all 12 OpenCTI reruns. |
+
+Receipt: `artifacts/review/riscv/pr338/scalar-original-targets/sha256-f46537116fd804a927f9a5335a32b4d3a59792130cb274b8fc39780404c746c2/`.
+
+## PR #338 merged scalar verification on `83d95942ef`
+
+| Symptom | Root cause | Resolution and verification |
+| --- | --- | --- |
+| `pr107786-2.c` and `pr107786.c` returned early at `-O2` and `-O3` when c was zero. | Aggressive DCE treated a possible exit as proof of termination and removed control of the backedge. | Shared WOPT keeps the backedge control live when termination is unproven. Both WHIRL dumps retain the branch. All 8 two-state OpenCTI checks passed at `-O0` through `-O3`. Zero reached the QEMU time bound and one returned zero. All 16 additional controls matched, including deletion of the finite dead loop. |
+| Both wrong returns passed the object check. | Compiling a valid object does not test whether the loop exits. | All 212 OpenCTI jobs completed with 935 scalar cases and 818 objects per level. No verdict changed versus `ffc9103696`. All 88 paired QEMU checks matched GCC, including 64 run checks and 24 supplemental checks. The `-O0` GCC reference for `save-restore-1.c` used `-fomit-frame-pointer` for execution. |
+
+The 55 GCC-only compile passes per level retain the earlier classification
+of 32 RV32 CORE-V cases, 13 target or language profile differences and 10
+expected diagnostics. Vectors remain deferred.
+Receipt: `artifacts/review/riscv/pr338/merged-scalar-loops/sha256-91312afc35b1ac9790de7d827d1e405fc8c1e91c48efc2513a45e0beead7e4df/`.
+
 ## Shared WOPT aggressive DCE and possible nontermination
 
 Revision `ffc9103696` replays `pr107786-2.c`, `pr107786.c` with the same
